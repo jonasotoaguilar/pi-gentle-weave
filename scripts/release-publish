@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Creates the base GitHub Release with automatic notes. Idempotent per tag.
+# Notes are curated afterwards by editing the published release in place.
+set -euo pipefail
+
+: "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"
+
+if gh release view "$RELEASE_TAG" --repo "$RELEASE_REPOSITORY" >/dev/null 2>&1; then
+  echo "::notice::GitHub Release $RELEASE_TAG already exists"
+  exit 0
+fi
+
+gh release create "$RELEASE_TAG" \
+  --repo "$RELEASE_REPOSITORY" \
+  --target "$RELEASE_COMMIT" \
+  --title "$RELEASE_TAG" \
+  --generate-notes \
+  --verify-tag \
+  --latest

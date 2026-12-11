@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Release gate. Runs on the tag before anything is published.
+# Inputs (set by the release workflow): RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY, GH_TOKEN.
+set -euo pipefail
+
+: "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"
+
+fail() { echo "::error::$*"; exit 1; }
+
+version=$(node -p "require('./package.json').version")
+name=$(node -p "require('./package.json').name")
+
+[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag '$RELEASE_TAG' is not vMAJOR.MINOR.PATCH"
+[[ "$RELEASE_TAG" == "v$version" ]] || fail "tag $RELEASE_TAG does not match package.json version $version"
+[[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]] || fail "checked-out commit differs from RELEASE_COMMIT"
+[[ "$(git cat-file -t "refs/tags/$RELEASE_TAG")" == "tag" ]] || fail "$RELEASE_TAG is not an annotated tag"
+
+# The tagged commit must be on the default branch.
+git fetch --no-tags origin main:refs/remotes/origin/main
+git merge-base --is-ancestor "$RELEASE_COMMIT" refs/remotes/origin/main \
+  || fail "$RELEASE_COMMIT is not reachable from main"
+
+# Provenance binds to the public repository, matched case-sensitively.
+repo_url=$(node -p "require('./package.json').repository.url")
+[[ "$repo_url" == "git+https://github.com/${RELEASE_REPOSITORY}.git" ]] \
+  || fail "package.json repository.url ($repo_url) does not match $RELEASE_REPOSITORY"
+[[ "$(node -p "require('./package.json').license")" != "undefined" ]] || fail "package.json license is missing"
+
+# The CI check must be green on exactly this commit.
+conclusion=$(gh api "repos/${RELEASE_REPOSITORY}/commits/${RELEASE_COMMIT}/check-runs" \
+  --jq '[.check_runs[] | select(.name == "ci")] | sort_by(.completed_at) | last | .conclusion // "missing"')
+[[ "$conclusion" == "success" ]] || fail "required check 'ci' is '$conclusion' on $RELEASE_COMMIT"
+
+# A re-run of an already-published tag is handled by the publish step.
+if npm view "${name}@${version}" version >/dev/null 2>&1; then
+  echo "::notice::${name}@${version} is already on the registry; publish will be skipped"
+fi
+
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm pack --dry-run
+echo "preflight ok: $name@$version at $RELEASE_COMMIT"
