@@ -1,0 +1,54 @@
+# Compatibility spike (milestone 1)
+
+Evidence gathered by reading the installed runtimes; **nothing here is a runtime-tested claim yet**. Items marked
+*unverified* need integration tests against the real Pi and Gentle Shell before the extension relies on them.
+
+## Pinned versions
+
+| Component | Version |
+|---|---|
+| Pi (`@earendil-works/pi-coding-agent`) | 1.10.0 (extensions loaded through jiti) |
+| Gentle Shell (npm `gentle-pi`) | 5.3.0, revision `5216dcd92896df71554480b393aeb9a44b9ff260` |
+
+## Packaging
+
+- Entry point: `export default function (pi: ExtensionAPI)`, may be async. Declared in `package.json` as
+  `"pi": { "extensions": ["./src/extension.ts"] }`; TypeScript is loaded directly, so no build step is shipped.
+- Host packages (`@earendil-works/pi-*`, `typebox`) are peer dependencies, never regular dependencies.
+- Local sources are loaded in place (`pi install ./path` or a path in `settings.json`).
+
+## Capability matrix
+
+| PRD capability | Status | Notes |
+|---|---|---|
+| Version pinning | supported | See table above |
+| Hold and defer the first prompt | **partial** | `input` can only continue, transform or mark handled; there is no defer. Replaying through `pi.sendUserMessage` risks ambiguous delivery, which the PRD forbids |
+| Exactly-once first-prompt routing | **unsupported as specified** | No transactional hand-off primitive |
+| Rebuild a bound session on another cwd | **unsupported in-extension** | Session cwd is recorded and immutable; only the SDK runtime recreates services for a new cwd |
+| Session replacement (new / switch / fork) | partial | Available on command contexts only; stale-context hazards when called from event handlers |
+| Repository-scoped session directory | partial | `sessionDir` setting / env / flag is process-level |
+| Mutate `workspace_root` in `tool_call` | supported | `event.input` is mutable and not re-validated; must run before Gentle Shell's own guard (load order) |
+| Code Mode and nested delegation | partial | Interceptable via `parentToolCallId`; Gentle Shell's same-message batch admission ignores nested calls |
+| Per-writer worktree injection | partial | `workspace_root` must be an existing worktree of the same clone and is validated against the session registry |
+| Explore read-only on the parent | supported | Omitting `workspace_root` keeps the parent cwd |
+| Writer surface registry | partial | In-process only; isolated roots never conflict by design |
+| Enrich completion before it reaches the model | partial, *unverified* | Completion is a `gentle-agents.result` custom message; enrichment via `message_end` is untested |
+| Additive system prompt | partial | `before_agent_start` + `appendSystemPrompt`; ordering depends on extension load order. The Safety anchor exists verbatim upstream |
+| Session identity through Gentle Shell | partial | Only the `orchestrator_session_id` tool; an extension can call `pi.setSessionName` directly, bypassing Gentle Shell state |
+| ODD progress parsing | unsupported upstream | No exported parser; ODD files are `odd/tasks/<feature>.md` with a Markdown task table and must be parsed here |
+| Two-pane `/workspace` TUI | supported | `ctx.ui.custom` with overlay, `registerCommand`, `registerShortcut` |
+| Cross-process leases and cleanup locks | not provided | Must be built here |
+| Native `/resume` routing | partial | Resume uses the session's recorded cwd; correct only while that directory exists |
+
+## Open runtime questions
+
+- Load order between this extension and Gentle Shell.
+- Whether `message_end` can enrich a held `gentle-agents.result` before the model sees it.
+- Whether `pi.sendUserMessage` from inside an `input` handler is reliable.
+- Whether child Pi processes inherit this extension's path.
+
+## Consequences for the design
+
+The first-prompt and cwd-rebuild gaps mean lazy provisioning cannot be claimed as specified. Per the PRD, validate a
+supported alternative (for example eager provisional creation with safe unused cleanup) and never fall back silently
+to the primary checkout.
