@@ -1,0 +1,10 @@
+node_modules/
+
+# Benchmark sources are part of this repository even when a global ignore hides "benchmarks/".
+!/benchmarks/
+!/tests/unit/benchmarks/
+
+# Local-only reference material
+docs/research/
+*.tgz
+coverage/

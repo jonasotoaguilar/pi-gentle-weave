@@ -1,0 +1,55 @@
+{
+  "name": "@jonasotoaguilar/pi-workspaces",
+  "version": "0.0.0",
+  "description": "Workspace isolation for the Pi coding agent: persistent managed worktrees, isolated worker and verify agents, and reconciliation.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "git-worktree",
+    "workspaces"
+  ],
+  "license": "MIT",
+  "author": "Jonathan Soto",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jonasotoaguilar/pi-workspaces.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jonasotoaguilar/pi-workspaces/issues"
+  },
+  "homepage": "https://github.com/jonasotoaguilar/pi-workspaces#readme",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
