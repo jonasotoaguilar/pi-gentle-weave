@@ -6,23 +6,26 @@ or in GitHub.
 
 - Package: `@jonasotoaguilar/pi-workspaces` (public, scoped)
 - Workflow: `.github/workflows/release.yml` (triggers on `vX.Y.Z` tags only)
-- Scripts: `scripts/release-preflight`, `scripts/release-publish`, `scripts/release-verify`
+- Scripts: `scripts/release-preflight`, `scripts/release-npm`, `scripts/release-publish`, `scripts/release-verify`
 - Release notes live on the GitHub Release, never in a repository file.
 
-> Nothing is published until a maintainer pushes a tag. The workflow never runs on pushes to `main` or pull requests.
+> The workflow never runs on pushes to `main` or pull requests. It runs only when a `vMAJOR.MINOR.PATCH` tag is pushed,
+> so who can push such tags decides who can publish (see the tag ruleset below). The first npm version is published by hand.
 
 ## One-time setup
 
 1. **GitHub environment.** Create a protected environment named `release` (Settings → Environments) and add
    required reviewers.
 2. **Branch protection.** Require the `ci` status check on `main`.
-3. **npm scope.** The `@jonasotoaguilar` scope must exist on npm and belong to the publishing account.
-4. **First version (bootstrap).** npm cannot publish a package's first version through OIDC. Publish it once by
+3. **Tag ruleset.** Add a ruleset for tags matching `v*` that restricts creation, update and deletion to maintainers.
+   Pushing a release tag is the publish trigger, and the `release` environment reviewers are the second gate.
+4. **npm scope.** The `@jonasotoaguilar` scope must exist on npm and belong to the publishing account.
+5. **First version (bootstrap).** npm cannot publish a package's first version through OIDC. Publish it once by
    hand with 2FA (`npm login`, then `npm publish --access public`). Do not create or store a token. The tag
    workflow detects the version already on the registry, skips the publish and still creates the GitHub Release.
-5. **Trusted publisher.** Right after the first publish, on npmjs.com → package → Settings → Trusted Publisher:
+6. **Trusted publisher.** Right after the first publish, on npmjs.com → package → Settings → Trusted Publisher:
    repository `jonasotoaguilar/pi-workspaces`, workflow filename `release.yml`, environment `release`.
-6. **Second version.** Cut the next version within 2 days: npm expires a trusted-publisher configuration that has
+7. **Second version.** Cut the next version within 2 days: npm expires a trusted-publisher configuration that has
    not completed a first successful publish in that window. That first OIDC publish also validates the setup.
 
 ## Cutting a release
@@ -40,8 +43,10 @@ or in GitHub.
    environment may require a reviewer approval.
 5. Curate the release title and notes in place: `gh release edit vX.Y.Z --title … --notes-file …`.
 
-Preflight fails if the tag is not an annotated `vMAJOR.MINOR.PATCH` tag matching `package.json`, the commit is not on
-`main`, `ci` is not green on that commit, or `repository.url` does not match the repository.
+Preflight fails if the tag is not an annotated `vMAJOR.MINOR.PATCH` tag that points at the event commit and matches
+`package.json`, the commit is not on `main`, the newest `ci` run from GitHub Actions is not a success on that commit, or
+`repository.url` does not match the repository. The npm and GitHub Release steps proceed only on a definite "not found"
+from their lookups; any other lookup failure aborts.
 
 ## Failure handling
 

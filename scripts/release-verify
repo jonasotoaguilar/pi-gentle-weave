@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Confirms the published GitHub Release points at the released commit and is latest.
+# Confirms the published GitHub Release exists, is not a draft and targets the released commit.
+# A different "latest" release only warns: re-running an older tag is legitimate.
 set -euo pipefail
 
 : "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"

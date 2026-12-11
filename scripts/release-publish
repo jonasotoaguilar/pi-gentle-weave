@@ -5,9 +5,14 @@ set -euo pipefail
 
 : "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"
 
-if gh release view "$RELEASE_TAG" --repo "$RELEASE_REPOSITORY" >/dev/null 2>&1; then
+# Only a definite "not found" allows creation; any other lookup failure aborts.
+if lookup=$(gh api "repos/${RELEASE_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1 >/dev/null); then
   echo "::notice::GitHub Release $RELEASE_TAG already exists"
   exit 0
+fi
+if ! grep -q "HTTP 404" <<<"$lookup"; then
+  echo "::error::could not look up release $RELEASE_TAG: $lookup"
+  exit 1
 fi
 
 gh release create "$RELEASE_TAG" \

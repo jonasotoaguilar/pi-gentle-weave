@@ -21,8 +21,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
-      - "!v*-*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -37,7 +36,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: read
       checks: read
     steps:
       - name: Checkout exact tag
@@ -109,13 +107,7 @@ jobs:
       - name: Publish to npm
         run: |
           set -euo pipefail
-          name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "::notice::npm already has ${name}@${version}: publishing is skipped and the GitHub Release is still created"
-          else
-            npm publish --access public --provenance
-          fi
+          ./scripts/release-npm
 
       # Creates the GitHub Release with automatic base notes. Curate the title
       # and notes afterwards by editing the published release in place — never
