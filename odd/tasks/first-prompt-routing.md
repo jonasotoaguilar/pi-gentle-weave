@@ -18,6 +18,9 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 - S10: User, verbatim — "lo de merge al padre automatico no estoy seguro, porque eso dejaria que los cambios ya no esten aislados, como es el padre quien revisa y hace commit si aprueba" — a finished worker's changes stay isolated (retained, `integration_pending`) until the parent decides; the worker never commits and nothing merges into the parent tree on its own.
 - S11: User, verbatim — "no podemos modificar el prompting de gentle shhell, y crar una tool para eso seria agregar complejidad" — no upstream prompt or file is modified; the new surface stays as small as possible.
 - S12: Decision after checking the Pi docs (a package's `bin` on PATH is not documented; `pi.registerTool()` is): one registered tool `workspace_reconcile` with `inspect`, `integrate` and `discard`, available to the root parent only, wrapping the existing `inspectChangeset`, `integrateResult`, `discardChangeset` and `retryIntegration`; the same actions exist as keys in the `/workspace` panel. PRD 7 allows it: "A minimal reconciliation tool may expose inspect/retry/discard; it is not a delegation tool."
+- S14: User, verbatim — "igual la tool de workspace cleanup tambien tendria que borra estos worktrees temporales, distringuinedo en la conficacion el detalle a borrar, cuantos de eso son de subagentes, entre otros, el detalle." — Cleanup also covers the temporary worker/verify worktrees; its confirmation breaks the removal down (how many belong to subagents, by role and state, per parent, size). PRD 4.5.1 currently excludes them and is amended.
+- S15: User, verbatim — "tras integrar el orchestrator deci si hace o no el commit, asi por ejemplo un cambio chico de pocas lineas quizas no necesite commit aun, queda decicion de orchestrator" — `integrate` never commits; committing stays the parent's decision.
+- S16: User, verbatim — "integrate y discard tambien limpiarian ese workspace" — both actions end with the worker worktree removed.
 - S13: The PRD sections that prescribe automatic integration (7 and 8) are amended in the same change, so the repository never contradicts its own specification.
 
 ## Tasks
@@ -30,11 +33,12 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 | A4 | S2, S3 | Session start after a switch: bootstrap uses the new cwd and session id, lease handover (old released only after the transition), notices not repeated; guard texts rewritten | worker | todo |
 | A5 | S4, S5, S6 | `/workspace` actions switch the session (new workspace, move conversation, resume, new conversation); fold status and restore into the panel; `/workspace` is the only command | worker | todo |
 | A6 | S9 | Correct `docs/compatibility.md`, `docs/testing.md`, `docs/architecture.md`, README and the launcher header comment; the launcher stays an optional convenience | inline | todo |
-| B1 | S10 | Map where the automatic integration is triggered today (completion, safe point, notification) | explorer | todo |
-| B2 | S10, S11 | Retain a finished worker's changeset as `integration_pending` instead of publishing it; the notification names the changed files, the retained path and `workspace_reconcile` | worker | todo |
-| B3 | S12 | Register the `workspace_reconcile` tool (root only) over the existing core functions | worker | todo |
+| B1 | S10 | Map where the automatic integration is triggered today | explorer | done — nothing in production calls `integrateResult`, `queueForSafePoint` or `captureChangeset`; completion only writes an integration record with status `pending`; no path removes a worker worktree |
+| B2 | S10, S11, S16 | Wire the runtime: on a succeeded worker, capture its changeset from the worker worktree and retain it (`pending` now means captured and awaiting a decision); reword the explanations; the notification names the changed files, the retained path and `workspace_reconcile` | worker | todo |
+| B3 | S12, S15, S16 | Register `workspace_reconcile({ action: "inspect" \| "integrate" \| "discard", id })`, root only; `integrate` applies at a safe boundary, never commits, removes the worker worktree after durable success; `discard` removes it too | worker | todo |
 | B4 | S12 | `/workspace` panel group for pending integrations with integrate and discard keys | worker | todo |
-| B5 | S13 | Amend PRD 7 and 8, `docs/architecture.md`, `docs/testing.md`, README for retained integration | inline | todo |
+| B5 | S14 | Cleanup preview and execution cover temporary worker/verify worktrees with the detailed breakdown | worker | todo |
+| B6 | S13, S9 | Amend PRD 7, 8 and 4.5.1, `docs/architecture.md`, `docs/testing.md`, README | inline | todo |
 
 ## Log
 
@@ -44,3 +48,5 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 - L4: decision after the spike report: "Implementar el PRD §4.1 completo" (hold the first prompt, create the workspace, switch the session, deliver once; `/workspace` as the single command; launcher secondary; correct the docs).
 - L5: "pero es posible meterle una bash a un plugin? en ese caso no tendria que ser si una tool? revisaste bien que se puede en pi?"
 - L6: decision: "Una tool workspace_reconcile + panel".
+- L7: "esta bien la tool que dices, tras integrar el orchestrator deci si hace o no el commit..."
+- L8: "igual la tool de workspace cleanup tambien tendria que borra estos worktrees temporales..."
