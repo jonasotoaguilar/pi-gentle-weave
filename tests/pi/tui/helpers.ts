@@ -5,6 +5,7 @@ import type {
   ManagerComponent,
   ManagerData,
   ManagerTheme,
+  ManagerViewState,
   SessionRow,
   WorkspaceRow,
 } from "../../../lib/tui/index.ts";
@@ -165,6 +166,7 @@ export interface HarnessOptions {
   reloadData?: ManagerData;
   now?: number;
   viewport?: number;
+  initial?: Partial<ManagerViewState>;
 }
 
 export interface Harness {
@@ -192,6 +194,7 @@ export function harness(options: HarnessOptions = {}): Harness {
     match: realKeys.matches,
     now: () => options.now ?? 0,
     viewport: options.viewport ?? 6,
+    ...(options.initial === undefined ? {} : { initial: options.initial }),
     requestRender: () => {},
     done: () => {
       closed = true;

@@ -170,8 +170,17 @@ describe("/workspace manager external worktrees", () => {
 });
 
 describe("/workspace manager layout and empty states", () => {
-  it("shows an empty state when no workspace matches the filter", () => {
+  it("opens on the first status that has workspaces", () => {
     const view = harness({ data: managerData({ workspaces: [PROVISIONAL] }) });
+
+    expect(view.state().filter).toBe("provisional");
+  });
+
+  it("shows an empty state when no workspace matches the filter", () => {
+    const view = harness({
+      data: managerData({ workspaces: [PROVISIONAL] }),
+      initial: { filter: "active" },
+    });
     const rendered = view.render();
 
     expect(rendered).toContain("no active workspaces");

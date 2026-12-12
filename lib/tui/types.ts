@@ -147,7 +147,16 @@ export interface ManagerActions {
 /** Foreground theme tokens the manager uses. */
 export type ManagerTheme = {
   fg(
-    color: "accent" | "muted" | "dim" | "success" | "warning" | "error" | "text" | "toolTitle",
+    color:
+      | "accent"
+      | "border"
+      | "muted"
+      | "dim"
+      | "success"
+      | "warning"
+      | "error"
+      | "text"
+      | "toolTitle",
     text: string,
   ): string;
   bold(text: string): string;

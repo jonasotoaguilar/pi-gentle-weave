@@ -276,6 +276,37 @@ export function renderManager(input: RenderInput): string[] {
   return finish(lines, width);
 }
 
+/**
+ * Wrap rendered lines in a titled box. Every line is padded to the full width, because an overlay
+ * only repaints the cells its lines cover: an unpadded line lets the conversation behind show
+ * through next to the text.
+ */
+export function frameLines(
+  lines: readonly string[],
+  width: number,
+  title: string,
+  theme: ManagerTheme,
+): string[] {
+  const inner = Math.max(1, width - 4);
+  const head = truncateToWidth(` ${title} `, Math.max(0, width - 4));
+  const border = (text: string): string => theme.fg("border", text);
+  const top =
+    border("╭─") +
+    theme.bold(theme.fg("accent", head)) +
+    border(`${"─".repeat(Math.max(0, width - 3 - visibleWidth(head)))}╮`);
+  const body = lines.map(
+    (line) => `${border("│")} ${truncateToWidth(line, inner, "…", true)} ${border("│")}`,
+  );
+  return [top, ...body, border(`╰${"─".repeat(Math.max(0, width - 2))}╯`)];
+}
+
+/** The filter the panel opens on: Active, unless only another status has workspaces to show. */
+export function initialFilter(data: ManagerData): StatusFilter {
+  const has = (filter: StatusFilter): boolean =>
+    data.workspaces.some((workspace) => matchesStatusFilter(workspace.status, filter));
+  return (["active", "provisional", "suspended"] as const).find(has) ?? "active";
+}
+
 function finish(lines: string[], width: number): string[] {
   return lines.map((line) => truncateToWidth(line, width, "…"));
 }
@@ -454,6 +485,23 @@ export function actionBar(view: ManagerViewState, focused: ManagerEntry | null):
   return [lifecycle, operations, ...hints];
 }
 
+/** Break a ` · ` separated hint line at a separator so no key hint is cut off at the edge. */
+export function wrapHints(line: string, width: number): string[] {
+  const out: string[] = [];
+  let current = "";
+  for (const part of line.split(" · ")) {
+    const next = current === "" ? part : `${current} · ${part}`;
+    if (current !== "" && visibleWidth(next) > width) {
+      out.push(current);
+      current = part;
+    } else {
+      current = next;
+    }
+  }
+  if (current !== "") out.push(current);
+  return out;
+}
+
 function footerLines(input: RenderInput, focused: ManagerEntry | null): string[] {
   const { theme, view } = input;
   const lines: string[] = [];
@@ -478,7 +526,9 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     lines.push(theme.fg("dim", "y/Enter confirm · n/Esc cancel"));
     return lines;
   }
-  lines.push(theme.fg("muted", actionBar(view, focused).join("  ")));
+  for (const bar of actionBar(view, focused)) {
+    for (const line of wrapHints(bar, input.width)) lines.push(theme.fg("muted", line));
+  }
   const notice = input.notice;
   if (notice !== null && notice !== undefined) {
     lines.push(theme.fg(notice.ok ? "success" : "warning", notice.message));

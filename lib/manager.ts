@@ -52,8 +52,12 @@ function customUi(ctx: PiContext): CustomUi | null {
   return typeof candidate === "function" ? candidate.bind(ctx.ui) : null;
 }
 
+/**
+ * Rows the lists may use: the overlay is capped at 85% of the terminal and Pi clips from the end,
+ * so the header, the detail block, the footer and the frame must fit inside what is left.
+ */
 function viewportFor(rows: number): number {
-  return Math.max(3, Math.min(12, rows - 14));
+  return Math.max(3, Math.min(12, Math.floor(rows * 0.85) - 17));
 }
 
 export function createWorkspaceManager(context: WorkspaceManagerContext): WorkspaceManager {
@@ -103,14 +107,13 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
       });
       try {
         await custom(
-          (tui, theme, keybindings, done) =>
+          (tui, theme, _keybindings, done) =>
             createManagerComponent({
               data,
               actions,
               theme,
               done,
               requestRender: () => tui.requestRender(),
-              match: (input, keybinding) => keybindings.matches(input, keybinding),
               viewport: viewportFor(tui.terminal?.rows ?? 24),
             }),
           {

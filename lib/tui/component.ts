@@ -23,6 +23,8 @@ import type {
 } from "./types.ts";
 import {
   DEFAULT_VIEWPORT,
+  frameLines,
+  initialFilter,
   type ManagerEntry,
   renderManager,
   scrollOffset,
@@ -79,7 +81,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   let data = options.data;
   const view: ManagerViewState = {
-    filter: "active",
+    filter: initialFilter(options.data),
     pane: "workspaces",
     workspaceIndex: 0,
     sessionIndex: 0,
@@ -708,11 +710,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (cache !== null && cache.width === width && cache.revision === revision) {
         return cache.lines;
       }
-      const lines = renderManager({
+      const inner = Math.max(1, width - 4);
+      const content = renderManager({
         data,
         view,
         offsets,
-        width,
+        width: inner,
         theme,
         viewport,
         now: now(),
@@ -723,6 +726,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         details,
         busy,
       });
+      const lines = width < 8 ? content : frameLines(content, width, "pi-workspaces", theme);
       cache = { width, revision, lines };
       return lines;
     },
