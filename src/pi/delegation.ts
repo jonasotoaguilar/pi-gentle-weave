@@ -1,14 +1,15 @@
 /**
  * Delegation interception and completion correlation (PRD sections 5 and 8).
  *
- * Every launch entry gets its own prepared child workspace through the adapter, and the launch
- * arguments are rewritten in place (Pi honours `event.input` mutation). The child is born from the
- * worktree its launch names in `workspace_root`, or from the session's worktree when it names
- * none, so the integration target is always the worktree the child was born from. A launch that
- * selects another project (`repository_root`) is left exactly as the model wrote it. A write-capable
- * launch that cannot be isolated is blocked in strict mode. Results are correlated by native task
- * id; execution status and integration status are recorded and reported separately, and integration
- * is never claimed before durable application.
+ * Only worker and verify launches are managed: every launch entry of a managed agent gets its own
+ * prepared child workspace through the adapter, and the launch arguments are rewritten in place
+ * (Pi honours `event.input` mutation). Every other agent — explore, review and judge agents, and any
+ * agent that is not classified — is left exactly as the model wrote it, whatever `workspace_root` or
+ * `repository_root` it carries. The child is born from the worktree its launch names in
+ * `workspace_root`, or from the session's worktree when it names none, so the integration target is
+ * always the worktree the child was born from. A managed launch that cannot be isolated is blocked
+ * in strict mode. Results are correlated by native task id; execution status and integration status
+ * are recorded and reported separately, and integration is never claimed before durable application.
  */
 
 import {
@@ -62,18 +63,6 @@ function launchEntries(input: unknown): LaunchArgs[] | null {
     return input.every(isRecord) ? (input as LaunchArgs[]) : null;
   }
   return isRecord(input) ? [input] : null;
-}
-
-function writeCapable(
-  role: AgentRole,
-  capabilities: { write?: boolean; testSideEffects?: boolean },
-) {
-  return (
-    capabilities.write === true ||
-    capabilities.testSideEffects === true ||
-    role === "worker" ||
-    role === "verify"
-  );
 }
 
 /**
@@ -136,7 +125,8 @@ interface DecideEntryInput {
   state: RuntimeState;
   toolName: string;
   entry: LaunchArgs;
-  sessionParent: WorkspaceRecord | null;
+  /** The worktree a launch without `workspace_root` is born from; resolved once, on demand. */
+  sessionParent: () => Promise<WorkspaceRecord | null>;
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -144,12 +134,38 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
+ * The worktree a launch without `workspace_root` is born from.
+ *
+ * A session bound to a managed workspace delegates from it. A session started in an unmanaged
+ * worktree of this clone delegates from that worktree, registered implicitly exactly as an explicit
+ * `workspace_root` is registered. A session in the protected primary checkout or outside this clone
+ * has no parent, so a managed launch keeps failing closed there.
+ */
+async function sessionParentOf(state: RuntimeState): Promise<WorkspaceRecord | null> {
+  const binding = state.binding;
+  if (binding.kind === "managed") return binding.workspace;
+  if (binding.kind !== "unmanaged") return null;
+  const registry = state.registry;
+  const repositoryId = state.repository?.id ?? null;
+  if (registry === null || repositoryId === null) return null;
+  const resolved = await resolveDelegationParent({
+    registry,
+    config: state.config,
+    lockDir: state.stateDir,
+    repositoryId,
+    sessionWorkspaceId: null,
+    workspaceRoot: binding.path,
+  });
+  return resolved.kind === "workspace" ? resolved.workspace : null;
+}
+
+/**
  * Decide one launch entry, in the order the launch fields are resolved: another project first,
- * then read-only roles, then the worktree the launch names, then the session's own worktree.
- * Nothing is created here.
+ * then the agent the plugin manages, then the worktree the launch names, then the session's own
+ * worktree. Nothing is created here.
  */
 async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
-  const { state, entry, sessionParent } = input;
+  const { state, entry } = input;
   const registry = state.registry;
   if (registry === null) return { kind: "untouched" };
   // Another project is outside this plugin: no delegation, no worktree, no refusal, no notice.
@@ -161,25 +177,21 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
 
   const role = state.adapter.classify({ agent: entry.agent });
   const capabilities = state.adapter.capabilitiesFor({ agent: entry.agent });
-  const policy = resolvePolicy(role, capabilities, state.config);
-
-  // Read-only exploration keeps the parent workspace and its original restrictions.
-  if (policy === "parent_readonly") {
-    return sessionParent === null
-      ? { kind: "untouched" }
-      : { kind: "prepare", parent: sessionParent, role, capabilities };
-  }
+  const policy = resolvePolicy(role, state.config);
+  // Only worker and verify are managed: every other agent is returned exactly as written.
+  if (policy === "untouched") return { kind: "untouched" };
   // A role this configuration refuses never registers a worktree, whatever the launch names.
   if (policy === "blocked") {
-    if (sessionParent !== null) {
-      return { kind: "prepare", parent: sessionParent, role, capabilities };
-    }
-    return writeCapable(role, capabilities) ? { kind: "failClosed" } : { kind: "untouched" };
+    const parent = await input.sessionParent();
+    if (parent === null) return { kind: "failClosed" };
+    return { kind: "prepare", parent, role, capabilities };
   }
 
   const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
   if (workspaceRoot !== null) {
-    const repositoryId = state.repository?.id ?? sessionParent?.repositoryId ?? null;
+    const repositoryId =
+      state.repository?.id ??
+      (state.binding.kind === "managed" ? state.binding.workspace.repositoryId : null);
     if (repositoryId === null) {
       // Without a repository the field cannot be resolved; upstream validates it instead.
       return { kind: "preserved" };
@@ -189,7 +201,7 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
       config: state.config,
       lockDir: state.stateDir,
       repositoryId,
-      sessionWorkspaceId: sessionParent?.id ?? null,
+      sessionWorkspaceId: state.binding.kind === "managed" ? state.binding.workspace.id : null,
       workspaceRoot,
     });
     switch (resolved.kind) {
@@ -206,10 +218,9 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   }
 
   // No launch field: the session's own worktree is the parent of the child.
-  if (sessionParent === null) {
-    return writeCapable(role, capabilities) ? { kind: "failClosed" } : { kind: "untouched" };
-  }
-  return { kind: "prepare", parent: sessionParent, role, capabilities };
+  const parent = await input.sessionParent();
+  if (parent === null) return { kind: "failClosed" };
+  return { kind: "prepare", parent, role, capabilities };
 }
 
 /**
@@ -239,17 +250,20 @@ export async function interceptDelegation(
   }
   if (registry === null) return null;
 
-  const sessionParent = state.binding.kind === "managed" ? state.binding.workspace : null;
-  if (sessionParent !== null && state.lease === null) {
+  // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
+  // worktree, like an explicit `workspace_root`, delegates without one.
+  if (state.binding.kind === "managed" && state.lease === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
+  let sessionParent: Promise<WorkspaceRecord | null> | null = null;
+  const parentOf = () => (sessionParent ??= sessionParentOf(state));
 
   // Decide every entry first: a refused or failing entry creates nothing at all.
   const decisions: Array<{ entry: LaunchArgs; decision: EntryDecision }> = [];
   for (const entry of entries) {
     decisions.push({
       entry,
-      decision: await decideEntry({ state, toolName, entry, sessionParent }),
+      decision: await decideEntry({ state, toolName, entry, sessionParent: parentOf }),
     });
   }
 

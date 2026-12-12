@@ -25,8 +25,11 @@ export type CreationState = "intent" | "created" | "failed";
 
 export type AgentRole = "worker" | "verify" | "explore" | "unknown";
 
-/** Isolation policy resolved for a role. "blocked" is used by strict mode for unsupported write-capable paths. */
-export type RolePolicy = "isolated_write" | "isolated_verify" | "parent_readonly" | "blocked";
+/**
+ * Isolation policy resolved for a role. `untouched` means the launch is left exactly as the model
+ * wrote it; the plugin manages only `worker` and `verify`. `blocked` is a refusal.
+ */
+export type RolePolicy = "isolated_write" | "isolated_verify" | "untouched" | "blocked";
 
 export type IntegrationStatus =
   | "not_applicable"

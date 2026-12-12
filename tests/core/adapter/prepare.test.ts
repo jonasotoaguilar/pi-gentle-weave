@@ -21,7 +21,7 @@ describe("gentle shell workspace preparation", () => {
     );
 
     expect(prepared.decision).toBe("parent");
-    expect(prepared.policy).toBe("parent_readonly");
+    expect(prepared.policy).toBe("untouched");
     expect(prepared.workspaceId).toBe(f.parent.id);
     expect(prepared.workspaceRoot).toBeNull();
     expect(f.registry.workspaces.list({ parentWorkspaceId: f.parent.id })).toHaveLength(0);
@@ -57,12 +57,13 @@ describe("gentle shell workspace preparation", () => {
     expect(f.registry.workspaces.get(verifyLaunch.workspaceId ?? "")?.kind).toBe("verify");
   });
 
-  it("refuses an unknown write-capable role in strict mode", async () => {
+  it("leaves an unknown write-capable role exactly as written, even in strict mode", async () => {
     const delegation = delegate(f, "unknown");
     const prepared = await f.adapter.prepare(prepareInput(f, delegation, { write: true }));
 
-    expect(prepared.decision).toBe("blocked");
-    expect(prepared.reason).toMatch(/no isolation policy/);
+    expect(prepared.decision).toBe("parent");
+    expect(prepared.policy).toBe("untouched");
+    expect(prepared.workspaceRoot).toBeNull();
     expect(f.registry.workspaces.list({ parentWorkspaceId: f.parent.id })).toHaveLength(0);
   });
 
@@ -85,13 +86,13 @@ describe("gentle shell workspace preparation outside strict mode", () => {
     f = await setupAdapter({ strict: false });
   });
 
-  it("warns and keeps the writer on the parent instead of claiming isolation", async () => {
+  it("leaves an unknown write-capable role exactly as written", async () => {
     const delegation = delegate(f, "unknown");
     const prepared = await f.adapter.prepare(prepareInput(f, delegation, { write: true }));
 
     expect(prepared.decision).toBe("parent");
+    expect(prepared.policy).toBe("untouched");
     expect(prepared.workspaceRoot).toBeNull();
-    expect(prepared.reason).toMatch(/without isolation/);
     expect(f.registry.workspaces.list({ parentWorkspaceId: f.parent.id })).toHaveLength(0);
   });
 });

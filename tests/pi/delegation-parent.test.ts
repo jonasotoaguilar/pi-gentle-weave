@@ -290,6 +290,7 @@ describe("delegation parent", () => {
     expect(result).toBeNull();
     expect(input).toEqual({ agent: "explore", task: "map the repository" });
     expect(h.registry.workspaces.list({ kind: "worker" })).toHaveLength(0);
+    expect(h.registry.delegations.list()).toHaveLength(0);
     expect(await childOf(session.id)).toHaveLength(0);
   });
 
@@ -316,11 +317,11 @@ describe("delegation parent", () => {
     expect(batch[3]).toEqual({ agent: "explore", task: "read only" });
     expect(await childOf(other.id)).toHaveLength(1);
     expect(await childOf(session.id)).toHaveLength(1);
-    // Read-only exploration keeps its delegation record on the parent and gets no child.
+    // Exploration is not managed: it records no delegation and gets no child.
     const records = h.registry.delegations.list();
-    expect(records).toHaveLength(3);
-    expect(records.filter((record) => record.childWorkspaceId === null)).toHaveLength(1);
-    expect(records.filter((record) => record.role === "explore")).toHaveLength(1);
+    expect(records).toHaveLength(2);
+    expect(records.every((record) => record.role === "worker")).toBe(true);
+    expect(records.filter((record) => record.childWorkspaceId === null)).toHaveLength(0);
     expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
     expect(existsSync(externalPath)).toBe(true);
   });
@@ -411,6 +412,93 @@ function getDelegation(childWorkspaceId: string) {
   const records = h.registry.delegations.list({ childWorkspaceId });
   return records[0] ?? null;
 }
+
+describe("delegation parent of a session in an unmanaged worktree", () => {
+  /** A session started in a worktree of this clone that no workspace manages yet. */
+  function unmanagedState(path: string): RuntimeState {
+    const binding: SessionBinding = { kind: "unmanaged", path };
+    return runtimeState({
+      adapter: adapter(),
+      binding,
+      registry: h.registry,
+      repository,
+      config: h.config,
+      stateDir: h.stateDir,
+    });
+  }
+
+  it("uses the session's own worktree as parent and registers it once", async () => {
+    const path = await unmanagedWorktree("session-worktree");
+    const first: Record<string, unknown> = { agent: "worker", task: "implement" };
+    const second: Record<string, unknown> = { agent: "worker", task: "implement the fix" };
+
+    expect(
+      await interceptDelegation({
+        state: unmanagedState(path),
+        toolName: GENTLE_SHELL_RUN_TOOL,
+        toolInput: first,
+      }),
+    ).toBeNull();
+    expect(
+      await interceptDelegation({
+        state: unmanagedState(path),
+        toolName: GENTLE_SHELL_RUN_TOOL,
+        toolInput: second,
+      }),
+    ).toBeNull();
+
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    expect(externals).toHaveLength(1);
+    const external = externals[0];
+    if (external === undefined) throw new Error("expected the session worktree to be registered");
+    expect(external.path).toBe(path);
+    expect(external.kind).toBe("root");
+    expect(existsSync(path)).toBe(true);
+    expect(await childOf(external.id)).toHaveLength(2);
+    expect(first[WORKSPACE_FIELD]).not.toBe(path);
+    expect(first[WORKSPACE_FIELD]).not.toBe(second[WORKSPACE_FIELD]);
+  });
+
+  it("records nothing for an explore launched from the unmanaged worktree", async () => {
+    const path = await unmanagedWorktree("explore-worktree");
+    const input: Record<string, unknown> = { agent: "explore", task: "map the repository" };
+
+    expect(
+      await interceptDelegation({
+        state: unmanagedState(path),
+        toolName: GENTLE_SHELL_RUN_TOOL,
+        toolInput: input,
+      }),
+    ).toBeNull();
+
+    expect(input).toEqual({ agent: "explore", task: "map the repository" });
+    expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+  });
+
+  it("still fails closed for a writer in the protected primary checkout", async () => {
+    const input: Record<string, unknown> = { agent: "worker", task: "implement" };
+    const primary: SessionBinding = { kind: "primary", primaryPath: h.repo };
+
+    const result = await interceptDelegation({
+      state: runtimeState({
+        adapter: adapter(),
+        binding: primary,
+        registry: h.registry,
+        repository,
+        config: h.config,
+        stateDir: h.stateDir,
+      }),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toMatch(/no managed workspace is bound/);
+    expect(input).toEqual({ agent: "worker", task: "implement" });
+    expect(h.registry.delegations.list()).toHaveLength(0);
+  });
+});
 
 describe("delegation parent of an unbound session", () => {
   it("creates no child for a launch that delegates to another project", async () => {

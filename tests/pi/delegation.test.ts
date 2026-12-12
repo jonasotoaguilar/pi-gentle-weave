@@ -206,7 +206,7 @@ describe("interceptDelegation", () => {
       capabilitiesFor: () => ({ readOnlyEnforced: true }),
       prepare: async (launch) => ({
         role: launch.role,
-        policy: "parent_readonly",
+        policy: "untouched",
         decision: "parent",
         workspaceId: parent.id,
         workspaceRoot: null,

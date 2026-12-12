@@ -118,7 +118,7 @@ export interface ResolvedAgent {
 /** Decision of launch interception. */
 export type LaunchDecision = "allowed" | "isolated" | "blocked";
 
-/** Decision of workspace preparation; `parent` is a read-only launch on the parent workspace. */
+/** Decision of workspace preparation; `parent` leaves the agent exactly as the model wrote it. */
 export type PreparationDecision = "isolated" | "parent" | "blocked";
 
 /** Input of workspace preparation for one delegation attempt. */
@@ -127,7 +127,7 @@ export interface PrepareLaunch extends LifecycleContext {
   parentWorkspaceId: WorkspaceId;
   role: AgentRole;
   delegationId: DelegationId;
-  /** Declared capabilities of the launched agent; drives policy resolution. */
+  /** Declared capabilities of the launched agent, reported as adapter metadata. */
   capabilities?: AdapterCapabilities;
   /** Declared metadata per agent name, when the caller resolved it out of band. */
   agents?: AgentMetadataMap;
@@ -139,7 +139,7 @@ export interface PreparedLaunch {
   role: AgentRole;
   policy: RolePolicy;
   decision: PreparationDecision;
-  /** Workspace the agent runs in: the isolated child, or the parent for read-only exploration. */
+  /** Workspace the agent runs in: the isolated child, or the parent when it is left untouched. */
   workspaceId: WorkspaceId | null;
   /** Directory to inject as the working root; null when nothing is injected. */
   workspaceRoot: string | null;
