@@ -402,6 +402,73 @@ describe("integrateRetained", () => {
   });
 });
 
+describe("decisions while a continued attempt runs", () => {
+  /** A retained worker whose delegation is running again in its own child worktree. */
+  async function continuedChild(status: "queued" | "running") {
+    await writeFileAt(h.repo, "a.txt", "a\n");
+    await commitAll(h.repo, "seed");
+    const fixture = await childOf();
+    await writeFileAt(fixture.child.path, "a.txt", "worker\n");
+    const integrationId = must((await retain(fixture.child)).integrationId);
+    h.registry.delegations.setExecutionStatus(fixture.delegationId, status);
+    return { ...fixture, integrationId };
+  }
+
+  it.each(["queued", "running"] as const)(
+    "refuses integrate and discard while the delegation is %s, changing nothing",
+    async (status) => {
+      const { parent, child, delegationId, integrationId } = await continuedChild(status);
+      const parentBefore = await repoFacts(parent.path);
+      const primaryBefore = await repoFacts(h.repo);
+
+      const integrated = await integrate(integrationId);
+      const dropped = await discard(integrationId);
+
+      for (const refused of [integrated, dropped]) {
+        expect(refused.refusedReason).toContain(delegationId);
+        expect(refused.refusedReason).toContain(status);
+        expect(refused.refusedReason).toMatch(/nothing was/);
+        expect(refused.applied).toBe(false);
+        expect(refused.removedPath).toBeNull();
+        expect(refused.status).toBe("pending");
+        expect(refused.idempotent).toBe(false);
+      }
+      expect(integrated.action).toBe("integrate");
+      expect(dropped.action).toBe("discard");
+
+      expect(must(h.registry.integrations.get(integrationId)).status).toBe("pending");
+      expect(await repoFacts(parent.path)).toEqual(parentBefore);
+      expect(await repoFacts(h.repo)).toEqual(primaryBefore);
+      expect(await readText(parent.path, "a.txt")).toBe("a\n");
+      expect(existsSync(child.path)).toBe(true);
+      expect(await refExists(snapshotRef(child.id))).toBe(true);
+      expect(await refExists(changesetRef(integrationId))).toBe(true);
+      expect(await loadChangesetRecord(h.stateDir, integrationId)).not.toBeNull();
+
+      // Inspecting a retained result stays allowed while the attempt runs.
+      const inspected = await inspect(integrationId);
+      expect(inspected.status).toBe("pending");
+      expect(inspected.workspacePresent).toBe(true);
+      expect(inspected.files.changed).toContain("a.txt");
+      expect(inspected.recoveryActions).toEqual(["inspect", "retry", "discard"]);
+    },
+  );
+
+  it("decides once the continued attempt finished", async () => {
+    const { child, delegationId, integrationId } = await continuedChild("running");
+    expect((await integrate(integrationId)).refusedReason).not.toBeNull();
+    expect(existsSync(child.path)).toBe(true);
+
+    h.registry.delegations.setExecutionStatus(delegationId, "succeeded");
+    const decided = await integrate(integrationId);
+
+    expect(decided.refusedReason).toBeNull();
+    expect(decided.status).toBe("merged");
+    expect(decided.applied).toBe(true);
+    expect(existsSync(child.path)).toBe(false);
+  });
+});
+
 describe("discardRetained", () => {
   it("drops the changeset and removes the child, leaving the parent byte-identical", async () => {
     await writeFileAt(h.repo, "a.txt", "a\n");

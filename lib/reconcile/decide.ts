@@ -28,9 +28,15 @@ import {
   removeChildWorkspace,
 } from "../lifecycle/child-removal.ts";
 import { WorkspaceBlockedError } from "../lifecycle/errors.ts";
-import type { IntegrationRecord, Registry } from "../registry/index.ts";
+import type { ExecutionStatus, IntegrationRecord, Registry } from "../registry/index.ts";
 import { defaultStateDir } from "../registry/index.ts";
-import type { IntegrationId, IntegrationStatus, WorkspaceId, WorkspaceRecord } from "../types.ts";
+import type {
+  DelegationRecord,
+  IntegrationId,
+  IntegrationStatus,
+  WorkspaceId,
+  WorkspaceRecord,
+} from "../types.ts";
 import { deltaPathsOf } from "./integrate.ts";
 import { discardChangeset, integrateResult } from "./orchestrate.ts";
 import {
@@ -102,9 +108,73 @@ export interface RetainedDecisionResult {
   removedPath: string | null;
   /** Readable reason the child worktree stayed; null when it was removed or already gone. */
   childRetainedReason: string | null;
+  /** Readable refusal, when the decision was not attempted at all; null otherwise. */
+  refusedReason: string | null;
   /** True when the integration was already decided and this call only reported its outcome. */
   idempotent: boolean;
   outcome: IntegrationOutcome | null;
+}
+
+/** Execution statuses of a delegation that is still writing in its child worktree. */
+const IN_FLIGHT_EXECUTIONS: readonly ExecutionStatus[] = ["queued", "running"];
+
+/**
+ * Why a decision is refused while the delegation of the integration still executes.
+ *
+ * A continued worker resumes the child worktree of its task id: until its next completion ends the
+ * attempt, the child is being written to, so nothing may be merged from it or removed under it.
+ */
+function liveDelegationRefusal(
+  action: "integrate" | "discard",
+  delegation: DelegationRecord,
+  integrationId: IntegrationId,
+  childPath: string | null,
+): string {
+  const where = childPath === null ? "its child worktree" : `its child worktree (${childPath})`;
+  return `pi-workspaces refused this ${action} of integration ${integrationId}: delegation ${delegation.id} is still ${delegation.executionStatus} in ${where}, so nothing was merged, discarded or removed and the integration stays ${delegation.integrationStatus}. Decide once that attempt has finished. If it will never report a result (it was abandoned or its session ended), continue the same task again and let it finish or cancel it, so that a result is recorded.`;
+}
+
+/**
+ * The refusal of a decision whose delegation is still executing, or null when it may go ahead.
+ *
+ * The check runs before anything is touched, so a refused decision leaves the parent worktree, the
+ * child worktree, the changeset and every ref exactly as they were.
+ */
+function liveDelegationRefusalFor(
+  registry: Registry,
+  action: "integrate" | "discard",
+  integration: IntegrationRecord,
+): string | null {
+  const delegationId = integration.delegationId;
+  if (delegationId === null) return null;
+  const delegation = registry.delegations.get(delegationId);
+  if (delegation === null) return null;
+  if (!IN_FLIGHT_EXECUTIONS.includes(delegation.executionStatus)) return null;
+  const child = registry.workspaces.get(integration.workspaceId);
+  return liveDelegationRefusal(action, delegation, integration.id, child?.path ?? null);
+}
+
+/** The result of a decision that was refused without touching anything. */
+function refusedDecision(
+  action: "integrate" | "discard",
+  integration: IntegrationRecord,
+  reason: string,
+): RetainedDecisionResult {
+  return {
+    integrationId: integration.id,
+    action,
+    status: integration.status,
+    applied: false,
+    changedPaths: [],
+    conflictPaths: [],
+    unexpectedChanges: [],
+    recoveryActions: recoveryActionsFor(integration.status, null),
+    removedPath: null,
+    childRetainedReason: null,
+    refusedReason: reason,
+    idempotent: false,
+    outcome: null,
+  };
 }
 
 async function pathExists(path: string | null): Promise<boolean> {
@@ -202,6 +272,8 @@ export async function integrateRetained(
 ): Promise<RetainedDecisionResult> {
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
+  const refusal = liveDelegationRefusalFor(options.registry, "integrate", integration);
+  if (refusal !== null) return refusedDecision("integrate", integration, refusal);
   if (isDecided(integration.status)) {
     const settlement = await settleChildAfterMerge(
       options,
@@ -247,6 +319,7 @@ export async function integrateRetained(
       recoveryActions: outcome.recoveryActions,
       removedPath: null,
       childRetainedReason: notAppliedReason(outcome.status, outcome.failure),
+      refusedReason: null,
       idempotent: false,
       outcome,
     };
@@ -271,6 +344,7 @@ export async function integrateRetained(
     recoveryActions: outcome.recoveryActions,
     removedPath: settlement.removedPath,
     childRetainedReason: settlement.childRetainedReason,
+    refusedReason: null,
     idempotent: false,
     outcome: settlement.outcome,
   };
@@ -288,6 +362,8 @@ export async function discardRetained(
 ): Promise<RetainedDecisionResult> {
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
+  const refusal = liveDelegationRefusalFor(options.registry, "discard", integration);
+  if (refusal !== null) return refusedDecision("discard", integration, refusal);
   if (isDecided(integration.status)) {
     return decidedFromOutcome("discard", integration.id, integration.status, {
       outcome: await loadIntegrationOutcome(stateDir, integration.id),
@@ -321,6 +397,7 @@ export async function discardRetained(
     recoveryActions: ["inspect"],
     removedPath: removal.removedPath,
     childRetainedReason: null,
+    refusedReason: null,
     idempotent: false,
     outcome: null,
   };
@@ -423,6 +500,7 @@ function decidedFromOutcome(
     recoveryActions: recoveryActionsFor(status, outcome),
     removedPath: settlement.removedPath,
     childRetainedReason: settlement.childRetainedReason,
+    refusedReason: null,
     idempotent: true,
     outcome,
   };

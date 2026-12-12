@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import type { PiToolInfo } from "../../lib/api.ts";
+import { childPlans } from "../../lib/cleanup/children.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { discardRetained, integrateRetained } from "../../lib/reconcile/index.ts";
 import { loadChangesetRecord } from "../../lib/reconcile/store.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
@@ -338,6 +340,255 @@ describe("completion retention", () => {
 
     expect(block).toContain("workspace_reconcile");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(1);
+  });
+});
+
+describe("continuing a retained worker", () => {
+  /** Launch a worker, retain one change and return the retained state of the delegation. */
+  async function retainedWorker(taskId: string): Promise<Companion & { integrationId: string }> {
+    const child = await launch("worker", taskId);
+    await writeFileAt(child.childPath, "src.ts", `${taskId} first pass\n`);
+    await complete(taskId, "completed");
+    const pending = (await integrationFor(child.childWorkspaceId)).find(
+      (integration) => integration.status === "pending",
+    );
+    if (pending === undefined) throw new Error("expected one retained integration");
+    return { ...child, integrationId: pending.id };
+  }
+
+  /** Issue a continuation exactly as the model writes it, and return the input it left behind. */
+  async function cont(taskId: string, prompt = "fix the defect in the same workspace") {
+    const input: Record<string, unknown> = { task_id: taskId, prompt };
+    const result = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: CONTINUE_TOOL,
+        toolCallId: `continue-${++counter}`,
+        input,
+      },
+      ctx,
+    );
+    return { input, result };
+  }
+
+  function executionOf(delegationId: string): string | undefined {
+    return fixture.registry.delegations.get(delegationId)?.executionStatus;
+  }
+
+  async function planFor(workspaceId: string) {
+    const plans = await childPlans({
+      registry: fixture.registry,
+      repositoryId: parent.repositoryId,
+      currentWorkspaceId: null,
+      counted: null,
+    });
+    return plans.find((plan) => plan.workspaceId === workspaceId);
+  }
+
+  /** One tool call carrying several continuation entries, as a same-message batch. */
+  async function batch(taskIds: readonly string[]) {
+    const input = taskIds.map((taskId) => ({
+      task_id: taskId,
+      prompt: "fix the defect in the same workspace",
+    }));
+    const written = JSON.stringify(input);
+    const result = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: CONTINUE_TOOL,
+        toolCallId: `continue-batch-${++counter}`,
+        input,
+      },
+      ctx,
+    );
+    return { input, written, result };
+  }
+
+  it("runs the delegation again and supersedes the retained changeset on the next completion", async () => {
+    await start();
+    const worker = await retainedWorker("task-8");
+    const written = JSON.stringify({
+      task_id: "task-8",
+      prompt: "fix the defect in the same workspace",
+    });
+
+    const { input, result } = await cont("task-8");
+
+    expect(result).toBeUndefined();
+    expect(JSON.stringify(input)).toBe(written);
+    expect(Object.keys(input)).toEqual(["task_id", "prompt"]);
+    expect(executionOf(worker.delegationId)).toBe("running");
+
+    await writeFileAt(worker.childPath, "docs.md", "second pass\n");
+    const block = await complete("task-8", "completed");
+
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    const integrations = await integrationFor(worker.childWorkspaceId);
+    const pending = integrations.filter((integration) => integration.status === "pending");
+    expect(pending).toHaveLength(1);
+    const current = pending[0];
+    expect(current?.id).not.toBe(worker.integrationId);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("discarded");
+    expect(block).toContain(current?.id ?? "missing integration id");
+    expect(existsSync(worker.childPath)).toBe(true);
+  });
+
+  it("reports the retained child as in flight while the continuation runs", async () => {
+    await start();
+    const worker = await retainedWorker("task-11");
+    const before = await planFor(worker.childWorkspaceId);
+    expect(before?.removable).toBe(false);
+    expect(before?.reasons.join(" ")).toContain("not resolved yet");
+    expect(before?.reasons.join(" ")).not.toContain("still running");
+
+    await cont("task-11");
+
+    const after = await planFor(worker.childWorkspaceId);
+    expect(after?.removable).toBe(false);
+    expect(after?.reasons.join(" ")).toContain("its agent is still running");
+  });
+
+  it("refuses to resume a retained child whose directory is gone", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-12");
+    await rm(worker.childPath, { recursive: true, force: true });
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-12");
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    expect(reason).toContain(worker.childPath);
+    expect(reason).toContain("nothing was changed");
+    expect(input).toEqual({ task_id: "task-12", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(worker.delegationId)).toBe(before);
+    expect(existsSync(worker.childPath)).toBe(false);
+  });
+
+  it("refuses to resume a retained child whose record is archived", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-13");
+    fixture.registry.workspaces.setLifecycle(worker.childWorkspaceId, "archived");
+    const before = executionOf(worker.delegationId);
+
+    const { result } = await cont("task-13");
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    expect(reason).toContain(worker.childPath);
+    expect(reason).toContain("archived");
+    expect(reason).toContain("nothing was changed");
+    expect(executionOf(worker.delegationId)).toBe(before);
+  });
+
+  it("leaves the continuation as written and shows the refusal when strict mode is off", async () => {
+    await start({ piWorkspaces: { strict: false } });
+    const worker = await retainedWorker("task-14");
+    await rm(worker.childPath, { recursive: true, force: true });
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-14");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ task_id: "task-14", prompt: "fix the defect in the same workspace" });
+    expect(ctx.notifications.map((notice) => notice.message).join("\n")).toContain(
+      worker.childPath,
+    );
+    expect(executionOf(worker.delegationId)).toBe(before);
+  });
+
+  it.each(["merged", "discarded"] as const)(
+    "leaves a continuation of a %s delegation untouched",
+    async (decided) => {
+      await start();
+      const worker = await retainedWorker(`task-${decided}`);
+      const options = {
+        registry: fixture.registry,
+        config: fixture.config,
+        integrationId: worker.integrationId,
+        stateDir: fixture.stateDir,
+        lockDir: fixture.stateDir,
+      };
+      if (decided === "merged") await integrateRetained(options);
+      else await discardRetained(options);
+      const before = executionOf(worker.delegationId);
+
+      const { input, result } = await cont(`task-${decided}`);
+
+      expect(result).toBeUndefined();
+      expect(input).toEqual({
+        task_id: `task-${decided}`,
+        prompt: "fix the defect in the same workspace",
+      });
+      expect(executionOf(worker.delegationId)).toBe(before);
+    },
+  );
+
+  it("leaves a continuation of an unknown task id untouched", async () => {
+    await start();
+    const worker = await retainedWorker("task-15");
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-never-seen");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({
+      task_id: "task-never-seen",
+      prompt: "fix the defect in the same workspace",
+    });
+    expect(executionOf(worker.delegationId)).toBe(before);
+    expect(await integrationFor(worker.childWorkspaceId)).toHaveLength(1);
+  });
+
+  it("leaves every delegation as it was when a batch of continuations is blocked", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const live = await retainedWorker("task-20");
+    const dead = await retainedWorker("task-21");
+    await rm(dead.childPath, { recursive: true, force: true });
+    const liveBefore = executionOf(live.delegationId);
+    const deadBefore = executionOf(dead.delegationId);
+
+    const { input, written, result } = await batch(["task-20", "task-21"]);
+
+    expect(result).toMatchObject({ block: true });
+    expect((result as { reason: string }).reason).toContain(dead.childPath);
+    expect(JSON.stringify(input)).toBe(written);
+    expect(executionOf(live.delegationId)).toBe(liveBefore);
+    expect(executionOf(dead.delegationId)).toBe(deadBefore);
+  });
+
+  it("marks only the live continuation running when the batch is not blocked", async () => {
+    await start({ piWorkspaces: { strict: false } });
+    const live = await retainedWorker("task-22");
+    const dead = await retainedWorker("task-23");
+    await rm(dead.childPath, { recursive: true, force: true });
+    const deadBefore = executionOf(dead.delegationId);
+
+    const { input, written, result } = await batch(["task-22", "task-23"]);
+
+    expect(result).toBeUndefined();
+    expect(JSON.stringify(input)).toBe(written);
+    expect(executionOf(live.delegationId)).toBe("running");
+    expect(executionOf(dead.delegationId)).toBe(deadBefore);
+    expect(ctx.notifications.map((notice) => notice.message).join("\n")).toContain(dead.childPath);
+  });
+
+  it("captures nothing while an integration of the same delegation is in flight", async () => {
+    await start();
+    const worker = await retainedWorker("task-16");
+    fixture.registry.integrations.setStatus(worker.integrationId, "integrating");
+    fixture.registry.delegations.setIntegrationStatus(worker.delegationId, "integrating");
+    await writeFileAt(worker.childPath, "docs.md", "second pass\n");
+
+    const block = await complete("task-16", "completed");
+
+    expect(block).toContain("could not be retained");
+    expect(block).toContain("in flight");
+    expect(await integrationFor(worker.childWorkspaceId)).toHaveLength(1);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("integrating");
+    expect(await loadChangesetRecord(fixture.stateDir, worker.integrationId)).not.toBeNull();
   });
 });
 

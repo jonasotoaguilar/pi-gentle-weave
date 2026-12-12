@@ -139,6 +139,8 @@ function inspectReport(inspection: RetainedInspection): string {
 }
 
 function decisionReport(decision: RetainedDecisionResult): string {
+  // A refused decision touched nothing: the reason is the whole report.
+  if (decision.refusedReason !== null) return decision.refusedReason;
   const lines = [
     `Integration ${decision.integrationId}: ${decision.action} finished with status ${decision.status}.`,
   ];
@@ -235,6 +237,7 @@ export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefiniti
         integrationId,
         status: decision.status,
         applied: decision.applied,
+        ...(decision.refusedReason === null ? {} : { refused: decision.refusedReason }),
       });
     },
   };

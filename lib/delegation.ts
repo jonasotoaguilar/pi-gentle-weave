@@ -18,6 +18,7 @@
 
 import {
   attachLaunchPlan,
+  continuationPlan,
   type DelegationToolDescriptor,
   GENTLE_SHELL_CONTINUE_TOOL,
   GENTLE_SHELL_RUN_TOOL,
@@ -43,6 +44,7 @@ import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "./roles/
 import type { RuntimeState } from "./runtime.ts";
 import type {
   AgentRole,
+  DelegationId,
   DelegationRecord,
   IntegrationStatus,
   LeaseRecord,
@@ -150,12 +152,18 @@ export function parentLeaseRefusal(
   return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), whose writer lease ${why}, so nothing was created.`;
 }
 
-/** What one launch entry gets: nothing, a parent to be isolated from, or a refusal. */
+/** Why a continuation cannot resume the child worktree recorded for its task id. */
+function deadContinuedChildRefusal(path: string, reasons: readonly string[]): string {
+  return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with workspace_reconcile, or delegate a fresh worker.`;
+}
+
+/** What one launch entry gets: nothing, a parent to be isolated from, a resumed attempt, or a refusal. */
 type EntryDecision =
   | { kind: "untouched" }
   | { kind: "preserved" }
   | { kind: "refused"; reason: string }
   | { kind: "failClosed" }
+  | { kind: "resume"; delegationId: DelegationId }
   | {
       kind: "prepare";
       parent: ParentRef;
@@ -278,6 +286,48 @@ function registeredParent(
 }
 
 /**
+ * Decide whether a continuation runs its delegation again in the child worktree.
+ *
+ * A continuation carries no agent and no working directory: Gentle Shell resumes the worktree
+ * recorded for the task id, so the delegation behind that task id is in flight again even though no
+ * launch was intercepted. The decision is returned, never written: the caller records the attempt
+ * as running only once the whole call has passed every blocking check, so a blocked call leaves
+ * every delegation exactly as it was.
+ *
+ * Only the retained case resumes something: a delegation whose result was fully integrated is
+ * recreated and one without an isolated child has nothing to resume, so both stay untouched. A
+ * retained child that is no longer live (archived, removed, or its directory gone) is refused
+ * instead of being marked running, so a dead worktree is never resumed silently.
+ */
+async function resumeContinuedDelegation(
+  state: RuntimeState,
+  entry: LaunchArgs,
+): Promise<EntryDecision> {
+  const registry = state.registry;
+  const taskId = nonEmptyString(entry.task_id);
+  if (registry === null || taskId === null) return { kind: "untouched" };
+  const delegation = registry.delegations.getByTaskId(taskId);
+  if (delegation === null) return { kind: "untouched" };
+  const plan = continuationPlan({ registry, delegationId: delegation.id });
+  if (plan.action !== "resume" || plan.workspaceId === null) return { kind: "untouched" };
+
+  // Liveness is decided on the record read now, never on the state the plan was derived from.
+  const child = registry.workspaces.get(plan.workspaceId);
+  if (child === null) {
+    return {
+      kind: "refused",
+      reason: deadContinuedChildRefusal(plan.workspaceId, ["no workspace record was found for it"]),
+    };
+  }
+  const isDirectory = await directoryExists(child.path);
+  const reasons = livenessReasons(child, () => isDirectory);
+  if (reasons.length > 0) {
+    return { kind: "refused", reason: deadContinuedChildRefusal(child.path, reasons) };
+  }
+  return { kind: "resume", delegationId: delegation.id };
+}
+
+/**
  * Decide one launch entry, in the order the launch fields are resolved: another project first,
  * then the agent the plugin manages, then the worktree the launch names, then the session's own
  * worktree. Nothing is created here.
@@ -288,10 +338,12 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   if (registry === null) return { kind: "untouched" };
   // Another project is outside this plugin: no delegation, no worktree, no refusal, no notice.
   if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) return { kind: "untouched" };
-  // A continuation carries no agent and resumes the workspace recorded for its task id.
-  if (input.toolName !== GENTLE_SHELL_RUN_TOOL || entry.agent === undefined) {
-    return { kind: "untouched" };
+  // A continuation resumes the workspace recorded for its task id and never creates one.
+  if (input.toolName === GENTLE_SHELL_CONTINUE_TOOL) {
+    return await resumeContinuedDelegation(state, entry);
   }
+  // A launch that names no agent is not a managed delegation.
+  if (entry.agent === undefined) return { kind: "untouched" };
 
   const role = state.adapter.classify({ agent: entry.agent });
   const capabilities = state.adapter.capabilitiesFor({ agent: entry.agent });
@@ -459,9 +511,24 @@ export async function interceptDelegation(
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
   for (const { entry, decision } of decisions) {
-    if (decision.kind !== "prepare") {
-      preparedEntries.push(entry);
-      continue;
+    switch (decision.kind) {
+      // Everything that is not prepared is written exactly as it was decided: a continuation
+      // resumes what Gentle Shell recorded, a preserved launch names its own worktree, an untouched
+      // one is not ours and a refused one was already reported (non-strict mode only).
+      case "untouched":
+      case "preserved":
+      case "resume":
+      case "refused":
+      case "failClosed":
+        preparedEntries.push(entry);
+        continue;
+      case "prepare":
+        break;
+      default: {
+        // A decision kind added without a branch here would silently become a launch.
+        const unhandled: never = decision;
+        throw new Error(`unhandled launch decision: ${JSON.stringify(unhandled)}`);
+      }
     }
     let preparedEntry = entry;
     try {
@@ -512,6 +579,15 @@ export async function interceptDelegation(
     (reason): reason is string => typeof reason === "string" && reason !== "",
   );
   if (result.decision !== "blocked") {
+    // Every blocking check has passed, so the continuations that resume a retained child worktree
+    // run again from here: no call that is blocked above or by the adapter writes an execution
+    // status. This happens before the call executes (this returns null), so child removal, the
+    // in-flight blockers, cleanup and the reconcile decisions all see the continued attempt.
+    for (const { decision } of decisions) {
+      if (decision.kind === "resume") {
+        registry.delegations.setExecutionStatus(decision.delegationId, "running");
+      }
+    }
     applyLaunchInput(input.toolInput, result.input);
     // Non-strict mode lets the launch run but never silently: the degraded decision is reported.
     if (reasons.length > 0) {
@@ -588,6 +664,22 @@ async function retainCompletion(
   const child = registry.workspaces.get(delegation.childWorkspaceId);
   const parent = registry.workspaces.get(delegation.parentWorkspaceId);
   if (child === null || child.kind === "root" || parent === null) return null;
+
+  // An integration of this delegation is being published right now: superseding it would delete
+  // the changeset it is publishing, and a second capture would leave two pending records behind.
+  // One pending record per delegation, so a completion that arrives mid-integration captures
+  // nothing and keeps what is already there.
+  const inFlight = registry.integrations
+    .listForWorkspace(child.id)
+    .find(
+      (integration) =>
+        integration.delegationId === delegation.id && integration.status === "integrating",
+    );
+  if (inFlight !== undefined) {
+    throw new Error(
+      `an integration of this delegation (${inFlight.id}) is in flight, so this result was not captured again and nothing was discarded; one retained record per delegation is kept`,
+    );
+  }
 
   if (UNDECIDED_INTEGRATIONS.includes(delegation.integrationStatus)) {
     for (const integration of registry.integrations.listForWorkspace(child.id)) {
