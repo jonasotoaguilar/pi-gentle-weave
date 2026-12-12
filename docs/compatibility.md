@@ -41,6 +41,7 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 | Two-pane `/workspace` TUI | supported | `ctx.ui.custom` with overlay, `registerCommand`, `registerShortcut` |
 | Cross-process leases and cleanup locks | not provided | Pi provides none; this package builds them (`lib/registry/`) |
 | Native `/resume` routing | partial | Resume uses the session's recorded cwd; correct only while that directory exists |
+| `/resume` list scope | Pi limitation | A routed conversation lives in its workspace's own cwd group, so `/resume` shows it under that folder or under the `All` scope (Tab), threaded below the session it continued; the primary checkout's `Current Folder` list does not include it |
 
 ## Open runtime questions
 

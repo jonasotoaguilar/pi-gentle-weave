@@ -148,8 +148,8 @@ export function primaryNotice(associated: WorkspaceRecord | null): PiNotice {
       ? ""
       : ` This conversation was last associated with workspace ${associated.displayName} (${associated.path}).`;
   return {
-    kind: "warning",
-    message: `pi-workspaces: this session started in the protected primary checkout, so no workspace exists yet and write-capable tools stay blocked until it is bound.${association} Opening Pi here is a normal start: send your first prompt and pi-workspaces creates and provisions a provisional workspace, takes its writer lease and routes the conversation there before the prompt runs once. Run /workspace to browse existing workspaces and conversations first. Read-only tools remain available.`,
+    kind: "info",
+    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Send your first prompt and pi-workspaces creates a workspace, moves the conversation there and runs the prompt once. Run /workspace to browse existing workspaces and conversations first.`,
   };
 }
 

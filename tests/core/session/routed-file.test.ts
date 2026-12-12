@@ -104,6 +104,49 @@ describe("writeRoutedSessionFile", () => {
     expect(header.parentSession).toBe(parent);
   });
 
+  it("carries the parent's entries over so the conversation keeps its history", async () => {
+    const entries = [
+      JSON.stringify({ type: "message", id: "a1", parentId: null, message: { role: "user" } }),
+      JSON.stringify({ type: "message", id: "b2", parentId: "a1", message: { role: "assistant" } }),
+    ];
+    const parent = join(sessionDir, "parent.jsonl");
+    await writeParent(parent, "parent-session");
+    await writeFile(parent, `${await readFile(parent, "utf8")}${entries.join("\n")}\n`);
+    const before = await readFile(parent);
+
+    const result = await writeRoutedSessionFile({
+      sessionDir,
+      workspacePath: workspace,
+      parentSessionFile: parent,
+      clock,
+      newId: () => sessionId,
+    });
+
+    const lines = (await readFile(result.file, "utf8")).split("\n");
+    expect(JSON.parse(lines[0] ?? "").id).toBe(sessionId);
+    expect(lines.slice(1)).toEqual([...entries, ""]);
+    expect(await readFile(parent)).toEqual(before);
+  });
+
+  it("writes only the header when the parent file is not a version 3 session", async () => {
+    const parent = join(sessionDir, "old.jsonl");
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      parent,
+      `${sessionHeader({ id: "old", cwd: workspace, timestamp, version: 2 })}\n${JSON.stringify({ type: "message" })}\n`,
+    );
+
+    const result = await writeRoutedSessionFile({
+      sessionDir,
+      workspacePath: workspace,
+      parentSessionFile: parent,
+      clock,
+      newId: () => sessionId,
+    });
+
+    expect((await readFile(result.file, "utf8")).split("\n")).toHaveLength(2);
+  });
+
   it("treats a null parent file as no parent", async () => {
     const result = await writeRoutedSessionFile({
       sessionDir,

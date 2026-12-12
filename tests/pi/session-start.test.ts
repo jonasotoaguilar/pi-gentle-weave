@@ -66,10 +66,10 @@ describe("session_start classification", () => {
     expect(extension.state()?.lease).toBeNull();
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
     const notice = ctx.notifications.find((entry) => entry.message.includes("primary checkout"));
-    expect(notice?.kind).toBe("warning");
+    expect(notice?.kind).toBe("info");
     expect(notice?.message).toContain("pi-workspaces");
     // Opening Pi here is a normal start: the first prompt is what creates the workspace.
-    expect(notice?.message).toContain("send your first prompt");
+    expect(notice?.message).toContain("first prompt");
     expect(notice?.message).not.toContain("launcher");
 
     const blocked = (await pi.fire(
