@@ -10,7 +10,13 @@ import {
   slugify,
 } from "../naming/index.ts";
 import { provisionWorkspace } from "../provision/index.ts";
-import type { Lifecycle, Provenance, RepositoryRecord, WorkspaceRecord } from "../types.ts";
+import type {
+  Lifecycle,
+  Provenance,
+  RepositoryRecord,
+  WorkspaceId,
+  WorkspaceRecord,
+} from "../types.ts";
 import { isActiveChild } from "./blockers.ts";
 import {
   acquireLocks,
@@ -30,6 +36,39 @@ import { ChildWorkspaceLimitError, DestinationExistsError, LifecycleError } from
 import type { ChildWorkspaceOptions, RootWorkspaceOptions } from "./types.ts";
 
 type DestinationState = "absent" | "own" | "occupied";
+
+/** The configured child concurrency bound of one parent, read as child creation enforces it. */
+export interface ChildCapacity {
+  /** Child workspaces of the parent that still hold an active attempt. */
+  readonly active: number;
+  /** Further children the caller would create before asking again. */
+  readonly pending: number;
+  /** `retention.maxConcurrentChildren`. */
+  readonly limit: number;
+  /** Whether one more child of this parent would exceed the bound. */
+  readonly exceeded: boolean;
+}
+
+/**
+ * Count the children the configured bound counts, for a parent as it is now plus `pending`
+ * children the caller would still create. This is the one rule child creation enforces: a new
+ * child is refused once the count reaches `retention.maxConcurrentChildren`.
+ *
+ * `parentWorkspaceId` is null for a worktree that has no registry row yet, which cannot hold a
+ * managed child. Nothing is created here.
+ */
+export function childCapacity(
+  env: LifecycleEnv,
+  parentWorkspaceId: WorkspaceId | null,
+  pending = 0,
+): ChildCapacity {
+  const active =
+    parentWorkspaceId === null
+      ? 0
+      : env.registry.workspaces.list({ parentWorkspaceId }).filter(isActiveChild).length;
+  const limit = env.config.retention.maxConcurrentChildren;
+  return { active, pending, limit, exceeded: active + pending >= limit };
+}
 
 /**
  * Create a persistent root workspace.
@@ -256,11 +295,8 @@ async function createChildLocked(
     return current;
   }
 
-  const active = env.registry.workspaces
-    .list({ parentWorkspaceId: parent.id })
-    .filter(isActiveChild).length;
-  const limit = env.config.retention.maxConcurrentChildren;
-  if (active >= limit) throw new ChildWorkspaceLimitError(limit, active);
+  const capacity = childCapacity(env, parent.id);
+  if (capacity.exceeded) throw new ChildWorkspaceLimitError(capacity.limit, capacity.active);
 
   const path = current?.path ?? childPath(repository.primaryPath, short, env.config);
   const displayName = provisionalName(short);

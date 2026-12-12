@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   captureSnapshot,
   createWorktree,
+  GitError,
   listWorktrees,
   materializeSnapshot,
   moveWorktree,
   readIdentityMarker,
   removeWorktree,
   resolveRepository,
+  runGit,
   writeIdentityMarker,
 } from "../../../lib/git/index.ts";
 import { commitAll, createHarness, git, readText, writeFileAt } from "./helpers.ts";
@@ -56,6 +58,22 @@ describe("listWorktrees", () => {
     const entries = await listWorktrees(repo);
     const odd = entries.find((entry) => entry.branch === "odd");
     expect(odd?.path).toBe(await realpath(oddPath));
+  });
+
+  it("lists a worktree whose path was replaced by a file", async () => {
+    const { root, repo } = await harness.repo();
+    await commitAll(repo, "base");
+    const path = join(root, "replaced-by-file");
+    await createWorktree({ repoPath: repo, path, startPoint: "HEAD", branch: "replaced-by-file" });
+    const canonicalPath = await realpath(path);
+    await rm(path, { recursive: true, force: true });
+    await writeFile(path, "not a directory\n", "utf8");
+
+    const entries = await listWorktrees(repo);
+    const entry = entries.find((candidate) => candidate.path === canonicalPath);
+    expect(entry).toBeDefined();
+    // Its administrative directory cannot be read through a file, so it is simply unknown.
+    expect(entry?.adminDir).toBeNull();
   });
 
   it("reports detached, locked and prunable worktrees", async () => {
@@ -259,5 +277,19 @@ describe("materializeSnapshot", () => {
       materializeSnapshot({ repoPath: repo, commitHash: snapshot.commitHash, path }),
     ).rejects.toThrow(/already exists|not an empty directory/i);
     expect(existsSync(join(path, "keep"))).toBe(true);
+  });
+});
+
+describe("runGit", () => {
+  it("reports a working directory that is not a directory as a typed Git error", async () => {
+    const { root, repo } = await harness.repo();
+    await commitAll(repo, "base");
+    const cwd = join(root, "not-a-directory");
+    await writeFile(cwd, "not a directory\n", "utf8");
+
+    await expect(runGit(cwd, ["rev-parse", "--show-toplevel"])).rejects.toBeInstanceOf(GitError);
+    const tolerated = await runGit(cwd, ["rev-parse", "--show-toplevel"], { allowFailure: true });
+    expect(tolerated.code).not.toBe(0);
+    expect(tolerated.code).toBe(-1);
   });
 });

@@ -21,6 +21,11 @@ const MAX_BUFFER = 128 * 1024 * 1024;
 /**
  * Run `git` in `cwd` via `child_process.execFile` and capture stdout/stderr.
  * Throws `GitError` (carrying stderr) for a non-zero exit unless `allowFailure` is set.
+ *
+ * A working directory that cannot be entered (missing, or a regular file in its place) makes
+ * `spawn` fail before any Git command runs. That failure is reported as the same typed result a
+ * non-zero exit gets, so a caller enumerating many paths handles one unusable path instead of an
+ * exception none of them expects.
  */
 export function runGit(
   cwd: string,
@@ -29,36 +34,49 @@ export function runGit(
 ): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, ...(options.env ?? {}) };
-    const child = execFile(
-      "git",
-      [...args],
-      { cwd, env, encoding: "utf8", maxBuffer: MAX_BUFFER },
-      (error, stdout, stderr) => {
-        const stdoutText = stdout ?? "";
-        const stderrText = stderr ?? "";
-        if (!error) {
-          resolve({ stdout: stdoutText, stderr: stderrText, code: 0 });
-          return;
-        }
-        const code = typeof error.code === "number" ? error.code : -1;
-        const result: GitResult = { stdout: stdoutText, stderr: stderrText, code };
-        if (options.allowFailure) {
-          resolve(result);
-          return;
-        }
-        const detail = stderrText.trim().length > 0 ? stderrText.trim() : error.message;
-        const message = `git ${args.join(" ")} failed (exit ${code}): ${detail}`;
-        reject(
-          new GitError(message, {
-            args: [...args],
-            code,
-            stdout: stdoutText,
-            stderr: stderrText,
-            cwd,
-          }),
-        );
-      },
-    );
+    const settle = (
+      error: unknown,
+      stdout: string | null | undefined,
+      stderr: string | null | undefined,
+    ): void => {
+      const stdoutText = stdout ?? "";
+      const stderrText = stderr ?? "";
+      if (error === null || error === undefined) {
+        resolve({ stdout: stdoutText, stderr: stderrText, code: 0 });
+        return;
+      }
+      const raw = error as { code?: unknown; message?: unknown };
+      const code = typeof raw.code === "number" ? raw.code : -1;
+      const result: GitResult = { stdout: stdoutText, stderr: stderrText, code };
+      if (options.allowFailure) {
+        resolve(result);
+        return;
+      }
+      const reason = typeof raw.message === "string" ? raw.message : String(error);
+      const detail = stderrText.trim().length > 0 ? stderrText.trim() : reason;
+      const message = `git ${args.join(" ")} failed (exit ${code}): ${detail}`;
+      reject(
+        new GitError(message, {
+          args: [...args],
+          code,
+          stdout: stdoutText,
+          stderr: stderrText,
+          cwd,
+        }),
+      );
+    };
+    let child: ReturnType<typeof execFile>;
+    try {
+      child = execFile(
+        "git",
+        [...args],
+        { cwd, env, encoding: "utf8", maxBuffer: MAX_BUFFER },
+        (error, stdout, stderr) => settle(error, stdout, stderr),
+      );
+    } catch (error) {
+      settle(error, null, null);
+      return;
+    }
     if (options.input !== undefined) {
       child.stdin?.end(options.input);
     }

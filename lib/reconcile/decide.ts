@@ -28,10 +28,17 @@ import {
   removeChildWorkspace,
 } from "../lifecycle/child-removal.ts";
 import { WorkspaceBlockedError } from "../lifecycle/errors.ts";
-import type { IntegrationRecord, Registry } from "../registry/index.ts";
+import type { ExecutionStatus, IntegrationRecord, Registry } from "../registry/index.ts";
 import { defaultStateDir } from "../registry/index.ts";
-import type { IntegrationId, IntegrationStatus, WorkspaceId, WorkspaceRecord } from "../types.ts";
+import type {
+  DelegationRecord,
+  IntegrationId,
+  IntegrationStatus,
+  WorkspaceId,
+  WorkspaceRecord,
+} from "../types.ts";
 import { deltaPathsOf } from "./integrate.ts";
+import { withParentLock } from "./lock.ts";
 import { discardChangeset, integrateResult } from "./orchestrate.ts";
 import {
   changesetDirectory,
@@ -102,9 +109,127 @@ export interface RetainedDecisionResult {
   removedPath: string | null;
   /** Readable reason the child worktree stayed; null when it was removed or already gone. */
   childRetainedReason: string | null;
+  /** Readable refusal, when the decision was not attempted at all; null otherwise. */
+  refusedReason: string | null;
   /** True when the integration was already decided and this call only reported its outcome. */
   idempotent: boolean;
   outcome: IntegrationOutcome | null;
+}
+
+/** Execution statuses of a delegation that is still writing in its child worktree. */
+const IN_FLIGHT_EXECUTIONS: readonly ExecutionStatus[] = ["queued", "running"];
+
+/**
+ * Why a decision is refused while the delegation of the integration still executes.
+ *
+ * A continued worker resumes the child worktree of its task id: until its next completion ends the
+ * attempt, the child is being written to, so nothing may be merged from it or removed under it.
+ * The status reported is the integration's own: a delegation can already record a newer result
+ * while this integration was decided, and promising the wrong state would be a lie.
+ */
+function liveDelegationRefusal(
+  action: "integrate" | "discard",
+  delegation: DelegationRecord,
+  integration: IntegrationRecord,
+  childPath: string | null,
+): string {
+  const where = childPath === null ? "its child worktree" : `its child worktree (${childPath})`;
+  return `pi-workspaces refused this ${action} of integration ${integration.id}: delegation ${delegation.id} is still ${delegation.executionStatus} in ${where}, so nothing was merged, discarded or removed and the integration stays ${integration.status}. Decide once that attempt has finished. If it will never report a result (it was abandoned or its session ended), continue the same task again and let it finish, so a terminal result is recorded; a cancellation alone is not observed.`;
+}
+
+/**
+ * The refusal of a decision whose delegation is still executing, or null when it may go ahead.
+ *
+ * The check runs before anything is touched, so a refused decision leaves the parent worktree, the
+ * child worktree, the changeset and every ref exactly as they were.
+ */
+function liveDelegationRefusalFor(
+  registry: Registry,
+  action: "integrate" | "discard",
+  integration: IntegrationRecord,
+): string | null {
+  const delegationId = integration.delegationId;
+  if (delegationId === null) return null;
+  const delegation = registry.delegations.get(delegationId);
+  if (delegation === null) return null;
+  if (!IN_FLIGHT_EXECUTIONS.includes(delegation.executionStatus)) return null;
+  const child = registry.workspaces.get(integration.workspaceId);
+  return liveDelegationRefusal(action, delegation, integration, child?.path ?? null);
+}
+
+/**
+ * Take the parent's reconciliation lock, re-check the delegation and claim the decision.
+ *
+ * The cheap check above runs before the decision knows the worktree it locks, and a continuation
+ * can mark its delegation `running` while the decision is still working on the state it read. Both
+ * sides therefore serialise on the same per-parent lock: a continuation holds it while it checks
+ * and marks `running`, and the decision holds it while it re-checks and writes this integration as
+ * `integrating`, which is the state a continuation refuses. Only the claim sits inside the lock;
+ * the merge and the removal take it again on their own (`integrate.ts`, `child-removal.ts`).
+ *
+ * Returns the refusal that leaves everything untouched, or null once the decision is claimed.
+ */
+async function claimDecision(
+  options: RetainedDecisionOptions,
+  action: "integrate" | "discard",
+  stateDir: string,
+  integration: IntegrationRecord,
+  parentWorkspaceId: WorkspaceId,
+): Promise<RetainedDecisionResult | null> {
+  return withParentLock(
+    stateDir,
+    parentWorkspaceId,
+    options.lockTimeoutMs,
+    async (): Promise<RetainedDecisionResult | null> => {
+      // The delegation and the integration are read again under the lock: a continuation that ran
+      // in between wrote its status before this read.
+      const current = requireIntegration(options.registry, integration.id);
+      const refusal = liveDelegationRefusalFor(options.registry, action, current);
+      if (refusal !== null) return refusedDecision(action, current, refusal);
+      options.registry.integrations.setStatus(current.id, "integrating");
+      return null;
+    },
+  );
+}
+
+/**
+ * Undo the claim of a decision that threw before it recorded any outcome.
+ *
+ * A decision that failed writes nothing about the result, so leaving its own claim behind would
+ * keep the integration undecidable. A decision that already recorded a status (a merge, a
+ * conflict, a failed publication) keeps it: that record is the truthful one.
+ */
+function releaseClaim(
+  registry: Registry,
+  integrationId: IntegrationId,
+  claimed: IntegrationStatus,
+): void {
+  const current = registry.integrations.get(integrationId);
+  if (current === null || current.status !== "integrating") return;
+  registry.integrations.setStatus(integrationId, claimed);
+}
+
+/** The result of a decision that was refused without touching anything. */
+function refusedDecision(
+  action: "integrate" | "discard",
+  integration: IntegrationRecord,
+  reason: string,
+): RetainedDecisionResult {
+  return {
+    integrationId: integration.id,
+    action,
+    status: integration.status,
+    applied: false,
+    changedPaths: [],
+    conflictPaths: [],
+    unexpectedChanges: [],
+    recoveryActions: recoveryActionsFor(integration.status, null),
+    removedPath: null,
+    childRetainedReason: null,
+    refusedReason: reason,
+    idempotent: false,
+    outcome: null,
+  };
 }
 
 async function pathExists(path: string | null): Promise<boolean> {
@@ -202,6 +327,8 @@ export async function integrateRetained(
 ): Promise<RetainedDecisionResult> {
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
+  const refusal = liveDelegationRefusalFor(options.registry, "integrate", integration);
+  if (refusal !== null) return refusedDecision("integrate", integration, refusal);
   if (isDecided(integration.status)) {
     const settlement = await settleChildAfterMerge(
       options,
@@ -222,18 +349,29 @@ export async function integrateRetained(
     integration.delegationId,
   );
 
-  const outcome = await integrateResult({
-    registry: options.registry,
-    config: options.config,
-    integrationId: integration.id,
-    repoPath: parent.path,
-    parentWorkspaceId: parent.id,
-    changeset: record.descriptor,
-    stateDir,
-    ...(options.lockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.lockTimeoutMs }),
-    parentMidTurn: false,
-    verifier: options.verifier ?? record.verifier ?? NOT_FRESH,
-  });
+  // The cheap check above ran on the state read before the record was loaded; this one runs under
+  // the parent's lock and claims the decision, so a continuation can no longer start on top of it.
+  const refused = await claimDecision(options, "integrate", stateDir, integration, parent.id);
+  if (refused !== null) return refused;
+
+  let outcome: IntegrationOutcome;
+  try {
+    outcome = await integrateResult({
+      registry: options.registry,
+      config: options.config,
+      integrationId: integration.id,
+      repoPath: parent.path,
+      parentWorkspaceId: parent.id,
+      changeset: record.descriptor,
+      stateDir,
+      ...(options.lockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.lockTimeoutMs }),
+      parentMidTurn: false,
+      verifier: options.verifier ?? record.verifier ?? NOT_FRESH,
+    });
+  } catch (error) {
+    releaseClaim(options.registry, integration.id, integration.status);
+    throw error;
+  }
 
   if (outcome.status !== "merged" || !outcome.applied) {
     return {
@@ -247,6 +385,7 @@ export async function integrateRetained(
       recoveryActions: outcome.recoveryActions,
       removedPath: null,
       childRetainedReason: notAppliedReason(outcome.status, outcome.failure),
+      refusedReason: null,
       idempotent: false,
       outcome,
     };
@@ -271,6 +410,7 @@ export async function integrateRetained(
     recoveryActions: outcome.recoveryActions,
     removedPath: settlement.removedPath,
     childRetainedReason: settlement.childRetainedReason,
+    refusedReason: null,
     idempotent: false,
     outcome: settlement.outcome,
   };
@@ -288,6 +428,8 @@ export async function discardRetained(
 ): Promise<RetainedDecisionResult> {
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
+  const refusal = liveDelegationRefusalFor(options.registry, "discard", integration);
+  if (refusal !== null) return refusedDecision("discard", integration, refusal);
   if (isDecided(integration.status)) {
     return decidedFromOutcome("discard", integration.id, integration.status, {
       outcome: await loadIntegrationOutcome(stateDir, integration.id),
@@ -296,20 +438,38 @@ export async function discardRetained(
     });
   }
   const record = await loadChangesetRecord(stateDir, integration.id);
-  const removal = await removeChildWorkspace({
-    registry: options.registry,
-    config: options.config,
-    ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
-    workspaceId: integration.workspaceId,
-    expectedTreeHash: record?.descriptor.resultTreeHash ?? null,
-    reason: "integration discarded",
-  });
-  await discardChangeset({
-    registry: options.registry,
-    integrationId: integration.id,
-    stateDir,
-    reason: "the parent discarded the retained result",
-  });
+  const parent = resolveParentWorkspace(
+    options.registry,
+    integration.workspaceId,
+    integration.delegationId,
+  );
+
+  // The cheap check above runs before the record is loaded; this one runs under the parent's lock
+  // and claims the decision as `integrating`, so a continuation cannot start while the child is
+  // being removed.
+  const refused = await claimDecision(options, "discard", stateDir, integration, parent.id);
+  if (refused !== null) return refused;
+
+  let removal: ChildRemovalResult;
+  try {
+    removal = await removeChildWorkspace({
+      registry: options.registry,
+      config: options.config,
+      ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
+      workspaceId: integration.workspaceId,
+      expectedTreeHash: record?.descriptor.resultTreeHash ?? null,
+      reason: "integration discarded",
+    });
+    await discardChangeset({
+      registry: options.registry,
+      integrationId: integration.id,
+      stateDir,
+      reason: "the parent discarded the retained result",
+    });
+  } catch (error) {
+    releaseClaim(options.registry, integration.id, integration.status);
+    throw error;
+  }
   return {
     integrationId: integration.id,
     action: "discard",
@@ -321,6 +481,7 @@ export async function discardRetained(
     recoveryActions: ["inspect"],
     removedPath: removal.removedPath,
     childRetainedReason: null,
+    refusedReason: null,
     idempotent: false,
     outcome: null,
   };
@@ -423,6 +584,7 @@ function decidedFromOutcome(
     recoveryActions: recoveryActionsFor(status, outcome),
     removedPath: settlement.removedPath,
     childRetainedReason: settlement.childRetainedReason,
+    refusedReason: null,
     idempotent: true,
     outcome,
   };

@@ -44,6 +44,11 @@ export type DelegationParent =
   | { kind: "external"; path: string; repositoryPath: string }
   /** The launch names the protected primary checkout, where integration is never allowed. */
   | { kind: "primary"; path: string }
+  /**
+   * The named path is a worktree of this clone that is no longer a directory: no child can be born
+   * from it, and nothing is registered on its behalf.
+   */
+  | { kind: "notDirectory"; path: string }
   /** The launch names a path that is not a worktree of this clone: upstream restricts the field. */
   | { kind: "foreign"; path: string }
   /** No launch field and no bound workspace: the caller keeps its fail-closed behavior. */
@@ -109,6 +114,10 @@ export async function resolveDelegationParent(
   // A path that is not a worktree of this clone belongs to nobody here: upstream restricts the
   // field itself and rejects it, so the launch is left exactly as the model wrote it.
   if (entry === undefined) return { kind: "foreign", path: workspaceRoot };
+  // A worktree whose directory was replaced by a file, or that sits below one, can hold no child.
+  // Its administrative directory is unreadable in that state, so the decision is made on the path
+  // itself, before Git's view of the administrative directory is trusted.
+  if (!(await directoryExists(entry.path))) return { kind: "notDirectory", path: entry.path };
   // The main worktree is the primary checkout under another spelling: it stays protected.
   if (entry.adminDir === null) return { kind: "primary", path: entry.path };
 

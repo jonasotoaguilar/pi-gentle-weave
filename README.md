@@ -119,6 +119,7 @@ npm run bench       # deterministic benchmark harness (prints a Markdown table)
 | Document | Purpose |
 |---|---|
 | [PRD.md](PRD.md) | Product specification |
+| [docs/design.md](docs/design.md) | How it behaves: features, flows and states, with diagrams |
 | [docs/architecture.md](docs/architecture.md) | Module map, durable state layout and invariants |
 | [docs/configuration.md](docs/configuration.md) | Every configuration field with its default |
 | [docs/compatibility.md](docs/compatibility.md) | Pi / Gentle Shell capability matrix and limits |

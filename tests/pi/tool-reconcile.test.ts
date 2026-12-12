@@ -5,13 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import type { PiToolDefinition, PiToolExecutionResult, PiToolInfo } from "../../lib/api.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { acquireParentLockAsync } from "../../lib/reconcile/lock.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
-import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
+import { commitAll, git, tryGit, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
 const RUN_TOOL = "subagent_run";
+const CONTINUE_TOOL = "subagent_continue";
 const TOOL = "workspace_reconcile";
 
 const PI_TOOLS: PiToolInfo[] = SHELL_TOOLS.map((tool) => ({
@@ -125,6 +127,78 @@ async function retainedWorker(taskId = "task-1"): Promise<Companion> {
   };
 }
 
+/** Continue the retained worker the way the model does: one task id and one prompt. */
+async function continueWorker(taskId: string): Promise<void> {
+  const input: Record<string, unknown> = { task_id: taskId, prompt: "fix the defect" };
+  const blocked = await pi.fire(
+    "tool_call",
+    {
+      type: "tool_call",
+      toolName: CONTINUE_TOOL,
+      toolCallId: `continue-${++counter}`,
+      input,
+    },
+    ctx,
+  );
+  expect(blocked).toBeUndefined();
+  expect(input).toEqual({ task_id: taskId, prompt: "fix the defect" });
+}
+
+/** Everything about the parent worktree a refused decision must not change. */
+async function parentFacts(): Promise<{ status: string; head: string }> {
+  return {
+    status: (await git(parent.path, ["status", "--porcelain=v2"])).trimEnd(),
+    head: (await git(parent.path, ["rev-parse", "HEAD"])).trim(),
+  };
+}
+
+/**
+ * What a ref points at, or null when it does not exist.
+ *
+ * Comparing the target, not just its presence, is what catches a pin that was moved or re-pointed
+ * at another object while the state was supposed to stay exactly as it was.
+ */
+async function refTarget(ref: string): Promise<string | null> {
+  const target = await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref]);
+  return target === null ? null : target.trim();
+}
+
+async function refExists(ref: string): Promise<boolean> {
+  return (await refTarget(ref)) !== null;
+}
+
+/**
+ * Every retained-state row and the parent's Git facts: the state a refused continuation must leave
+ * exactly as it was, including the target each changeset pin points at. The database files are not
+ * compared byte for byte because every tool call renews the session's writer lease, which writes
+ * that heartbeat to the registry.
+ */
+async function noWriteFacts(input: {
+  children: readonly string[];
+  integrations: readonly string[];
+}) {
+  return {
+    delegations: fixture.registry.delegations.list(),
+    workspaces: fixture.registry.workspaces.list(),
+    integrations: fixture.registry.workspaces
+      .list()
+      .flatMap((workspace) => fixture.registry.integrations.listForWorkspace(workspace.id)),
+    parent: {
+      head: (await git(parent.path, ["rev-parse", "HEAD"])).trim(),
+      tree: (await git(parent.path, ["rev-parse", "HEAD^{tree}"])).trim(),
+      status: (await git(parent.path, ["status", "--porcelain=v2"])).trimEnd(),
+      worktrees: await git(parent.path, ["worktree", "list", "--porcelain"]),
+    },
+    children: input.children.map((path) => [path, existsSync(path)] as const),
+    refs: await Promise.all(
+      input.integrations.map(async (id) => {
+        const ref = `refs/pi-workspaces/changesets/${id}`;
+        return [ref, await refTarget(ref)] as const;
+      }),
+    ),
+  };
+}
+
 describe("workspace_reconcile", () => {
   it("is registered for the parent model with its three actions", async () => {
     await start();
@@ -170,6 +244,79 @@ describe("workspace_reconcile", () => {
     expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
     expect(existsSync(worker.childPath)).toBe(false);
     expect(text.toLowerCase()).toContain("discard");
+  });
+
+  it("refuses integrate and discard while the continued attempt runs", async () => {
+    await start();
+    const worker = await retainedWorker();
+    await continueWorker("task-1");
+    expect(fixture.registry.delegations.get(worker.delegationId)?.executionStatus).toBe("running");
+    const before = await parentFacts();
+
+    const integrated = await call({ action: "integrate", id: worker.integrationId });
+    const dropped = await call({ action: "discard", id: worker.integrationId });
+
+    expect(integrated).toContain("running");
+    expect(integrated).toContain(worker.delegationId);
+    expect(integrated).toContain("nothing was");
+    expect(dropped).toContain("running");
+    expect(dropped).toContain(worker.delegationId);
+    expect(dropped).toContain("nothing was");
+
+    expect(await parentFacts()).toEqual(before);
+    expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+    expect(await refExists(`refs/pi-workspaces/changesets/${worker.integrationId}`)).toBe(true);
+
+    const inspected = await call({ action: "inspect", id: worker.integrationId });
+    expect(inspected).toContain(worker.childPath);
+    expect(inspected).toContain("pending");
+  });
+
+  it("refuses a continuation while workspace_reconcile holds the parent decision", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const input: Record<string, unknown> = { task_id: "task-1", prompt: "fix the defect" };
+    // The decision takes the parent's reconciliation lock; the test holds it so that both sides
+    // meet deterministically instead of racing for the scheduler.
+    const lock = await acquireParentLockAsync(fixture.stateDir, parent.id);
+    const decided = call({ action: "discard", id: worker.integrationId });
+    // The decision is parked on the lock the test holds: this is the exact state the refused
+    // continuation must leave behind when it returns.
+    const snapshot = await noWriteFacts({
+      children: [worker.childPath],
+      integrations: [worker.integrationId],
+    });
+    let blocked: unknown;
+    let after: Awaited<ReturnType<typeof noWriteFacts>> | null = null;
+    try {
+      blocked = await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: CONTINUE_TOOL, toolCallId: "continue-locked", input },
+        ctx,
+      );
+      after = await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      });
+    } finally {
+      lock.release();
+    }
+    const text = await decided;
+
+    // The refused continuation wrote nothing: every retained-state row and ref is as it was.
+    expect(after).toEqual(snapshot);
+    expect(blocked).toMatchObject({ block: true });
+    expect((blocked as { reason: string }).reason).toContain("another operation");
+    expect(input).toEqual({ task_id: "task-1", prompt: "fix the defect" });
+    expect(fixture.registry.delegations.get(worker.delegationId)?.executionStatus).toBe(
+      "succeeded",
+    );
+    // Only the decision went through, and it went through completely.
+    expect(text.toLowerCase()).toContain("discard");
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(await refExists(`refs/pi-workspaces/changesets/${worker.integrationId}`)).toBe(false);
   });
 
   it("refuses a session that is not bound to a root workspace", async () => {

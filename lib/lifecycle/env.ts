@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createDebugLog, type DebugLog } from "../observability/index.ts";
@@ -138,6 +139,14 @@ export async function pathExists(path: string): Promise<boolean> {
 }
 
 /**
+ * Whether a failed `stat` says the path itself is gone: missing, or under a non-directory.
+ */
+function isGoneError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
  * Whether `path` is a directory right now.
  *
  * A workspace is live only while its directory is; a regular file in its place, or an ancestor that
@@ -149,8 +158,22 @@ export async function directoryExists(path: string): Promise<boolean> {
     const info = await stat(path);
     return info.isDirectory();
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    if (isGoneError(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * `directoryExists`, read synchronously.
+ *
+ * For a caller whose critical section must not span an await (the continuation's parent lock):
+ * same answer, same meaning of a missing path or one below a non-directory.
+ */
+export function directoryExistsSync(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch (error) {
+    if (isGoneError(error)) return false;
     throw error;
   }
 }

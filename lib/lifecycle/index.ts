@@ -9,7 +9,9 @@
 export { leaseBlocker } from "./blockers.ts";
 export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
 export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
+export type { ChildCapacity } from "./create.ts";
 export {
+  childCapacity,
   createChildWorkspace,
   createRootWorkspace,
 } from "./create.ts";
@@ -18,7 +20,7 @@ export {
   emptyWorkspaceCleanupCandidates,
 } from "./eligibility.ts";
 export type { LifecycleEnv } from "./env.ts";
-export { directoryExists, lifecycleEnv, livenessReasons } from "./env.ts";
+export { directoryExists, directoryExistsSync, lifecycleEnv, livenessReasons } from "./env.ts";
 export type { WorkspaceBlocker } from "./errors.ts";
 export {
   AdoptionRefusedError,

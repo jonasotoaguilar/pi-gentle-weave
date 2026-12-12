@@ -108,6 +108,8 @@ export function createManagerActions(
         action === "integrate"
           ? await integrateRetained({ ...options, verifier: null })
           : await discardRetained(options);
+      // A refused decision did not touch the parent, the child or any ref: show why.
+      if (decision.refusedReason !== null) return { ok: false, message: decision.refusedReason };
       const child =
         decision.removedPath === null
           ? `child worktree kept: ${decision.childRetainedReason ?? "it was already removed"}`

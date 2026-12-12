@@ -72,6 +72,24 @@ describe("correlateCompletion", () => {
     expect(registry.integrations.listForWorkspace(parent.id)).toHaveLength(0);
   });
 
+  it("reports a delivery that carries no event identity only once", async () => {
+    correlatedDelegation();
+    // Both deliveries share one runtime: the fallback identity is the delegation and the status the
+    // delivery reports, so the second report of the same result changes nothing.
+    const runtime = state();
+    const result = {
+      details: { taskId: "task-1", status: "completed" },
+      content: [],
+      isError: false,
+    };
+
+    const first = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
+    const second = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
+
+    expect(first?.block).toContain("without an isolated child worktree");
+    expect(second).toBeNull();
+  });
+
   it("does nothing for an execution that has not finished", async () => {
     correlatedDelegation();
 
@@ -102,6 +120,33 @@ describe("correlateCompletion", () => {
 
     expect(report).toBeNull();
   });
+
+  it.each(["uncorrelated", "running", "explore"] as const)(
+    "does not consume a completion key on a %s event",
+    async (kind) => {
+      const worker = correlatedDelegation();
+      if (kind === "explore") {
+        registry.delegations.create({
+          role: "explore",
+          taskId: "explore-task",
+          parentWorkspaceId: parent.id,
+        });
+      }
+      const runtime = state();
+      const deliver = (taskId: string, status: string) =>
+        correlateCompletion({
+          state: runtime,
+          toolName: "subagent_run",
+          eventKey: "shared-event",
+          result: { details: { taskId, status }, isError: false },
+        });
+      const firstTask =
+        kind === "explore" ? "explore-task" : kind === "running" ? "task-1" : "unknown";
+      expect(await deliver(firstTask, kind === "running" ? "running" : "completed")).toBeNull();
+      expect(await deliver("task-1", "completed")).not.toBeNull();
+      expect(registry.delegations.get(worker.id)?.executionStatus).toBe("succeeded");
+    },
+  );
 
   it("ignores results whose task id is not correlated", async () => {
     const report = await correlateCompletion({
