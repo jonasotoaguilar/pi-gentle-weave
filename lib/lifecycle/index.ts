@@ -6,6 +6,7 @@
  * guarded and archival-first, and provisional cleanup fails closed on every unknown condition.
  */
 
+export { leaseBlocker } from "./blockers.ts";
 export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
 export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
 export {
@@ -16,6 +17,8 @@ export {
   eligibilityForProvisionalCleanup,
   emptyWorkspaceCleanupCandidates,
 } from "./eligibility.ts";
+export type { LifecycleEnv } from "./env.ts";
+export { directoryExists, lifecycleEnv, livenessReasons } from "./env.ts";
 export type { WorkspaceBlocker } from "./errors.ts";
 export {
   AdoptionRefusedError,
@@ -25,7 +28,7 @@ export {
   WorkspaceBlockedError,
   WorkspaceNotFoundError,
 } from "./errors.ts";
-export type { DelegationParent, DelegationParentOptions } from "./external.ts";
+export type { DelegationParent, DelegationParentOptions, ParentRef } from "./external.ts";
 export { resolveDelegationParent } from "./external.ts";
 export type { GitOps } from "./gitops.ts";
 export { defaultGitOps, gitOps } from "./gitops.ts";

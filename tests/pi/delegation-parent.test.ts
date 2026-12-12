@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -9,16 +9,20 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   WORKSPACE_FIELD,
 } from "../../lib/adapter/index.ts";
-import { interceptDelegation } from "../../lib/delegation.ts";
+import { interceptDelegation, NO_MANAGED_WORKSPACE_REASON } from "../../lib/delegation.ts";
 import { createWorktree, resolveRepository } from "../../lib/git/index.ts";
 import {
+  adoptExternalWorktree,
+  archiveWorkspace,
   createRootWorkspace,
   emptyWorkspaceCleanupCandidates,
   removeWorkspace,
 } from "../../lib/lifecycle/index.ts";
+import { acquireLease, processStartMarker } from "../../lib/registry/index.ts";
 import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
+import { git } from "../core/git/helpers.ts";
 import {
   blockerCodes,
   type ConfigPatch,
@@ -65,13 +69,15 @@ function adapter() {
   return created;
 }
 
-function state(options: { strict?: boolean; enabled?: boolean } = {}): RuntimeState {
+function state(
+  options: { strict?: boolean; enabled?: boolean; repository?: RuntimeRepository } = {},
+): RuntimeState {
   const binding: SessionBinding = { kind: "managed", workspace: session };
   return runtimeState({
     adapter: adapter(),
     binding,
     registry: h.registry,
-    repository,
+    repository: options.repository ?? repository,
     config: runtimeConfig(options),
     stateDir: h.stateDir,
     lease: { workspaceId: session.id, generation: 1 },
@@ -88,6 +94,18 @@ function runtimeConfig(options: { strict?: boolean; enabled?: boolean }) {
 
 async function childOf(parentId: string): Promise<WorkspaceRecord[]> {
   return h.registry.workspaces.list({ parentWorkspaceId: parentId });
+}
+
+/**
+ * Raw bytes of the registry database, WAL included.
+ *
+ * Writes land in the WAL file while the connection is open, so both files are read: any write a
+ * blocked launch leaves behind shows up as a difference.
+ */
+function registryBytes(): string {
+  return [h.registry.dbPath, `${h.registry.dbPath}-wal`]
+    .map((path) => (existsSync(path) ? readFileSync(path).toString("base64") : ""))
+    .join("|");
 }
 
 /** A worktree of this clone that no workspace owns yet. */
@@ -158,6 +176,338 @@ describe("delegation parent", () => {
     expect(delegation?.parentWorkspaceId).toBe(other.id);
   });
 
+  it("refuses a parent leased by another live session", async () => {
+    const other = await createRootWorkspace({ ...h.context(), name: "feature" });
+    acquireLease(
+      other.id,
+      {
+        sessionId: "another-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    const input: Record<string, unknown> = { agent: "worker", [WORKSPACE_FIELD]: other.path };
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("feature");
+    expect(result?.reason).toContain(other.path);
+    expect(result?.reason).toContain("another-session");
+    expect(result?.reason).toContain(`pid ${process.pid}`);
+    expect(result?.reason).toMatch(/nothing was created/);
+    expect(input[WORKSPACE_FIELD]).toBe(other.path);
+    expect(await childOf(other.id)).toHaveLength(0);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+  });
+
+  it("prepares the child when the parent lease belongs to the delegating session", async () => {
+    const other = await createRootWorkspace({ ...h.context(), name: "owned" });
+    acquireLease(
+      other.id,
+      { sessionId: "session-1", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath: h.registry.dbPath },
+    );
+    const input: Record<string, unknown> = { agent: "worker", [WORKSPACE_FIELD]: other.path };
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result).toBeNull();
+    const children = await childOf(other.id);
+    expect(children).toHaveLength(1);
+    expect(input[WORKSPACE_FIELD]).toBe(children[0]?.path);
+    expect(h.registry.delegations.list()).toHaveLength(1);
+  });
+
+  it("refuses a parent whose registry record is archived", async () => {
+    const archived = await createRootWorkspace({ ...h.context(), name: "retired" });
+    await archiveWorkspace({ ...h.context(), workspaceId: archived.id });
+    expect(existsSync(archived.path)).toBe(true);
+    const input: Record<string, unknown> = { agent: "worker", [WORKSPACE_FIELD]: archived.path };
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("retired");
+    expect(result?.reason).toContain(archived.path);
+    expect(result?.reason).toContain("the registry lifecycle is archived");
+    expect(result?.reason).toMatch(/nothing was created/);
+    expect(input[WORKSPACE_FIELD]).toBe(archived.path);
+    expect(await childOf(archived.id)).toHaveLength(0);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
+  });
+
+  it("fails closed when the bound workspace has no directory any more", async () => {
+    const recordsBefore = h.registry.workspaces.list();
+    const bytesBefore = registryBytes();
+    await rm(session.path, { recursive: true, force: true });
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: { agent: "worker", task: "implement" },
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toBe(NO_MANAGED_WORKSPACE_REASON);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(await childOf(session.id)).toHaveLength(0);
+    expect(h.registry.workspaces.list()).toEqual(recordsBefore);
+    expect(registryBytes()).toBe(bytesBefore);
+  });
+
+  it("fails closed when the bound workspace is archived after the session bound it", async () => {
+    // The binding is a session-start snapshot: the session knows the workspace as live.
+    const bound = state();
+    await archiveWorkspace({ ...h.context(), workspaceId: session.id });
+    expect(existsSync(session.path)).toBe(true);
+    const recordsBefore = h.registry.workspaces.list();
+    const bytesBefore = registryBytes();
+
+    const result = await interceptDelegation({
+      state: bound,
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: { agent: "worker", task: "implement" },
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toBe(NO_MANAGED_WORKSPACE_REASON);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(await childOf(session.id)).toHaveLength(0);
+    expect(h.registry.workspaces.list()).toEqual(recordsBefore);
+    expect(registryBytes()).toBe(bytesBefore);
+  });
+
+  /** An entry a strict batch refuses: a retired parent, or one leased by another live session. */
+  async function refusedEntry(kind: "retired" | "leased"): Promise<Record<string, unknown>> {
+    if (kind === "retired") {
+      const archived = await createRootWorkspace({ ...h.context(), name: "retired" });
+      await archiveWorkspace({ ...h.context(), workspaceId: archived.id });
+      return { agent: "worker", task: "retired", [WORKSPACE_FIELD]: archived.path };
+    }
+    const leased = await createRootWorkspace({ ...h.context(), name: "leased" });
+    acquireLease(
+      leased.id,
+      {
+        sessionId: "another-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    return { agent: "worker", task: "leased", [WORKSPACE_FIELD]: leased.path };
+  }
+
+  it.each(["retired", "leased"] as const)(
+    "registers nothing when a strict batch blocks on a %s parent, in both orders",
+    async (kind) => {
+      const externalPath = await unmanagedWorktree(`blocked-${kind}`);
+      const refused = await refusedEntry(kind);
+      const externalEntry = () =>
+        ({ agent: "worker", task: "external", [WORKSPACE_FIELD]: externalPath }) as Record<
+          string,
+          unknown
+        >;
+      const recordsBefore = h.registry.workspaces.list();
+      const bytesBefore = registryBytes();
+
+      for (const batch of [
+        [externalEntry(), refused],
+        [refused, externalEntry()],
+      ]) {
+        const result = await interceptDelegation({
+          state: state(),
+          toolName: GENTLE_SHELL_RUN_TOOL,
+          toolInput: batch,
+        });
+
+        expect(result?.block).toBe(true);
+        expect(result?.reason).toMatch(/nothing was created/);
+        expect(h.registry.delegations.list()).toHaveLength(0);
+        expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
+        expect(h.registry.workspaces.list()).toEqual(recordsBefore);
+        expect(registryBytes()).toBe(bytesBefore);
+      }
+    },
+  );
+
+  it("registers the external worktree once when no entry of the batch is refused", async () => {
+    const externalPath = await unmanagedWorktree("control-target");
+    const batch: Array<Record<string, unknown>> = [
+      { agent: "worker", task: "external", [WORKSPACE_FIELD]: externalPath },
+      { agent: "worker", task: "session" },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result).toBeNull();
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    expect(externals).toHaveLength(1);
+    const external = externals[0];
+    if (external === undefined) throw new Error("expected the external worktree to be registered");
+    expect(external.path).toBe(externalPath);
+    // The child is born from that worktree and the launch points at the child, not at the parent.
+    expect(await childOf(external.id)).toHaveLength(1);
+    expect(await childOf(session.id)).toHaveLength(1);
+    expect(batch[0]?.[WORKSPACE_FIELD]).not.toBe(externalPath);
+    expect(h.registry.delegations.list()).toHaveLength(2);
+  });
+
+  it("adopts each distinct external parent once and rewrites every entry of its batch", async () => {
+    const first = await unmanagedWorktree("batch-first");
+    const second = await unmanagedWorktree("batch-second");
+    const batch: Array<Record<string, unknown>> = [
+      { agent: "worker", task: "first", [WORKSPACE_FIELD]: first },
+      { agent: "worker", task: "second", [WORKSPACE_FIELD]: second },
+      { agent: "worker", task: "first again", [WORKSPACE_FIELD]: first },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result).toBeNull();
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    // One registration per distinct path, although the batch names the first path twice.
+    expect(externals.map((workspace) => workspace.path).sort()).toEqual([first, second].sort());
+    const firstParent = externals.find((workspace) => workspace.path === first);
+    const secondParent = externals.find((workspace) => workspace.path === second);
+    if (firstParent === undefined || secondParent === undefined) {
+      throw new Error("expected both external worktrees to be registered");
+    }
+    const firstChildren = await childOf(firstParent.id);
+    const secondChildren = await childOf(secondParent.id);
+    expect(firstChildren).toHaveLength(2);
+    expect(secondChildren).toHaveLength(1);
+    expect(h.registry.delegations.list()).toHaveLength(3);
+
+    const one = batch[0]?.[WORKSPACE_FIELD];
+    const two = batch[1]?.[WORKSPACE_FIELD];
+    const again = batch[2]?.[WORKSPACE_FIELD];
+    // Each launch points at the child born from the worktree it named, never at the worktree.
+    expect([String(one), String(again)].sort()).toEqual(
+      firstChildren.map((child) => child.path).sort(),
+    );
+    expect(two).toBe(secondChildren[0]?.path);
+    for (const path of [one, two, again]) {
+      expect(path).toBeTypeOf("string");
+      expect([first, second]).not.toContain(path);
+      expect(existsSync(String(path))).toBe(true);
+    }
+  });
+
+  it("creates nothing when a batch of two holds an external entry that cannot be adopted", async () => {
+    const path = await unmanagedWorktree("unadoptable");
+    const registered = await adoptExternalWorktree({ ...h.context(), repoPath: h.repo, path });
+    // Its registry row no longer occupies that path while its administrative directory and identity
+    // marker still do: the worktree resolves as external again and adoption refuses it.
+    h.registry.workspaces.updatePath(registered.id, join(h.root, "displaced"));
+    const recordsBefore = h.registry.workspaces.list();
+    const journalBefore = h.registry.journal.list();
+    const bytesBefore = registryBytes();
+    const worktreesBefore = await git(h.repo, ["worktree", "list", "--porcelain"]);
+    const batch: Array<Record<string, unknown>> = [
+      { agent: "worker", task: "session child" },
+      { agent: "worker", task: "unadoptable", [WORKSPACE_FIELD]: path },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain(path);
+    expect(result?.reason).toMatch(/nothing was created/);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(await childOf(session.id)).toHaveLength(0);
+    expect(h.registry.workspaces.list()).toEqual(recordsBefore);
+    expect(h.registry.journal.list()).toEqual(journalBefore);
+    expect(registryBytes()).toBe(bytesBefore);
+    expect(await git(h.repo, ["worktree", "list", "--porcelain"])).toBe(worktreesBefore);
+    expect(batch[1]?.[WORKSPACE_FIELD]).toBe(path);
+  });
+
+  it("names the registration that survives when a later external entry cannot be adopted", async () => {
+    const valid = await unmanagedWorktree("kept-external");
+    const path = await unmanagedWorktree("unadoptable-second");
+    const registered = await adoptExternalWorktree({ ...h.context(), repoPath: h.repo, path });
+    // Its row leaves the path while its administrative directory still owns it: adoption refuses.
+    h.registry.workspaces.updatePath(registered.id, join(h.root, "displaced-second"));
+    const batch: Array<Record<string, unknown>> = [
+      { agent: "worker", task: "kept", [WORKSPACE_FIELD]: valid },
+      { agent: "worker", task: "unadoptable", [WORKSPACE_FIELD]: path },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result?.block).toBe(true);
+    // The registration of the first entry happened before the refusal, so the block must say so
+    // instead of claiming that nothing was created.
+    expect(result?.reason).toContain(valid);
+    expect(result?.reason).toContain("stays registered");
+    expect(result?.reason).not.toMatch(/nothing was created/);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(await childOf(session.id)).toHaveLength(0);
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    expect(externals.filter((workspace) => workspace.path === valid)).toHaveLength(1);
+    expect(externals.filter((workspace) => workspace.path === path)).toHaveLength(0);
+  });
+
+  it("prepares the child when the session's repository snapshot is stale", async () => {
+    const path = await unmanagedWorktree("stale-snapshot");
+    // Only the session-start snapshot is stale: the registry row of the repository is correct.
+    const stale: RuntimeRepository = { ...repository, primaryPath: join(h.root, "gone-primary") };
+    const input: Record<string, unknown> = {
+      agent: "worker",
+      task: "implement",
+      [WORKSPACE_FIELD]: path,
+    };
+
+    const result = await interceptDelegation({
+      state: state({ repository: stale }),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result).toBeNull();
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    expect(externals).toHaveLength(1);
+    const external = externals[0];
+    if (external === undefined) throw new Error("expected the external worktree to be registered");
+    expect(external.path).toBe(path);
+    const children = await childOf(external.id);
+    const child = children[0];
+    if (child === undefined) throw new Error("expected one child workspace");
+    expect(input[WORKSPACE_FIELD]).toBe(child.path);
+    expect(existsSync(child.path)).toBe(true);
+  });
+
   it("registers an unmanaged worktree once and reuses it on a second launch", async () => {
     const path = await unmanagedWorktree("shared-branch");
     const first: Record<string, unknown> = { agent: "worker", [WORKSPACE_FIELD]: path };
@@ -196,6 +546,39 @@ describe("delegation parent", () => {
     );
     expect(refusal).toContain("provenance:external");
     expect(existsSync(external.path)).toBe(true);
+  });
+
+  it("registers the external parent with its recorded identity, not only a row count", async () => {
+    const path = await unmanagedWorktree("named-parent");
+    const input: Record<string, unknown> = {
+      agent: "worker",
+      task: "implement",
+      [WORKSPACE_FIELD]: path,
+    };
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result).toBeNull();
+    const externals = h.registry.workspaces.list({ provenance: "external" });
+    expect(externals).toHaveLength(1);
+    const external = externals[0];
+    if (external === undefined) throw new Error("expected the external worktree to be registered");
+    expect(external.path).toBe(path);
+    expect(external.displayName).toBe("named-parent");
+    expect(external.namingSource).toBe("manual");
+    expect(external.lifecycle).toBe("active");
+    expect(external.creationState).toBe("created");
+    expect(external.kind).toBe("root");
+    expect(external.repositoryId).toBe(repository.id);
+    const children = await childOf(external.id);
+    const child = children[0];
+    if (child === undefined) throw new Error("expected one child workspace");
+    expect(getDelegation(child.id)?.parentWorkspaceId).toBe(external.id);
+    expect(input[WORKSPACE_FIELD]).toBe(child.path);
   });
 
   it("refuses the protected primary checkout in strict mode", async () => {

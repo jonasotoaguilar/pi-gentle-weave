@@ -7,7 +7,13 @@ import {
   defaultStateDir,
   type LockHandle,
 } from "../registry/index.ts";
-import type { RepositoryId, RepositoryRecord, WorkspaceId, WorkspaceRecord } from "../types.ts";
+import type {
+  Lifecycle,
+  RepositoryId,
+  RepositoryRecord,
+  WorkspaceId,
+  WorkspaceRecord,
+} from "../types.ts";
 import { systemClock } from "../types.ts";
 import { LifecycleError, WorkspaceNotFoundError } from "./errors.ts";
 import { type GitOps, gitOps } from "./gitops.ts";
@@ -129,6 +135,49 @@ export async function pathExists(path: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
+}
+
+/**
+ * Whether `path` is a directory right now.
+ *
+ * A workspace is live only while its directory is; a regular file in its place, or an ancestor that
+ * is no longer a directory (`ENOTDIR`), means the workspace is gone. Any other failure is rethrown,
+ * because it says nothing about the workspace itself.
+ */
+export async function directoryExists(path: string): Promise<boolean> {
+  try {
+    const info = await stat(path);
+    return info.isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
+/** Lifecycles that describe a usable workspace; `archived` and `missing` are recovery states. */
+export const ACTIVE_LIFECYCLES: ReadonlySet<Lifecycle> = new Set<Lifecycle>([
+  "provisional",
+  "active",
+  "suspended",
+]);
+
+/**
+ * Why a registry record is not a live workspace; empty when it is.
+ *
+ * The reasons are the user-facing wording used everywhere a recorded workspace is reported as
+ * gone, so a caller never invents its own.
+ */
+export function livenessReasons(
+  workspace: WorkspaceRecord,
+  pathExists: (path: string) => boolean,
+): string[] {
+  const reasons: string[] = [];
+  if (!ACTIVE_LIFECYCLES.has(workspace.lifecycle)) {
+    reasons.push(`the registry lifecycle is ${workspace.lifecycle}`);
+  }
+  if (!pathExists(workspace.path)) reasons.push("its directory no longer exists");
+  return reasons;
 }
 
 /** Current `HEAD` commit of a worktree, or null when it cannot be read. */
