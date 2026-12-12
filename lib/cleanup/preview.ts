@@ -16,6 +16,7 @@ import type {
   WorkspaceId,
   WorkspaceRecord,
 } from "../types.ts";
+import { type ChildPlan, type ChildTotals, childPlans, childTotals } from "./children.ts";
 import { type CleanupContext, type CleanupEnv, cleanupEnv, errorMessage } from "./env.ts";
 import { measureWorkspaceBytes } from "./measure.ts";
 
@@ -49,6 +50,8 @@ export interface CleanupRepositoryGroup {
   repositoryId: RepositoryId;
   repoPath?: string;
   workspaces: CleanupWorkspacePlan[];
+  /** Worker and verify worktrees of the repository, with their own removal verdict. */
+  children: ChildPlan[];
   skippedRepos: SkippedRepository[];
 }
 
@@ -60,6 +63,8 @@ export interface CleanupTotals {
   sessions: number;
   retirable: number;
   archivable: number;
+  /** Subagent worktrees: how many may go, how many are protected and how many are orphans. */
+  subagents: ChildTotals;
   reclaimableBytes: number | null;
 }
 
@@ -94,17 +99,39 @@ export async function repositoryGroup(
 
   // One shared inode set per repository, so a shared resource is never double-counted.
   const counted = new Set<string>();
+  const children = await childPlans({
+    registry: env.registry,
+    repositoryId: repository.id,
+    currentWorkspaceId,
+    counted,
+  });
+  // A parent never leaves while a child it owns still holds unresolved work (the cascade fails
+  // closed): the protection is a reason on the parent, not a silent skip.
+  const blocking = new Map<WorkspaceId, number>();
+  for (const child of children) {
+    if (child.removable || child.parentWorkspaceId === null) continue;
+    blocking.set(child.parentWorkspaceId, (blocking.get(child.parentWorkspaceId) ?? 0) + 1);
+  }
   const workspaces: CleanupWorkspacePlan[] = [];
   for (const workspace of env.registry.workspaces.list({
     repositoryId: repository.id,
     kind: "root",
   })) {
-    workspaces.push(await workspacePlan(env, workspace, currentWorkspaceId, counted));
+    workspaces.push(
+      await workspacePlan(
+        env,
+        workspace,
+        currentWorkspaceId,
+        counted,
+        blocking.get(workspace.id) ?? 0,
+      ),
+    );
   }
   return {
     repositoryId: repository.id,
     repoPath: repository.primaryPath,
     workspaces,
+    children,
     skippedRepos: [],
   };
 }
@@ -118,6 +145,7 @@ export async function workspacePlan(
   workspace: WorkspaceRecord,
   currentWorkspaceId: WorkspaceId | null,
   counted: Set<string> | null,
+  blockingChildren = 0,
 ): Promise<CleanupWorkspacePlan> {
   const associations = env.registry.associations.listForWorkspace(workspace.id);
   const sessionIds = [...new Set(associations.map((association) => association.sessionId))];
@@ -130,11 +158,14 @@ export async function workspacePlan(
     workspace,
     env.eligibilityContext(currentWorkspaceId),
   );
-  const action: CleanupAction = !eligibility.eligible
-    ? "none"
-    : meaningfulSessions > 0
-      ? "archive"
-      : "retire";
+  const reasons = [...eligibility.reasons];
+  if (blockingChildren > 0) {
+    reasons.push(
+      `${blockingChildren} subagent worktree${blockingChildren === 1 ? "" : "s"} born from it still hold unresolved work`,
+    );
+  }
+  const eligible = eligibility.eligible && blockingChildren === 0;
+  const action: CleanupAction = !eligible ? "none" : meaningfulSessions > 0 ? "archive" : "retire";
 
   return {
     id: workspace.id,
@@ -143,9 +174,9 @@ export async function workspacePlan(
     lifecycle: workspace.lifecycle,
     sessions: sessionIds.length,
     meaningfulSessions,
-    eligible: eligibility.eligible,
+    eligible,
     action,
-    reasons: [...eligibility.reasons],
+    reasons,
     reclaimableBytes:
       action === "retire" && counted !== null
         ? await measureWorkspaceBytes(workspace.path, counted)
@@ -176,6 +207,7 @@ async function projectGroups(
         repositoryId: repoPath,
         repoPath,
         workspaces: [],
+        children: [],
         skippedRepos: [
           {
             repositoryId: repoPath,
@@ -192,6 +224,7 @@ async function projectGroups(
         repositoryId: commonDir,
         repoPath,
         workspaces: [],
+        children: [],
         skippedRepos: [
           {
             repositoryId: commonDir,
@@ -276,6 +309,7 @@ function skippedGroup(repository: RepositoryRecord, reason: string): CleanupRepo
     repositoryId: repository.id,
     repoPath: repository.primaryPath,
     workspaces: [],
+    children: [],
     skippedRepos: [{ repositoryId: repository.id, reason }],
   };
 }
@@ -288,8 +322,10 @@ function totalsOf(groups: readonly CleanupRepositoryGroup[]): CleanupTotals {
   let retirable = 0;
   let archivable = 0;
   let reclaimableBytes: number | null = 0;
+  const allChildren: ChildPlan[] = [];
 
   for (const group of groups) {
+    allChildren.push(...group.children);
     for (const plan of group.workspaces) {
       workspaces += 1;
       sessions += plan.sessions;
@@ -318,6 +354,7 @@ function totalsOf(groups: readonly CleanupRepositoryGroup[]): CleanupTotals {
     sessions,
     retirable,
     archivable,
+    subagents: childTotals(allChildren),
     reclaimableBytes,
   };
 }

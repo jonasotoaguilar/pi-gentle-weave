@@ -365,7 +365,7 @@ export function createManagerActions(
         );
         return {
           ok: summary.failed.length === 0,
-          message: `cleanup removed=${summary.removed.length} archived=${summary.archived.length} skipped=${summary.skipped.length} failed=${summary.failed.length} preserved-sessions=${summary.preservedSessions} sessions-deleted=${summary.sessionDeletions}.`,
+          message: `cleanup removed=${summary.removed.length} subagent-worktrees=${summary.removedSubagents.length} archived=${summary.archived.length} skipped=${summary.skipped.length} failed=${summary.failed.length} preserved-sessions=${summary.preservedSessions} sessions-deleted=${summary.sessionDeletions}.`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };
