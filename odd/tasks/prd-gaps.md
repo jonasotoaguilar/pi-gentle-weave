@@ -15,13 +15,13 @@ Second phase after PR #1 (merged at 796670c). Source of truth: `PRD.md` plus the
 
 | ID | Specs | Work | Route | Status |
 |---|---|---|---|---|
-| G1 | S2 | Test the `piWorkspaces` settings resolution (`src/pi/config.ts`) | worker | todo |
-| G2 | S2 | Secret-leak guard tests: fixture repos, hook logs, diagnostics output, changesets | worker | todo |
-| G3 | S2 | Honor or remove the inert flags: implement `debug` and `relocation.deferred`, drop or implement `naming.renameBranchOnIdentify` | worker | todo |
-| G4 | S2 | Restore flow for an archived provisional workspace back to active, with session associations preserved | worker | todo |
-| G5 | S2 | Session discovery from Pi's session storage, non-destructive import with collision detection | worker | todo |
-| G6 | S5 | Update `docs/testing.md`, `docs/configuration.md`, `docs/architecture.md`, README | inline | todo |
-| G7 | S1 | Full verification and a second PR | inline | todo |
+| G1 | S2 | Test the `piWorkspaces` settings resolution (`src/pi/config.ts`) | worker | done — 30d54ec (`tests/pi/config.test.ts`) |
+| G2 | S2 | Secret-leak guard tests: fixture repos, hook logs, diagnostics output, changesets | worker | done — 30d54ec (`tests/fixtures/secret-leak.test.ts`); durable-state and model-facing scans remain open, see G6 |
+| G3 | S2 | Honor or remove the inert flags: implement `debug` and `relocation.deferred`, drop or implement `naming.renameBranchOnIdentify` | worker | done — 005fb55 (flag removed and documented keys guarded); `debug` and `relocation.deferred` implemented in 43ec130 |
+| G4 | S2 | Restore flow for an archived provisional workspace back to active, with session associations preserved | worker | done — 6aa9d4d (`src/core/session/restore.ts`); restore debug event in 782782c |
+| G5 | S2 | Session discovery from Pi's session storage, non-destructive import with collision detection | worker | done — 6aa9d4d (`src/core/session/discover.ts`); import rollback through `registry.sessions.removeMany` in 43ec130 |
+| G6 | S5 | Update `docs/testing.md`, `docs/configuration.md`, `docs/architecture.md`, README | inline | in progress |
+| G7 | S1 | Full verification and a second PR | inline | in progress |
 
 ## Log
 

@@ -20,13 +20,15 @@ Nothing is created inside the project checkout.
 | `tests/core/registry/` | SQLite registry, migrations, journal, locks, leases, process identity |
 | `tests/core/lifecycle/` | Create, recover/adopt, transitions, removal, eligibility |
 | `tests/core/reconcile/` | Integration, preservation, recovery, retention, safe points, roles, notifications |
-| `tests/core/session/`, `tests/core/odd/`, `tests/core/naming/` | Routing, ODD binding and identity, ODD parsing, names and layout |
+| `tests/core/session/`, `tests/core/odd/`, `tests/core/naming/` | Routing, ODD binding and identity, ODD parsing, names and layout, archive restore, project session discovery and import |
 | `tests/core/cleanup/`, `tests/core/provision/`, `tests/core/hooks/`, `tests/core/indexadapter/` | Cleanup preview/execute, provisioning, hooks, optional index adapter |
 | `tests/core/adapter/`, `tests/core/roles/`, `tests/core/prompt/` | Adapter capabilities, classification, interception, continuation, prompt blocks |
 | `tests/core/diagnostics/` | Diagnostic report and its rendering |
-| `tests/pi/` | Extension wiring against a fake Pi host: guard, delegation, completion, commands, prompt injection, TUI |
+| `tests/core/observability/` | Opt-in debug log: documented fields, per-line bounds, rotation and the payload-free guard |
+| `tests/core/config/` | Guard that every configuration key documented in `docs/configuration.md` exists in code or says it is inert |
+| `tests/pi/` | Extension wiring against a fake Pi host: guard, delegation, completion, commands, prompt injection, TUI, `piWorkspaces` settings resolution |
 | `tests/cli/` | Launcher argument parsing and process behaviour |
-| `tests/fixtures/` | Reusable PRD section 13 fixture builders and one end-to-end test |
+| `tests/fixtures/` | Reusable PRD section 13 fixture builders, one end-to-end test and the secret-leak guards |
 
 ## Fixture builders (`tests/fixtures/`)
 
@@ -69,6 +71,9 @@ that the behaviour is missing, only that no test proves it.
 | Zero removal of protected or unregistered workspaces | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/execute.test.ts` |
 | Correct three-state filtering and independent external discovery | `tests/pi/tui/filter.test.ts` |
 | Lossless suspension and reactivation | `tests/core/lifecycle/transitions.test.ts` |
+| Successful restoration of archived eligible provisional sessions | `tests/core/session/restore.test.ts` |
+| Complete project session discovery (sessions recorded for this project are found, classified and imported) | `tests/core/session/discover.test.ts` |
+| Deferred physical relocation applies at a safe boundary | `tests/core/lifecycle/pending-moves.test.ts` |
 | Guarded individual removal | `tests/core/lifecycle/removal.test.ts`, `tests/pi/tui/keys.test.ts` |
 | No silent wrong-workspace resume | `tests/core/session/routing.test.ts`, `tests/pi/session-start.test.ts` |
 | No session loss on archive or relocation | `tests/core/lifecycle/removal.test.ts`, `tests/core/registry/registry.test.ts` |
@@ -86,20 +91,21 @@ Also covered as supporting behaviour: serialised simultaneous integrations
 (`preservation.test.ts`), parent changes while a worker runs (`preservation.test.ts`), binary and
 mode changes (`preservation.test.ts`), crash/restart during apply (`recovery.test.ts`), stale
 verifier reporting (`notification.test.ts`), dependency reuse and private copies with the
-shared-mutation refusal (`tests/core/provision/provision.test.ts`), and consistent index export and
-incremental sync (`tests/core/indexadapter/indexadapter.test.ts`).
+shared-mutation refusal (`tests/core/provision/provision.test.ts`), consistent index export and
+incremental sync (`tests/core/indexadapter/indexadapter.test.ts`), `piWorkspaces` settings
+resolution with its per-field fallback and wholesale list replacement (`tests/pi/config.test.ts`),
+and the debug log staying off, bounded and rotating (`tests/core/observability/debug-log.test.ts`,
+`tests/core/lifecycle/debug-log.test.ts`).
 
 ### Not covered yet
 
 | Gate or area | What is missing |
 |---|---|
-| Zero secret leakage in fixtures | No test scans fixture repositories, hooks or logs for secrets. The only related assertion is that the diagnostics renderer never prints credentials or journal payloads (`tests/core/diagnostics/diagnostics.test.ts`) and that allowlist copies never leak content (`tests/core/provision/provision.test.ts`) |
-| Complete project session discovery | The registry lists sessions per repository (`tests/core/registry/registry.test.ts`), but discovery of existing project sessions from Pi's session storage is neither implemented nor tested |
-| Restoration of archived eligible provisional sessions | Archival retains identity, associations and the recovery revision (`tests/core/lifecycle/removal.test.ts`) and archived conversations stay discoverable (`tests/core/cleanup/archived.test.ts`); a restore flow back to an active workspace is not covered |
+| Zero secret leakage in fixtures: the durable state and the model-facing text | A dummy credential is proven absent from provisioning errors and manifests, hook environment and stdin, hook logs, the diagnostics report and renderer, the opt-in debug log, and captured snapshot/changeset trees (`tests/fixtures/secret-leak.test.ts`, `tests/core/observability/debug-log.test.ts`). What no test scans is the durable state itself — `registry.db` rows and journal payloads, the commit objects and messages on `refs/pi-workspaces/*` — or the completion/notification text the extension hands to the model, so a secret that reached those would not be caught |
+| Project session discovery has no runtime entry point and does not recreate workspaces | `discoverProjectSessions` finds, classifies and imports sessions non-destructively (`tests/core/session/discover.test.ts`), but no command, TUI action or startup hook calls it: it is only exported from `src/core/session/index.ts`. It also never creates a workspace for a session whose recorded workspace is gone (that session is classified `missing-workspace` and keeps its association), reads only the header and a bounded tail of each file so an entry in the middle of a large file is not read, and never repairs or reorders an already-registered session (it reports a collision instead) |
+| Restore has no user-facing entry point | `restoreArchivedWorkspace` restores, refuses safely and journals (`tests/core/session/restore.test.ts`), but the `/workspace` manager and the four commands expose no restore action, so the workspace has to be restored through the core API. The manager lists archived workspaces in its recovery group |
 | Empty startup creates no worktrees (lazy routing) | Lazy first-prompt routing is not supported on Pi 1.10, so the launcher creates eagerly. Only "a session that starts in the primary checkout creates nothing" is covered (`tests/pi/session-start.test.ts`) |
 | First-prompt routing and exactly-once delivery | Unsupported upstream; see [docs/compatibility.md](compatibility.md) |
 | Real Pi and real Gentle Shell runtime | Every Pi-facing test uses the fake host in `tests/pi/fake.ts`; no test runs the real extension inside a real Pi session or against an installed Gentle Shell |
-| Configuration flags that are parsed but not honored (`debug`, `naming.renameBranchOnIdentify`, `relocation.deferred`) | Documented as inert in [docs/configuration.md](configuration.md); no test asserts an effect because none exists |
-| Settings resolution (`piWorkspaces` layers) | `src/pi/config.ts` (`resolveConfig`) has no automated test; the documented defaults are the values in `src/core/config.ts` |
 | Stochastic metrics (lost edits rate, conflict-detection precision, semantic test pass rate, time-to-verified-outcome, worker wall time, token overhead, notification latency, retained-workspace count) and the 1/2/4/8 worker sweep | Require repeated runs against pinned models; out of scope for the deterministic harness |
 | Cross-platform behaviour | Tests run on Linux only |

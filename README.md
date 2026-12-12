@@ -24,6 +24,12 @@ workspace lifecycle.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
 - Provides a two-pane `/workspace` manager plus commands to create, resume, rename, suspend, archive,
   remove and clean up workspaces.
+- Restores an archived workspace from its recorded recovery revision and preserved branch, keeping
+  its identity, ODD metadata and conversation associations (`restoreArchivedWorkspace`).
+- Discovers the Pi sessions already recorded for the project and imports them non-destructively:
+  session files are only read, an existing record is never overwritten, and a failed import leaves
+  the registry unchanged (`discoverProjectSessions`).
+- Keeps an opt-in, bounded and payload-free debug log of lifecycle events (`piWorkspaces.debug`).
 
 The full specification is in [PRD.md](PRD.md).
 
@@ -61,6 +67,8 @@ cd /path/to/your/repo
 pi-workspaces                 # create or reuse the latest managed workspace and start Pi in it
 pi-workspaces --new           # start in a fresh workspace
 pi-workspaces --name feature  # start in a named workspace (created when it does not exist)
+pi-workspaces --base main     # base a newly created workspace on a revision (default: configured base, then HEAD)
+pi-workspaces --project .     # resolve a repository other than the current directory
 pi-workspaces --print         # print the workspace path and exit, without starting Pi
 pi-workspaces -- --model x    # everything after -- is passed to Pi unchanged
 ```
@@ -87,13 +95,25 @@ Workspaces are created next to the repository, never inside it:
 | `/workspace-status` | Reports the resolved configuration switches, pinned versions, adapter capabilities, workspace binding, leases, pending integrations and incomplete journal entries |
 | `/workspace-cleanup` | Previews the scoped cleanup of unused provisional workspaces, asks for confirmation and then executes exactly that previewed plan |
 
+The archived-workspace restore and the project session discovery exist as core APIs
+(`src/core/session/restore.ts`, `src/core/session/discover.ts`) but are not reachable from a command,
+a TUI action or a startup hook yet; see [docs/architecture.md](docs/architecture.md) and the
+"Not covered yet" table in [docs/testing.md](docs/testing.md).
+
 ## Known limitations
 
 - **No lazy first-prompt routing.** Pi 1.10 cannot hold the first prompt or rebuild a running session
   on another cwd, so the launcher is the supported start path. A session that starts in the primary
   checkout stays unbound and read-only for write-family tools.
+- **Restore and session discovery are not wired into a user-facing entry point.** The `/workspace`
+  manager lists archived workspaces in its recovery group but offers no restore action, and nothing
+  calls discovery automatically, so both are reached through the core API today. Discovery also
+  never creates a workspace for a session whose recorded workspace is gone.
 - **No real-runtime validation yet.** Pi-facing behaviour is tested against a fake host, and no test
   runs against a real Gentle Shell installation.
+- **The debug log is off by default.** With `piWorkspaces.debug: false` there is no log file at all;
+  with `true` it keeps `debug.log` and one rotated `debug.log.1` of 64 KiB each and records only the
+  documented identifier, path, status and timing fields.
 - **PID-reuse detection is Linux-only.** The lease and lock owner marker comes from `/proc`; on other
   platforms liveness falls back to a plain pid check.
 - **No notification hook before delivery.** Integration results are reported through a correlated
