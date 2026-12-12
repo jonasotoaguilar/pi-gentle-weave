@@ -1,11 +1,7 @@
 import { chmod, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  captureChangeset,
-  captureSnapshot,
-  materializeSnapshot,
-} from "../../../src/core/git/index.ts";
+import { captureChangeset, captureSnapshot, materializeSnapshot } from "../../../lib/git/index.ts";
 import { commitAll, createHarness, git, readIndexBytes, readText, writeFileAt } from "./helpers.ts";
 
 const harness = createHarness();

@@ -35,7 +35,7 @@ The full specification is in [PRD.md](PRD.md).
 
 ## Requirements
 
-- Node.js >= 22.19 (the extension and the launcher are loaded as TypeScript, without a build step)
+- Node.js >= 22.19 (the extension is loaded as TypeScript, without a build step)
 - Git
 - Pi (`@earendil-works/pi-coding-agent`) 1.10.x, installed as a peer dependency
 - Gentle Shell 5.3.0 when you want delegation isolation (the only implemented delegation adapter)
@@ -49,34 +49,17 @@ The package is not published yet. Once it is on npm:
 pi install npm:@jonasotoaguilar/pi-workspaces
 ```
 
-That registers the extension with Pi. The launcher is a package bin, so it also needs the package
-where a binary is available:
-
-```bash
-npm install -g @jonasotoaguilar/pi-workspaces   # provides the `pi-workspaces` command
-```
-
-From a clone, run the launcher directly with `node src/cli/launch.ts`.
+That registers the extension with Pi. There is no launcher and no `bin`: the package ships
+`extensions/pi-workspaces.ts` and a single `lib/` directory, and Pi loads the entry point directly.
 
 ## Quick start
 
-Start Pi inside a managed workspace instead of the primary checkout:
+Run `pi` in the repository you want to work in. If you start in the primary checkout, the session
+stays unbound and write-family tools are blocked until your first prompt: that prompt is held, a
+provisional workspace is created and provisioned, its writer lease is taken, the session is switched
+to it and the prompt runs there exactly once. Nothing is created while you browse.
 
-```bash
-cd /path/to/your/repo
-pi-workspaces                 # create or reuse the latest managed workspace and start Pi in it
-pi-workspaces --new           # start in a fresh workspace
-pi-workspaces --name feature  # start in a named workspace (created when it does not exist)
-pi-workspaces --base main     # base a newly created workspace on a revision (default: configured base, then HEAD)
-pi-workspaces --project .     # resolve a repository other than the current directory
-pi-workspaces --print         # print the workspace path and exit, without starting Pi
-pi-workspaces -- --model x    # everything after -- is passed to Pi unchanged
-```
-
-The launcher resolves the repository and the configuration, creates or reuses a managed root
-workspace, and execs Pi inside it. It never starts Pi in the primary checkout, never moves an
-existing conversation to another workspace, and it refuses to start when isolation is disabled or
-when the workspace is leased by another live session.
+`/workspace` is the single manager command; every workspace action is a key in its panel.
 
 Workspaces are created next to the repository, never inside it:
 
@@ -90,7 +73,7 @@ Workspaces are created next to the repository, never inside it:
 
 | Command | What it does |
 |---|---|
-| `/workspace` | Opens the two-pane manager: status filter, workspace list, session rows, and the actions New, Rename, Suspend/Resume, Remove, Move and Cleanup |
+| `/workspace` | Opens the two-pane manager: status filter, workspace list, session rows, the pending-integrations group (`I` integrate, `X` discard) and the actions New, Rename, Suspend/Resume, Remove, Move and Cleanup |
 | `/workspace-new [name] [base]` | Creates a durable root workspace from the configured base (or `HEAD`) |
 | `/workspace-status` | Reports the resolved configuration switches, pinned versions, adapter capabilities, workspace binding, leases, pending integrations and incomplete journal entries |
 | `/workspace-cleanup` | Previews the scoped cleanup of unused provisional workspaces, asks for confirmation and then executes exactly that previewed plan |
@@ -103,9 +86,10 @@ actually imported or skipped. See [docs/architecture.md](docs/architecture.md) a
 
 ## Known limitations
 
-- **No lazy first-prompt routing.** Pi 1.10 cannot hold the first prompt or rebuild a running session
-  on another cwd, so the launcher is the supported start path. A session that starts in the primary
-  checkout stays unbound and read-only for write-family tools.
+- **First-prompt routing is verified in RPC mode only.** The hold-and-route mechanism is exercised
+  against the fake host and verified against Pi 1.10 in RPC mode; the interactive TUI path of the
+  same mechanism is the open verification item in `docs/testing.md`. A session that starts in the
+  primary checkout stays unbound and read-only for write-family tools until its first prompt routes.
 - **Restore only revives archived workspaces.** A workspace whose directory is gone is refused by the
   core (`not-archived`) and the manager reports that reason instead of repairing the record. Session
   discovery never creates a workspace for a session whose recorded workspace is gone: that session is

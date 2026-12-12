@@ -1,10 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
-import { newId, shortId } from "../../../src/core/ids.ts";
-import type { Registry } from "../../../src/core/registry/index.ts";
-import { openRegistry } from "../../../src/core/registry/index.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
+import { newId, shortId } from "../../../lib/ids.ts";
+import type { Registry } from "../../../lib/registry/index.ts";
+import { openRegistry } from "../../../lib/registry/index.ts";
 import type {
   Lifecycle,
   Provenance,
@@ -12,7 +12,7 @@ import type {
   SessionRecord,
   WorkspaceKind,
   WorkspaceRecord,
-} from "../../../src/core/types.ts";
+} from "../../../lib/types.ts";
 import { commitAll, git, makeRepo, writeFileAt } from "../git/helpers.ts";
 
 export interface AddCleanupWorkspaceOptions {

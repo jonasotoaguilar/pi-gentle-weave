@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import { getLease } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { type InstalledExtension, install } from "../../src/pi/extension.ts";
-import { createPromptSlot, type PromptSlot, routeFirstPrompt } from "../../src/pi/routing.ts";
-import type { RuntimeState } from "../../src/pi/runtime.ts";
+import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { getLease } from "../../lib/registry/index.ts";
+import { createPromptSlot, type PromptSlot, routeFirstPrompt } from "../../lib/routing.ts";
+import type { RuntimeState } from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 

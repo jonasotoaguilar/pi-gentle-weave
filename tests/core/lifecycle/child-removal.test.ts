@@ -1,18 +1,14 @@
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { captureChangeset } from "../../../src/core/git/index.ts";
+import { captureChangeset } from "../../../lib/git/index.ts";
 import {
   createChildWorkspace,
   createRootWorkspace,
   LifecycleError,
   removeChildWorkspace,
-} from "../../../src/core/lifecycle/index.ts";
-import {
-  acquireLease,
-  processStartMarker,
-  releaseLease,
-} from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+} from "../../../lib/lifecycle/index.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, git, tryGit, writeFileAt } from "../git/helpers.ts";
 import { blockerCodes, type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 

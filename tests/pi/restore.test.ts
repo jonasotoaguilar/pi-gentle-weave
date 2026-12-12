@@ -2,15 +2,15 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import {
   archiveWorkspace,
   createRootWorkspace,
   removeWorkspace,
   suspendWorkspace,
-} from "../../src/core/lifecycle/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { type InstalledExtension, install } from "../../src/pi/extension.ts";
-import { createManagerActions } from "../../src/pi/tui/index.ts";
+} from "../../lib/lifecycle/index.ts";
+import { createManagerActions } from "../../lib/tui/index.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import {
   createFakeContext,

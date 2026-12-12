@@ -1,8 +1,8 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createWorktree, resolveRepository } from "../../../src/core/git/index.ts";
-import { newId } from "../../../src/core/ids.ts";
+import { createWorktree, resolveRepository } from "../../../lib/git/index.ts";
+import { newId } from "../../../lib/ids.ts";
 import {
   adoptExternalWorktree,
   archiveWorkspace,
@@ -10,9 +10,9 @@ import {
   createRootWorkspace,
   eligibilityForProvisionalCleanup,
   emptyWorkspaceCleanupCandidates,
-} from "../../../src/core/lifecycle/index.ts";
-import { acquireLease, processStartMarker } from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+} from "../../../lib/lifecycle/index.ts";
+import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 

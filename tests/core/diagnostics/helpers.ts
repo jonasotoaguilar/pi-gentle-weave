@@ -1,16 +1,16 @@
-import { defaultConfig } from "../../../src/core/config.ts";
+import { defaultConfig } from "../../../lib/config.ts";
 import type {
   DiagnosticsAdapter,
   DiagnosticsDeps,
   DiagnosticsSession,
-} from "../../../src/core/diagnostics/index.ts";
+} from "../../../lib/diagnostics/index.ts";
 import type {
   DelegationRecord,
   JournalEntry,
   LeaseRecord,
   RepositoryRecord,
   WorkspaceRecord,
-} from "../../../src/core/types.ts";
+} from "../../../lib/types.ts";
 
 export function fixtureRepository(overrides: Partial<RepositoryRecord> = {}): RepositoryRecord {
   return {

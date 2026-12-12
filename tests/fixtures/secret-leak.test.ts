@@ -1,21 +1,21 @@
 import { chmod, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultConfig } from "../../src/core/config.ts";
+import { defaultConfig } from "../../lib/config.ts";
 import {
   collectDiagnostics,
   type DiagnosticsDeps,
   renderDiagnostics,
-} from "../../src/core/diagnostics/index.ts";
-import { captureChangeset, captureSnapshot } from "../../src/core/git/index.ts";
+} from "../../lib/diagnostics/index.ts";
+import { captureChangeset, captureSnapshot } from "../../lib/git/index.ts";
 import {
   hookEnvironment,
   hookPayload,
   OUTPUT_TRUNCATION_MARKER,
   runHooks,
-} from "../../src/core/hooks/index.ts";
-import { ProvisionError, provisionWorkspace } from "../../src/core/provision/index.ts";
-import type { JournalEntry, RepositoryRecord, WorkspaceRecord } from "../../src/core/types.ts";
+} from "../../lib/hooks/index.ts";
+import { ProvisionError, provisionWorkspace } from "../../lib/provision/index.ts";
+import type { JournalEntry, RepositoryRecord, WorkspaceRecord } from "../../lib/types.ts";
 import { git, writeFileAt } from "../core/git/helpers.ts";
 import { createFixtureHarness } from "./index.ts";
 

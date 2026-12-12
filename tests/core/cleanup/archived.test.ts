@@ -1,10 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  archivedSessions,
-  executeCleanup,
-  previewCleanup,
-} from "../../../src/core/cleanup/index.ts";
+import { archivedSessions, executeCleanup, previewCleanup } from "../../../lib/cleanup/index.ts";
 import { setupCleanup } from "./helpers.ts";
 
 describe("archivedSessions", () => {

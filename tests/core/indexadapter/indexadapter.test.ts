@@ -6,13 +6,13 @@ import type {
   CodeIndexAdapter,
   IncrementalSyncResult,
   IndexCompatibility,
-} from "../../../src/core/indexadapter/index.ts";
+} from "../../../lib/indexadapter/index.ts";
 import {
   defaultIndexAdapters,
   detectAdapter,
   invalidateAfterReconcile,
   prepareIndex,
-} from "../../../src/core/indexadapter/index.ts";
+} from "../../../lib/indexadapter/index.ts";
 
 const roots: string[] = [];
 

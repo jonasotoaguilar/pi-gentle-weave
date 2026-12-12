@@ -17,12 +17,12 @@ import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
-import { measureWorkspaceBytes, previewCleanup } from "../src/core/cleanup/index.ts";
-import { defaultConfig } from "../src/core/config.ts";
-import { captureChangeset, captureSnapshot } from "../src/core/git/index.ts";
-import { createRootWorkspace } from "../src/core/lifecycle/index.ts";
-import { integrateChangeset } from "../src/core/reconcile/index.ts";
-import { openRegistry } from "../src/core/registry/index.ts";
+import { measureWorkspaceBytes, previewCleanup } from "../lib/cleanup/index.ts";
+import { defaultConfig } from "../lib/config.ts";
+import { captureChangeset, captureSnapshot } from "../lib/git/index.ts";
+import { createRootWorkspace } from "../lib/lifecycle/index.ts";
+import { integrateChangeset } from "../lib/reconcile/index.ts";
+import { openRegistry } from "../lib/registry/index.ts";
 
 const execFileAsync = promisify(execFile);
 

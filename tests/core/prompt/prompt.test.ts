@@ -5,7 +5,7 @@ import {
   ORCHESTRATOR_BLOCK,
   VERIFY_BLOCK,
   WORKER_BLOCK,
-} from "../../../src/core/prompt/index.ts";
+} from "../../../lib/prompt/index.ts";
 
 const PARALLEL_WRITERS =
   "Parallel writers only with disjoint Allowed edit surfaces (runtime-enforced) or isolated worktrees.";

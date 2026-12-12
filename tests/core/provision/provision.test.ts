@@ -18,7 +18,7 @@ import {
   ProvisionError,
   platformSignature,
   provisionWorkspace,
-} from "../../../src/core/provision/index.ts";
+} from "../../../lib/provision/index.ts";
 
 const roots: string[] = [];
 

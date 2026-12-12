@@ -16,7 +16,7 @@ import {
   createWorktree,
   materializeSnapshot,
   UnsupportedContentError,
-} from "../../../src/core/git/index.ts";
+} from "../../../lib/git/index.ts";
 import {
   commitAll,
   createHarness,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { GitError, git, runGit } from "../../../src/core/git/index.ts";
+import { GitError, git, runGit } from "../../../lib/git/index.ts";
 import { createHarness, git as fixtureGit } from "./helpers.ts";
 
 const harness = createHarness();

@@ -10,7 +10,7 @@ import {
   DEBUG_LOG_MAX_BYTES,
   DEBUG_LOG_ROTATED_FILE,
   type DebugFields,
-} from "../../../src/core/observability/index.ts";
+} from "../../../lib/observability/index.ts";
 
 const clock = { now: () => Date.UTC(2024, 4, 6, 7, 8, 9, 10) };
 

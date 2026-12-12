@@ -12,7 +12,7 @@ import {
   removeWorktree,
   resolveRepository,
   writeIdentityMarker,
-} from "../../../src/core/git/index.ts";
+} from "../../../lib/git/index.ts";
 import { commitAll, createHarness, git, readText, writeFileAt } from "./helpers.ts";
 
 const harness = createHarness();

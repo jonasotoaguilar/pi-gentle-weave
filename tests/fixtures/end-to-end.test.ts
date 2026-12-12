@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { previewCleanup } from "../../src/core/cleanup/index.ts";
-import { defaultConfig } from "../../src/core/config.ts";
-import { captureChangeset, captureSnapshot } from "../../src/core/git/index.ts";
-import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import { type ChangesetDescriptor, integrateChangeset } from "../../src/core/reconcile/index.ts";
-import { openRegistry, type Registry } from "../../src/core/registry/index.ts";
+import { previewCleanup } from "../../lib/cleanup/index.ts";
+import { defaultConfig } from "../../lib/config.ts";
+import { captureChangeset, captureSnapshot } from "../../lib/git/index.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { type ChangesetDescriptor, integrateChangeset } from "../../lib/reconcile/index.ts";
+import { openRegistry, type Registry } from "../../lib/registry/index.ts";
 import { writeFileAt } from "../core/git/helpers.ts";
 import {
   createFixtureHarness,

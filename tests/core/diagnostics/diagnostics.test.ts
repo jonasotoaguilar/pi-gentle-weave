@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { DiscoveryResult } from "../../../src/core/adapter/index.ts";
-import {
-  GENTLE_SHELL_CONTINUE_TOOL,
-  GENTLE_SHELL_RUN_TOOL,
-} from "../../../src/core/adapter/index.ts";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
-import { collectDiagnostics, renderDiagnostics } from "../../../src/core/diagnostics/index.ts";
+import type { DiscoveryResult } from "../../../lib/adapter/index.ts";
+import { GENTLE_SHELL_CONTINUE_TOOL, GENTLE_SHELL_RUN_TOOL } from "../../../lib/adapter/index.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
+import { collectDiagnostics, renderDiagnostics } from "../../../lib/diagnostics/index.ts";
 import {
   diagnosticsDeps,
   fixtureAdapter,

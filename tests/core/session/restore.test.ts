@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { archiveWorkspace, removeWorkspace } from "../../../src/core/lifecycle/index.ts";
-import { restoreArchivedWorkspace } from "../../../src/core/session/index.ts";
+import { archiveWorkspace, removeWorkspace } from "../../../lib/lifecycle/index.ts";
+import { restoreArchivedWorkspace } from "../../../lib/session/index.ts";
 import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type SessionFixture, setupSession } from "./helpers.ts";
 

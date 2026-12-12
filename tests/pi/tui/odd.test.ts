@@ -2,10 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExternalWorktree } from "../../../src/core/lifecycle/index.ts";
-import { openRegistry, type Registry } from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
-import { loadManagerData, workspaceStatus } from "../../../src/pi/tui/index.ts";
+import type { ExternalWorktree } from "../../../lib/lifecycle/index.ts";
+import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
+import { loadManagerData, workspaceStatus } from "../../../lib/tui/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { harness, managerData } from "./helpers.ts";
 
 const ODD = `# feature — parser work
@@ -329,5 +329,30 @@ describe("manager data loading", () => {
 
     expect(data.unavailable).toContain("registry");
     expect(harness({ data }).render()).toContain("registry");
+  });
+
+  it("lists only the retained results this repository still has to decide", async () => {
+    const root = await workspace({ name: "root-work", lifecycle: "active" });
+    const child = await workspace({ name: "worker-1", kind: "worker", parentWorkspaceId: root.id });
+    const pending = registry.integrations.create({
+      workspaceId: child.id,
+      status: "pending",
+      delegationId: null,
+    });
+    registry.integrations.create({ workspaceId: child.id, status: "merged", delegationId: null });
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-current",
+      currentWorkspaceId: null,
+      now: () => now,
+      probeGit: false,
+      externalWorktrees: async () => [],
+    });
+
+    expect(data.integrations.map((row) => row.id)).toEqual([pending.id]);
+    expect(data.integrations[0]?.status).toBe("pending");
+    expect(data.integrations[0]?.childPath).toBe(child.path);
   });
 });

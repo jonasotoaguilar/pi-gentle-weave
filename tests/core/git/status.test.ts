@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { hasUniqueCommits, isIgnoredPath, statusFacts } from "../../../src/core/git/index.ts";
+import { hasUniqueCommits, isIgnoredPath, statusFacts } from "../../../lib/git/index.ts";
 import { commitAll, createHarness, git, tryGit, writeFileAt } from "./helpers.ts";
 
 const harness = createHarness();

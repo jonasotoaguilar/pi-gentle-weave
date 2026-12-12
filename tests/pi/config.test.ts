@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { defaultConfig, type WorkspaceConfig } from "../../src/core/config.ts";
-import { resolveConfig, SETTINGS_KEY } from "../../src/pi/config.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../lib/config.ts";
+import { resolveConfig, SETTINGS_KEY } from "../../lib/config-host.ts";
 
 /** The documented defaults with one or more deliberate changes, for whole-object assertions. */
 function expected(mutate: (config: WorkspaceConfig) => void): WorkspaceConfig {

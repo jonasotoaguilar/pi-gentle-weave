@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import piWorkspaces from "../../src/pi/extension.ts";
+import piWorkspaces from "../../extensions/pi-workspaces.ts";
 
 const repoFile = (path: string) => new URL(`../../${path}`, import.meta.url);
 
@@ -14,7 +14,8 @@ describe("packaged extension entry", () => {
       pi?: { extensions?: string[] };
       bin?: Record<string, string>;
     };
-    expect(manifest.pi?.extensions).toEqual(["./src/pi/extension.ts"]);
-    expect(manifest.bin?.["pi-workspaces"]).toBe("./src/cli/launch.ts");
+    expect(manifest.pi?.extensions).toEqual(["./extensions/pi-workspaces.ts"]);
+    // The package ships no launcher: the entry point is the extension itself.
+    expect(manifest.bin).toBeUndefined();
   });
 });

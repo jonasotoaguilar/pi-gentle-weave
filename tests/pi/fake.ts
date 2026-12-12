@@ -1,10 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { DelegationAdapter } from "../../src/core/adapter/index.ts";
-import type { WorkspaceConfig } from "../../src/core/config.ts";
-import { defaultConfig } from "../../src/core/config.ts";
-import type { ReconcileResult } from "../../src/core/lifecycle/index.ts";
-import type { Registry } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
+import type { DelegationAdapter } from "../../lib/adapter/index.ts";
 import type {
   PiCommandContext,
   PiCommandDefinition,
@@ -15,15 +10,21 @@ import type {
   PiReplacedContext,
   PiSessionReplacement,
   PiSessionSwitchOptions,
+  PiToolDefinition,
   PiToolInfo,
   PiUi,
-} from "../../src/pi/api.ts";
+} from "../../lib/api.ts";
+import type { WorkspaceConfig } from "../../lib/config.ts";
+import { defaultConfig } from "../../lib/config.ts";
+import type { ReconcileResult } from "../../lib/lifecycle/index.ts";
+import type { Registry } from "../../lib/registry/index.ts";
 import type {
   LeaseBinding,
   RuntimeRepository,
   RuntimeState,
   SessionBinding,
-} from "../../src/pi/runtime.ts";
+} from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 
 export type Handler = (event: unknown, ctx: PiContext) => unknown;
 
@@ -31,6 +32,8 @@ export type Handler = (event: unknown, ctx: PiContext) => unknown;
 export interface FakePi extends PiHost {
   readonly events: Map<string, Handler[]>;
   readonly commands: Map<string, PiCommandDefinition>;
+  /** Custom tools registered through `registerTool`, by name. */
+  readonly tools: Map<string, PiToolDefinition>;
   readonly notifications: PiNotice[];
   readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
   /** Messages submitted through `sendUserMessage`, in order. */
@@ -58,6 +61,7 @@ export interface FakePiOptions {
 export function createFakePi(options: FakePiOptions = {}): FakePi {
   const events = new Map<string, Handler[]>();
   const commands = new Map<string, PiCommandDefinition>();
+  const tools = new Map<string, PiToolDefinition>();
   const notifications: PiNotice[] = [];
   const sentMessages: Array<{ customType: string; content: string; display: boolean }> = [];
 
@@ -130,6 +134,9 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     registerCommand(name: string, definition: PiCommandDefinition) {
       commands.set(name, definition);
     },
+    registerTool(definition: PiToolDefinition) {
+      tools.set(definition.name, definition);
+    },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
     sendMessage(message: { customType: string; content: string; display: boolean }) {
@@ -141,6 +148,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     ...pi,
     events,
     commands,
+    tools,
     notifications,
     sentMessages,
     userMessages,
@@ -194,7 +202,7 @@ export type FakeContext = PiCommandContext & {
   /** Every session switch requested through this context, in order. */
   switches: Array<{ file: string | null; cancelled: boolean }>;
   notifications: PiNotice[];
-  answers: { confirm?: boolean; select?: string; input?: string };
+  answers: { confirm?: boolean; select?: string; input?: string; switchCancelled?: boolean };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
   confirmCalls: number;
 };
@@ -262,6 +270,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     const internals = host === undefined ? undefined : hostOf.get(host);
     if (host === undefined || internals === undefined) {
       throw new Error("createFakeContext needs a `host` to switch sessions");
+    }
+    // A cancelled switch is how Pi reports a `session_before_switch` cancellation: nothing is
+    // rebound and the caller must leave the world exactly as it was.
+    if (old.answers.switchCancelled === true) {
+      switches.push({ file, cancelled: true });
+      return { cancelled: true };
     }
     const header = JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as {
       id: string;

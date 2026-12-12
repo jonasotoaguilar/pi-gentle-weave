@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGentleShellAdapter } from "../../../src/core/adapter/index.ts";
+import { createGentleShellAdapter } from "../../../lib/adapter/index.ts";
 
 /** The adapter before discovery: the pinned agent table is what classification starts from. */
 function shell() {

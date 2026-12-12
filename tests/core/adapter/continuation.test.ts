@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { continuationPlan } from "../../../src/core/adapter/index.ts";
+import { continuationPlan } from "../../../lib/adapter/index.ts";
 import { type AdapterFixture, delegate, prepareInput, setupAdapter } from "./helpers.ts";
 
 let f: AdapterFixture;

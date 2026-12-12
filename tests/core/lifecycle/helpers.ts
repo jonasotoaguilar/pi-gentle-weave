@@ -1,11 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
-import type { LifecycleContext } from "../../../src/core/lifecycle/index.ts";
-import { WorkspaceBlockedError } from "../../../src/core/lifecycle/index.ts";
-import type { Registry } from "../../../src/core/registry/index.ts";
-import { openRegistry } from "../../../src/core/registry/index.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
+import type { LifecycleContext } from "../../../lib/lifecycle/index.ts";
+import { WorkspaceBlockedError } from "../../../lib/lifecycle/index.ts";
+import type { Registry } from "../../../lib/registry/index.ts";
+import { openRegistry } from "../../../lib/registry/index.ts";
 import { commitAll, git, makeRepo, readIndexBytes } from "../git/helpers.ts";
 
 export interface ConfigPatch {

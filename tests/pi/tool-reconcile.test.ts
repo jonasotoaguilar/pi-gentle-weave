@@ -1,0 +1,191 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import type { PiToolDefinition, PiToolExecutionResult, PiToolInfo } from "../../lib/api.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
+import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
+import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
+import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
+import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
+
+const RUN_TOOL = "subagent_run";
+const TOOL = "workspace_reconcile";
+
+const PI_TOOLS: PiToolInfo[] = SHELL_TOOLS.map((tool) => ({
+  name: tool.name,
+  parameters: {
+    type: "object",
+    properties: Object.fromEntries(
+      (tool.parameters ?? []).map((name) => [name, { type: "string" }]),
+    ),
+  },
+}));
+
+let fixture: LifecycleFixture;
+let parent: WorkspaceRecord;
+let installed: InstalledExtension | null;
+let pi: FakePi;
+let ctx: FakeContext;
+let counter = 0;
+
+interface Companion {
+  delegationId: string;
+  childWorkspaceId: string;
+  childPath: string;
+  integrationId: string;
+}
+
+beforeEach(async () => {
+  fixture = await setupLifecycle();
+  await writeFileAt(fixture.repo, "src.ts", "base source\n");
+  await commitAll(fixture.repo, "files");
+  parent = await createRootWorkspace({ ...fixture.context(), name: "parent" });
+});
+
+afterEach(async () => {
+  if (installed !== null) {
+    await installed.close();
+    installed = null;
+  }
+  await fixture.cleanup();
+});
+
+async function start(cwd = parent.path): Promise<void> {
+  pi = createFakePi({ settings: {}, tools: PI_TOOLS });
+  installed = install(pi, { stateDir: fixture.stateDir });
+  ctx = createFakeContext({ cwd, recordedCwd: cwd });
+  await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+}
+
+function definition(): PiToolDefinition {
+  const tool = pi.tools.get(TOOL);
+  if (tool === undefined) throw new Error(`${TOOL} is not registered`);
+  return tool;
+}
+
+async function call(params: unknown, context: FakeContext = ctx): Promise<string> {
+  const result: PiToolExecutionResult = await definition().execute(
+    `call-${++counter}`,
+    params,
+    undefined,
+    undefined,
+    context,
+  );
+  return result.content
+    .map((item) =>
+      typeof item === "object" && item !== null && "text" in item
+        ? String((item as { text: unknown }).text)
+        : "",
+    )
+    .join("\n");
+}
+
+/** Launch one managed worker and finish it with a retained change, so a decision is pending. */
+async function retainedWorker(taskId = "task-1"): Promise<Companion> {
+  const input: Record<string, unknown> = { agent: "worker", task: "implement" };
+  await pi.fire(
+    "tool_call",
+    { type: "tool_call", toolName: RUN_TOOL, toolCallId: `launch-${++counter}`, input },
+    ctx,
+  );
+  const delegation = fixture.registry.delegations.list({ parentWorkspaceId: parent.id }).at(-1);
+  if (delegation === undefined) throw new Error("expected one delegation");
+  fixture.registry.delegations.attachTask(delegation.id, taskId);
+  const child =
+    delegation.childWorkspaceId === null
+      ? null
+      : fixture.registry.workspaces.get(delegation.childWorkspaceId);
+  if (child === null) throw new Error("expected one child workspace");
+
+  await writeFileAt(child.path, "feature.ts", "child work\n");
+  await pi.fire(
+    "tool_result",
+    {
+      type: "tool_result",
+      toolName: RUN_TOOL,
+      toolCallId: `result-${++counter}`,
+      input: {},
+      content: [{ type: "text", text: "Subagent worker finished." }],
+      details: { gentleAgents: { taskId, status: "completed" } },
+      isError: false,
+    },
+    ctx,
+  );
+  const retained = fixture.registry.integrations.listForWorkspace(child.id);
+  const pending = retained.find((integration) => integration.delegationId === delegation.id);
+  if (pending === undefined) throw new Error("expected one retained integration");
+  return {
+    delegationId: delegation.id,
+    childWorkspaceId: child.id,
+    childPath: child.path,
+    integrationId: pending.id,
+  };
+}
+
+describe("workspace_reconcile", () => {
+  it("is registered for the parent model with its three actions", async () => {
+    await start();
+    const tool = definition();
+    expect(tool.description).toContain("never commit");
+    expect(JSON.stringify(tool.parameters)).toContain("discard");
+  });
+
+  it("inspect reports the retained change without touching the parent worktree", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const before = (await git(parent.path, ["rev-parse", "HEAD"])).trim();
+
+    const text = await call({ action: "inspect", id: worker.integrationId });
+
+    expect(text).toContain(worker.childPath);
+    expect(text).toContain("feature.ts");
+    expect(text).toContain("pending");
+    expect((await git(parent.path, ["rev-parse", "HEAD"])).trim()).toBe(before);
+    expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
+    expect(existsSync(worker.childPath)).toBe(true);
+  });
+
+  it("integrate applies the retained change, never commits, and removes the child worktree", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const before = (await git(parent.path, ["rev-parse", "HEAD"])).trim();
+
+    const text = await call({ action: "integrate", id: worker.integrationId });
+
+    expect(await readFile(join(parent.path, "feature.ts"), "utf8")).toBe("child work\n");
+    expect((await git(parent.path, ["rev-parse", "HEAD"])).trim()).toBe(before);
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(text).toContain("applied");
+  });
+
+  it("discard drops the retained change and removes the child worktree", async () => {
+    await start();
+    const worker = await retainedWorker();
+
+    const text = await call({ action: "discard", id: worker.integrationId });
+
+    expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(text.toLowerCase()).toContain("discard");
+  });
+
+  it("refuses a session that is not bound to a root workspace", async () => {
+    await start();
+    const worker = await retainedWorker();
+    await start(worker.childPath);
+    expect(installed?.state()?.binding.kind).toBe("managed");
+
+    await expect(call({ action: "inspect", id: worker.integrationId })).rejects.toThrow(/root/);
+  });
+
+  it("refuses an unknown action and a missing id", async () => {
+    await start();
+    const worker = await retainedWorker();
+
+    await expect(call({ action: "apply", id: worker.integrationId })).rejects.toThrow(/action/);
+    await expect(call({ action: "inspect" })).rejects.toThrow(/id/);
+  });
+});

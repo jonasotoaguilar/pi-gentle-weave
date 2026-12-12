@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGentleShellAdapter, resolveAgent } from "../../../src/core/adapter/index.ts";
+import { createGentleShellAdapter, resolveAgent } from "../../../lib/adapter/index.ts";
 import { SHELL_TOOLS } from "./helpers.ts";
 
 const adapter = createGentleShellAdapter();

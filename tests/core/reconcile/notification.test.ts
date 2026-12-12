@@ -3,7 +3,7 @@ import {
   type IntegrationOutcome,
   integrateResult,
   notificationFor,
-} from "../../../src/core/reconcile/index.ts";
+} from "../../../lib/reconcile/index.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { createHarness } from "./helpers.ts";
 

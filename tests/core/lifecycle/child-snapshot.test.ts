@@ -2,9 +2,9 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UnsupportedContentError } from "../../../src/core/git/index.ts";
-import { createChildWorkspace, createRootWorkspace } from "../../../src/core/lifecycle/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+import { UnsupportedContentError } from "../../../lib/git/index.ts";
+import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, git, readText, tryGit, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig, worktreeFacts } from "./helpers.ts";
 

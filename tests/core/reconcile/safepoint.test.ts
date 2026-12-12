@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isSafeIntegrationPoint, queueForSafePoint } from "../../../src/core/reconcile/index.ts";
+import { isSafeIntegrationPoint, queueForSafePoint } from "../../../lib/reconcile/index.ts";
 import {
   acquireLease,
   isProcessAlive,
   processStartMarker,
   releaseLease,
-} from "../../../src/core/registry/index.ts";
+} from "../../../lib/registry/index.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 

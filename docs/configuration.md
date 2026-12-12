@@ -14,12 +14,12 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 }
 ```
 
-The launcher (`pi-workspaces`) and the extension resolve the same surface, so a workspace created
-by the launcher and a session routed by the extension never disagree about the configuration.
+Every surface resolves the same configuration, so a workspace created from `/workspace-new`, one
+created by first-prompt routing and one created from the manager never disagree about it.
 
 ## Merge semantics
 
-`resolveConfig` (in `src/pi/config.ts`) builds the effective configuration from the built-in
+`resolveConfig` (in `lib/config-host.ts`) builds the effective configuration from the built-in
 defaults and then each settings layer in precedence order, global before project. The behaviour
 `tests/pi/config.test.ts` pins:
 
@@ -109,10 +109,9 @@ renaming, which keeps the no-automatic-second-ODD-rename invariant intact
 
 - With `true` (the default) the display name and the recorded intent change immediately and the
   directory move waits: `relocateWorkspace` stores `pendingMove` and it is applied at a safe boundary.
-  Startup reconciliation (`reconcileOnStartup`, run by the launcher and by the Pi bootstrap) applies
-  the recorded moves, so the move happens without user action the next time the launcher runs or Pi
-  starts for the project; `applyPendingMoves` is the public entry point for a caller that is not
-  already reconciling.
+  Startup reconciliation (`reconcileOnStartup`, run by the Pi bootstrap) applies the recorded moves,
+  so the move happens without user action the next time Pi starts for the project;
+  `applyPendingMoves` is the public entry point for a caller that is not already reconciling.
 - With `false` the move happens during the rename, immediately, when the prerequisites hold.
 
 The prerequisites are checked again for every recorded move: no writer lease, no active child
@@ -187,8 +186,8 @@ bounded (16 KiB each by default).
 ## State directory
 
 The durable state directory (registry database and lock files) defaults to `~/.pi/workspaces` and
-is overridden with the `PI_WORKSPACES_STATE_DIR` environment variable. The launcher and the
-extension read the same variable, so they must agree on it.
+is overridden with the `PI_WORKSPACES_STATE_DIR` environment variable. Every entry point reads the
+same variable, so all of them must agree on it.
 
 ## Debug log
 
@@ -213,7 +212,7 @@ A write failure is swallowed, because the log must never fail the operation bein
 values, the pinned versions and the detected adapter capabilities, together with the session
 mapping, leases, pending integrations and incomplete journal entries.
 
-`src/core/diagnostics/index.ts` produces a structured report of the effective configuration
+`lib/diagnostics/index.ts` produces a structured report of the effective configuration
 (including every field above, with hook definitions reduced to their count so commands are never
 printed) plus the workspace mapping, pending integrations, unresolved journal entries with their
 recovery actions and the list of unavailable capabilities. `renderDiagnostics(report)` returns the

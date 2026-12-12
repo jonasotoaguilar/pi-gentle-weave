@@ -3,12 +3,12 @@ import {
   createGentleShellAdapter,
   GENTLE_SHELL_RUN_TOOL,
   WORKSPACE_FIELD,
-} from "../../src/core/adapter/index.ts";
-import { resolveRepository } from "../../src/core/git/index.ts";
-import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { interceptDelegation } from "../../src/pi/delegation.ts";
-import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../src/pi/runtime.ts";
+} from "../../lib/adapter/index.ts";
+import { interceptDelegation } from "../../lib/delegation.ts";
+import { resolveRepository } from "../../lib/git/index.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { runtimeState } from "./fake.ts";

@@ -9,7 +9,7 @@ import {
   LockTimeoutError,
   parentLockPath,
   repoLockPath,
-} from "../../../src/core/registry/index.ts";
+} from "../../../lib/registry/index.ts";
 import {
   holdingLockFixture,
   must,

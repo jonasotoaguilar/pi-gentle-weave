@@ -2,9 +2,9 @@ import { existsSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createChildWorkspace, createRootWorkspace } from "../../../src/core/lifecycle/index.ts";
-import { ProvisionError, platformSignature } from "../../../src/core/provision/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
+import { ProvisionError, platformSignature } from "../../../lib/provision/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, readText, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig, worktreeFacts } from "./helpers.ts";
 

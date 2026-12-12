@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { writeRoutedSessionFile } from "../../../src/core/session/index.ts";
+import { writeRoutedSessionFile } from "../../../lib/session/index.ts";
 import { sessionHeader } from "./helpers.ts";
 
 /** Fixed clock and id keep every file name and header assertion deterministic. */

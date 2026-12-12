@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { SessionIdentityApi } from "../../../src/core/session/index.ts";
-import { sessionIdentity } from "../../../src/core/session/index.ts";
+import type { SessionIdentityApi } from "../../../lib/session/index.ts";
+import { sessionIdentity } from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 const PRIMARY_ODD = "odd/tasks/pi-workspaces.md";

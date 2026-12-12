@@ -1,12 +1,8 @@
 import { chmod, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { integrateChangeset } from "../../../src/core/reconcile/index.ts";
-import {
-  acquireLease,
-  processStartMarker,
-  releaseLease,
-} from "../../../src/core/registry/index.ts";
+import { integrateChangeset } from "../../../lib/reconcile/index.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
 import { git, tryGit, writeFileAt } from "../git/helpers.ts";
 import { createHarness } from "./helpers.ts";
 

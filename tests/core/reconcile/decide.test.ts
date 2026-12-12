@@ -1,21 +1,17 @@
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createChildWorkspace, createRootWorkspace } from "../../../src/core/lifecycle/index.ts";
+import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
 import {
   discardRetained,
   inspectRetained,
   integrateRetained,
   type RetainedWorkerResult,
   retainWorkerResult,
-} from "../../../src/core/reconcile/index.ts";
-import { loadChangesetRecord } from "../../../src/core/reconcile/store.ts";
-import {
-  acquireLease,
-  processStartMarker,
-  releaseLease,
-} from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+} from "../../../lib/reconcile/index.ts";
+import { loadChangesetRecord } from "../../../lib/reconcile/store.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, git, readIndexBytes, readText, tryGit, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../lifecycle/helpers.ts";
 import { must } from "./helpers.ts";

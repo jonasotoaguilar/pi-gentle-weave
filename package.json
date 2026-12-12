@@ -23,16 +23,14 @@
     "node": ">=22.19.0"
   },
   "files": [
-    "src",
+    "extensions",
+    "lib",
     "README.md",
     "LICENSE"
   ],
-  "bin": {
-    "pi-workspaces": "./src/cli/launch.ts"
-  },
   "pi": {
     "extensions": [
-      "./src/pi/extension.ts"
+      "./extensions/pi-workspaces.ts"
     ]
   },
   "scripts": {

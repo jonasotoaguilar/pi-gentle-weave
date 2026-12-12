@@ -1,8 +1,8 @@
 import { link, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { measureWorkspaceBytes, previewCleanup } from "../../../src/core/cleanup/index.ts";
-import { acquireLease, processStartMarker } from "../../../src/core/registry/index.ts";
+import { measureWorkspaceBytes, previewCleanup } from "../../../lib/cleanup/index.ts";
+import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
 import { git } from "../git/helpers.ts";
 import { dirtyWorkspace, setupCleanup } from "./helpers.ts";
 

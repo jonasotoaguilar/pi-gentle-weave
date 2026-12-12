@@ -2,10 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGentleShellAdapter } from "../../src/core/adapter/index.ts";
-import { openRegistry, type Registry } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { correlateCompletion } from "../../src/pi/delegation.ts";
+import { createGentleShellAdapter } from "../../lib/adapter/index.ts";
+import { correlateCompletion } from "../../lib/delegation.ts";
+import { openRegistry, type Registry } from "../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { runtimeState, testConfig } from "./fake.ts";
 
 let stateDir: string;

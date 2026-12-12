@@ -1,7 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { routeSession } from "../../../src/core/session/index.ts";
+import { routeSession } from "../../../lib/session/index.ts";
 import { git } from "../git/helpers.ts";
 import { setupSession } from "./helpers.ts";
 
