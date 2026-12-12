@@ -7,7 +7,7 @@
  * and then executes exactly that previewed plan.
  */
 
-import { GENTLE_SHELL_TARGET_VERSION, PI_TARGET_VERSION } from "../core/adapter/index.ts";
+import { collectDiagnostics, renderDiagnostics } from "../core/diagnostics/index.ts";
 import { createRootWorkspace } from "../core/lifecycle/index.ts";
 import { getLease } from "../core/registry/index.ts";
 import type { PiCommandDefinition, PiContext, PiHost } from "./api.ts";
@@ -43,90 +43,64 @@ function describeBinding(binding: SessionBinding): string {
   }
 }
 
-/** Diagnostics for `/workspace-status`; pure read of the runtime and the registry. */
+/**
+ * Diagnostics for `/workspace-status`: the structured report from `src/core/diagnostics`,
+ * rendered as stable `key: value` lines.
+ */
 export function diagnosticsLines(state: RuntimeState): string[] {
-  const { config, adapter, registry, repository, reconcile } = state;
-  const lines: string[] = ["pi-workspaces status"];
-  lines.push(`enabled=${config.enabled} strict=${config.strict} adapterSetting=${config.adapter}`);
-  lines.push(
-    `versions: pi=${PI_TARGET_VERSION} gentle-shell=${GENTLE_SHELL_TARGET_VERSION} adapter=${adapter.name}@${adapter.version} registry-schema=${registry?.schemaVersion ?? "unavailable"}`,
-  );
-  const capabilities = Object.entries(adapter.discovery.capabilities)
-    .map(([name, status]) => `${name}=${status}`)
-    .join(" ");
-  lines.push(`adapter: present=${adapter.discovery.present} ${capabilities}`);
-  lines.push(
-    repository === null
-      ? "repository: unavailable"
-      : `repository: id=${repository.id} primary=${repository.primaryPath}`,
-  );
-  lines.push(`session: ${state.sessionId} binding=${describeBinding(state.binding)}`);
+  const { config, adapter, registry, repository } = state;
+  const workspaces =
+    registry === null
+      ? []
+      : registry.workspaces.list(repository === null ? {} : { repositoryId: repository.id });
+  const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
+  const boundWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  const lease =
+    registry === null || boundWorkspaceId === null
+      ? null
+      : getLease(boundWorkspaceId, { dbPath: registry.dbPath });
 
-  if (registry === null) {
-    lines.push("registry: unavailable");
-    lines.push("leases: unavailable");
-    lines.push("pending integrations: unavailable");
-  } else {
-    const ownLease =
-      state.binding.kind === "managed" && state.lease !== null
-        ? getLease(state.binding.workspace.id, { dbPath: registry.dbPath })
-        : null;
-    lines.push(
-      ownLease === null
-        ? "lease: none held by this session"
-        : `lease: generation=${ownLease.generation} owner-session=${ownLease.ownerSessionId} owner-pid=${ownLease.ownerPid}`,
-    );
+  const report = collectDiagnostics({
+    config,
+    adapter: { name: adapter.name, version: adapter.version, discovery: adapter.discovery },
+    repository:
+      repository === null
+        ? null
+        : {
+            id: repository.id,
+            commonDir: repository.commonDir,
+            primaryPath: repository.primaryPath,
+            createdAt: 0,
+          },
+    stateDir: state.stateDir,
+    registryPath: registry?.dbPath ?? `${state.stateDir}/registry.db`,
+    session: {
+      id: state.sessionId,
+      cwd: state.binding.kind === "managed" ? state.binding.workspace.path : null,
+      workspaceId: boundWorkspaceId,
+    },
+    workspaces,
+    lease,
+    delegations:
+      registry === null
+        ? []
+        : registry.delegations
+            .list()
+            .filter((delegation) => workspaceIds.has(delegation.parentWorkspaceId)),
+    journal: registry === null ? [] : registry.journal.list(),
+  });
 
-    const workspaceIds = new Set(
-      registry.workspaces
-        .list(repository === null ? {} : { repositoryId: repository.id })
-        .map((workspace) => workspace.id),
-    );
-    const heldLeases = [...workspaceIds].filter(
-      (id) => getLease(id, { dbPath: registry.dbPath }) !== null,
-    ).length;
-    lines.push(`leases: ${heldLeases} held in this repository`);
-
-    const delegations = registry.delegations
-      .list()
-      .filter((delegation) => workspaceIds.has(delegation.parentWorkspaceId));
-    const pending = delegations.filter(
-      (delegation) =>
-        delegation.integrationStatus === "pending" ||
-        delegation.integrationStatus === "integrating",
-    );
-    lines.push(
-      `pending integrations: ${pending.length}${
-        pending.length === 0 ? "" : ` (${pending.map((entry) => entry.id).join(", ")})`
-      }`,
-    );
-    const conflicts = delegations.filter(
-      (delegation) => delegation.integrationStatus === "conflict",
-    );
-    if (conflicts.length > 0) {
-      lines.push(`integration conflicts: ${conflicts.map((entry) => entry.id).join(", ")}`);
-    }
-    lines.push(`incomplete journal entries: ${registry.journal.listIncomplete().length}`);
-  }
-
-  lines.push(
-    reconcile === null
-      ? "recovery: reconciliation was not run for this session"
-      : `recovery: finished=${reconcile.finished.length} failed=${reconcile.failed.length} missing=${reconcile.missing.length} moved=${reconcile.moved.length} external=${reconcile.external.length}`,
-  );
-
-  const unsupported = Object.entries(adapter.discovery.capabilities)
-    .filter(([, status]) => status === "unsupported")
-    .map(([name]) => name);
-  lines.push(
-    unsupported.length === 0
-      ? "unsupported: none reported"
-      : `unsupported: ${unsupported.join(", ")}`,
-  );
-  lines.push(
+  return [
+    "pi-workspaces status",
+    `binding: ${describeBinding(state.binding)}`,
+    `recovery: ${
+      state.reconcile === null
+        ? "reconciliation was not run for this session"
+        : `finished=${state.reconcile.finished.length} failed=${state.reconcile.failed.length} missing=${state.reconcile.missing.length} moved=${state.reconcile.moved.length} external=${state.reconcile.external.length}`
+    }`,
+    ...renderDiagnostics(report),
     "recovery actions: /workspace-new creates a workspace; /workspace lists managed workspaces; /workspace-cleanup previews and removes eligible provisional workspaces; start the pi-workspaces launcher to run Pi inside a managed workspace.",
-  );
-  return lines;
+  ];
 }
 
 export function parseNewWorkspaceArgs(args: string): {

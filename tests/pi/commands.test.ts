@@ -54,13 +54,17 @@ describe("workspace commands", () => {
     await commandHandler(pi, "workspace-status")("", ctx);
 
     const report = ctx.notifications.map((notice) => notice.message).join("\n");
-    expect(report).toContain("versions:");
-    expect(report).toContain("adapter:");
-    expect(report).toContain("toolCallMutation=");
-    expect(report).toContain("completionHook=unsupported");
-    expect(report).toContain("binding=primary");
-    expect(report).toContain("leases:");
-    expect(report).toContain("pending integrations: 1");
+    expect(report).toContain("target.pi: ");
+    expect(report).toContain("target.gentleShell: ");
+    expect(report).toContain("adapter.capability.toolCallMutation:");
+    expect(report).toContain("adapter.capability.completionHook: unsupported");
+        expect(report).toContain("session.mapping: unbound");
+    expect(report).toContain("workspace.id: <none>");
+    expect(report).toContain("workspace.lease: ");
+    expect(report).toContain("integration.count: 1");
+    expect(report).toContain("config.enabled: yes");
+    expect(report).toContain("journal.count: ");
+    expect(report).toContain("unavailable:");
     expect(report).toContain("recovery actions:");
   });
 
