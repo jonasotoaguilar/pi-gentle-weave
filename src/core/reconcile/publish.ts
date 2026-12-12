@@ -7,6 +7,7 @@
  * update can be restored exactly once.
  */
 
+import { randomBytes } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -68,15 +69,18 @@ export async function defaultWriteFile(request: FileWriteRequest): Promise<void>
     await symlink(request.link ?? "", absolutePath);
     return;
   }
-  // Deterministic side file: a writer killed mid-rename leaves a path the next write for the
-  // same target reuses, so recovery never accumulates `*.pi-ws.tmp` names.
-  const tempPath = `${absolutePath}.pi-ws.tmp`;
+  // Unique per attempt and created exclusively: a name this writer reserved for itself can
+  // collide with a path the user already owns, and that path must never be truncated or removed.
+  const tempPath = `${absolutePath}.${randomBytes(8).toString("hex")}.pi-ws.tmp`;
+  let created = false;
   try {
-    await writeFile(tempPath, request.content ?? Buffer.alloc(0));
+    await writeFile(tempPath, request.content ?? Buffer.alloc(0), { flag: "wx" });
+    created = true;
     await chmod(tempPath, request.mode === EXECUTABLE_MODE ? 0o755 : 0o644);
     await rename(tempPath, absolutePath);
   } catch (error) {
-    await rm(tempPath, { force: true });
+    // Only the file this call created is removed; an EEXIST leaves the foreign path untouched.
+    if (created) await rm(tempPath, { force: true });
     throw error;
   }
 }
@@ -197,6 +201,11 @@ export async function publishCandidate(options: {
     const reason = error instanceof Error ? error.message : String(error);
     try {
       const rollback = await rollbackPublication({ payload, writer });
+      if (rollback.skipped.length > 0) {
+        // A path could not be restored: keep the entry open so recovery finishes the rollback
+        // instead of recording the publication as rolled back while the parent is modified.
+        return { applied: false, journalId, failure: "publish_failed", recoveryRequired: true };
+      }
       registry.journal.rollBack(journalId, {
         ...payload,
         applied: false,
@@ -222,7 +231,7 @@ function worktreeMatches(state: WorktreeFileState, after: PublishEntry["after"])
 
 function worktreeMatchesBefore(state: WorktreeFileState, before: PublishEntry["before"]): boolean {
   if (!before.worktreeExists) return !state.exists;
-  return state.exists && state.mode === before.mode;
+  return state.exists && state.hash === before.hash && state.mode === before.mode;
 }
 
 function indexMatches(
@@ -235,7 +244,9 @@ function indexMatches(
 
 export interface EntryAudit {
   path: string;
+  /** The live state equals the recorded after-state. */
   applied: boolean;
+  /** The live state equals the recorded pre-apply state. */
   restored: boolean;
 }
 
@@ -255,9 +266,11 @@ export async function auditPublication(
     const applied =
       worktreeMatches(worktree, entry.after) &&
       (entry.staged ? indexMatches(index, afterIndex) : indexMatches(index, entry.before.index));
+    // The pre-apply state is compared by content hash as well as mode, so a path whose file was
+    // written but whose index entry was not updated reads as "neither", never as restored.
     const restored =
       worktreeMatchesBefore(worktree, entry.before) && indexMatches(index, entry.before.index);
-    audits.push({ path: entry.path, applied, restored: restored && !applied });
+    audits.push({ path: entry.path, applied, restored });
   }
   return audits;
 }
@@ -321,15 +334,16 @@ async function restoreIndexEntry(repoPath: string, entry: PublishEntry): Promise
 }
 
 export interface RollbackResult {
+  /** Paths this call restored to their recorded pre-apply state. */
   restored: string[];
-  /** Paths whose live content matched neither the pre-apply nor the integrated content. */
+  /** Paths still not matching their pre-apply state after the restore attempt. */
   skipped: string[];
 }
 
 /**
- * Restore every entry that still carries the integrated content. Already-restored and
- * externally-modified paths are left alone, so the routine is idempotent and never overwrites
- * content the reconciliation engine did not write.
+ * Restore every entry that does not already carry its recorded pre-apply state, whether the
+ * interruption left the integrated content in place or only half of it. Paths that already match
+ * the pre-apply state are left untouched, so the routine is idempotent.
  */
 export async function rollbackPublication(options: {
   payload: PublishJournalPayload;
@@ -338,9 +352,8 @@ export async function rollbackPublication(options: {
   const { payload, writer } = options;
   const repoPath = payload.repoPath;
   const audits = await auditPublication(repoPath, payload);
-  const toRestore = payload.entries.filter((_, index) => audits[index]?.applied === true);
-  const skipped = audits.filter((audit) => !audit.applied && !audit.restored).map((a) => a.path);
-  if (toRestore.length === 0) return { restored: [], skipped };
+  const toRestore = payload.entries.filter((_, index) => audits[index]?.restored !== true);
+  if (toRestore.length === 0) return { restored: [], skipped: [] };
 
   const paths = toRestore.filter((entry) => entry.before.worktreeExists).map((entry) => entry.path);
   const preImages = await materializePreApply(repoPath, payload.preApplyCommit, paths);
@@ -351,6 +364,11 @@ export async function rollbackPublication(options: {
       await restoreIndexEntry(repoPath, entry);
       restored.push(entry.path);
     }
+    // The rollback is complete only when every path verifiably matches its pre-apply state.
+    const verified = await auditPublication(repoPath, payload);
+    const skipped = payload.entries
+      .filter((_, index) => verified[index]?.restored !== true)
+      .map((entry) => entry.path);
     return { restored, skipped };
   } finally {
     await preImages.dispose();

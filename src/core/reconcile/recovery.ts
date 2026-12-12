@@ -96,6 +96,18 @@ export async function recoverInterruptedIntegrations(
             payload,
             writer: resolveWriter(undefined),
           });
+          if (rollback.skipped.length > 0) {
+            // The restore could not be completed: keep the entry started so a later recovery
+            // finishes it instead of closing the journal over a modified parent.
+            return {
+              journalId: entry.id,
+              integrationId: payload.integrationId,
+              parentWorkspaceId: payload.parentWorkspaceId,
+              action: "needs_review",
+              restored: rollback.restored,
+              skipped: rollback.skipped,
+            };
+          }
           registry.journal.rollBack(entry.id, {
             ...payload,
             recovered: "rolled_back",
@@ -106,7 +118,7 @@ export async function recoverInterruptedIntegrations(
             journalId: entry.id,
             integrationId: payload.integrationId,
             parentWorkspaceId: payload.parentWorkspaceId,
-            action: rollback.skipped.length > 0 ? "needs_review" : "rolled_back",
+            action: "rolled_back",
             restored: rollback.restored,
             skipped: rollback.skipped,
           };

@@ -7,6 +7,7 @@
 import { type ChangeEntry, mergeTrees } from "../git/index.ts";
 import { assertFence, defaultStateDir } from "../registry/index.ts";
 import {
+  changedPathsBetween,
   readParentGeneration,
   readParentState,
   readPathStates,
@@ -21,6 +22,7 @@ import {
   publishCandidate,
   resolveWriter,
 } from "./publish.ts";
+import { verifyRoleProtection } from "./roles.ts";
 import {
   type IntegrateChangesetOptions,
   type IntegrateChangesetResult,
@@ -61,6 +63,24 @@ export async function integrateChangeset(
 ): Promise<IntegrateChangesetResult> {
   const { parentWorkspaceId, changeset, registry } = options;
   const stateDir = options.stateDir ?? defaultStateDir();
+
+  // Role protection is enforced here rather than only in the orchestrator, so a direct caller
+  // cannot publish a result the producing role may not reconcile.
+  if (verifyRoleProtection(changeset.role, changeset.changes).unexpected.length > 0) {
+    return {
+      applied: false,
+      mergedTreeHash: null,
+      candidateTreeHash: null,
+      changedPaths: [],
+      conflictPaths: [],
+      journalId: null,
+      parentRevision: null,
+      parentGeneration: "",
+      publishedGeneration: null,
+      failure: "role_violation",
+    };
+  }
+
   const topLevel = await repositoryTopLevel(options.repoPath);
 
   return withParentLock(stateDir, parentWorkspaceId, options.lockTimeoutMs, async () => {
@@ -80,7 +100,6 @@ export async function integrateChangeset(
       theirs: changeset.resultTreeHash,
     });
 
-    const deltaPaths = deltaPathsOf(changeset.changes);
     if (!merge.clean || merge.treeHash === null) {
       return {
         applied: false,
@@ -97,8 +116,15 @@ export async function integrateChangeset(
     }
 
     const mergedTreeHash = merge.treeHash;
-    if (deltaPaths.length === 0) {
-      // Nothing to apply: report success without writing a journal entry.
+    // Publish the delta between the parent worktree and the merged candidate, not the paths the
+    // worker named: a parent rename, move or typechange reaches the merge under its new path.
+    const publishPaths = await changedPathsBetween(
+      topLevel,
+      detection.worktreeTreeHash,
+      mergedTreeHash,
+    );
+    if (publishPaths.length === 0) {
+      // The parent already holds the merged content: report success without a journal entry.
       return {
         applied: true,
         mergedTreeHash,
@@ -118,7 +144,7 @@ export async function integrateChangeset(
     const entries = await planEntries({
       repoPath: topLevel,
       mergedEntries,
-      deltaPaths,
+      deltaPaths: publishPaths,
       unstaged: pathStates.unstaged,
       untracked: pathStates.untracked,
     });

@@ -135,6 +135,28 @@ export async function readParentState(
   };
 }
 
+/**
+ * Repository-relative paths whose content or mode differs between two trees. Renames surface as
+ * the deletion of the old path plus the addition of the new one, so every path a publication has
+ * to write is present.
+ */
+export async function changedPathsBetween(
+  repoPath: string,
+  fromTree: string,
+  toTree: string,
+): Promise<string[]> {
+  const { stdout } = await runGit(repoPath, [
+    "diff-tree",
+    "-r",
+    "-z",
+    "--no-commit-id",
+    "--name-only",
+    fromTree,
+    toTree,
+  ]);
+  return [...new Set(nulTokens(stdout))];
+}
+
 /** Every entry of a tree, keyed by repository-relative path. */
 export async function treeEntries(
   repoPath: string,
