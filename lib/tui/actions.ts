@@ -16,6 +16,7 @@ import {
   resumeWorkspace,
   suspendWorkspace,
 } from "../lifecycle/index.ts";
+import { diagnosticsLines } from "../manager.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
@@ -403,6 +404,10 @@ export function createManagerActions(
 
     async discardIntegration(integrationId) {
       return await decideIntegration(integrationId, "discard");
+    },
+
+    async diagnostics() {
+      return { ok: true, message: diagnosticsLines(state).join("\n") };
     },
 
     async reload() {

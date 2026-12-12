@@ -147,6 +147,10 @@ export function fakeActions(
       calls.push(`executeCleanup:${scope}:${token === undefined ? "none" : "token"}`);
       return pick("executeCleanup");
     },
+    async diagnostics() {
+      calls.push("diagnostics");
+      return pick("diagnostics");
+    },
     async reload() {
       calls.push("reload");
       return options.reloadData ?? managerData();

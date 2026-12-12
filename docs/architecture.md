@@ -44,15 +44,15 @@ The package ships no launcher and no `bin`: first-prompt routing happens inside 
 | `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
 
 `lib/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
-and renders it as `key: value` lines. `/workspace-status` renders the same report through
-`diagnosticsLines` in `lib/commands.ts`.
+and renders it as `key: value` lines. The `/workspace` panel shows that report on `V`, through
+`diagnosticsLines` in `lib/manager.ts`.
 
-Session restore is reachable from `/workspace-restore [name or id]` (`lib/restore.ts`) and from
-`Enter` on an archived row of the `/workspace` recovery group; the Pi bootstrap calls
+Session restore is reachable from `Enter` on an archived row of the `/workspace` recovery group,
+which calls `lib/restore.ts`; the Pi bootstrap calls
 `discoverProjectSessions` once on `session_start` (`lib/discovery.ts`), resolving the Pi session
 directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
 that order. A missing or unreadable session directory degrades to a quiet skip that only
-`/workspace-status` reports.
+the `/workspace` panel reports it on `V`.
 
 `relocateWorkspace` records the intended move as `pendingMove` when `relocation.deferred` is true.
 Startup reconciliation (`reconcileOnStartup`, called by the Pi bootstrap) applies every

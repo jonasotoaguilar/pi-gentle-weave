@@ -139,6 +139,8 @@ export interface ManagerActions {
   integrateIntegration(integrationId: string): Promise<ActionResult>;
   /** Drop the retained change. */
   discardIntegration(integrationId: string): Promise<ActionResult>;
+  /** The diagnostics report, as stable `key: value` lines. */
+  diagnostics(): Promise<ActionResult>;
   reload(): Promise<ManagerData>;
 }
 

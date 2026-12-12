@@ -108,7 +108,8 @@ describe("evaluateWriteGuard", () => {
 
   it("keeps the message templates stable for the commands and diagnostics", () => {
     expect(PRIMARY_CHECKOUT_REASON).toContain("pi-workspaces");
-    expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
+    expect(MISSING_WORKSPACE_REASON).toContain("/workspace");
+    expect(MISSING_WORKSPACE_REASON).toContain("press V");
   });
 
   it("tells the user to resend the prompt or open /workspace, not to use the launcher", () => {

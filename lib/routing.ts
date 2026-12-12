@@ -100,7 +100,7 @@ export function routeFailedNotice(reason: string, workspace: WorkspaceRecord | n
   const leftover =
     workspace === null
       ? ""
-      : ` The provisional workspace ${workspace.displayName} (${workspace.path}) was left unused for /workspace-cleanup.`;
+      : ` The provisional workspace ${workspace.displayName} (${workspace.path}) was left unused for the /workspace cleanup action (C).`;
   return {
     kind: "error",
     message: `pi-workspaces: ${reason}, so your prompt was NOT sent.${leftover} Nothing was written in the primary checkout; send the prompt again to retry, or run /workspace to choose a workspace first.`,

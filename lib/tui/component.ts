@@ -91,6 +91,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let choice: ChoiceState | null = null;
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
+  /** The diagnostics report, shown in the detail column while it is open. */
+  let details: readonly string[] | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
   let cache: { width: number; revision: number; lines: string[] } | null = null;
@@ -525,6 +527,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       cleanupAction();
       return;
     }
+    if (pressedLetter(input, "V")) {
+      void track(async () => {
+        const report = await actions.diagnostics();
+        details = report.ok ? report.message.split("\n") : null;
+        notice = {
+          ok: report.ok,
+          message: report.ok
+            ? "diagnostics in the right column · V again to close"
+            : report.message,
+        };
+        changed();
+      });
+      return;
+    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
@@ -704,6 +720,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         choice,
         confirm: confirm === null ? null : { message: confirm.message },
         notice,
+        details,
         busy,
       });
       cache = { width, revision, lines };

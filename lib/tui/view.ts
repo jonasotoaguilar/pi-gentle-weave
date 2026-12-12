@@ -160,7 +160,7 @@ export function visibleEntries(
       const action =
         workspace.status === "archived"
           ? "Enter restores it from its recorded branch and revision"
-          : "Enter reports why it cannot be restored · recovery actions in /workspace-status";
+          : "Enter reports why it cannot be restored · recovery actions: V shows diagnostics";
       push({ kind: "recovery", workspace }, `! ${workspaceSummary(workspace, now)} · ${action}`);
     }
   }
@@ -219,6 +219,8 @@ export interface RenderInput {
   choice?: { title: string; options: readonly string[]; index: number } | null;
   confirm?: { message: string } | null;
   notice?: { ok: boolean; message: string } | null;
+  /** Diagnostics report lines shown in the detail column. */
+  details?: readonly string[] | null;
   busy?: boolean;
 }
 
@@ -320,6 +322,15 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null): string
   const { theme, view, now } = input;
   const viewport = input.viewport ?? DEFAULT_VIEWPORT;
   const lines: string[] = [];
+  const details = input.details;
+  if (details !== null && details !== undefined) {
+    lines.push(paneTitle("Diagnostics", false, theme));
+    for (const line of details.slice(0, viewport + 2)) lines.push(line);
+    if (details.length > viewport + 2) {
+      lines.push(theme.fg("dim", `(${details.length - viewport - 2} more lines)`));
+    }
+    return lines;
+  }
 
   if (focused?.kind === "external") {
     lines.push(theme.fg("muted", "unmanaged external worktree; sessions are not tracked here"));
@@ -429,6 +440,7 @@ export function actionBar(view: ManagerViewState, focused: ManagerEntry | null):
     "R rename",
     "D archive",
     "C cleanup",
+    "V diagnostics",
     "Tab sessions",
     "Esc close",
   ].join(" · ");
