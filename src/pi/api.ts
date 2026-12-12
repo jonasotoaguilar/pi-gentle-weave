@@ -131,6 +131,32 @@ export interface PiToolInfo {
   parameters?: unknown;
 }
 
+/** What a custom tool hands back to the model (docs/extensions.md#custom-tools). */
+export interface PiToolExecutionResult {
+  content: readonly unknown[];
+  details?: unknown;
+  terminate?: boolean;
+}
+
+/** A custom tool registered with `pi.registerTool()`; `parameters` is plain JSON Schema. */
+export interface PiToolDefinition {
+  name: string;
+  label?: string;
+  description: string;
+  /** One-line entry in the default system prompt's `<tools>` section. */
+  promptSnippet?: string;
+  /** Bullets appended to `<rules>`; each one must name its tool. */
+  promptGuidelines?: readonly string[];
+  parameters: unknown;
+  execute(
+    toolCallId: string,
+    params: unknown,
+    signal: unknown,
+    onUpdate: unknown,
+    ctx: PiContext,
+  ): Promise<PiToolExecutionResult>;
+}
+
 /** Result of a session replacement (`switchSession`, `newSession`). */
 export interface PiSessionReplacement {
   cancelled: boolean;
@@ -213,6 +239,7 @@ export interface PiHost {
     ) => Promise<PiMessageEndResult | undefined> | PiMessageEndResult | undefined,
   ): () => void;
   registerCommand(name: string, definition: PiCommandDefinition): void;
+  registerTool(definition: PiToolDefinition): void;
   /**
    * Submit a user message. With `expandPromptTemplates` a `/command` text runs the extension
    * command, which is how an `input` handler (whose context has no `switchSession`) reaches one.

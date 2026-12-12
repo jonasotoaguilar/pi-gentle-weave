@@ -15,6 +15,7 @@ import type {
   PiReplacedContext,
   PiSessionReplacement,
   PiSessionSwitchOptions,
+  PiToolDefinition,
   PiToolInfo,
   PiUi,
 } from "../../src/pi/api.ts";
@@ -31,6 +32,8 @@ export type Handler = (event: unknown, ctx: PiContext) => unknown;
 export interface FakePi extends PiHost {
   readonly events: Map<string, Handler[]>;
   readonly commands: Map<string, PiCommandDefinition>;
+  /** Custom tools registered through `registerTool`, by name. */
+  readonly tools: Map<string, PiToolDefinition>;
   readonly notifications: PiNotice[];
   readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
   /** Messages submitted through `sendUserMessage`, in order. */
@@ -58,6 +61,7 @@ export interface FakePiOptions {
 export function createFakePi(options: FakePiOptions = {}): FakePi {
   const events = new Map<string, Handler[]>();
   const commands = new Map<string, PiCommandDefinition>();
+  const tools = new Map<string, PiToolDefinition>();
   const notifications: PiNotice[] = [];
   const sentMessages: Array<{ customType: string; content: string; display: boolean }> = [];
 
@@ -130,6 +134,9 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     registerCommand(name: string, definition: PiCommandDefinition) {
       commands.set(name, definition);
     },
+    registerTool(definition: PiToolDefinition) {
+      tools.set(definition.name, definition);
+    },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
     sendMessage(message: { customType: string; content: string; display: boolean }) {
@@ -141,6 +148,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     ...pi,
     events,
     commands,
+    tools,
     notifications,
     sentMessages,
     userMessages,

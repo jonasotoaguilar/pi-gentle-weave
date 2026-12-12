@@ -13,6 +13,8 @@
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace`, `/workspace-new`, `/workspace-restore`, `/workspace-status`,
  *   `/workspace-cleanup`.
+ * - `registerTool`: `workspace_reconcile`, the root parent's decision surface for a retained
+ *   worker result (inspect / integrate / discard; it never commits).
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
  * path falls back silently to writing in the primary checkout.
@@ -34,6 +36,7 @@ import { evaluateWriteGuard } from "./guard.ts";
 import { orchestratorInjection } from "./prompt.ts";
 import { createPromptSlot, holdFirstPrompt } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
+import { reconcileToolDefinition } from "./tool-reconcile.ts";
 
 export interface ExtensionOptions {
   /** Durable state directory; defaults to the registry state dir (`PI_WORKSPACES_STATE_DIR`). */
@@ -205,6 +208,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   registerWorkspaceCommands(host, { state: () => state, slot });
+  host.registerTool(reconcileToolDefinition({ state: () => state }));
 
   return {
     state: () => state,
