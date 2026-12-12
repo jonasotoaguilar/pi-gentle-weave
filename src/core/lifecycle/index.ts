@@ -6,6 +6,8 @@
  * guarded and archival-first, and provisional cleanup fails closed on every unknown condition.
  */
 
+export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
+export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
 export {
   createChildWorkspace,
   createRootWorkspace,
