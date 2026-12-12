@@ -27,9 +27,12 @@
     "README.md",
     "LICENSE"
   ],
+  "bin": {
+    "pi-workspaces": "./src/cli/launch.ts"
+  },
   "pi": {
     "extensions": [
-      "./src/extension.ts"
+      "./src/pi/extension.ts"
     ]
   },
   "scripts": {

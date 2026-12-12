@@ -52,3 +52,20 @@ Evidence gathered by reading the installed runtimes; **nothing here is a runtime
 The first-prompt and cwd-rebuild gaps mean lazy provisioning cannot be claimed as specified. Per the PRD, validate a
 supported alternative (for example eager provisional creation with safe unused cleanup) and never fall back silently
 to the primary checkout.
+
+## Launcher limitation (Pi 1.10)
+
+Lazy first-prompt routing is not supported: `input` cannot hold or defer a prompt, and a running
+session cannot be rebuilt on another cwd in place (see the matrix above). The supported alternative
+is the `pi-workspaces` launcher, which resolves the repository and configuration, creates or reuses
+a managed root workspace, and execs Pi inside it with the remaining arguments. Limits of this build:
+
+- Every invocation reuses the latest managed root workspace of the repository unless `--new` or
+  `--name` is given; the extension cannot move an existing conversation to another workspace.
+- A session that starts in the primary checkout stays unbound: nothing is created and write-family
+  tools are blocked with a message pointing at the launcher. Read-only tools keep working.
+- A conversation whose recorded workspace is missing gets a recovery notice instead of a silent
+  switch to another checkout.
+- Integration completion is reported through a separate correlated message (`tool_result`, or the
+  `gentle-agents.result` custom message for background runs) because no supported pre-delivery
+  completion hook exists. Execution status and integration status are reported separately.
