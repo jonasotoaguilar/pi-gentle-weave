@@ -76,3 +76,9 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 - L15: "la arquitectura esta bien, o sea el naming y demas? en gentle shell esta diferente... para un plugin en pi no seria lib/ extensions/..."
 - L16: "igual no entendi, es paqueet cli de que es?"
 - L17: "y no entiendo la division de core y pi/ porque una carpeta de pi dentro de un plugin de pi/ ... deberia ser solo lib y sus modulos dentro, piensa"
+
+## Slice boundary and delivery shape
+
+Phase 3 is published as ONE pull request on `feat/first-prompt-routing` against `main`, at the user's instruction ("haz pr merge de lo que llevamos"). It carries 31 commits and about 6.2k authored changed lines, far past the ~400-line review slice; the boundary is recorded here because the user chose a single PR over a chained sequence. Review order that keeps the slices readable: routed session file and first-prompt router, then child snapshot and delegation parent, then retain/decide, then roles and agent names, then the completion wiring. The remaining tasks (B3, A5, B4, B5, R1, B6, independent verification) continue on a fresh branch.
+
+Known gap shipped by this PR: the completion block tells the parent to decide with `workspace_reconcile`, and that tool is not registered yet (B3), so a retained change can only be resolved by hand or by the next branch. The retained work is never lost: the child worktree and the pinned changeset stay on disk.
