@@ -58,7 +58,7 @@ describe("workspace commands", () => {
     expect(report).toContain("target.gentleShell: ");
     expect(report).toContain("adapter.capability.toolCallMutation:");
     expect(report).toContain("adapter.capability.completionHook: unsupported");
-        expect(report).toContain("session.mapping: unbound");
+    expect(report).toContain("session.mapping: unbound");
     expect(report).toContain("workspace.id: <none>");
     expect(report).toContain("workspace.lease: ");
     expect(report).toContain("integration.count: 1");
