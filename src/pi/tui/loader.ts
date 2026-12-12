@@ -6,6 +6,7 @@
  * "unknown" instead of inventing a value, and no load path throws into the TUI.
  */
 
+import { existsSync } from "node:fs";
 import { statusFacts } from "../../core/git/status.ts";
 import type { ExternalWorktree } from "../../core/lifecycle/index.ts";
 import type { Registry } from "../../core/registry/index.ts";
@@ -96,6 +97,7 @@ async function loadWorkspace(
     provenance: workspace.provenance,
     branch: workspace.branch,
     path: workspace.path,
+    directoryExists: existsSync(workspace.path),
     dirty,
     lease,
     lastActivityAt: workspace.lastActivityAt,

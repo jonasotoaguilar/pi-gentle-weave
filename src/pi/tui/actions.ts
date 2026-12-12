@@ -17,6 +17,7 @@ import {
 } from "../../core/lifecycle/index.ts";
 import { moveConversation } from "../../core/session/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup.ts";
+import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
@@ -175,6 +176,13 @@ export function createManagerActions(state: RuntimeState): ManagerActions {
       } catch (error) {
         return { ok: false, message: message(error) };
       }
+    },
+
+    async restoreWorkspace(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      const outcome = await restoreArchived(state, workspaceId);
+      return { ok: outcome.ok, message: outcome.message };
     },
 
     async moveConversation(workspaceId) {

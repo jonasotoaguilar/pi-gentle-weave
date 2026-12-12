@@ -50,6 +50,8 @@ export interface WorkspaceRow {
   provenance: string;
   branch: string | null;
   path: string;
+  /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
+  directoryExists: boolean;
   /** null when Git state could not be read. */
   dirty: boolean | null;
   /** Lease description, or null when no lease is held. */
@@ -107,6 +109,8 @@ export interface ManagerActions {
   suspendOrResume(workspaceId: string): Promise<ActionResult>;
   rename(workspaceId: string, displayName: string): Promise<ActionResult>;
   archive(workspaceId: string): Promise<ActionResult>;
+  /** Restore an archived workspace from its recorded branch and revision. */
+  restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   moveConversation(workspaceId: string): Promise<ActionResult>;
   resumeSession(sessionId: string): Promise<ActionResult>;
   newConversation(workspaceId: string): Promise<ActionResult>;

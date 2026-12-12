@@ -43,6 +43,7 @@ export function workspaceRow(overrides: Partial<WorkspaceRow> = {}): WorkspaceRo
     provenance: "manual",
     branch: "workspace/1",
     path: "/tmp/managed/workspace-1",
+    directoryExists: true,
     dirty: null,
     lease: null,
     lastActivityAt: 0,
@@ -104,6 +105,10 @@ export function fakeActions(
     async archive(id) {
       calls.push(`archive:${id}`);
       return pick("archive");
+    },
+    async restoreWorkspace(id) {
+      calls.push(`restoreWorkspace:${id}`);
+      return pick("restoreWorkspace");
     },
     async moveConversation(id) {
       calls.push(`moveConversation:${id}`);

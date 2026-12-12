@@ -282,6 +282,13 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
     reconcile: input.reconcile ?? null,
     stateDir: input.stateDir ?? "/tmp/pi-workspaces-state",
     sessionId: input.sessionId ?? "session-1",
+    discovery: {
+      sessionDir: null,
+      source: null,
+      imported: 0,
+      skipped: 0,
+      unavailable: "discovery did not run in this session",
+    },
     binding: input.binding,
     lease: input.lease ?? null,
     notified: new Set<string>(),

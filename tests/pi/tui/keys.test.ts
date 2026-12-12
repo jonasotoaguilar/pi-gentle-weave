@@ -183,7 +183,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("suspendOrResume:ws-1");
   });
 
-  it("keeps actions read-only for external and recovery rows", async () => {
+  it("keeps external rows read-only and offers restore on archived rows", async () => {
     const external = { path: "/tmp/external", branch: "spike", detached: false };
     const archived = workspaceRow({
       id: "ws-old",
@@ -203,9 +203,54 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("adoption required");
 
     view.input(KEY.down); // archived recovery row
+    expect(view.render()).toContain("Enter restores");
     view.input("D");
+    expect(view.calls.filter((call) => call.startsWith("archive"))).toEqual([]);
+
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("restoreWorkspace:ws-old");
+    expect(view.calls).toContain("reload");
+  });
+
+  it("confirms before a restore that recreates a missing directory", async () => {
+    const archived = workspaceRow({
+      id: "ws-gone",
+      displayName: "removed-work",
+      status: "archived",
+      provenance: "automatic",
+      branch: "workspace/gone",
+      directoryExists: false,
+    });
+    const view = harness({ data: managerData({ workspaces: [archived] }) });
+
+    view.input(KEY.enter);
+    expect(view.render()).toContain("Restore workspace removed-work");
+    expect(view.render()).toContain("nothing is deleted");
     expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("recovery actions");
+
+    view.input("y");
+    await view.settle();
+    expect(view.calls).toContain("restoreWorkspace:ws-gone");
+    expect(view.calls).toContain("reload");
+  });
+
+  it("restores an archived row whose directory is intact without a confirmation", async () => {
+    const archived = workspaceRow({
+      id: "ws-intact",
+      displayName: "intact-work",
+      status: "archived",
+      provenance: "automatic",
+      directoryExists: true,
+    });
+    const view = harness({ data: managerData({ workspaces: [archived] }) });
+
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls).toContain("restoreWorkspace:ws-intact");
+    expect(view.calls).toContain("reload");
+    expect(view.render()).not.toContain("Restore workspace intact-work?");
   });
 
   it("renders branch, dirty, lease, activity, sessions and pending relocation details", () => {
