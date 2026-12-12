@@ -169,6 +169,10 @@ stateDiagram-v2
 - **While it runs, nothing is merged or removed.** `integrate`, `discard` (and the panel keys `I` and
   `X`) refuse before touching anything, and cleanup refuses both the child and its parent.
   `inspect` keeps working.
+- **A decision and a continuation exclude each other.** Both take the parent workspace's lock: a
+  decision re-checks the delegation after taking it and claims the integration as `integrating`, and
+  the continuation marks `running` only while holding the same lock and only if no integration of the
+  delegation is `integrating`. If the lock is held, the continuation is refused and changes nothing.
 - **The next completion supersedes the previous one.** Captures of one delegation run one at a time,
   so overlapping completions leave exactly one `pending` integration and the earlier ones
   `discarded`. A completion event that was already handled is ignored and writes nothing, and a
@@ -178,7 +182,8 @@ Known limits:
 
 - If the continued agent never reports a result (it was abandoned, or its session ended), the
   delegation stays `running` and the actions above keep refusing it. There is no command to release it:
-  continue the same task again and let it finish or cancel it, so that a result is recorded.
+  continue the same task again and let it finish, so that a terminal result is recorded. A
+  cancellation on its own is not observed and does not release it.
 - The same attempt delivered through both result channels carries no shared identity, so it is handled
   as two completions. This is harmless because the second one supersedes the first.
 - Continuing a worker whose result was already integrated or discarded is not handled: its child
