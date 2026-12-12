@@ -651,6 +651,21 @@ describe("delegations", () => {
     expect(registry.delegations.list({ parentWorkspaceId: parent.id })).toHaveLength(1);
   });
 
+  it("attaches a native task id to a delegation created before the launch", () => {
+    const repository = seedRepository();
+    const parent = seedWorkspace(repository.id, { id: "ws-parent-attach" });
+    const delegation = registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    expect(delegation.taskId).toBeNull();
+
+    const attached = registry.delegations.attachTask(delegation.id, "task-late");
+    expect(attached.taskId).toBe("task-late");
+    expect(must(registry.delegations.getByTaskId("task-late")).id).toBe(delegation.id);
+    expect(registry.delegations.attachTask(delegation.id, "task-late").taskId).toBe("task-late");
+  });
+
   it("rejects two delegations with the same task id", () => {
     const repository = seedRepository();
     const parent = seedWorkspace(repository.id, { id: "ws-parent-dup" });

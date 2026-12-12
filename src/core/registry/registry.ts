@@ -226,6 +226,7 @@ export interface Registry {
     getByTaskId(taskId: string): DelegationRecord | null;
     list(filter?: DelegationFilter): DelegationRecord[];
     attachChild(id: DelegationId, childWorkspaceId: WorkspaceId): DelegationRecord;
+    attachTask(id: DelegationId, taskId: string): DelegationRecord;
     setExecutionStatus(id: DelegationId, status: ExecutionStatus): DelegationRecord;
     setIntegrationStatus(id: DelegationId, status: IntegrationStatus): DelegationRecord;
   };
@@ -906,6 +907,16 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         params,
         mapDelegation,
       );
+    },
+    attachTask(id, taskId) {
+      return withTransaction(db, () => {
+        db.prepare("UPDATE delegations SET task_id = ?, updated_at = ? WHERE id = ?").run(
+          taskId,
+          now(),
+          id,
+        );
+        return requireDelegation(id);
+      });
     },
     attachChild(id, childWorkspaceId) {
       return withTransaction(db, () => {
