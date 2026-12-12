@@ -1,3 +1,4 @@
+import { captureSnapshot } from "../git/index.ts";
 import { newId, shortId } from "../ids.ts";
 import {
   childPath,
@@ -8,6 +9,7 @@ import {
   resolveWorkspaceName,
   slugify,
 } from "../naming/index.ts";
+import { provisionWorkspace } from "../provision/index.ts";
 import type { Lifecycle, Provenance, RepositoryRecord, WorkspaceRecord } from "../types.ts";
 import { isActiveChild } from "./blockers.ts";
 import {
@@ -197,8 +199,9 @@ async function resolveBaseRevision(
 
 /**
  * Create a temporary child workspace of one delegation attempt. Explore runs without a child
- * workspace; worker and verify get a detached worktree under the configured child root. Creation
- * is refused while the configured concurrency bound is already reached.
+ * workspace; worker and verify get a detached worktree under the configured child root, based on
+ * the parent's snapshot and provisioned like a root workspace. Creation is refused while the
+ * configured concurrency bound is already reached.
  */
 export async function createChildWorkspace(
   options: ChildWorkspaceOptions,
@@ -260,8 +263,6 @@ async function createChildLocked(
   if (active >= limit) throw new ChildWorkspaceLimitError(limit, active);
 
   const path = current?.path ?? childPath(repository.primaryPath, short, env.config);
-  const baseRevision =
-    current?.baseRevision ?? (await resolveParentRevision(env, parent, repository));
   const displayName = provisionalName(short);
 
   const journalId = env.registry.journal.start(
@@ -279,13 +280,15 @@ async function createChildLocked(
       namingSource: "provisional",
       path,
       branch: null,
-      baseRevision,
+      // The snapshot commit is only known after the capture below; it is recorded on completion.
+      baseRevision: null,
       parentWorkspaceId: parent.id,
       lifecycle: "provisional",
     });
   }
 
   try {
+    const baseRevision = await resolveChildBaseRevision(env, parent, id, path, current);
     if (!(await pathExists(path))) {
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
@@ -301,6 +304,14 @@ async function createChildLocked(
       );
     }
     await env.git.writeIdentityMarker(adminDir, id);
+    // Tracked and eligible untracked source is already in the snapshot, so provisioning adds only
+    // the allowlisted local files and the dependencies; `materialize` is deliberately not passed.
+    await provisionWorkspace({
+      sourcePath: parent.path,
+      workspacePath: path,
+      allowlist: env.config.provisioning.allowlist,
+      nodeModules: env.config.provisioning.nodeModules,
+    });
     const created = env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch: null,
@@ -335,19 +346,30 @@ async function createChildLocked(
   }
 }
 
-async function resolveParentRevision(
+/**
+ * Resolve the base the child is born from: the parent's snapshot (uncommitted work included),
+ * pinned on a private ref for as long as the child exists. The parent lock of the caller is the
+ * safe boundary of the capture, so no other lifecycle operation mutates the parent meanwhile.
+ *
+ * A retried creation reuses the recorded base; an interrupted one whose record lost it is pinned
+ * to the revision its worktree already has.
+ */
+async function resolveChildBaseRevision(
   env: LifecycleEnv,
   parent: WorkspaceRecord,
-  repository: RepositoryRecord,
+  id: string,
+  path: string,
+  current: WorkspaceRecord | null,
 ): Promise<string> {
-  if (parent.baseRevision !== null) return parent.baseRevision;
-  if (await pathExists(parent.path)) {
-    const revision = await headRevision(env.git, parent.path);
+  if (current !== null && current.baseRevision !== null) return current.baseRevision;
+  if (await pathExists(path)) {
+    const revision = await headRevision(env.git, path);
     if (revision !== null) return revision;
+    throw new LifecycleError(`the interrupted child worktree has no revision: ${path}`);
   }
-  const fallback = await headRevision(env.git, repository.primaryPath);
-  if (fallback === null) {
-    throw new LifecycleError(`cannot resolve a base revision for workspace ${parent.id}`);
+  if (!(await pathExists(parent.path))) {
+    throw new LifecycleError(`cannot snapshot the parent workspace: ${parent.path} does not exist`);
   }
-  return fallback;
+  const snapshot = await captureSnapshot(parent.path, { snapshotId: id });
+  return snapshot.commitHash;
 }

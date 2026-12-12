@@ -6,7 +6,7 @@ import type { LifecycleContext } from "../../../src/core/lifecycle/index.ts";
 import { WorkspaceBlockedError } from "../../../src/core/lifecycle/index.ts";
 import type { Registry } from "../../../src/core/registry/index.ts";
 import { openRegistry } from "../../../src/core/registry/index.ts";
-import { commitAll, makeRepo } from "../git/helpers.ts";
+import { commitAll, git, makeRepo, readIndexBytes } from "../git/helpers.ts";
 
 export interface ConfigPatch {
   layout?: Partial<WorkspaceConfig["layout"]>;
@@ -84,6 +84,28 @@ export async function setupLifecycle(patch: ConfigPatch = {}): Promise<Lifecycle
       await rm(stateDir, { recursive: true, force: true });
       await rm(fixture.root, { recursive: true, force: true });
     },
+  };
+}
+
+export interface WorktreeFacts {
+  status: string;
+  head: string;
+  branch: string;
+  stash: string;
+  index: Buffer;
+}
+
+/**
+ * Observable facts a snapshot capture must never change. `status` runs first so its stat-cache
+ * refresh happens before the index is read, in both the "before" and the "after" call.
+ */
+export async function worktreeFacts(path: string): Promise<WorktreeFacts> {
+  return {
+    status: await git(path, ["status", "--porcelain"]),
+    head: (await git(path, ["rev-parse", "HEAD"])).trim(),
+    branch: (await git(path, ["symbolic-ref", "--short", "HEAD"])).trim(),
+    stash: await git(path, ["stash", "list"]),
+    index: await readIndexBytes(path),
   };
 }
 
