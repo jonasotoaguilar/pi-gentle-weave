@@ -18,6 +18,7 @@ import {
   emptyWorkspaceCleanupCandidates,
   removeWorkspace,
 } from "../../lib/lifecycle/index.ts";
+import { retainWorkerResult } from "../../lib/reconcile/index.ts";
 import { acquireLease, processStartMarker } from "../../lib/registry/index.ts";
 import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
@@ -849,7 +850,16 @@ describe("delegation parent", () => {
     const delegation = getDelegation(child.id);
     if (delegation === null) throw new Error("expected the delegation of the child workspace");
     h.registry.delegations.attachTask(delegation.id, "task-42");
-    h.registry.delegations.setIntegrationStatus(delegation.id, "pending");
+    // Only a retained result is resumed: capture one and end the attempt, as a completion does.
+    await writeFile(join(child.path, "worker.ts"), "worker source\n");
+    await retainWorkerResult({
+      registry: h.registry,
+      config: h.config,
+      childWorkspaceId: child.id,
+      stateDir: h.stateDir,
+      lockDir: h.stateDir,
+    });
+    h.registry.delegations.setExecutionStatus(delegation.id, "succeeded");
     const input: Record<string, unknown> = { task_id: "task-42", prompt: "finish" };
 
     const result = await interceptDelegation({

@@ -252,9 +252,7 @@ describe("workspace_reconcile", () => {
     const text = await decided;
 
     expect(blocked).toMatchObject({ block: true });
-    expect((blocked as { reason: string }).reason).toContain(
-      "decision on this retained result is in progress",
-    );
+    expect((blocked as { reason: string }).reason).toContain("another operation");
     expect(input).toEqual({ task_id: "task-1", prompt: "fix the defect" });
     expect(fixture.registry.delegations.get(worker.delegationId)?.executionStatus).toBe(
       "succeeded",
