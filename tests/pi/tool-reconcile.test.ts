@@ -152,14 +152,26 @@ async function parentFacts(): Promise<{ status: string; head: string }> {
   };
 }
 
+/**
+ * What a ref points at, or null when it does not exist.
+ *
+ * Comparing the target, not just its presence, is what catches a pin that was moved or re-pointed
+ * at another object while the state was supposed to stay exactly as it was.
+ */
+async function refTarget(ref: string): Promise<string | null> {
+  const target = await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref]);
+  return target === null ? null : target.trim();
+}
+
 async function refExists(ref: string): Promise<boolean> {
-  return (await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref])) !== null;
+  return (await refTarget(ref)) !== null;
 }
 
 /**
  * Every retained-state row and the parent's Git facts: the state a refused continuation must leave
- * exactly as it was. The database files are not compared byte for byte because every tool call
- * renews the session's writer lease, which writes that heartbeat to the registry.
+ * exactly as it was, including the target each changeset pin points at. The database files are not
+ * compared byte for byte because every tool call renews the session's writer lease, which writes
+ * that heartbeat to the registry.
  */
 async function noWriteFacts(input: {
   children: readonly string[];
@@ -179,13 +191,10 @@ async function noWriteFacts(input: {
     },
     children: input.children.map((path) => [path, existsSync(path)] as const),
     refs: await Promise.all(
-      input.integrations.map(
-        async (id) =>
-          [
-            `refs/pi-workspaces/changesets/${id}`,
-            await refExists(`refs/pi-workspaces/changesets/${id}`),
-          ] as const,
-      ),
+      input.integrations.map(async (id) => {
+        const ref = `refs/pi-workspaces/changesets/${id}`;
+        return [ref, await refTarget(ref)] as const;
+      }),
     ),
   };
 }

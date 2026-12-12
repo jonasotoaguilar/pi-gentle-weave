@@ -176,8 +176,19 @@ function changesetRef(integrationId: string): string {
   return `refs/pi-workspaces/changesets/${integrationId}`;
 }
 
+/**
+ * What a ref points at, or null when it does not exist.
+ *
+ * Comparing the target, not just its presence, is what catches a pin that was moved or re-pointed
+ * at another object while the state was supposed to stay exactly as it was.
+ */
+async function refTarget(ref: string): Promise<string | null> {
+  const target = await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref]);
+  return target === null ? null : target.trim();
+}
+
 async function refExists(ref: string): Promise<boolean> {
-  return (await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref])) !== null;
+  return (await refTarget(ref)) !== null;
 }
 
 /** Every integration row of the registry, oldest first per workspace. */
@@ -191,9 +202,10 @@ function integrationRows() {
  * Everything a refused continuation must leave exactly as it was.
  *
  * The retained-state rows are read back from the registry, the parent's HEAD, tree, status and
- * worktree list from Git, and each named child directory and changeset pin from disk. The database
- * files are not compared byte for byte: every tool call, refused or not, renews the session's
- * writer lease, so the registry legitimately gains that one heartbeat page.
+ * worktree list from Git, and each named child directory plus the target of each changeset pin
+ * from the repository. The database files are not compared byte for byte: every tool call,
+ * refused or not, renews the session's writer lease, so the registry legitimately gains that one
+ * heartbeat page.
  */
 async function noWriteFacts(input: {
   children: readonly string[];
@@ -212,22 +224,28 @@ async function noWriteFacts(input: {
     children: input.children.map((path) => [path, existsSync(path)] as const),
     refs: await Promise.all(
       input.integrations.map(
-        async (id) => [changesetRef(id), await refExists(changesetRef(id))] as const,
+        async (id) => [changesetRef(id), await refTarget(changesetRef(id))] as const,
       ),
     ),
   };
 }
 
 /**
- * `noWriteFacts` with the delegation marks blanked, for the one entry a non-strict batch accepts:
- * re-marking it `running` writes only those two columns of that one row.
+ * `noWriteFacts` with the mark columns blanked for the delegations a non-strict batch accepts:
+ * re-marking one of them `running` writes only those two columns of that one row. Every other
+ * delegation, the refused one included, is compared exactly as it was.
  */
-function withoutWrittenMarks(facts: Awaited<ReturnType<typeof noWriteFacts>>) {
+function withoutWrittenMarks(
+  facts: Awaited<ReturnType<typeof noWriteFacts>>,
+  written: readonly string[],
+) {
   return {
     ...facts,
-    delegations: facts.delegations.map(
-      ({ executionStatus: _status, updatedAt: _at, ...row }) => row,
-    ),
+    delegations: facts.delegations.map((delegation) => {
+      if (!written.includes(delegation.id)) return delegation;
+      const { executionStatus: _status, updatedAt: _at, ...row } = delegation;
+      return row;
+    }),
   };
 }
 
@@ -242,6 +260,22 @@ function deleteWorkspaceRow(workspaceId: string): void {
   try {
     db.exec("PRAGMA foreign_keys = ON");
     db.prepare("DELETE FROM workspaces WHERE id = ?").run(workspaceId);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Delete one integration row, as a lost or repaired registry does.
+ *
+ * The retained changeset record and the pin under `refs/pi-workspaces/changesets/` stay on disk:
+ * only the row that named them is gone, so the retained data outlives the row that recorded it.
+ */
+function deleteIntegrationRow(integrationId: string): void {
+  const db = new DatabaseSync(fixture.registry.dbPath);
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    db.prepare("DELETE FROM integrations WHERE id = ?").run(integrationId);
   } finally {
     db.close();
   }
@@ -799,7 +833,7 @@ describe("continuing a retained worker", () => {
     expect(result).toMatchObject({ block: true });
     const staleReason = (result as { reason: string }).reason;
     // The claim is all the row proves: the message reports it and the possibilities it leaves,
-    // never which one happened.
+    // never which one happened, and it promises the retry only while the data is intact.
     expect(staleReason).toContain(`integration ${worker.integrationId}`);
     expect(staleReason).toContain("marked integrating");
     expect(staleReason).toContain("may still be running");
@@ -807,8 +841,9 @@ describe("continuing a retained worker", () => {
     expect(staleReason).toContain("nothing was changed");
     expect(staleReason).toContain("Repeat the continuation");
     expect(staleReason).toContain("workspace_reconcile");
-    expect(staleReason).toContain("settles it");
-    expect(staleReason).toContain("retained data is intact");
+    expect(staleReason).toContain("resolves the mark only when the retained data is still intact");
+    expect(staleReason).toContain("child-changed");
+    expect(staleReason).not.toContain("settles it");
     expect(staleReason).not.toContain("an earlier decision");
     expect(staleReason).not.toContain("while it was waiting");
     expect(input).toEqual({ task_id: "task-31", prompt: "fix the defect in the same workspace" });
@@ -855,7 +890,9 @@ describe("continuing a retained worker", () => {
       process.env.PATH = fixture.root;
       result = (await cont("task-pin-unverified")).result;
     } finally {
-      process.env.PATH = pathBefore;
+      // An absent PATH is restored as absent: assigning `undefined` would store the string.
+      if (pathBefore === undefined) delete process.env.PATH;
+      else process.env.PATH = pathBefore;
     }
 
     expect(result).toMatchObject({ block: true });
@@ -874,7 +911,7 @@ describe("continuing a retained worker", () => {
     ).toEqual(snapshot);
   });
 
-  it("refuses a continuation of a delegation that never started", async () => {
+  it("refuses a continuation of a delegation recorded as queued", async () => {
     await start({ piWorkspaces: { strict: true } });
     const worker = await retainedWorker("task-queued");
     fixture.registry.delegations.setExecutionStatus(worker.delegationId, "queued");
@@ -1151,8 +1188,11 @@ describe("continuing a retained worker", () => {
       expect(result).toBeNull();
       expect(executionOf(decided.delegationId)).toBe(decidedBefore);
       expect(executionOf(kept.delegationId)).toBe("running");
-      // The only write of the accepted entry is its own execution mark.
-      expect(withoutWrittenMarks(after)).toEqual(withoutWrittenMarks(snapshot));
+      // The only write of the accepted entry is its own execution mark; the refused row is
+      // compared exactly as it was, `updatedAt` included.
+      expect(withoutWrittenMarks(after, [kept.delegationId])).toEqual(
+        withoutWrittenMarks(snapshot, [kept.delegationId]),
+      );
       const warning = notices.join("\n");
       expect(warning).toContain("pi-workspaces:");
       expect(warning).toContain("its retained result was already discarded");
@@ -1186,7 +1226,7 @@ describe("continuing a retained worker", () => {
     expect(existsSync(worker.childPath)).toBe(true);
 
     // A claim of this delegation is the only case that reports one; it names the possibilities
-    // and promises only the recovery that works while the retained data is intact.
+    // and promises the retry only while the retained data is intact.
     fixture.registry.integrations.setStatus(worker.integrationId, "integrating");
     fixture.registry.delegations.setIntegrationStatus(worker.delegationId, "integrating");
     const { result } = await cont("task-39");
@@ -1197,8 +1237,11 @@ describe("continuing a retained worker", () => {
     expect(interruptedReason).toContain("may have been interrupted");
     expect(interruptedReason).toContain("Repeat the continuation");
     expect(interruptedReason).toContain("workspace_reconcile");
-    expect(interruptedReason).toContain("settles it");
-    expect(interruptedReason).toContain("retained data is intact");
+    expect(interruptedReason).toContain(
+      "resolves the mark only when the retained data is still intact",
+    );
+    expect(interruptedReason).toContain("child-changed");
+    expect(interruptedReason).not.toContain("settles it");
     expect(interruptedReason).toContain("nothing was changed");
     expect(interruptedReason).not.toContain("another operation");
     expect(executionOf(worker.delegationId)).toBe("succeeded");
@@ -1347,6 +1390,78 @@ describe("continuing a retained worker", () => {
     expect(await integrationFor(worker.childWorkspaceId)).toHaveLength(1);
     expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("integrating");
     expect(await loadChangesetRecord(fixture.stateDir, worker.integrationId)).not.toBeNull();
+  });
+
+  it("does not infer execution history from a queued observation", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("review-queued");
+    // A native `queued` observation overwrites the recorded execution status of a task that
+    // already completed and still has a retained pin: the row then proves the status, not the
+    // history of the task.
+    await pi.fire(
+      "tool_result",
+      resultEvent("review-queued-result", "review-queued", "queued"),
+      ctx,
+    );
+    expect(executionOf(worker.delegationId)).toBe("queued");
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+
+    const { result } = await cont("review-queued");
+
+    expect(result).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("recorded as queued"),
+    });
+    expect((result as { reason: string }).reason).not.toContain("never started");
+  });
+
+  it("does not promise that retrying a stale claim settles it", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("review-stale");
+    fixture.registry.integrations.setStatus(worker.integrationId, "integrating");
+    // An edit newer than the capture: the saved record and the pin are still intact, but the
+    // child holds content the retained changeset never captured.
+    await writeFileAt(worker.childPath, "src.ts", "uncaptured edit\n");
+    expect(await loadChangesetRecord(fixture.stateDir, worker.integrationId)).not.toBeNull();
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+
+    const { result } = await cont("review-stale");
+
+    expect(result).toMatchObject({ block: true });
+    // The retry the message used to promise would refuse and leave the mark in place.
+    await expect(reconcile({ action: "discard", id: worker.integrationId })).rejects.toThrow(
+      /child-changed/,
+    );
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("integrating");
+    expect((result as { reason: string }).reason).not.toContain("settles it");
+  });
+
+  it("reports a retained result whose integration row is no longer there", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("review-orphaned-row");
+    deleteIntegrationRow(worker.integrationId);
+    // The row is gone; the changeset record and its pin are not.
+    expect(await loadChangesetRecord(fixture.stateDir, worker.integrationId)).not.toBeNull();
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+    const snapshot = await noWriteFacts({
+      children: [worker.childPath],
+      integrations: [worker.integrationId],
+    });
+
+    const { result } = await cont("review-orphaned-row");
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    // The read establishes that no row was found, not that none was ever recorded.
+    expect(reason).toContain("no retained integration row was found for this delegation");
+    expect(reason).not.toContain("was recorded");
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
   });
 });
 

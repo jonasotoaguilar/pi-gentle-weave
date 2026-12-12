@@ -191,7 +191,8 @@ Known limits:
 - An integration marked `integrating` means a decision is running or was interrupted (for example by
   a crash). A continuation is refused while the mark is there. If it persists once no decision is
   running, inspect the retained result and the parent worktree, then run `workspace_reconcile` on that
-  integration again: when the retained data is intact, the retry settles the stale mark.
+  integration again. The retry settles the mark only when the retained data is still intact: it
+  refuses with `child-changed` when the child worktree holds edits that were not captured.
 - With `strict` off, a refused continuation is only reported and the call runs as the model wrote it,
   as for every other refusal of this package. Only `strict` blocks it.
 - The same attempt delivered through both result channels carries no shared identity, so it is handled

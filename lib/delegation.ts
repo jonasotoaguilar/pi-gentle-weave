@@ -580,8 +580,9 @@ const CONTINUATION_LOCK_WAIT_MS = 250;
  *
  * A `running` delegation is not one of them: the mark itself is idempotent and every guard that
  * matters reads the same field, so re-marking an attempt that is already running is the only way a
- * continuation abandoned without a terminal result is ever recovered. A `queued` delegation has not
- * started yet, so resuming it would mark over an attempt that never ran.
+ * continuation abandoned without a terminal result is ever recovered. A `queued` row is refused:
+ * the read proves the recorded status, not the history of the task, and a continuation marks a
+ * delegation that has already run.
  */
 const UNSTARTED_EXECUTIONS: readonly ExecutionStatus[] = ["queued"];
 
@@ -602,14 +603,15 @@ function parentWorkspaceLockedRefusal(path: string | null): string {
  * A free parent lock does not prove the decision behind the claim stopped: the claim is written
  * under that lock, but a decision may still be working on the state it read, and a decision that
  * was interrupted leaves the same row. The message says what the row records and what may explain
- * it, never which one it is.
+ * it, never which one it is, and it promises only what a retry can: the mark is resolved while the
+ * retained data is intact, and the retry refuses when the child moved past the capture.
  */
 function interruptedDecisionRefusal(integrationId: IntegrationId | null): string {
   const subject =
     integrationId === null
       ? "an integration of this delegation is marked integrating"
       : `integration ${integrationId} of this delegation is marked integrating`;
-  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, workspace_reconcile on that integration settles it while the retained data is intact.`;
+  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, inspect the retained result and the parent worktree; running workspace_reconcile on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
 }
 
 /**
@@ -705,7 +707,7 @@ function continuationRefusalUnderLock(state: RuntimeState, resume: ResumeDecisio
   }
   if (UNSTARTED_EXECUTIONS.includes(delegation.executionStatus)) {
     return continuationLockedRefusal(
-      `its delegation was recorded as ${delegation.executionStatus}, so it never started`,
+      `its delegation is recorded as ${delegation.executionStatus}, and a continuation resumes a delegation that has already run`,
     );
   }
   if (delegation.childWorkspaceId !== resume.childWorkspaceId) {
@@ -735,10 +737,11 @@ function continuationRefusalUnderLock(state: RuntimeState, resume: ResumeDecisio
       .at(-1) ?? null;
   if (retained === null) {
     // Nothing undecided is recorded for this delegation: name the status of what it has left, or
-    // say that nothing was recorded, instead of claiming a missing pin nothing was asked about.
+    // say that no undecided row was found, instead of claiming a missing pin nothing was asked
+    // about or a history the read cannot see.
     const last = integrations.at(-1) ?? null;
     return last === null
-      ? continuationLockedRefusal("no retained result of this delegation was recorded")
+      ? continuationLockedRefusal("no retained integration row was found for this delegation")
       : continuationDecidedRefusal(last.status);
   }
   const pin = changesetPinState(child.path, retained.id);
