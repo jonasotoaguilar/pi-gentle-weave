@@ -118,6 +118,7 @@ describe("writeRoutedSessionFile", () => {
       sessionDir,
       workspacePath: workspace,
       parentSessionFile: parent,
+      carryHistory: true,
       clock,
       newId: () => sessionId,
     });
@@ -126,6 +127,25 @@ describe("writeRoutedSessionFile", () => {
     expect(JSON.parse(lines[0] ?? "").id).toBe(sessionId);
     expect(lines.slice(1)).toEqual([...entries, ""]);
     expect(await readFile(parent)).toEqual(before);
+  });
+
+  it("starts empty when history is not asked for, even with a parent", async () => {
+    const parent = join(sessionDir, "parent.jsonl");
+    await writeParent(parent, "parent-session");
+    await writeFile(
+      parent,
+      `${await readFile(parent, "utf8")}${JSON.stringify({ type: "message" })}\n`,
+    );
+
+    const result = await writeRoutedSessionFile({
+      sessionDir,
+      workspacePath: workspace,
+      parentSessionFile: parent,
+      clock,
+      newId: () => sessionId,
+    });
+
+    expect((await readFile(result.file, "utf8")).split("\n")).toHaveLength(2);
   });
 
   it("writes only the header when the parent file is not a version 3 session", async () => {
@@ -140,6 +160,7 @@ describe("writeRoutedSessionFile", () => {
       sessionDir,
       workspacePath: workspace,
       parentSessionFile: parent,
+      carryHistory: true,
       clock,
       newId: () => sessionId,
     });

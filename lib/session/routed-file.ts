@@ -31,6 +31,8 @@ export interface WriteRoutedSessionFileInput {
   workspacePath: string;
   /** Session file the routed session continues from; never read or modified. */
   parentSessionFile?: string | null;
+  /** Copy the parent's entries after the header (a moved conversation); default is a fresh one. */
+  carryHistory?: boolean;
   clock?: Clock;
   /** Session id factory; defaults to a random UUID. */
   newId?: () => string;
@@ -98,7 +100,7 @@ export async function writeRoutedSessionFile(
     ...(parentSession === null ? {} : { parentSession }),
   };
 
-  const entries = await parentEntries(parentSession);
+  const entries = input.carryHistory === true ? await parentEntries(parentSession) : [];
   const content = [JSON.stringify(header), ...entries].join("\n");
 
   await mkdir(input.sessionDir, { recursive: true });

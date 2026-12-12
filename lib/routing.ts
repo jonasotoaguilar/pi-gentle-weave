@@ -444,6 +444,7 @@ export async function routeFirstPrompt(input: RouteInput): Promise<void> {
       }),
       workspacePath: workspace.path,
       parentSessionFile: ctx.sessionManager.getSessionFile(),
+      carryHistory: true,
       newId: () => sessionId,
     });
     routedFile = written.file;
