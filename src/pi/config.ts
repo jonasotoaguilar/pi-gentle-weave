@@ -4,7 +4,21 @@
  * Pi merges global (`~/.pi/agent/settings.json`) and trusted project (`.pi/settings.json`)
  * settings; `pi.getSettings()` returns that merged object, and the launcher reads the same
  * surface through `SettingsManager`. The extension owns one namespaced key and merges it over
- * `defaultConfig` section by section. Unknown keys are ignored instead of failing the session.
+ * `defaultConfig`, one layer at a time, in the order given (global before project).
+ *
+ * Merge semantics, which the tests in `tests/pi/config.test.ts` pin:
+ *
+ * - An absent field keeps the value from the layer below; the built-in defaults are the bottom
+ *   layer, so a partial nested object never drops its sibling defaults.
+ * - A field with the wrong type, an unknown enum value or an unknown key is ignored: it neither
+ *   fails the session nor resets a value that a lower layer set. `naming.baseRef: null` is an
+ *   explicit value (use the repository's configured base), not an invalid one.
+ * - Lists are replaced as a whole and never concatenated: `provisioning.allowlist` and the
+ *   definitions of one hook name come from a single layer. Hook names merge one level deep, so a
+ *   layer that defines `before_reconcile` replaces that hook's list while an `after_reconcile`
+ *   list from a lower layer survives.
+ * - String lists keep only their string entries; a value that is not an array is ignored.
+ * - `hooks: {}` (and a `hooks` value that is not an object) leaves the lower layer's hooks alone.
  */
 
 import {
@@ -32,8 +46,11 @@ function text(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
-function textOrNull(value: unknown, fallback: string | null): string | null {
-  return typeof value === "string" && value.trim() !== "" ? value : fallback;
+/** `baseRef` accepts an explicit `null`; any other non-string value is ignored. */
+function baseRef(value: unknown, fallback: string | null): string | null {
+  if (value === null) return null;
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  return fallback;
 }
 
 function strings(value: unknown, fallback: string[]): string[] {
@@ -137,9 +154,7 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
         naming.provisionalBranchPrefix,
         base.naming.provisionalBranchPrefix,
       ),
-      baseRef: Object.hasOwn(naming, "baseRef")
-        ? textOrNull(naming.baseRef, null)
-        : base.naming.baseRef,
+      baseRef: baseRef(naming.baseRef, base.naming.baseRef),
       renameBranchOnIdentify: bool(
         naming.renameBranchOnIdentify,
         base.naming.renameBranchOnIdentify,
