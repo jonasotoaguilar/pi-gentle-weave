@@ -739,6 +739,8 @@ const LISTED_PATHS = 5;
 
 /** One retained result, as the block reports it. */
 interface RetainedCompletion {
+  /** The delegation as it was read inside the capture turn, after every earlier run finished. */
+  delegation: DelegationRecord;
   childPath: string;
   parentPath: string;
   integrationId: string | null;
@@ -755,18 +757,54 @@ function fileList(paths: readonly string[]): string {
 }
 
 /**
+ * Run one capture of a delegation after the capture already in flight for it.
+ *
+ * Two completions of one delegation can overlap in time — the foreground tool result and the
+ * background completion message of the same attempt, or a result the parent receives twice — and
+ * each one captures and supersedes. Chaining them in memory keeps one capture in flight per
+ * delegation: the queued run starts once the first finished, reads the registry again and
+ * supersedes what it left behind, so a delegation never holds two `pending` records. The chain is
+ * per process because one Pi process serves one session; `retainWorkerResult` takes no cross-process
+ * lock of its own, so nothing here is claimed beyond this process.
+ */
+async function inCaptureTurn<T>(
+  state: RuntimeState,
+  delegationId: DelegationId,
+  run: () => Promise<T>,
+): Promise<T> {
+  state.capturing ??= new Map<DelegationId, Promise<void>>();
+  const prior = state.capturing.get(delegationId) ?? Promise.resolve();
+  const started = prior.then(run);
+  // The tail the next run waits on never rejects: one failed capture must not fail the queued one.
+  const tail = started.then(
+    () => undefined,
+    () => undefined,
+  );
+  state.capturing.set(delegationId, tail);
+  try {
+    return await started;
+  } finally {
+    // Only the last run clears the chain; a queued run has replaced this entry already.
+    if (state.capturing.get(delegationId) === tail) state.capturing.delete(delegationId);
+  }
+}
+
+/**
  * Capture and retain the delta of one finished child workspace.
  *
  * A newer completion of the same delegation supersedes the changeset it still had undecided, so a
  * continued worker never leaves two pending integrations behind. The capture never commits and
- * never writes to the parent worktree.
+ * never writes to the parent worktree. The delegation is read here, inside the capture turn of the
+ * caller, so a run that waited for another one decides on the state that one left behind.
  */
 async function retainCompletion(
   state: RuntimeState,
-  delegation: DelegationRecord,
+  delegationId: DelegationId,
 ): Promise<RetainedCompletion | null> {
   const registry = state.registry;
   if (registry === null) return null;
+  const delegation = registry.delegations.get(delegationId);
+  if (delegation === null) return null;
   if (delegation.childWorkspaceId === null) return null;
   const child = registry.workspaces.get(delegation.childWorkspaceId);
   const parent = registry.workspaces.get(delegation.parentWorkspaceId);
@@ -809,6 +847,7 @@ async function retainCompletion(
     lockDir: state.stateDir,
   });
   return {
+    delegation,
     childPath: child.path,
     parentPath: parent.path,
     integrationId: retained.integrationId,
@@ -818,12 +857,9 @@ async function retainCompletion(
   };
 }
 
-function retainedBlock(input: {
-  role: AgentRole;
-  execution: ExecutionStatus;
-  retained: RetainedCompletion;
-}): string {
-  const { role, execution, retained } = input;
+function retainedBlock(retained: RetainedCompletion): string {
+  const role = retained.delegation.role;
+  const execution = retained.delegation.executionStatus;
   const lines = [`pi-workspaces: the ${role} finished with execution status ${execution}.`];
   if (retained.empty) {
     lines.push(
@@ -879,6 +915,17 @@ export async function correlateCompletion(
   if (registry === null) return null;
   if (!isDelegationTool(input.toolName)) return null;
 
+  // A completion event is decided on its own identity before the native status is observed,
+  // because observing writes that status: a replay of an event that was already handled would
+  // otherwise overwrite the `running` mark a continuation just set, and the retained child would be
+  // integrated or removed under the live attempt. So a handled event changes nothing at all.
+  const eventKey = input.eventKey ?? null;
+  if (eventKey !== null) {
+    state.handledEvents ??= new Set<string>();
+    if (state.handledEvents.has(eventKey)) return null;
+    state.handledEvents.add(eventKey);
+  }
+
   const observation = state.adapter.observe({
     registry,
     result: {
@@ -895,10 +942,12 @@ export async function correlateCompletion(
   const execution = delegation.executionStatus;
   if (!TERMINAL_EXECUTIONS.includes(execution)) return null;
 
-  // One capture per completion event: a duplicated delivery of the same result changes nothing.
-  const eventKey = `${delegation.id}:${input.eventKey ?? execution}`;
-  if (state.completed.has(eventKey)) return null;
-  state.completed.add(eventKey);
+  // A delivery that carries no identity of its own is deduplicated on what it reports.
+  if (eventKey === null) {
+    const reportedKey = `${delegation.id}:${execution}`;
+    if (state.completed.has(reportedKey)) return null;
+    state.completed.add(reportedKey);
+  }
 
   const parent = registry.workspaces.get(delegation.parentWorkspaceId);
   const parentPath = parent?.path ?? delegation.parentWorkspaceId;
@@ -914,9 +963,11 @@ export async function correlateCompletion(
   if (child.lifecycle === "archived") return null;
 
   try {
-    const retained = await retainCompletion(state, delegation);
+    const retained = await inCaptureTurn(state, delegation.id, () =>
+      retainCompletion(state, delegation.id),
+    );
     if (retained === null) return null;
-    return { block: retainedBlock({ role: delegation.role, execution, retained }) };
+    return { block: retainedBlock(retained) };
   } catch (error) {
     return {
       block: retentionFailureBlock({

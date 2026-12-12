@@ -98,26 +98,50 @@ function blockOf(result: unknown): string {
   return text;
 }
 
+/** Text of the replacement message a background completion produced. */
+function messageTextOf(result: unknown): string {
+  const content = (result as { message?: { content?: unknown } } | undefined)?.message?.content;
+  if (typeof content !== "string") {
+    throw new Error(`expected a replacement message, received ${JSON.stringify(result)}`);
+  }
+  return content;
+}
+
+/** The foreground result event of one delegation, as Pi delivers it. */
+function resultEvent(toolCallId: string, taskId: string, status: string) {
+  return {
+    type: "tool_result",
+    toolName: RUN_TOOL,
+    toolCallId,
+    input: {},
+    content: [{ type: "text", text: "Subagent worker finished." }],
+    details: { gentleAgents: { taskId, status } },
+    isError: status !== "completed",
+  };
+}
+
+/** The background completion message of one delegation, as Gentle Shell emits it. */
+function backgroundEvent(timestamp: number, taskId: string, status: string) {
+  return {
+    type: "message_end",
+    message: {
+      role: "custom",
+      customType: BACKGROUND_RESULT,
+      content: "Subagent worker finished.",
+      display: true,
+      timestamp,
+      details: { gentleAgents: { taskId, status } },
+    },
+  };
+}
+
 /** Deliver the foreground result of a delegation and return the block the parent model reads. */
 async function complete(
   taskId: string,
   status: string,
   toolCallId = `result-${++counter}`,
 ): Promise<string> {
-  const result = await pi.fire(
-    "tool_result",
-    {
-      type: "tool_result",
-      toolName: RUN_TOOL,
-      toolCallId,
-      input: {},
-      content: [{ type: "text", text: "Subagent worker finished." }],
-      details: { gentleAgents: { taskId, status } },
-      isError: status !== "completed",
-    },
-    ctx,
-  );
-  return blockOf(result);
+  return blockOf(await pi.fire("tool_result", resultEvent(toolCallId, taskId, status), ctx));
 }
 
 /** Deliver the background result message of a delegation and return its replacement content. */
@@ -126,26 +150,9 @@ async function backgroundComplete(
   status: string,
   timestamp: number,
 ): Promise<string> {
-  const result = await pi.fire(
-    "message_end",
-    {
-      type: "message_end",
-      message: {
-        role: "custom",
-        customType: BACKGROUND_RESULT,
-        content: "Subagent worker finished.",
-        display: true,
-        timestamp,
-        details: { gentleAgents: { taskId, status } },
-      },
-    },
-    ctx,
+  return messageTextOf(
+    await pi.fire("message_end", backgroundEvent(timestamp, taskId, status), ctx),
   );
-  const content = (result as { message?: { content?: unknown } } | undefined)?.message?.content;
-  if (typeof content !== "string") {
-    throw new Error(`expected a replacement message, received ${JSON.stringify(result)}`);
-  }
-  return content;
 }
 
 /** Everything about the parent worktree that a completion must never change. */
@@ -344,16 +351,33 @@ describe("completion retention", () => {
 });
 
 describe("continuing a retained worker", () => {
-  /** Launch a worker, retain one change and return the retained state of the delegation. */
-  async function retainedWorker(taskId: string): Promise<Companion & { integrationId: string }> {
+  /**
+   * Launch a worker, retain one change and return the retained state of the delegation, including
+   * the identity of the completion event that retained it (to replay that exact event).
+   */
+  async function retainedWorker(
+    taskId: string,
+  ): Promise<Companion & { integrationId: string; eventKey: string }> {
     const child = await launch("worker", taskId);
     await writeFileAt(child.childPath, "src.ts", `${taskId} first pass\n`);
-    await complete(taskId, "completed");
+    const eventKey = `result-${++counter}`;
+    await complete(taskId, "completed", eventKey);
     const pending = (await integrationFor(child.childWorkspaceId)).find(
       (integration) => integration.status === "pending",
     );
     if (pending === undefined) throw new Error("expected one retained integration");
-    return { ...child, integrationId: pending.id };
+    return { ...child, integrationId: pending.id, eventKey };
+  }
+
+  /** The decision options the parent's `workspace_reconcile` tool passes for one integration. */
+  function decisionOptions(integrationId: string) {
+    return {
+      registry: fixture.registry,
+      config: fixture.config,
+      integrationId,
+      stateDir: fixture.stateDir,
+      lockDir: fixture.stateDir,
+    };
   }
 
   /** Issue a continuation exactly as the model writes it, and return the input it left behind. */
@@ -432,6 +456,69 @@ describe("continuing a retained worker", () => {
     expect(current?.id).not.toBe(worker.integrationId);
     expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("discarded");
     expect(block).toContain(current?.id ?? "missing integration id");
+    expect(existsSync(worker.childPath)).toBe(true);
+  });
+
+  it("writes nothing when a completion event it already handled is replayed", async () => {
+    await start();
+    const worker = await retainedWorker("task-24");
+    const retained = await integrationFor(worker.childWorkspaceId);
+    await cont("task-24");
+    expect(executionOf(worker.delegationId)).toBe("running");
+
+    // The exact event that produced the retained changeset is delivered again: it was already
+    // handled, so it must not write the native status back over the continued attempt.
+    const replay = await pi.fire(
+      "tool_result",
+      resultEvent(worker.eventKey, "task-24", "completed"),
+      ctx,
+    );
+
+    expect(replay).toBeUndefined();
+    expect(executionOf(worker.delegationId)).toBe("running");
+    expect(await integrationFor(worker.childWorkspaceId)).toEqual(retained);
+    expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe(
+      "pending",
+    );
+
+    const integrated = await integrateRetained(decisionOptions(worker.integrationId));
+    expect(integrated.refusedReason).toContain("still running");
+    expect(integrated.removedPath).toBeNull();
+    const discarded = await discardRetained(decisionOptions(worker.integrationId));
+    expect(discarded.refusedReason).toContain("still running");
+    expect(discarded.removedPath).toBeNull();
+
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(await integrationFor(worker.childWorkspaceId)).toEqual(retained);
+    expect(executionOf(worker.delegationId)).toBe("running");
+  });
+
+  it("leaves the newer completion untouched when the first event is replayed later", async () => {
+    await start();
+    const worker = await retainedWorker("task-25");
+    await cont("task-25");
+    await writeFileAt(worker.childPath, "docs.md", "second pass\n");
+    await complete("task-25", "completed");
+
+    const afterSecond = await integrationFor(worker.childWorkspaceId);
+    const pending = afterSecond.filter((integration) => integration.status === "pending");
+    expect(pending).toHaveLength(1);
+    expect(afterSecond.find((integration) => integration.id === worker.integrationId)?.status).toBe(
+      "discarded",
+    );
+
+    const replay = await pi.fire(
+      "tool_result",
+      resultEvent(worker.eventKey, "task-25", "completed"),
+      ctx,
+    );
+
+    expect(replay).toBeUndefined();
+    expect(await integrationFor(worker.childWorkspaceId)).toEqual(afterSecond);
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe(
+      "pending",
+    );
     expect(existsSync(worker.childPath)).toBe(true);
   });
 
@@ -589,6 +676,91 @@ describe("continuing a retained worker", () => {
     expect(await integrationFor(worker.childWorkspaceId)).toHaveLength(1);
     expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("integrating");
     expect(await loadChangesetRecord(fixture.stateDir, worker.integrationId)).not.toBeNull();
+  });
+});
+
+describe("overlapping completions of one delegation", () => {
+  /** The same attempt delivered on both channels at once: foreground and background, unawaited. */
+  async function bothChannels(taskId: string, round: number) {
+    const [foreground, background] = await Promise.all([
+      pi.fire("tool_result", resultEvent(`overlap-foreground-${round}`, taskId, "completed"), ctx),
+      pi.fire("message_end", backgroundEvent(1_700_000_000_000 + round, taskId, "completed"), ctx),
+    ]);
+    return { foreground: blockOf(foreground), background: messageTextOf(background) };
+  }
+
+  it("leaves exactly one pending integration when two completions overlap", async () => {
+    await start();
+    // Three rounds with fresh delegations: the interleaving is what this pins, not one lucky run.
+    for (const round of [1, 2, 3]) {
+      const taskId = `task-overlap-${round}`;
+      const child = await launch("worker", taskId);
+      await writeFileAt(child.childPath, "src.ts", `overlap round ${round}\n`);
+
+      const blocks = await bothChannels(taskId, round);
+      expect(blocks.foreground).toContain(child.childPath);
+      expect(blocks.background).toContain(child.childPath);
+
+      const integrations = await integrationFor(child.childWorkspaceId);
+      const pending = integrations.filter((integration) => integration.status === "pending");
+      expect(pending).toHaveLength(1);
+      // The second completion supersedes the first instead of leaving both undecided.
+      expect(integrations.filter((integration) => integration.status === "discarded")).toHaveLength(
+        1,
+      );
+      expect(integrations).toHaveLength(2);
+      expect(fixture.registry.delegations.get(child.delegationId)?.integrationStatus).toBe(
+        "pending",
+      );
+      expect(existsSync(child.childPath)).toBe(true);
+    }
+  });
+
+  it("captures nothing when a completion overlaps an integration already in flight", async () => {
+    await start();
+    const child = await launch("worker", "task-overlap-inflight");
+    await writeFileAt(child.childPath, "src.ts", "first pass\n");
+    await complete("task-overlap-inflight", "completed", "inflight-first");
+    const [pending] = await integrationFor(child.childWorkspaceId);
+    if (pending === undefined) throw new Error("expected one retained integration");
+    fixture.registry.integrations.setStatus(pending.id, "integrating");
+    fixture.registry.delegations.setIntegrationStatus(child.delegationId, "integrating");
+    await writeFileAt(child.childPath, "docs.md", "second pass\n");
+
+    const blocks = await bothChannels("task-overlap-inflight", 99);
+
+    for (const block of [blocks.foreground, blocks.background]) {
+      expect(block).toContain("could not be retained");
+      expect(block).toContain("in flight");
+    }
+    const integrations = await integrationFor(child.childWorkspaceId);
+    expect(integrations).toHaveLength(1);
+    expect(integrations[0]?.status).toBe("integrating");
+    expect(await loadChangesetRecord(fixture.stateDir, pending.id)).not.toBeNull();
+    expect(existsSync(child.childPath)).toBe(true);
+  });
+
+  it("treats one attempt delivered on both channels as two completions (no shared identity)", async () => {
+    // Deliberate, not a guess: the foreground delivery is keyed by `tool:<toolCallId>` and the
+    // background one by `message:<timestamp>`, and the native result carries only the task id and
+    // the status. Nothing in either delivery distinguishes "the same attempt reported twice" from
+    // "a continued attempt finishing again", so the two channels cannot be deduplicated against
+    // each other. What is guaranteed instead is the delegation invariant: one pending record, and
+    // the earlier changeset discarded. If an attempt identity ever reaches the native result, this
+    // is the test that must change.
+    await start();
+    const child = await launch("worker", "task-channels");
+    await writeFileAt(child.childPath, "src.ts", "one attempt\n");
+    await complete("task-channels", "completed", "channel-foreground");
+    const [first] = await integrationFor(child.childWorkspaceId);
+
+    await backgroundComplete("task-channels", "completed", 1_700_000_000_500);
+
+    const after = await integrationFor(child.childWorkspaceId);
+    expect(after).toHaveLength(2);
+    expect(after.filter((integration) => integration.status === "pending")).toHaveLength(1);
+    expect(after.find((integration) => integration.id === first?.id)?.status).toBe("discarded");
+    expect(existsSync(child.childPath)).toBe(true);
   });
 });
 

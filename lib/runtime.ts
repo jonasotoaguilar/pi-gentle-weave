@@ -14,7 +14,7 @@ import type { SessionDirectory } from "./discovery.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
 import { livenessReasons } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
-import type { WorkspaceRecord } from "./types.ts";
+import type { DelegationId, WorkspaceRecord } from "./types.ts";
 
 export interface RuntimeRepository {
   id: string;
@@ -77,6 +77,19 @@ export interface RuntimeState {
   readonly notified: Set<string>;
   /** Delegation results already reported; notification coalescing (PRD section 8). */
   readonly completed: Set<string>;
+  /**
+   * Completion events already handled, by their own identity (the tool call id of a result, or the
+   * identity of a background message). A replay is decided before the native status is observed,
+   * so it writes nothing and never overwrites the `running` mark of a continuation. Created on the
+   * first completion, so a session that delegates nothing never allocates it.
+   */
+  handledEvents?: Set<string>;
+  /**
+   * Tail of the capture chain of each delegation: a completion queues behind the one already
+   * capturing the same delegation, so overlapping completions supersede in order instead of leaving
+   * two retained records behind. One Pi process serves one session, so this state is per process.
+   */
+  capturing?: Map<DelegationId, Promise<void>>;
 }
 
 export interface ClassificationInput {

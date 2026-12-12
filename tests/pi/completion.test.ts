@@ -72,6 +72,24 @@ describe("correlateCompletion", () => {
     expect(registry.integrations.listForWorkspace(parent.id)).toHaveLength(0);
   });
 
+  it("reports a delivery that carries no event identity only once", async () => {
+    correlatedDelegation();
+    // Both deliveries share one runtime: the fallback identity is the delegation and the status the
+    // delivery reports, so the second report of the same result changes nothing.
+    const runtime = state();
+    const result = {
+      details: { taskId: "task-1", status: "completed" },
+      content: [],
+      isError: false,
+    };
+
+    const first = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
+    const second = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
+
+    expect(first?.block).toContain("without an isolated child worktree");
+    expect(second).toBeNull();
+  });
+
   it("does nothing for an execution that has not finished", async () => {
     correlatedDelegation();
 
