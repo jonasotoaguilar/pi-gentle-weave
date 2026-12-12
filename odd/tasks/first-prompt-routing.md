@@ -24,7 +24,7 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 
 | ID | Specs | Work | Route | Status |
 |---|---|---|---|---|
-| A1 | S1, S8 | Port types and fake host: `input` event, `sendUserMessage`, command context with `switchSession`/`newSession`/`withSession` | inline | todo |
+| A1 | S1, S8 | Port types and fake host: `input` event, `sendUserMessage`, command context with `switchSession`/`newSession`/`withSession` | inline | done — port in `src/pi/api.ts`, fake host models the replacement lifecycle in `tests/pi/fake.ts` |
 | A2 | S1, S8 | Core: write the routed session file (header only, workspace cwd, parentSession) next to the repository session directory | worker | todo |
 | A3 | S1, S2, S3 | First-prompt router: hold the prompt, create + provision the provisional workspace, acquire the lease, switch, deliver once, never replay after an ambiguous failure, never fall back to the primary checkout | worker | todo |
 | A4 | S2, S3 | Session start after a switch: bootstrap uses the new cwd and session id, lease handover (old released only after the transition), notices not repeated; guard texts rewritten | worker | todo |
