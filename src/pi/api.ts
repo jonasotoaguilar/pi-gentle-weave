@@ -101,7 +101,19 @@ export interface PiMessageEndEvent {
     customType?: string;
     content?: unknown;
     details?: unknown;
+    /** Message time; identifies one completion event when it is delivered twice. */
+    timestamp?: number;
   };
+}
+
+/** `tool_result` return value: `content` replaces what the parent model reads. */
+export interface PiToolResultResult {
+  content?: readonly unknown[];
+}
+
+/** `message_end` return value: the replacement must keep the message role. */
+export interface PiMessageEndResult {
+  message?: PiMessageEndEvent["message"];
 }
 
 export interface PiToolCallResult {
@@ -188,11 +200,17 @@ export interface PiHost {
   ): () => void;
   on(
     event: "tool_result",
-    handler: (event: PiToolResultEvent, ctx: PiContext) => Promise<void> | void,
+    handler: (
+      event: PiToolResultEvent,
+      ctx: PiContext,
+    ) => Promise<PiToolResultResult | undefined> | PiToolResultResult | undefined,
   ): () => void;
   on(
     event: "message_end",
-    handler: (event: PiMessageEndEvent, ctx: PiContext) => Promise<void> | void,
+    handler: (
+      event: PiMessageEndEvent,
+      ctx: PiContext,
+    ) => Promise<PiMessageEndResult | undefined> | PiMessageEndResult | undefined,
   ): () => void;
   registerCommand(name: string, definition: PiCommandDefinition): void;
   /**

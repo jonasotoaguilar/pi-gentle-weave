@@ -8,7 +8,8 @@
  * - `session_start` / `session_shutdown`: bind or release the workspace runtime and lease.
  * - `tool_call`: primary-checkout write guard (argument-free block) and delegation interception
  *   (`event.input` mutation is honoured by Pi; no schema is modified).
- * - `tool_result` / `message_end`: delegation completion correlation and integration reporting.
+ * - `tool_result` / `message_end`: capture and retain a finished delegation's changes and report the
+ *   outcome in the tool result (or in the replacement background message), never in the parent tree.
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace`, `/workspace-new`, `/workspace-restore`, `/workspace-status`,
  *   `/workspace-cleanup`.
@@ -171,27 +172,36 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return blocked ?? undefined;
   });
 
-  host.on("tool_result", async (event, ctx) => {
-    if (state === null) return;
-    const notice = correlateCompletion({
+  host.on("tool_result", async (event) => {
+    if (state === null) return undefined;
+    const report = await correlateCompletion({
       state,
       toolName: event.toolName,
+      eventKey: `tool:${event.toolCallId}`,
       result: { details: event.details, content: event.content, isError: event.isError },
     });
-    if (notice !== null) deliverIntegration(host, ctx, notice);
+    if (report === null) return undefined;
+    // The patched content is what the parent model reads and what the transcript keeps.
+    return { content: toolResultContent(event.content, report.block) };
   });
 
-  host.on("message_end", async (event, ctx) => {
-    if (state === null) return;
-    // Gentle Shell reports background completions as a custom message; there is no supported
-    // pre-delivery hook, so the message is observed and a correlated status is reported instead.
-    if (event.message.customType !== "gentle-agents.result") return;
-    const notice = correlateCompletion({
+  host.on("message_end", async (event) => {
+    if (state === null) return undefined;
+    // Gentle Shell reports background completions as a custom message. Pi replaces the finalized
+    // message in place, so the retained-result block reaches both the transcript and the model.
+    if (event.message.customType !== "gentle-agents.result") return undefined;
+    const report = await correlateCompletion({
       state,
       toolName: "subagent_run",
+      ...(event.message.timestamp === undefined
+        ? {}
+        : { eventKey: `message:${event.message.timestamp}` }),
       result: { details: event.message.details, content: event.message.content, isError: false },
     });
-    if (notice !== null) deliverIntegration(host, ctx, notice);
+    if (report === null) return undefined;
+    return {
+      message: { ...event.message, content: messageContent(event.message.content, report.block) },
+    };
   });
 
   registerWorkspaceCommands(host, { state: () => state, slot });
@@ -204,14 +214,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   };
 }
 
-/** Surface integration status without claiming a merge and without waking the agent twice. */
-function deliverIntegration(host: PiHost, _ctx: PiContext, notice: PiNotice): void {
-  host.sendMessage({
-    customType: "pi-workspaces.integration",
-    content: notice.message,
-    display: true,
-    details: { kind: notice.kind },
-  });
+/**
+ * Append the completion block as one more content item, never replacing what the tool produced.
+ */
+function toolResultContent(content: unknown, block: string): readonly unknown[] {
+  const items = Array.isArray(content) ? [...content] : [];
+  return [...items, { type: "text", text: block }];
+}
+
+/**
+ * Append the completion block to a custom message: the text of a string message is kept first, and
+ * a content array gains one more item. Nothing the producer wrote is dropped.
+ */
+function messageContent(content: unknown, block: string): string | readonly unknown[] {
+  if (typeof content === "string") {
+    return content.trim() === "" ? block : `${content.trim()}\n\n${block}`;
+  }
+  return toolResultContent(content, block);
 }
 
 /**

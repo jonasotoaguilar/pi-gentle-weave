@@ -11,7 +11,6 @@ import { runtimeState, testConfig } from "./fake.ts";
 let stateDir: string;
 let registry: Registry;
 let parent: WorkspaceRecord;
-let child: WorkspaceRecord;
 
 beforeEach(async () => {
   stateDir = await mkdtemp(join(tmpdir(), "pi-ws-pi-completion-"));
@@ -27,16 +26,6 @@ beforeEach(async () => {
       path: join(stateDir, "parent"),
     }).id,
   );
-  child = registry.workspaces.markCreated(
-    registry.workspaces.createIntent({
-      repositoryId,
-      kind: "worker",
-      provenance: "delegated",
-      displayName: "child",
-      path: join(stateDir, "child"),
-      parentWorkspaceId: parent.id,
-    }).id,
-  );
 });
 
 afterEach(async () => {
@@ -44,14 +33,13 @@ afterEach(async () => {
   await rm(stateDir, { recursive: true, force: true });
 });
 
-function correlatedDelegation() {
+function correlatedDelegation(taskId = "task-1") {
   const delegation = registry.delegations.create({ role: "worker", parentWorkspaceId: parent.id });
-  registry.delegations.attachChild(delegation.id, child.id);
-  registry.delegations.attachTask(delegation.id, "task-1");
+  registry.delegations.attachTask(delegation.id, taskId);
   return delegation;
 }
 
-function state() {
+function state(overrides: Parameters<typeof testConfig>[0] = {}) {
   const adapter = createGentleShellAdapter();
   adapter.discover([
     { name: "subagent_run", parameters: ["agent", "task", "mode", "workspace_root"] },
@@ -62,89 +50,94 @@ function state() {
     binding: { kind: "managed", workspace: parent },
     registry,
     stateDir,
-    config: testConfig(),
+    config: testConfig(overrides),
   });
 }
 
 describe("correlateCompletion", () => {
-  it("records execution and reports integration separately, never claiming merged", () => {
-    const delegation = correlatedDelegation();
-    const notice = correlateCompletion({
-      state: state(),
-      toolName: "subagent_run",
-      result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
-    });
-
-    expect(notice?.kind).toBe("info");
-    expect(notice?.message).toContain("execution=succeeded");
-    expect(notice?.message).toContain("integration=pending");
-    expect(notice?.message).toContain("not merged");
-    expect(notice?.message.toLowerCase()).not.toContain("merged.");
-
-    const recorded = registry.delegations.get(delegation.id);
-    expect(recorded?.executionStatus).toBe("succeeded");
-    expect(recorded?.integrationStatus).toBe("pending");
-    expect(registry.integrations.listForWorkspace(child.id)).toHaveLength(1);
-  });
-
-  it("coalesces repeated results for the same delegation", () => {
+  it("reports a managed delegation that ran without an isolated child workspace", async () => {
     correlatedDelegation();
-    const runtime = state();
-    const first = correlateCompletion({
-      state: runtime,
-      toolName: "subagent_run",
-      result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
-    });
-    expect(first).not.toBeNull();
 
-    const second = correlateCompletion({
-      state: runtime,
-      toolName: "subagent_run",
-      result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
-    });
-    expect(second).toBeNull();
-    expect(registry.integrations.listForWorkspace(child.id)).toHaveLength(1);
-  });
-
-  it("keeps a failed execution out of the integration pipeline", () => {
-    const delegation = correlatedDelegation();
-    const notice = correlateCompletion({
+    const report = await correlateCompletion({
       state: state(),
       toolName: "subagent_run",
-      result: { details: { taskId: "task-1", status: "failed" }, content: [], isError: true },
-    });
-
-    expect(notice?.message).toContain("execution=failed");
-    expect(notice?.message).toContain("integration=not_applicable");
-    expect(registry.delegations.get(delegation.id)?.integrationStatus).toBe("not_applicable");
-    expect(registry.integrations.listForWorkspace(child.id)).toHaveLength(0);
-  });
-
-  it("reports the durable integration state that reconciliation recorded", () => {
-    const delegation = correlatedDelegation();
-    registry.delegations.setExecutionStatus(delegation.id, "succeeded");
-    registry.delegations.setIntegrationStatus(delegation.id, "merged");
-
-    const notice = correlateCompletion({
-      state: state(),
-      toolName: "subagent_run",
+      eventKey: "tool:call-1",
       result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
     });
 
-    expect(notice?.message).toContain("integration=merged");
-    expect(notice?.message).toContain("durably applied");
+    expect(report?.block).toContain("without an isolated child worktree");
+    expect(report?.block).toContain(parent.path);
+    expect(report?.block).toContain("nothing is retained");
+    expect(report?.block).not.toContain("merged");
+    expect(registry.integrations.listForWorkspace(parent.id)).toHaveLength(0);
   });
 
-  it("ignores results whose task id is not correlated", () => {
-    const notice = correlateCompletion({
+  it("does nothing for an execution that has not finished", async () => {
+    correlatedDelegation();
+
+    const report = await correlateCompletion({
       state: state(),
       toolName: "subagent_run",
+      eventKey: "tool:call-1",
+      result: { details: { taskId: "task-1", status: "running" }, content: [], isError: false },
+    });
+
+    expect(report).toBeNull();
+    expect(registry.integrations.listForWorkspace(parent.id)).toHaveLength(0);
+  });
+
+  it("does nothing for agents the plugin does not manage", async () => {
+    const delegation = registry.delegations.create({
+      role: "explore",
+      parentWorkspaceId: parent.id,
+    });
+    registry.delegations.attachTask(delegation.id, "task-2");
+
+    const report = await correlateCompletion({
+      state: state(),
+      toolName: "subagent_run",
+      eventKey: "tool:call-1",
+      result: { details: { taskId: "task-2", status: "completed" }, content: [], isError: false },
+    });
+
+    expect(report).toBeNull();
+  });
+
+  it("ignores results whose task id is not correlated", async () => {
+    const report = await correlateCompletion({
+      state: state(),
+      toolName: "subagent_run",
+      eventKey: "tool:call-1",
       result: {
         details: { taskId: "unknown-task", status: "completed" },
         content: [],
         isError: false,
       },
     });
-    expect(notice).toBeNull();
+    expect(report).toBeNull();
+  });
+
+  it("ignores tools that are not delegation results", async () => {
+    correlatedDelegation();
+
+    const report = await correlateCompletion({
+      state: state(),
+      toolName: "read",
+      eventKey: "tool:call-1",
+      result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
+    });
+    expect(report).toBeNull();
+  });
+
+  it("does nothing when the extension is disabled", async () => {
+    correlatedDelegation();
+
+    const report = await correlateCompletion({
+      state: state({ enabled: false }),
+      toolName: "subagent_run",
+      eventKey: "tool:call-1",
+      result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
+    });
+    expect(report).toBeNull();
   });
 });

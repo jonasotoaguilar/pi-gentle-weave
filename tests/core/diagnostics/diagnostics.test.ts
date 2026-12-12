@@ -208,7 +208,8 @@ describe("collectDiagnostics", () => {
         role: "worker",
         executionStatus: "succeeded",
         integrationStatus: "pending",
-        recovery: "reconcile the changeset into the parent workspace",
+        recovery:
+          "decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
       },
       {
         delegationId: "deleg-conflict",
@@ -222,7 +223,7 @@ describe("collectDiagnostics", () => {
     const lines = renderDiagnostics(report);
     expect(lines).toContain("integration.count: 2");
     expect(lines).toContain(
-      "integration: deleg-pending workspace=ws-child role=worker execution=succeeded integration=pending recovery=reconcile the changeset into the parent workspace",
+      "integration: deleg-pending workspace=ws-child role=worker execution=succeeded integration=pending recovery=decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
     );
     expect(lines).not.toContain(expect.stringContaining("deleg-merged"));
   });

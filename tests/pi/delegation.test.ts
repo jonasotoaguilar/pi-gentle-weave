@@ -242,6 +242,9 @@ describe("interceptDelegation", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("managed workspace");
+    // Opening Pi in the primary checkout is a normal start now: the first prompt creates it.
+    expect(result?.reason).toContain("first prompt");
+    expect(result?.reason).not.toContain("launcher");
   });
 
   it("passes continuations through without creating a delegation", async () => {

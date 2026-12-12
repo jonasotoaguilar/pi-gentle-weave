@@ -83,6 +83,23 @@ describe("notificationFor", () => {
     expect(notificationFor(different).files.changed).toEqual(["a.txt", "b.txt"]);
   });
 
+  it("describes a pending integration as retained and awaiting the parent's decision", async () => {
+    const { outcome } = await setupMerged(harness);
+    const notification = notificationFor({
+      ...outcome,
+      status: "pending",
+      applied: false,
+      cleanup: { changeset: "retained", workspace: "retained" },
+    });
+
+    expect(notification.status).toBe("pending");
+    expect(notification.applied).toBe(false);
+    expect(notification.summary).toContain("retained");
+    expect(notification.summary).toContain("integrate");
+    expect(notification.summary).toMatch(/await/i);
+    expect(notification.summary).not.toMatch(/safe point|safe boundary|automatic/i);
+  });
+
   it("refuses to report merged before durable application", async () => {
     const { outcome } = await setupMerged(harness);
     expect(() => notificationFor({ ...outcome, applied: false })).toThrow(
