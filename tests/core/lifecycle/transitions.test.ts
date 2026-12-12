@@ -19,7 +19,7 @@ import {
   releaseLease,
 } from "../../../src/core/registry/index.ts";
 import { git } from "../git/helpers.ts";
-import { blockerCodes, type LifecycleFixture, setupLifecycle } from "./helpers.ts";
+import { blockerCodes, type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 
 let h: LifecycleFixture;
 
@@ -99,7 +99,12 @@ describe("relocateWorkspace", () => {
     await mkdir(join(h.root, "repo-worktrees"), { recursive: true });
 
     const result = await relocateWorkspace(
-      h.context({ workspaceId: workspace.id, toPath: target, toBranch: "relocated-branch" }),
+      h.context({
+        workspaceId: workspace.id,
+        toPath: target,
+        toBranch: "relocated-branch",
+        config: testConfig({ relocation: { deferred: false } }),
+      }),
     );
 
     expect(result.relocated).toBe(true);
@@ -127,6 +132,7 @@ describe("relocateWorkspace", () => {
       h.context({
         workspaceId: workspace.id,
         toPath: target,
+        config: testConfig({ relocation: { deferred: false } }),
         git: {
           moveWorktree: async () => {
             throw new GitError("git worktree move failed: simulated refusal", {

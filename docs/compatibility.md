@@ -3,7 +3,7 @@
 Evidence gathered by reading the installed runtimes; **nothing here is a runtime-tested claim yet**. Items marked
 *unverified* need integration tests against the real Pi and Gentle Shell before the extension relies on them. Every
 Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`), not a real Pi session — see
-[docs/testing.md](testing.md) for the gate-by-gate status.
+[docs/testing.md](testing.md) for the gate-by-gate status. Nothing here is a claim that a real runtime was exercised.
 
 ## Pinned versions
 
@@ -54,6 +54,24 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 The first-prompt and cwd-rebuild gaps mean lazy provisioning cannot be claimed as specified. Per the PRD, validate a
 supported alternative (for example eager provisional creation with safe unused cleanup) and never fall back silently
 to the primary checkout.
+
+## Pi 1.10 limits this build works within
+
+Three upstream limits shape the current design. They are properties of Pi 1.10, not temporary gaps in this
+repository, and the code depends on them rather than working around them.
+
+1. **No first-prompt deferral.** The `input` hook can continue, transform or mark a prompt handled; it cannot hold
+   one until a workspace exists, and replaying it later through `pi.sendUserMessage` cannot guarantee exactly-once
+   delivery. Lazy routing therefore cannot be claimed, and the `pi-workspaces` launcher is the supported start path.
+2. **No in-place cwd change.** A session records its cwd at start and cannot be rebuilt on another directory from
+   inside an extension; only the SDK runtime recreates services for a new cwd. A session that starts in the primary
+   checkout stays unbound and write-family tools are blocked there, and moving a conversation between workspaces
+   moves its recorded state, never the process cwd.
+3. **The session file format is used read-only.** Project session discovery reads Pi's JSONL session files — the
+   `session` header for the id and recorded cwd, and a bounded tail for the last activity and the latest
+   `session_info` name — and never writes, truncates, renames or deletes one. Pi's format is consumed, not produced:
+   a file whose first line is not a `session` header is skipped with that reason, and an entry in the middle of a
+   large file is deliberately not read. If Pi changes the format, discovery skips files loudly instead of guessing.
 
 ## Launcher limitation (Pi 1.10)
 

@@ -24,6 +24,12 @@ workspace lifecycle.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
 - Provides a two-pane `/workspace` manager plus commands to create, resume, rename, suspend, archive,
   remove and clean up workspaces.
+- Restores an archived workspace from its recorded recovery revision and preserved branch, keeping
+  its identity, ODD metadata and conversation associations (`restoreArchivedWorkspace`).
+- Discovers the Pi sessions already recorded for the project and imports them non-destructively:
+  session files are only read, an existing record is never overwritten, and a failed import leaves
+  the registry unchanged (`discoverProjectSessions`).
+- Keeps an opt-in, bounded and payload-free debug log of lifecycle events (`piWorkspaces.debug`).
 
 The full specification is in [PRD.md](PRD.md).
 
@@ -61,6 +67,8 @@ cd /path/to/your/repo
 pi-workspaces                 # create or reuse the latest managed workspace and start Pi in it
 pi-workspaces --new           # start in a fresh workspace
 pi-workspaces --name feature  # start in a named workspace (created when it does not exist)
+pi-workspaces --base main     # base a newly created workspace on a revision (default: configured base, then HEAD)
+pi-workspaces --project .     # resolve a repository other than the current directory
 pi-workspaces --print         # print the workspace path and exit, without starting Pi
 pi-workspaces -- --model x    # everything after -- is passed to Pi unchanged
 ```
@@ -86,14 +94,27 @@ Workspaces are created next to the repository, never inside it:
 | `/workspace-new [name] [base]` | Creates a durable root workspace from the configured base (or `HEAD`) |
 | `/workspace-status` | Reports the resolved configuration switches, pinned versions, adapter capabilities, workspace binding, leases, pending integrations and incomplete journal entries |
 | `/workspace-cleanup` | Previews the scoped cleanup of unused provisional workspaces, asks for confirmation and then executes exactly that previewed plan |
+| `/workspace-restore [name or id]` | Lists archived workspaces with their recorded branch and revision, or restores one from that recorded state |
+
+`Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
+existing Pi sessions non-destructively once per start, with a single notice only when something was
+actually imported or skipped. See [docs/architecture.md](docs/architecture.md) and the
+"Not covered yet" table in [docs/testing.md](docs/testing.md).
 
 ## Known limitations
 
 - **No lazy first-prompt routing.** Pi 1.10 cannot hold the first prompt or rebuild a running session
   on another cwd, so the launcher is the supported start path. A session that starts in the primary
   checkout stays unbound and read-only for write-family tools.
+- **Restore only revives archived workspaces.** A workspace whose directory is gone is refused by the
+  core (`not-archived`) and the manager reports that reason instead of repairing the record. Session
+  discovery never creates a workspace for a session whose recorded workspace is gone: that session is
+  classified `missing-workspace` and keeps its association.
 - **No real-runtime validation yet.** Pi-facing behaviour is tested against a fake host, and no test
   runs against a real Gentle Shell installation.
+- **The debug log is off by default.** With `piWorkspaces.debug: false` there is no log file at all;
+  with `true` it keeps `debug.log` and one rotated `debug.log.1` of 64 KiB each and records only the
+  documented identifier, path, status and timing fields.
 - **PID-reuse detection is Linux-only.** The lease and lock owner marker comes from `/proc`; on other
   platforms liveness falls back to a plain pid check.
 - **No notification hook before delivery.** Integration results are reported through a correlated

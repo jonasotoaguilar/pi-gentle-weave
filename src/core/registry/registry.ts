@@ -205,6 +205,11 @@ export interface Registry {
       expected: SessionIdentityOutcome,
       next: IdentityTransition,
     ): SessionRecord | null;
+    /**
+     * Remove the records of the given session ids, and their association history with them.
+     * Used only to compensate a failed non-destructive import; returns the ids actually removed.
+     */
+    removeMany(ids: readonly SessionId[]): SessionId[];
     /** Persist the intended title and open the journal entry before mutating identity. */
     beginIdentityIntent(id: SessionId, intendedTitle: string): IdentityIntent;
     /** Finish an identity intent idempotently; a non-pending session is left alone. */
@@ -765,6 +770,24 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         params,
         mapSession,
       );
+    },
+    removeMany(ids) {
+      if (ids.length === 0) return [];
+      return withTransaction(db, () => {
+        const placeholders = ids.map(() => "?").join(", ");
+        const removed = queryAll(
+          `SELECT id FROM sessions WHERE id IN (${placeholders})`,
+          [...ids],
+          (row) => String(row.id),
+        );
+        if (removed.length === 0) return [];
+        // Associations follow their session so no association outlives its record.
+        db.prepare(`DELETE FROM session_workspaces WHERE session_id IN (${placeholders})`).run(
+          ...ids,
+        );
+        db.prepare(`DELETE FROM sessions WHERE id IN (${placeholders})`).run(...ids);
+        return removed;
+      });
     },
     compareAndSetIdentity(id, expected, next) {
       return withTransaction(db, () => {

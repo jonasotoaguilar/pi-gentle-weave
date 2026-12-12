@@ -23,6 +23,7 @@ import {
 } from "../core/registry/index.ts";
 import type { WorkspaceRecord } from "../core/types.ts";
 import type { PiContext, PiNotice } from "./api.ts";
+import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
 import {
   boundNotice,
   classifySessionCwd,
@@ -39,6 +40,8 @@ export interface BootstrapInput {
   ctx: PiContext;
   config: WorkspaceConfig;
   adapter: DelegationAdapter;
+  /** Merged Pi settings, read only to locate the supported `sessionDir` surface. */
+  settings?: unknown;
   /** Durable state directory; defaults to `PI_WORKSPACES_STATE_DIR` or the user state dir. */
   stateDir?: string;
 }
@@ -117,6 +120,13 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       reconcile: null,
       stateDir,
       sessionId,
+      discovery: {
+        sessionDir: null,
+        source: null,
+        imported: 0,
+        skipped: 0,
+        unavailable: "the repository could not be resolved for this session",
+      },
       binding: { kind: "unavailable", reason },
       lease: null,
       notified: new Set<string>(),
@@ -124,6 +134,32 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     };
     notices.push(unavailableNotice(reason));
     return { state, notices };
+  }
+
+  // Startup session discovery (PRD 4.2): import what Pi already recorded for this repository,
+  // once per session start, and report a single coalesced notice only when something changed.
+  // An absent or unreadable session directory never blocks the session; /workspace-status may.
+  let discovery: RuntimeState["discovery"] = {
+    sessionDir: null,
+    source: null,
+    imported: 0,
+    skipped: 0,
+    unavailable: "the repository could not be resolved for this session",
+  };
+  if (repository !== null) {
+    const resolved = await discoverSessions({
+      sessionDir: resolveSessionDirectory({
+        sessionFile: input.ctx.sessionManager.getSessionFile(),
+        settings: input.settings ?? {},
+        cwd: input.ctx.cwd,
+      }),
+      registry,
+      repositoryId: repository.id,
+      repoPath: repository.primaryPath,
+      currentSessionId: sessionId,
+    });
+    discovery = resolved.state;
+    if (resolved.notice !== null) notices.push(resolved.notice);
   }
 
   const sessionCwd = canonical(input.ctx.sessionManager.getCwd());
@@ -152,6 +188,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     reconcile,
     stateDir,
     sessionId,
+    discovery,
     binding,
     lease: null,
     notified: new Set<string>(),

@@ -506,7 +506,6 @@ export function renderDiagnostics(report: DiagnosticsReport): string[] {
     `config.layout.childRoot: ${config.layout.childRoot}`,
     `config.naming.provisionalBranchPrefix: ${config.naming.provisionalBranchPrefix}`,
     `config.naming.baseRef: ${config.naming.baseRef ?? NONE}`,
-    `config.naming.renameBranchOnIdentify: ${flag(config.naming.renameBranchOnIdentify)}`,
     `config.relocation.deferred: ${flag(config.relocation.deferred)}`,
   );
   const allowlist = config.provisioning.allowlist;

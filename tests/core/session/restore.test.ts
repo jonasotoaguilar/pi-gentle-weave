@@ -1,0 +1,258 @@
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { archiveWorkspace, removeWorkspace } from "../../../src/core/lifecycle/index.ts";
+import { restoreArchivedWorkspace } from "../../../src/core/session/index.ts";
+import { commitAll, git, writeFileAt } from "../git/helpers.ts";
+import { type SessionFixture, setupSession } from "./helpers.ts";
+
+let fixture: SessionFixture;
+
+beforeEach(async () => {
+  fixture = await setupSession();
+});
+
+afterEach(async () => {
+  await fixture.cleanup();
+});
+
+function options(workspaceId: string) {
+  return {
+    workspaceId,
+    repoPath: fixture.repo,
+    registry: fixture.registry,
+    config: fixture.config,
+    lockDir: fixture.stateDir,
+  };
+}
+
+async function archive(workspaceId: string): Promise<void> {
+  await archiveWorkspace({
+    workspaceId,
+    registry: fixture.registry,
+    config: fixture.config,
+    lockDir: fixture.stateDir,
+  });
+}
+
+async function remove(workspaceId: string, acknowledgeUniqueCommits = false): Promise<void> {
+  await removeWorkspace({
+    workspaceId,
+    registry: fixture.registry,
+    config: fixture.config,
+    lockDir: fixture.stateDir,
+    ...(acknowledgeUniqueCommits ? { acknowledgeUniqueCommits: true } : {}),
+  });
+}
+
+describe("restoreArchivedWorkspace", () => {
+  it("revives an archived workspace whose directory is intact without creating anything", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: "odd/tasks/auth.md", aliases: ["odd/tasks/old-auth.md"] },
+      activeOdd: "odd/tasks/auth.md",
+    });
+    fixture.registry.sessions.upsert({
+      id: "session-restore",
+      repositoryId: fixture.repository.id,
+      name: "Keep me",
+      meaningful: true,
+    });
+    fixture.associate("session-restore", workspace.id, workspace.path);
+    const revision = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+
+    await archive(workspace.id);
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(true);
+    if (!result.restored) throw new Error("the restore was refused");
+    expect(result.workspace.lifecycle).toBe("active");
+    expect(result.workspace.path).toBe(workspace.path);
+    expect(result.workspace.branch).toBe(workspace.branch);
+    expect(result.workspace.previousPaths).toEqual(workspace.previousPaths);
+    expect(result.workspace.primaryOdd).toEqual({
+      path: "odd/tasks/auth.md",
+      aliases: ["odd/tasks/old-auth.md"],
+    });
+    expect(result.workspace.activeOdd).toBe("odd/tasks/auth.md");
+    expect(existsSync(workspace.path)).toBe(true);
+    expect((await git(workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(revision);
+
+    // Nothing is deleted: the tombstone, the conversation and its association stay.
+    expect(fixture.registry.journal.list({ operation: "workspace_tombstone" })).toHaveLength(1);
+    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    expect(fixture.registry.sessions.get("session-restore")?.name).toBe("Keep me");
+    expect(
+      (await git(fixture.repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+    ).toHaveLength(2);
+
+    const restores = fixture.registry.journal.list({ operation: "workspace_restore" });
+    expect(restores).toHaveLength(1);
+    expect(restores[0]?.state).toBe("completed");
+  });
+
+  it("records the restore in the opt-in debug log only when debug is enabled", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await archive(workspace.id);
+    const logPath = join(fixture.stateDir, "debug.log");
+
+    const quiet = await restoreArchivedWorkspace(options(workspace.id));
+    expect(quiet.restored).toBe(true);
+    expect(existsSync(logPath)).toBe(false);
+
+    await archive(workspace.id);
+    const loud = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      config: { ...fixture.config, debug: true },
+    });
+    expect(loud.restored).toBe(true);
+    const lines = (await readFile(logPath, "utf8")).trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("restore");
+    expect(lines[0]).toContain(workspace.id);
+    expect(lines[0]).not.toContain("message");
+  });
+
+  it("recreates a removed workspace from its recorded revision and preserved branch", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await writeFileAt(workspace.path, "note.md", "kept in the branch\n");
+    const revision = await commitAll(workspace.path, "workspace work");
+    fixture.associate("session-recreate", workspace.id, workspace.path);
+
+    await remove(workspace.id, true);
+    expect(existsSync(workspace.path)).toBe(false);
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(true);
+    if (!result.restored) throw new Error("the restore was refused");
+    expect(result.workspace.lifecycle).toBe("active");
+    expect(existsSync(workspace.path)).toBe(true);
+    expect((await git(workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(revision);
+    expect((await git(workspace.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
+      workspace.branch,
+    );
+    expect(await readFile(join(workspace.path, "note.md"), "utf8")).toBe("kept in the branch\n");
+
+    // The durable identity marker is restored, so the worktree stays recognisably this workspace.
+    const adminDir = (await git(workspace.path, ["rev-parse", "--absolute-git-dir"])).trim();
+    expect((await readFile(join(adminDir, "pi-workspaces", "workspace-id"), "utf8")).trim()).toBe(
+      workspace.id,
+    );
+
+    // Associations, session records and the branch are preserved; nothing is deleted.
+    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    expect(fixture.registry.sessions.get("session-recreate")).not.toBeNull();
+    // The branch is preserved: it is checked out in the restored worktree, never deleted.
+    expect((await git(fixture.repo, ["branch", "--list", workspace.branch ?? ""])).trim()).toBe(
+      `+ ${workspace.branch}`,
+    );
+  });
+
+  it("is idempotent: a second restore keeps one worktree and one journal entry", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+
+    const first = await restoreArchivedWorkspace(options(workspace.id));
+    const second = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(first.restored).toBe(true);
+    expect(second.restored).toBe(true);
+    if (!first.restored || !second.restored) throw new Error("a restore was refused");
+    expect(second.workspace.lifecycle).toBe("active");
+    expect(second.workspace.path).toBe(first.workspace.path);
+    expect(
+      (await git(fixture.repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+    ).toHaveLength(2);
+    expect(fixture.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(1);
+  });
+
+  it("refuses when the recorded revision no longer exists and offers continuation elsewhere", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    const missing = "0".repeat(40);
+    fixture.registry.workspaces.setRecoveryRevision(workspace.id, missing);
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(false);
+    if (result.restored) throw new Error("the restore should have been refused");
+    expect(result.code).toBe("revision-missing");
+    expect(result.recoverable).toBe(false);
+    expect(result.reason).toContain(missing);
+    expect(result.continueElsewhere?.action).toBe("continueElsewhere");
+    expect(result.continueElsewhere?.detail).toContain("another workspace");
+
+    // Nothing else is created and nothing is deleted.
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    expect(fixture.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(0);
+  });
+
+  it("fails closed on uncommitted work in the archived directory", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const revision = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+    await archive(workspace.id);
+    await writeFile(join(workspace.path, "uncommitted.txt"), "dirty\n");
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(false);
+    if (result.restored) throw new Error("the restore should have been refused");
+    expect(result.code).toBe("uncommitted-work");
+    expect(result.recoverable).toBe(true);
+    expect(result.continueElsewhere).toBeNull();
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    // The uncommitted file is never discarded and the checkout never moves.
+    expect(await readFile(join(workspace.path, "uncommitted.txt"), "utf8")).toBe("dirty\n");
+    expect((await git(workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(revision);
+  });
+
+  it("fails closed when the recorded path holds something the workspace does not own", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    await writeFileAt(workspace.path, "foreign.txt", "not a worktree\n");
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(false);
+    if (result.restored) throw new Error("the restore should have been refused");
+    expect(result.code).toBe("unknown-state");
+    expect(result.recoverable).toBe(true);
+    expect(await readFile(join(workspace.path, "foreign.txt"), "utf8")).toBe("not a worktree\n");
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    expect(fixture.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(0);
+  });
+
+  it("refuses when the preserved branch no longer contains the recorded revision", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await writeFileAt(workspace.path, "note.md", "work\n");
+    await commitAll(workspace.path, "workspace work");
+    await remove(workspace.id, true);
+    await git(fixture.repo, ["branch", "-f", workspace.branch ?? "", fixture.base]);
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(false);
+    if (result.restored) throw new Error("the restore should have been refused");
+    expect(result.code).toBe("unknown-state");
+    expect(result.reason).toContain(workspace.branch ?? "");
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+  });
+
+  it("refuses a workspace that is not archived", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await archive(workspace.id);
+    fixture.registry.workspaces.setLifecycle(workspace.id, "suspended");
+
+    const result = await restoreArchivedWorkspace(options(workspace.id));
+
+    expect(result.restored).toBe(false);
+    if (result.restored) throw new Error("the restore should have been refused");
+    expect(result.code).toBe("not-archived");
+    expect(result.reason).toContain("suspended");
+  });
+});

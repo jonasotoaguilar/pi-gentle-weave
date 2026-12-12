@@ -16,6 +16,7 @@ import {
 } from "./env.ts";
 import { AdoptionRefusedError } from "./errors.ts";
 import { gitOps } from "./gitops.ts";
+import { applyPendingMovesLocked } from "./transitions.ts";
 import type {
   AdoptOptions,
   ExternalWorktree,
@@ -57,6 +58,7 @@ async function reconcileLocked(
     missing: [],
     moved: [],
     external: [],
+    relocations: [],
   };
 
   for (const workspace of workspaces) {
@@ -102,10 +104,16 @@ async function reconcileLocked(
     result.missing.push(env.registry.workspaces.setLifecycle(workspace.id, "missing"));
   }
 
+  // Recorded relocations are applied only now, at this safe boundary, and only when their
+  // prerequisites hold; the rest keep their pending move for the next boundary.
+  const moves = await applyPendingMovesLocked(env, repository);
+  result.relocations = moves.applied;
+
   result.external = await unmanagedWorktrees(
     { registry: env.registry, git: env.git },
     repository,
-    worktrees,
+    // A move invalidates the listing captured before it, so the external set is re-read.
+    moves.applied.length === 0 ? worktrees : undefined,
   );
 
   env.registry.journal.complete(journalId, {
@@ -114,6 +122,7 @@ async function reconcileLocked(
     missing: result.missing.length,
     moved: result.moved.length,
     external: result.external.length,
+    relocations: result.relocations.length,
   });
   return result;
 }

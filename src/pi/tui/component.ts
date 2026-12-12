@@ -365,7 +365,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (entry.kind === "recovery") {
       say(
         false,
-        "recovery item: inspect its history; recovery actions are listed by /workspace-status.",
+        "recovery item: press Enter to restore an archived workspace or see why it cannot be restored.",
       );
       return;
     }
@@ -404,6 +404,29 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       value: "",
       workspaceId: entry.workspace.id,
     });
+  }
+
+  /**
+   * Restore an archived workspace. A directory that no longer exists is recreated from the
+   * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
+   * message and never thrown.
+   */
+  function restoreAction(entry: ManagerEntry): void {
+    if (entry.kind !== "recovery") {
+      say(false, "no archived workspace is selected; nothing was modified.");
+      return;
+    }
+    const workspace = entry.workspace;
+    if (workspace.status !== "archived" || workspace.directoryExists) {
+      void runAction(() => actions.restoreWorkspace(workspace.id));
+      return;
+    }
+    startConfirm(
+      `Restore workspace ${workspace.displayName}? Its directory is recreated at ${workspace.path} from the recorded branch ${
+        workspace.branch ?? "detached"
+      } and revision; nothing is deleted and its sessions, ODD metadata and associations stay.`,
+      () => actions.restoreWorkspace(workspace.id),
+    );
   }
 
   function moveAction(entry: ManagerEntry): void {
@@ -497,6 +520,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      if (entry.kind === "recovery") {
+        restoreAction(entry);
         return;
       }
       moveAction(entry);

@@ -17,6 +17,26 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 The launcher (`pi-workspaces`) and the extension resolve the same surface, so a workspace created
 by the launcher and a session routed by the extension never disagree about the configuration.
 
+## Merge semantics
+
+`resolveConfig` (in `src/pi/config.ts`) builds the effective configuration from the built-in
+defaults and then each settings layer in precedence order, global before project. The behaviour
+`tests/pi/config.test.ts` pins:
+
+| Rule | Effect |
+|---|---|
+| Per-field fallback | A field a layer omits keeps the value from the layer below; the defaults are the bottom layer, so a partial nested object never drops its sibling defaults — `{ "layout": { "provisionalDir": "x" } }` keeps the default `identifiedDirSuffix` and `childRoot` |
+| Wrong types are ignored | A boolean field given a string, a string field given a number, a non-array `provisioning.allowlist` or a non-numeric `retention.maxConcurrentChildren` is dropped and the lower value survives. Nothing throws and the session is never failed |
+| Unknown enum values are ignored | `adapter`, `provisioning.nodeModules` and every `rolePolicies` entry accept only their documented values; anything else keeps the lower value |
+| Unknown keys are ignored | At the top level and inside every section. A key this version does not know, including one a later layer adds, is skipped instead of resetting a sibling |
+| `naming.baseRef: null` is a value | `null` means "use the repository's configured base, then `HEAD`", so it overrides a lower layer instead of being treated as invalid. An empty or whitespace string is treated the same way |
+| Lists are replaced wholesale | `provisioning.allowlist` and the definition list of one hook name come from a single layer; two layers never concatenate. A string list keeps only its string entries |
+| Hook names merge one level deep | A layer that defines `before_reconcile` replaces that hook's whole list while an `after_reconcile` list from a lower layer survives. `hooks: {}` (or a `hooks` value that is not an object) leaves the lower layer's hooks alone |
+| Malformed hook definitions are dropped | A definition without a non-empty `command` is skipped; `timeoutMs` is kept only when it is a number and `onFailure` only when it is `abort` or `warn` |
+
+A layer without a `piWorkspaces` object contributes nothing, and the helpers never mutate the
+layers they read.
+
 ## Fields and defaults
 
 ### Top level
@@ -26,7 +46,7 @@ by the launcher and a session routed by the extension never disagree about the c
 | `enabled` | boolean | `true` | Master switch. When `false` nothing is created, nothing is blocked and every command explains the switch instead of acting |
 | `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and registering it |
 | `adapter` | `"auto"` \| `"off"` | `"auto"` | `auto` discovers the installed delegation tools; `off` leaves delegation untouched and isolation is not advertised |
-| `debug` | boolean | `false` | Parsed and reported by the diagnostics; no debug log sink is implemented yet |
+| `debug` | boolean | `false` | Opt-in debug log. `true` appends bounded lifecycle event lines to `<stateDir>/debug.log`; `false` touches no log file (see [Debug log](#debug-log)) |
 
 ### `rolePolicies`
 
@@ -54,13 +74,43 @@ Isolation policy per classified role. Allowed values: `isolated_write`, `isolate
 |---|---|---|---|
 | `naming.provisionalBranchPrefix` | string | `"workspace/"` | Branch prefix of a new workspace |
 | `naming.baseRef` | string \| null | `null` | Base ref for new workspaces; `null` uses the repository's configured base and then `HEAD` |
-| `naming.renameBranchOnIdentify` | boolean | `false` | Parsed and reported only: no code path renames a branch when an ODD identifies a workspace, and a published branch is never renamed automatically (`tests/core/lifecycle/transitions.test.ts`) |
+
+Branch renaming on ODD identification is deliberately not automated: renaming a branch the moment an
+ODD identifies a workspace would disturb existing Git and stacked-PR workflows, so a branch is only
+renamed by an explicit relocation request, and a published branch is never renamed automatically.
+
+The former `naming.renameBranchOnIdentify` key is removed, not merely inert. An earlier version
+documented it as an opt-in to rename the branch when an ODD first identified a workspace, but no
+code ever read it, so it promised a behaviour that did not exist. It is now an unknown key: if it is
+still present in a settings file it is ignored without error and cannot enable automatic branch
+renaming, which keeps the no-automatic-second-ODD-rename invariant intact
+(`tests/pi/config.test.ts`, `tests/core/naming/naming.test.ts`).
 
 ### `relocation`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `relocation.deferred` | boolean | `true` | Parsed and reported by the diagnostics; relocation is currently always explicit, so this flag does not change behavior yet |
+| `relocation.deferred` | boolean | `true` | `true` changes the display name immediately and records `pendingMove`, applying the physical move only at a safe boundary; `false` moves at once when the prerequisites hold (see [Deferred relocation](#deferred-relocation)) |
+
+#### Deferred relocation
+
+`relocation.deferred` decides when a rename that changes the physical path is applied.
+
+- With `true` (the default) the display name and the recorded intent change immediately and the
+  directory move waits: `relocateWorkspace` stores `pendingMove` and it is applied at a safe boundary.
+  Startup reconciliation (`reconcileOnStartup`, run by the launcher and by the Pi bootstrap) applies
+  the recorded moves, so the move happens without user action the next time the launcher runs or Pi
+  starts for the project; `applyPendingMoves` is the public entry point for a caller that is not
+  already reconciling.
+- With `false` the move happens during the rename, immediately, when the prerequisites hold.
+
+The prerequisites are checked again for every recorded move: no writer lease, no active child
+workspace, no pending or integrating integration, no unresolved reconciliation, a supported
+`git worktree move`, an existing source directory and a free destination. When any of them fails the
+workspace keeps its current path and its `pendingMove` and the operation refuses instead of copying
+or deleting anything. Every applied move is journalled (`workspace_relocate`) and reconciled against
+the worktree's identity marker, so repeating `applyPendingMoves` is safe and a second run is a
+no-op. A published branch is never renamed automatically.
 
 ### `provisioning`
 
@@ -128,6 +178,23 @@ bounded (16 KiB each by default).
 The durable state directory (registry database and lock files) defaults to `~/.pi/workspaces` and
 is overridden with the `PI_WORKSPACES_STATE_DIR` environment variable. The launcher and the
 extension read the same variable, so they must agree on it.
+
+## Debug log
+
+`debug: true` turns on the opt-in debug log. Every lifecycle operation appends one line per event to
+`<stateDir>/debug.log`, where the state directory is the durable one described above. Two files are
+kept at most: `debug.log` and one rotated generation `debug.log.1`.
+
+A line is `<ISO-8601 UTC timestamp> <event> <field>=<value>…` and the events are `create`,
+`relocate`, `pending-move`, `remove` and `restore`. The only fields a line may carry, in this order,
+are `workspace`, `repository`, `kind`, `path`, `fromPath`, `toPath`, `branch`, `outcome`,
+`durationMs` and `reason`. Anything else a caller passes is dropped.
+
+The log never records file contents, diffs, hook commands or payload bodies, credentials, or any
+other free-form payload: values are collapsed to a single line, truncated to 200 characters, and a
+single line can never exceed the cap. Each file is capped at 64 KiB and rotates instead of growing.
+A write failure is swallowed, because the log must never fail the operation being diagnosed. With
+`debug: false` the log is a no-op: no file is created and no directory is touched.
 
 ## Inspecting the effective configuration
 

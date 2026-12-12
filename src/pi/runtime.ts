@@ -39,6 +39,20 @@ export interface LeaseBinding {
   generation: number;
 }
 
+/** Where the session directory Pi uses was derived from (PRD 4.2). */
+export type SessionDirSource = "session-file" | "environment" | "settings";
+
+/** Outcome of the one startup session-discovery run. */
+export interface DiscoveryState {
+  /** Session directory that was read; null when it could not be determined. */
+  sessionDir: string | null;
+  source: SessionDirSource | null;
+  imported: number;
+  skipped: number;
+  /** Why discovery did not run or could not read the directory; null when it ran. */
+  unavailable: string | null;
+}
+
 /** The one runtime object a session keeps; every hook reads from it. */
 export interface RuntimeState {
   readonly config: WorkspaceConfig;
@@ -48,6 +62,8 @@ export interface RuntimeState {
   readonly reconcile: ReconcileResult | null;
   readonly stateDir: string;
   readonly sessionId: string;
+  /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
+  readonly discovery: DiscoveryState;
   binding: SessionBinding;
   lease: LeaseBinding | null;
   /** One-shot notices already emitted to the user or model. */

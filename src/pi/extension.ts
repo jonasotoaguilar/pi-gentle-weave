@@ -7,7 +7,8 @@
  *   (`event.input` mutation is honoured by Pi; no schema is modified).
  * - `tool_result` / `message_end`: delegation completion correlation and integration reporting.
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
- * - `registerCommand`: `/workspace`, `/workspace-new`, `/workspace-status`, `/workspace-cleanup`.
+ * - `registerCommand`: `/workspace`, `/workspace-new`, `/workspace-restore`, `/workspace-status`,
+ *   `/workspace-cleanup`.
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
  * path falls back silently to writing in the primary checkout.
@@ -102,6 +103,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ctx,
         config,
         adapter,
+        settings: host.getSettings(),
         ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
       });
       state = boot.state;

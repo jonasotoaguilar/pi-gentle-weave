@@ -145,10 +145,11 @@ export function visibleEntries(
   if (recovery.length > 0) {
     group(`Archived / missing (${recovery.length})`);
     for (const workspace of recovery) {
-      push(
-        { kind: "recovery", workspace },
-        `! ${workspaceSummary(workspace, now)} · recovery actions in /workspace-status`,
-      );
+      const action =
+        workspace.status === "archived"
+          ? "Enter restores it from its recorded branch and revision"
+          : "Enter reports why it cannot be restored · recovery actions in /workspace-status";
+      push({ kind: "recovery", workspace }, `! ${workspaceSummary(workspace, now)} · ${action}`);
     }
   }
 
@@ -393,7 +394,7 @@ export function actionBar(view: ManagerViewState, focused: ManagerEntry | null):
     }`,
   ].join(" · ");
   const operations = [
-    "Enter move conversation",
+    focused?.kind === "recovery" ? "Enter restore" : "Enter move conversation",
     "R rename",
     "D archive",
     "C cleanup",
@@ -405,7 +406,7 @@ export function actionBar(view: ManagerViewState, focused: ManagerEntry | null):
     hints.push("external worktree · adoption required before managed operations");
   }
   if (focused?.kind === "recovery") {
-    hints.push("recovery item · inspect history; recovery actions in /workspace-status");
+    hints.push("recovery item · Enter restores an archived workspace; nothing is deleted");
   }
   return [lifecycle, operations, ...hints];
 }

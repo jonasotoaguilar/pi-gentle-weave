@@ -33,6 +33,7 @@ export {
 export { archiveWorkspace, removeWorkspace } from "./removal.ts";
 // Short transition names used by the specification.
 export {
+  applyPendingMoves,
   relocateWorkspace,
   relocateWorkspace as relocate,
   renameWorkspace,
@@ -44,6 +45,7 @@ export {
 } from "./transitions.ts";
 export type {
   AdoptOptions,
+  ApplyPendingMovesResult,
   ArchiveOptions,
   ChildWorkspaceOptions,
   CleanupCandidate,
@@ -55,6 +57,7 @@ export type {
   ExternalWorktreeOptions,
   LifecycleContext,
   PendingMoveConfirmation,
+  PendingMoveOutcome,
   ReconcileOptions,
   ReconcileResult,
   RelocateOptions,

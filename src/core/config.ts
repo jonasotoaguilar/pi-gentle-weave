@@ -40,7 +40,6 @@ export interface WorkspaceConfig {
     provisionalBranchPrefix: string;
     /** Base for new workspaces: explicit ref, or null for the repository's configured base. */
     baseRef: string | null;
-    renameBranchOnIdentify: boolean;
   };
   relocation: { deferred: boolean };
   provisioning: {
@@ -71,7 +70,6 @@ export const defaultConfig: WorkspaceConfig = {
   naming: {
     provisionalBranchPrefix: "workspace/",
     baseRef: null,
-    renameBranchOnIdentify: false,
   },
   relocation: { deferred: true },
   provisioning: { allowlist: [], nodeModules: "private" },

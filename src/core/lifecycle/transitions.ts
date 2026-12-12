@@ -13,10 +13,14 @@ import {
   releaseAll,
   requireRepository,
   requireWorkspace,
+  resolveRecordRepository,
   workspaceScope,
 } from "./env.ts";
 import { LifecycleError, WorkspaceBlockedError } from "./errors.ts";
 import type {
+  ApplyPendingMovesResult,
+  PendingMoveOutcome,
+  ReconcileOptions,
   RelocateOptions,
   RelocationResult,
   RenameOptions,
@@ -110,8 +114,10 @@ export async function renameWorkspace(options: RenameOptions): Promise<Workspace
 
 /**
  * Physically relocate a workspace with `git worktree move` and rename its local branch when
- * requested and safe. When the move is unsupported or unsafe the path stays and the intent is
- * exposed as `pendingMove`. An interrupted move is compensated back to the original path.
+ * requested and safe. With `relocation.deferred` enabled (the default) the display name changes
+ * immediately and only the intent is recorded, so the move waits for a safe boundary; with it
+ * disabled the move happens at once. When the move is unsupported or unsafe the path stays and the
+ * intent is exposed as `pendingMove`. An interrupted move is compensated back to the original path.
  */
 export async function relocateWorkspace(options: RelocateOptions): Promise<RelocationResult> {
   const env = lifecycleEnv(options);
@@ -119,18 +125,95 @@ export async function relocateWorkspace(options: RelocateOptions): Promise<Reloc
   const repository = requireRepository(env, workspace.repositoryId);
   const locks = acquireLocks(env, workspace.id, repository.id);
   try {
-    return await relocateLocked(env, repository, workspace, options);
+    return await relocateLocked(env, repository, workspace, options, false);
   } finally {
     releaseAll(locks);
   }
+}
+
+/**
+ * Apply the physical moves recorded as `pendingMove` whose prerequisites hold now.
+ *
+ * Safe to run at every startup: prerequisites are re-checked per workspace (no lease, no active
+ * child, no pending integration, no unresolved reconciliation, a supported move, a free
+ * destination), every applied move is journalled by the relocation itself, and a workspace whose
+ * prerequisites still fail keeps its `pendingMove` untouched instead of being moved unsafely.
+ *
+ * Only the repository lock is held: every mutating operation holds that same lock, so exclusion
+ * holds without inverting the parent-then-repository lock order the single-workspace operations use.
+ */
+export async function applyPendingMoves(
+  options: ReconcileOptions,
+): Promise<ApplyPendingMovesResult> {
+  const env = lifecycleEnv(options);
+  const repository = await resolveRecordRepository(env, options.repoPath);
+  // Only the repository lock is taken here: the per-parent lock is deliberately not acquired so a
+  // batch cannot invert the parent-then-repository lock order every other operation uses.
+  const locks = acquireLocks(env, null, repository.id);
+  try {
+    return await applyPendingMovesLocked(env, repository);
+  } finally {
+    releaseAll(locks);
+  }
+}
+
+/** `applyPendingMoves` for a caller that already holds the repository lock (reconciliation). */
+export async function applyPendingMovesLocked(
+  env: LifecycleEnv,
+  repository: RepositoryRecord,
+): Promise<ApplyPendingMovesResult> {
+  const result: ApplyPendingMovesResult = { repositoryId: repository.id, applied: [], refused: [] };
+  for (const workspace of env.registry.workspaces.list({ repositoryId: repository.id })) {
+    const pendingMove = workspace.pendingMove;
+    if (pendingMove === null) continue;
+    try {
+      const relocation = await relocateLocked(
+        env,
+        repository,
+        workspace,
+        { toPath: pendingMove.toPath, toBranch: pendingMove.toBranch },
+        true,
+      );
+      const outcome: PendingMoveOutcome = {
+        workspaceId: workspace.id,
+        path: relocation.workspace.path,
+        previousPath: relocation.previousPath,
+        pendingMove: relocation.pendingMove,
+        reason: relocation.reason,
+        blockers: [],
+      };
+      if (relocation.relocated) result.applied.push(outcome);
+      else result.refused.push(outcome);
+    } catch (error) {
+      if (!(error instanceof WorkspaceBlockedError)) throw error;
+      result.refused.push({
+        workspaceId: workspace.id,
+        path: workspace.path,
+        previousPath: workspace.path,
+        pendingMove,
+        reason: error.message,
+        blockers: error.blockers.map((blocker) => blocker.code),
+      });
+    }
+  }
+  return result;
+}
+
+/** The physical part of a relocation: where to move, and the branch to rename to. */
+interface RelocationTarget {
+  toPath: string;
+  toBranch?: string | null;
 }
 
 async function relocateLocked(
   env: LifecycleEnv,
   repository: RepositoryRecord,
   workspace: WorkspaceRecord,
-  options: RelocateOptions,
+  options: RelocationTarget,
+  /** Applying an already recorded move: `relocation.deferred` no longer defers it. */
+  recorded: boolean,
 ): Promise<RelocationResult> {
+  const started = env.now();
   const toBranch = options.toBranch ?? null;
   const blockers = structuralBlockers(env, workspace, { ignorePendingMove: true });
   if (blockers.length > 0) throw new WorkspaceBlockedError(workspace.id, blockers);
@@ -176,7 +259,22 @@ async function relocateLocked(
   if (await pathExists(target)) reasons.push("the destination already exists");
 
   if (reasons.length > 0) {
-    return deferRelocation(env, workspace, target, toBranch, reasons.join("; "));
+    return deferRelocation(env, workspace, target, toBranch, reasons.join("; "), {
+      journal: !recorded,
+      started,
+    });
+  }
+
+  // Deferred relocation is the documented default: the physical move waits for a safe boundary.
+  if (!recorded && env.config.relocation.deferred) {
+    return deferRelocation(
+      env,
+      workspace,
+      target,
+      toBranch,
+      "relocation.deferred is enabled; the move waits for a safe boundary",
+      { journal: true, started },
+    );
   }
 
   const journalId = env.registry.journal.start(workspaceScope(workspace.id), "workspace_relocate", {
@@ -207,6 +305,16 @@ async function relocateLocked(
       fromPath: workspace.path,
       toPath: target,
     });
+    env.debug.log("relocate", {
+      workspace: workspace.id,
+      repository: repository.id,
+      kind: workspace.kind,
+      fromPath: workspace.path,
+      toPath: target,
+      branch: settled.branch,
+      outcome: "moved",
+      durationMs: env.now() - started,
+    });
     return {
       workspace: settled,
       relocated: true,
@@ -223,6 +331,16 @@ async function relocateLocked(
     const pendingMove = restored ? { toPath: target, toBranch } : null;
     const record = env.registry.workspaces.setPendingMove(workspace.id, pendingMove);
     env.registry.journal.rollBack(journalId, { error: errorMessage(error), restored });
+    env.debug.log("relocate", {
+      workspace: workspace.id,
+      repository: repository.id,
+      kind: workspace.kind,
+      fromPath: workspace.path,
+      toPath: target,
+      outcome: "rolled-back",
+      durationMs: env.now() - started,
+      reason: errorMessage(error),
+    });
     return {
       workspace: record,
       relocated: false,
@@ -239,6 +357,7 @@ function deferRelocation(
   toPath: string,
   toBranch: string | null,
   reason: string,
+  options: { journal: boolean; started: number },
 ): RelocationResult {
   if (workspace.kind !== "root") {
     return {
@@ -249,15 +368,33 @@ function deferRelocation(
       reason,
     };
   }
-  const journalId = env.registry.journal.start(workspaceScope(workspace.id), "workspace_relocate", {
-    workspaceId: workspace.id,
+  let record = workspace;
+  if (options.journal) {
+    const journalId = env.registry.journal.start(
+      workspaceScope(workspace.id),
+      "workspace_relocate",
+      {
+        workspaceId: workspace.id,
+        toPath,
+        toBranch,
+        deferred: true,
+        reason,
+      },
+    );
+    record = env.registry.workspaces.setPendingMove(workspace.id, { toPath, toBranch });
+    env.registry.journal.complete(journalId, { deferred: true, reason });
+  }
+  env.debug.log("pending-move", {
+    workspace: workspace.id,
+    repository: workspace.repositoryId,
+    kind: workspace.kind,
+    fromPath: workspace.path,
     toPath,
-    toBranch,
-    deferred: true,
+    branch: toBranch,
+    outcome: options.journal ? "deferred" : "refused",
+    durationMs: env.now() - options.started,
     reason,
   });
-  const record = env.registry.workspaces.setPendingMove(workspace.id, { toPath, toBranch });
-  env.registry.journal.complete(journalId, { deferred: true, reason });
   return {
     workspace: record,
     relocated: false,

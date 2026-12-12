@@ -651,6 +651,25 @@ describe("delegations", () => {
     expect(registry.delegations.list({ parentWorkspaceId: parent.id })).toHaveLength(1);
   });
 
+  it("removes sessions with their association history and leaves other rows alone", () => {
+    const repository = seedRepository();
+    const workspace = seedWorkspace(repository.id, { id: "ws-remove" });
+    for (const id of ["keep", "drop"])
+      registry.sessions.upsert({ id, repositoryId: repository.id });
+    registry.associations.append({ sessionId: "keep", workspaceId: workspace.id, cwd: "/keep" });
+    registry.associations.append({ sessionId: "drop", workspaceId: workspace.id, cwd: "/drop" });
+
+    expect(registry.sessions.removeMany(["drop", "absent"])).toEqual(["drop"]);
+
+    expect(registry.sessions.get("drop")).toBeNull();
+    expect(registry.associations.listForSession("drop")).toEqual([]);
+    expect(registry.sessions.get("keep")).not.toBeNull();
+    expect(
+      registry.associations.listForWorkspace(workspace.id).map((row) => row.sessionId),
+    ).toEqual(["keep"]);
+    expect(registry.sessions.removeMany([])).toEqual([]);
+  });
+
   it("attaches a native task id to a delegation created before the launch", () => {
     const repository = seedRepository();
     const parent = seedWorkspace(repository.id, { id: "ws-parent-attach" });

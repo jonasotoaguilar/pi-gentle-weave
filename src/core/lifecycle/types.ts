@@ -113,6 +113,8 @@ export interface ReconcileResult {
   moved: PendingMoveConfirmation[];
   /** Git worktrees that no managed workspace owns; adoption is always explicit. */
   external: ExternalWorktree[];
+  /** Recorded moves applied at this safe boundary; refused ones keep their `pendingMove`. */
+  relocations: PendingMoveOutcome[];
 }
 
 export interface RelocationResult {
@@ -123,6 +125,26 @@ export interface RelocationResult {
   pendingMove: { toPath: string; toBranch: string | null } | null;
   /** Why the physical move did not happen; null when it did. */
   reason: string | null;
+}
+
+/** Outcome of one recorded move handled by `applyPendingMoves`. */
+export interface PendingMoveOutcome {
+  workspaceId: WorkspaceId;
+  /** Path after the attempt: the destination when it was applied, the current path otherwise. */
+  path: string;
+  previousPath: string;
+  /** Still recorded when the move was refused, null once it was applied. */
+  pendingMove: { toPath: string; toBranch: string | null } | null;
+  reason: string | null;
+  /** Blocker codes that kept the move in place; empty when it was applied. */
+  blockers: string[];
+}
+
+export interface ApplyPendingMovesResult {
+  repositoryId: RepositoryId;
+  applied: PendingMoveOutcome[];
+  /** Moves that still wait because their prerequisites do not hold. */
+  refused: PendingMoveOutcome[];
 }
 
 export interface DiscardedState {

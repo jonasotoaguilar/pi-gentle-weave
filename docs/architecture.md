@@ -16,8 +16,8 @@ is the launcher that starts Pi inside a managed workspace.
 | `src/core/types.ts`, `src/core/ids.ts`, `src/core/config.ts` | Domain records, opaque ids, configuration shape and defaults |
 | `src/core/git/` | Git runner, repository identity, worktree listing, snapshot, changeset, index-free three-way merge |
 | `src/core/registry/` | SQLite registry, operation journal, cross-process locks, writer leases with fencing |
-| `src/core/lifecycle/` | Create, discover/adopt, recover, suspend, rename, relocate, archive and remove workspaces |
-| `src/core/session/` | Session routing, first ODD binding, one-time session identity, conversation moves |
+| `src/core/lifecycle/` | Create, discover/adopt, recover, suspend, rename, relocate (`relocateWorkspace` records a deferred move), `applyPendingMoves` and archive/remove workspaces |
+| `src/core/session/` | Session routing, first ODD binding, one-time session identity, conversation moves, restoration of an archived workspace (`restoreArchivedWorkspace`) and discovery/import of existing Pi sessions (`discoverProjectSessions`) |
 | `src/core/odd/` | ODD task-file parsing, progress and ODD event classification |
 | `src/core/naming/` | Slugs, display names, branch names and the workspace directory layout |
 | `src/core/reconcile/` | Journaled three-way integration, safe points, publication, conflict recovery, notifications |
@@ -29,12 +29,29 @@ is the launcher that starts Pi inside a managed workspace.
 | `src/core/roles/` | Role classification from declared metadata and role policy resolution |
 | `src/core/prompt/` | Stable prompt blocks and additive composition |
 | `src/core/diagnostics/` | Pure diagnostic report and its stable text rendering |
+| `src/core/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
 | `src/pi/` | Runtime binding, write guard, delegation interception, commands, `/workspace` TUI, prompt injection |
 | `src/cli/launch.ts` | `pi-workspaces` launcher: resolve repository, create or reuse a workspace, exec Pi in it |
 
 `src/core/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
-and renders it as `key: value` lines. `/workspace-status` currently renders its own summary through
-`src/pi/commands.ts`; wiring it to the core report is not done yet.
+and renders it as `key: value` lines. `/workspace-status` renders the same report through
+`diagnosticsLines` in `src/pi/commands.ts`.
+
+Session restore is reachable from `/workspace-restore [name or id]` (`src/pi/restore.ts`) and from
+`Enter` on an archived row of the `/workspace` recovery group; the Pi bootstrap calls
+`discoverProjectSessions` once on `session_start` (`src/pi/discovery.ts`), resolving the Pi session
+directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
+that order. A missing or unreadable session directory degrades to a quiet skip that only
+`/workspace-status` reports.
+
+`relocateWorkspace` records the intended move as `pendingMove` when `relocation.deferred` is true.
+Startup reconciliation (`reconcileOnStartup`, called by the launcher and the Pi bootstrap) applies every
+recorded move whose prerequisites still hold, through the locked entry point it already holds the
+repository lock for; `applyPendingMoves` is the public entry point that takes that lock itself, so a
+caller that is not already reconciling can apply the recorded moves at its own safe boundary. Either
+way a workspace that fails a prerequisite keeps its path and its `pendingMove`, and a second run is a
+no-op. Today the launcher, the Pi bootstrap and reconciliation are the only callers; no command or
+TUI action triggers a move on demand.
 
 ## Durable state layout
 
@@ -45,13 +62,38 @@ Nothing durable lives in the tracked working tree.
 | `<stateDir>/registry.db` | SQLite registry: `repositories`, `workspaces`, `sessions`, `session_workspaces`, `snapshots`, `delegations`, `integrations`, `leases`, `lease_fences`, `journal` (schema version 1) |
 | `<stateDir>/locks/repo-<repositoryId>.lock` | Cross-process repository lock |
 | `<stateDir>/locks/parent-<workspaceId>.lock` | Cross-process parent-workspace lock |
+| `<stateDir>/debug.log` | Opt-in (`debug: true`) lifecycle event log; one line per event, capped at 64 KiB |
+| `<stateDir>/debug.log.1` | The one rotated generation kept when `debug.log` would exceed its cap |
 | `<commonDir>/pi-workspaces/repo-id` | Stable repository identity, derived from the Git common directory only |
 | `<gitAdminDir>/pi-workspaces/workspace-id` | Workspace identity marker of one worktree |
 | `refs/pi-workspaces/snapshots/<snapshotId>` | Commit pinning a captured snapshot tree |
 | `refs/pi-workspaces/changesets/<changesetId>` | Commit pinning a captured changeset result |
 
 `<stateDir>` defaults to `~/.pi/workspaces` and is overridden by `PI_WORKSPACES_STATE_DIR`. Lock
-files record the owner pid, a process start marker and an acquisition token.
+files record the owner pid, a process start marker and an acquisition token. The debug log lives
+beside the registry, is opened only when `config.debug` is on (off means no file and no directory is
+touched), keeps at most two files of 64 KiB each by renaming `debug.log` to `debug.log.1` instead of
+growing, and swallows a write failure so diagnostics never fail the operation they instrument
+(`src/core/observability/index.ts`, `tests/core/observability/debug-log.test.ts`).
+
+### Journal operations
+
+The `journal` table records an operation before its side effects and closes it after, so an
+interrupted run is recoverable. The operations are `workspace_create`, `workspace_child_create`,
+`workspace_adopt`, `workspace_rename`, `workspace_relocate` (also written by every applied pending
+move), `workspace_external_move`, `workspace_suspend`, `workspace_resume`, `workspace_tombstone`,
+`workspace_remove`, `workspace_reconcile`, `workspace_cleanup` and `workspace_restore` (scoped to
+`workspace:<id>`).
+
+A deferred move is applied only after its prerequisites are re-checked, and every applied move is
+journalled by the relocation itself, so repeating `applyPendingMoves` is safe: a second run is a
+no-op and a refused workspace keeps its `pendingMove`.
+
+Session import is deliberately not a journal operation. `discoverProjectSessions` validates the
+whole batch before its first write and, if a write still fails, removes what the batch created
+through `registry.sessions.removeMany(ids)`, which deletes the added sessions together with their
+associations in one transaction (`tests/core/session/discover.test.ts`,
+`tests/core/registry/registry.test.ts`).
 
 Workspace directories (`<parent>` is the directory that contains the primary checkout):
 
@@ -96,6 +138,25 @@ the session does not hold the lease (`tests/pi/guard.test.ts`).
 **Manual and external workspaces are never removed automatically.** Cleanup eligibility derives
 from the durable registry, never from a name, a prefix or a location
 (`tests/core/cleanup/preview.test.ts`, `tests/fixtures/end-to-end.test.ts`).
+
+**A failed session import leaves the registry unchanged.** Every session in a batch is validated
+before the first write, and a write that still fails rolls the whole batch back through
+`registry.sessions.removeMany`, which deletes the added sessions and their associations in one
+transaction; an existing session record is never overwritten or reordered and a duplicate is
+reported as a collision (`tests/core/session/discover.test.ts`).
+
+**Restore never falls back to another revision.** `restoreArchivedWorkspace` revives an archived
+workspace from its recorded recovery revision (or the branch its tombstone recorded) and never from
+the latest main; a revision that no longer exists, a preserved branch that no longer contains it, a
+foreign directory or uncommitted work is refused instead of restored over
+(`tests/core/session/restore.test.ts`). The operation is journalled as `workspace_restore`, a second
+call is idempotent, and nothing is deleted.
+
+**The debug log never records payloads or file contents.** Only the documented fields are accepted,
+anything else a caller passes is dropped, values are collapsed to one line and truncated, a single
+line can never exceed the file cap, and the file rotates instead of growing. File contents, diffs,
+hook commands, credentials and request bodies never reach it (`tests/core/observability/debug-log.test.ts`,
+`tests/core/lifecycle/debug-log.test.ts`).
 
 ## End-to-end path
 

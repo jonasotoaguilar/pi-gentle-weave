@@ -124,6 +124,7 @@ async function removeLocked(
 ): Promise<RemovalResult> {
   const primaryPath = await canonicalPath(repository.primaryPath);
   const workspacePath = await canonicalPath(workspace.path);
+  const started = env.now();
   if (workspacePath === primaryPath) {
     throw new WorkspaceBlockedError(workspace.id, [
       { code: "primary-checkout", detail: "the primary checkout is protected" },
@@ -207,6 +208,15 @@ async function removeLocked(
     await env.git.removeWorktree(repository.primaryPath, workspace.path);
     const archived = env.registry.workspaces.setLifecycle(workspace.id, "archived");
     env.registry.journal.complete(journalId, { path: workspace.path, discarded });
+    env.debug.log("remove", {
+      workspace: workspace.id,
+      repository: repository.id,
+      kind: workspace.kind,
+      path: workspace.path,
+      branch: workspace.branch,
+      outcome: "removed",
+      durationMs: env.now() - started,
+    });
     return {
       workspace: archived,
       removedPath: workspace.path,
@@ -217,6 +227,15 @@ async function removeLocked(
     };
   } catch (error) {
     env.registry.journal.fail(journalId, { path: workspace.path, error: errorMessage(error) });
+    env.debug.log("remove", {
+      workspace: workspace.id,
+      repository: repository.id,
+      kind: workspace.kind,
+      path: workspace.path,
+      outcome: "failed",
+      durationMs: env.now() - started,
+      reason: errorMessage(error),
+    });
     throw error;
   }
 }

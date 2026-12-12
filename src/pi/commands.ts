@@ -2,18 +2,26 @@
  * User-facing commands wired into Pi (PRD 4.6 and section 12).
  *
  * `/workspace` opens the manager seam, `/workspace-new` creates a durable root workspace,
- * `/workspace-status` reports adapter capabilities, mapping, leases, integrations and recovery
- * state, and `/workspace-cleanup` previews eligible provisional workspaces, asks for confirmation
- * and then executes exactly that previewed plan.
+ * `/workspace-restore` restores an archived workspace from its recorded branch and revision,
+ * `/workspace-status` reports adapter capabilities, mapping, leases, integrations, discovery and
+ * recovery state, and `/workspace-cleanup` previews eligible provisional workspaces, asks for
+ * confirmation and then executes exactly that previewed plan.
  */
 
+import { existsSync } from "node:fs";
 import { collectDiagnostics, renderDiagnostics } from "../core/diagnostics/index.ts";
 import { createRootWorkspace } from "../core/lifecycle/index.ts";
 import { getLease } from "../core/registry/index.ts";
 import type { PiCommandDefinition, PiContext, PiHost } from "./api.ts";
 import { describePreview, loadCleanupEngine } from "./cleanup.ts";
 import { createWorkspaceManager, workspaceListLines } from "./manager.ts";
-import type { RuntimeState, SessionBinding } from "./runtime.ts";
+import {
+  archivedRestoreCandidates,
+  findRootWorkspace,
+  type RestoreCandidate,
+  restoreWorkspace,
+} from "./restore.ts";
+import type { DiscoveryState, RuntimeState, SessionBinding } from "./runtime.ts";
 
 export interface CommandDeps {
   state(): RuntimeState | null;
@@ -41,6 +49,12 @@ function describeBinding(binding: SessionBinding): string {
     case "unavailable":
       return `unavailable reason=${binding.reason}`;
   }
+}
+
+/** One stable line for the startup discovery outcome, including why it could not run. */
+function describeDiscovery(discovery: DiscoveryState): string {
+  if (discovery.unavailable !== null) return `unavailable (${discovery.unavailable})`;
+  return `sessionDir=${discovery.sessionDir} source=${discovery.source} imported=${discovery.imported} skipped=${discovery.skipped}`;
 }
 
 /**
@@ -98,8 +112,9 @@ export function diagnosticsLines(state: RuntimeState): string[] {
         ? "reconciliation was not run for this session"
         : `finished=${state.reconcile.finished.length} failed=${state.reconcile.failed.length} missing=${state.reconcile.missing.length} moved=${state.reconcile.moved.length} external=${state.reconcile.external.length}`
     }`,
+    `discovery: ${describeDiscovery(state.discovery)}`,
     ...renderDiagnostics(report),
-    "recovery actions: /workspace-new creates a workspace; /workspace lists managed workspaces; /workspace-cleanup previews and removes eligible provisional workspaces; start the pi-workspaces launcher to run Pi inside a managed workspace.",
+    "recovery actions: /workspace-new creates a workspace; /workspace-restore restores an archived workspace from its recorded branch and revision; /workspace lists managed workspaces; /workspace-cleanup previews and removes eligible provisional workspaces; start the pi-workspaces launcher to run Pi inside a managed workspace.",
   ];
 }
 
@@ -252,6 +267,72 @@ async function runWorkspaceCleanup(
   );
 }
 
+function restoreCandidateLines(candidates: readonly RestoreCandidate[]): string[] {
+  return candidates.map(({ workspace, branch, revision }) => {
+    return `  * ${workspace.displayName} branch=${branch ?? "detached"} revision=${revision ?? "unrecorded"} path=${workspace.path}`;
+  });
+}
+
+async function runWorkspaceRestore(args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+  const state = deps.state();
+  if (state === null) {
+    ctx.ui.notify(DISABLED_MESSAGE, "info");
+    return;
+  }
+  const registry = state.registry;
+  const repository = state.repository;
+  if (registry === null || repository === null) {
+    ctx.ui.notify(unavailableMessage(state), "warning");
+    return;
+  }
+
+  const candidates = archivedRestoreCandidates(registry, repository.id);
+  const reference = args.trim();
+  if (reference === "") {
+    if (candidates.length === 0) {
+      ctx.ui.notify(
+        "pi-workspaces: no archived workspaces in this repository; nothing to restore.",
+        "info",
+      );
+      return;
+    }
+    ctx.ui.notify(
+      "pi-workspaces: archived workspaces (restore with /workspace-restore <name or id>):",
+      "info",
+    );
+    for (const line of restoreCandidateLines(candidates)) ctx.ui.notify(line, "info");
+    return;
+  }
+
+  const workspace = findRootWorkspace(registry, repository.id, reference);
+  if (workspace === null) {
+    ctx.ui.notify(
+      `pi-workspaces: unknown workspace "${reference}"; /workspace-restore [name or id]`,
+      "error",
+    );
+    for (const line of restoreCandidateLines(candidates)) ctx.ui.notify(line, "info");
+    return;
+  }
+
+  const wantsRecreation = workspace.lifecycle === "archived" && !existsSync(workspace.path);
+  if (wantsRecreation) {
+    const candidate = candidates.find((entry) => entry.workspace.id === workspace.id);
+    const confirmed = await ctx.ui.confirm(
+      `Restore workspace ${workspace.displayName}?`,
+      `Its directory is recreated at ${workspace.path} from the recorded branch ${
+        candidate?.branch ?? "detached"
+      } and revision; nothing is deleted and its sessions, ODD metadata and conversation associations are preserved.`,
+    );
+    if (!confirmed) {
+      ctx.ui.notify("pi-workspaces: restore cancelled; nothing was modified.", "info");
+      return;
+    }
+  }
+
+  const outcome = await restoreWorkspace(state, workspace.id);
+  ctx.ui.notify(outcome.message, outcome.kind);
+}
+
 const COMMANDS: Readonly<
   Record<
     string,
@@ -266,6 +347,10 @@ const COMMANDS: Readonly<
     description: "Create a managed workspace: /workspace-new [name] [base]",
     handler: runWorkspaceNew,
   },
+  "workspace-restore": {
+    description: "Restore an archived workspace: /workspace-restore [name or id]",
+    handler: runWorkspaceRestore,
+  },
   "workspace-status": {
     description: "Show workspace isolation diagnostics",
     handler: runWorkspaceStatus,
@@ -276,7 +361,7 @@ const COMMANDS: Readonly<
   },
 };
 
-/** Register the four workspace commands on a Pi host. */
+/** Register the workspace commands on a Pi host. */
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
   for (const [name, definition] of Object.entries(COMMANDS)) {
     const command: PiCommandDefinition = {
