@@ -67,7 +67,6 @@ describe("resolveConfig layer merging", () => {
         naming: {
           provisionalBranchPrefix: "wip/",
           baseRef: "origin/main",
-          renameBranchOnIdentify: true,
         },
         relocation: { deferred: false },
         provisioning: { allowlist: [".env", "dist/**"], nodeModules: "clone" },
@@ -98,7 +97,6 @@ describe("resolveConfig layer merging", () => {
         value.naming = {
           provisionalBranchPrefix: "wip/",
           baseRef: "origin/main",
-          renameBranchOnIdentify: true,
         };
         value.relocation = { deferred: false };
         value.provisioning = { allowlist: [".env", "dist/**"], nodeModules: "clone" };
@@ -179,7 +177,7 @@ describe("resolveConfig invalid input", () => {
           unknown: "blocked",
         },
         layout: { provisionalDir: 7, identifiedDirSuffix: "-ok", childRoot: [] },
-        naming: { provisionalBranchPrefix: null, baseRef: 42, renameBranchOnIdentify: "yes" },
+        naming: { provisionalBranchPrefix: null, baseRef: 42 },
         relocation: { deferred: "no" },
         provisioning: { allowlist: "dist/**", nodeModules: "symlink" },
         retention: { keepChangesets: "no", maxConcurrentChildren: "2" },

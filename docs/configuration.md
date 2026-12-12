@@ -26,7 +26,7 @@ by the launcher and a session routed by the extension never disagree about the c
 | `enabled` | boolean | `true` | Master switch. When `false` nothing is created, nothing is blocked and every command explains the switch instead of acting |
 | `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and registering it |
 | `adapter` | `"auto"` \| `"off"` | `"auto"` | `auto` discovers the installed delegation tools; `off` leaves delegation untouched and isolation is not advertised |
-| `debug` | boolean | `false` | Parsed and reported by the diagnostics; no debug log sink is implemented yet |
+| `debug` | boolean | `false` | Opt-in debug log. `true` appends bounded lifecycle event lines to `<stateDir>/debug.log`; `false` touches no log file (see [Debug log](#debug-log)) |
 
 ### `rolePolicies`
 
@@ -60,7 +60,25 @@ Isolation policy per classified role. Allowed values: `isolated_write`, `isolate
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `relocation.deferred` | boolean | `true` | Parsed and reported by the diagnostics; relocation is currently always explicit, so this flag does not change behavior yet |
+| `relocation.deferred` | boolean | `true` | `true` changes the display name immediately and records `pendingMove`, applying the physical move only at a safe boundary; `false` moves at once when the prerequisites hold (see [Deferred relocation](#deferred-relocation)) |
+
+#### Deferred relocation
+
+`relocation.deferred` decides when a rename that changes the physical path is applied.
+
+- With `true` (the default) the display name and the recorded intent change immediately and the
+  directory move waits: `relocateWorkspace` stores `pendingMove` and `applyPendingMoves` applies it
+  later. Startup reconciliation calls `applyPendingMoves`, so the move happens at the next safe
+  boundary without user action.
+- With `false` the move happens during the rename, immediately, when the prerequisites hold.
+
+The prerequisites are checked again for every recorded move: no writer lease, no active child
+workspace, no pending or integrating integration, no unresolved reconciliation, a supported
+`git worktree move`, an existing source directory and a free destination. When any of them fails the
+workspace keeps its current path and its `pendingMove` and the operation refuses instead of copying
+or deleting anything. Every applied move is journalled (`workspace_relocate`) and reconciled against
+the worktree's identity marker, so repeating `applyPendingMoves` is safe and a second run is a
+no-op. A published branch is never renamed automatically.
 
 ### `provisioning`
 
@@ -128,6 +146,23 @@ bounded (16 KiB each by default).
 The durable state directory (registry database and lock files) defaults to `~/.pi/workspaces` and
 is overridden with the `PI_WORKSPACES_STATE_DIR` environment variable. The launcher and the
 extension read the same variable, so they must agree on it.
+
+## Debug log
+
+`debug: true` turns on the opt-in debug log. Every lifecycle operation appends one line per event to
+`<stateDir>/debug.log`, where the state directory is the durable one described above. Two files are
+kept at most: `debug.log` and one rotated generation `debug.log.1`.
+
+A line is `<ISO-8601 UTC timestamp> <event> <field>=<value>…` and the events are `create`,
+`relocate`, `pending-move`, `remove` and `restore`. The only fields a line may carry, in this order,
+are `workspace`, `repository`, `kind`, `path`, `fromPath`, `toPath`, `branch`, `outcome`,
+`durationMs` and `reason`. Anything else a caller passes is dropped.
+
+The log never records file contents, diffs, hook commands or payload bodies, credentials, or any
+other free-form payload: values are collapsed to a single line, truncated to 200 characters, and a
+single line can never exceed the cap. Each file is capped at 64 KiB and rotates instead of growing.
+A write failure is swallowed, because the log must never fail the operation being diagnosed. With
+`debug: false` the log is a no-op: no file is created and no directory is touched.
 
 ## Inspecting the effective configuration
 

@@ -55,6 +55,7 @@ async function createRootLocked(
 ): Promise<WorkspaceRecord> {
   const id = options.id ?? newId();
   const short = shortId(id);
+  const started = env.now();
   const current = env.registry.workspaces.get(id);
   if (current !== null && current.creationState === "created") return current;
 
@@ -132,10 +133,28 @@ async function createRootLocked(
       lifecycle,
     });
     env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir });
+    env.debug.log("create", {
+      workspace: created.id,
+      repository: repository.id,
+      kind: created.kind,
+      path: created.path,
+      branch: created.branch,
+      outcome: "created",
+      durationMs: env.now() - started,
+    });
     return created;
   } catch (error) {
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
+    env.debug.log("create", {
+      workspace: id,
+      repository: repository.id,
+      kind: "root",
+      path,
+      outcome: "failed",
+      durationMs: env.now() - started,
+      reason: errorMessage(error),
+    });
     throw error;
   }
 }
@@ -225,6 +244,7 @@ async function createChildLocked(
 ): Promise<WorkspaceRecord> {
   const id = options.id ?? newId();
   const short = shortId(id);
+  const started = env.now();
   const current = env.registry.workspaces.get(id);
   if (current !== null && current.creationState === "created") {
     if (current.parentWorkspaceId !== parent.id) {
@@ -289,10 +309,28 @@ async function createChildLocked(
     });
     env.registry.delegations.attachChild(options.delegationId, id);
     env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir });
+    env.debug.log("create", {
+      workspace: created.id,
+      repository: repository.id,
+      kind: created.kind,
+      path: created.path,
+      branch: created.branch,
+      outcome: "created",
+      durationMs: env.now() - started,
+    });
     return created;
   } catch (error) {
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
+    env.debug.log("create", {
+      workspace: id,
+      repository: repository.id,
+      kind: role,
+      path,
+      outcome: "failed",
+      durationMs: env.now() - started,
+      reason: errorMessage(error),
+    });
     throw error;
   }
 }

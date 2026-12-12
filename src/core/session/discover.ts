@@ -17,7 +17,6 @@ import type { Dirent } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveRepository } from "../git/index.ts";
-import { openDatabase, withTransaction } from "../registry/db.ts";
 import type { Registry } from "../registry/index.ts";
 import type { RepositoryRecord, SessionId, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { canonicalPath, containsPath, pathExists } from "./paths.ts";
@@ -194,7 +193,7 @@ function importSessions(
     return added;
   } catch (error) {
     rollbackAddedSessions(
-      registry.dbPath,
+      registry,
       added.map((entry) => entry.sessionId),
     );
     throw error;
@@ -202,24 +201,13 @@ function importSessions(
 }
 
 /**
- * Remove the rows a failed import created.
+ * Remove the records a failed import created.
  *
- * The registry exposes no transaction or row-removal API, so compensation is a single cascade
- * delete over the same database: only the session ids this call added are removed, and their
- * associations follow the session. No other row is touched, which is what makes a failed import
- * leave the registry unchanged.
+ * The registry removes the added sessions and their association history in one transaction, so a
+ * failed import leaves the registry exactly as it was, and nothing that existed before is touched.
  */
-function rollbackAddedSessions(dbPath: string, sessionIds: readonly SessionId[]): void {
-  if (sessionIds.length === 0) return;
-  const db = openDatabase(dbPath);
-  try {
-    withTransaction(db, () => {
-      const placeholders = sessionIds.map(() => "?").join(", ");
-      db.prepare(`DELETE FROM sessions WHERE id IN (${placeholders})`).run(...sessionIds);
-    });
-  } finally {
-    db.close();
-  }
+function rollbackAddedSessions(registry: Registry, sessionIds: readonly SessionId[]): void {
+  registry.sessions.removeMany(sessionIds);
 }
 
 async function registerRepository(input: DiscoverProjectSessionsInput): Promise<RepositoryRecord> {

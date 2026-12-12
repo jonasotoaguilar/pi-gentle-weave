@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createDebugLog, type DebugLog } from "../observability/index.ts";
 import {
   acquireParentLock,
   acquireRepoLock,
@@ -17,6 +18,8 @@ export interface LifecycleEnv {
   config: LifecycleContext["config"];
   git: GitOps;
   lockDir: string;
+  /** Opt-in, bounded debug log under the state directory; a no-op when `config.debug` is off. */
+  debug: DebugLog;
   now(): number;
   repoLock(repositoryId: RepositoryId): LockHandle;
   parentLock(workspaceId: WorkspaceId): LockHandle;
@@ -31,6 +34,11 @@ export function lifecycleEnv(context: LifecycleContext): LifecycleEnv {
     config: context.config,
     git: gitOps(context.git),
     lockDir,
+    debug: createDebugLog({
+      stateDir: lockDir,
+      enabled: context.config.debug,
+      clock,
+    }),
     now: () => clock.now(),
     repoLock: (repositoryId) => acquireRepoLock(lockDir, repositoryId),
     parentLock: (workspaceId) => acquireParentLock(lockDir, workspaceId),
