@@ -206,7 +206,7 @@ describe("interceptDelegation", () => {
       capabilitiesFor: () => ({ readOnlyEnforced: true }),
       prepare: async (launch) => ({
         role: launch.role,
-        policy: "parent_readonly",
+        policy: "untouched",
         decision: "parent",
         workspaceId: parent.id,
         workspaceRoot: null,
@@ -242,6 +242,9 @@ describe("interceptDelegation", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("managed workspace");
+    // Opening Pi in the primary checkout is a normal start now: the first prompt creates it.
+    expect(result?.reason).toContain("first prompt");
+    expect(result?.reason).not.toContain("launcher");
   });
 
   it("passes continuations through without creating a delegation", async () => {

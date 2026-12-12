@@ -44,21 +44,32 @@ layers they read.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Master switch. When `false` nothing is created, nothing is blocked and every command explains the switch instead of acting |
-| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and registering it |
+| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and letting it run. Only `worker` and `verify` launches are affected: an agent the plugin does not manage is never blocked |
 | `adapter` | `"auto"` \| `"off"` | `"auto"` | `auto` discovers the installed delegation tools; `off` leaves delegation untouched and isolation is not advertised |
 | `debug` | boolean | `false` | Opt-in debug log. `true` appends bounded lifecycle event lines to `<stateDir>/debug.log`; `false` touches no log file (see [Debug log](#debug-log)) |
 
 ### `rolePolicies`
 
 Isolation policy per classified role. Allowed values: `isolated_write`, `isolated_verify`,
-`parent_readonly`, `blocked`.
+`untouched`, `blocked`.
+
+The plugin manages only `worker` and `verify` launches. Every other agent — `explore`, review and
+judge agents, and any agent it does not know — is left exactly as the model wrote it: no child
+worktree, no delegation row, no lease and no refusal, whatever `workspace_root` or
+`repository_root` it carries. `explore` and `unknown` therefore resolve to `untouched` whatever
+their entry says; only the `worker` and `verify` entries take effect.
 
 | Key | Default |
 |---|---|
 | `rolePolicies.worker` | `"isolated_write"` |
 | `rolePolicies.verify` | `"isolated_verify"` |
-| `rolePolicies.explore` | `"parent_readonly"` |
-| `rolePolicies.unknown` | `"blocked"` |
+| `rolePolicies.explore` | `"untouched"` |
+| `rolePolicies.unknown` | `"untouched"` |
+
+The former value `parent_readonly` is retired in favour of `untouched`. An older settings file that
+still carries it is ignored as an unknown enum value, so the layer below keeps its policy; nothing
+is downgraded and nothing is silently isolated. `untouched` is also accepted for `worker` or
+`verify`, which leaves those launches exactly as the model wrote them.
 
 ### `layout`
 

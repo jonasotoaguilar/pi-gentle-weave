@@ -47,7 +47,9 @@ function summaryFor(outcome: IntegrationOutcome): string {
     case "conflict":
       return `conflict in ${conflicts.length} file${conflicts.length === 1 ? "" : "s"}: ${conflicts.join(", ")}`;
     case "pending":
-      return "integration queued for a safe point";
+      return changed === 0
+        ? "changeset retained, awaiting a decision"
+        : `${changed} file${changed === 1 ? "" : "s"} retained, awaiting integrate or discard`;
     case "integrating":
       return "integration in progress";
     case "discarded":

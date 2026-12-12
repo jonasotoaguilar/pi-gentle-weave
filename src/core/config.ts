@@ -57,8 +57,8 @@ export const defaultConfig: WorkspaceConfig = {
   rolePolicies: {
     worker: "isolated_write",
     verify: "isolated_verify",
-    explore: "parent_readonly",
-    unknown: "blocked",
+    explore: "untouched",
+    unknown: "untouched",
   },
   strict: true,
   adapter: "auto",

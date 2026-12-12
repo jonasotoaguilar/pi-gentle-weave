@@ -67,7 +67,7 @@ describe("resolveConfig layer merging", () => {
         debug: true,
         rolePolicies: {
           worker: "blocked",
-          verify: "parent_readonly",
+          verify: "untouched",
           explore: "blocked",
           unknown: "isolated_write",
         },
@@ -97,7 +97,7 @@ describe("resolveConfig layer merging", () => {
         value.debug = true;
         value.rolePolicies = {
           worker: "blocked",
-          verify: "parent_readonly",
+          verify: "untouched",
           explore: "blocked",
           unknown: "isolated_write",
         };
@@ -186,7 +186,7 @@ describe("resolveConfig invalid input", () => {
           worker: "isolated_write_please",
           verify: null,
           explore: 3,
-          unknown: "blocked",
+          unknown: "parent_readonly",
         },
         layout: { provisionalDir: 7, identifiedDirSuffix: "-ok", childRoot: [] },
         naming: { provisionalBranchPrefix: null, baseRef: 42 },
@@ -226,6 +226,12 @@ describe("resolveConfig invalid input", () => {
     expect(config.provisioning).toEqual({ allowlist: ["dist/**"], nodeModules: "clone" });
     expect(config.rolePolicies.worker).toBe("blocked");
     expect(config.hooks).toEqual({ before_reconcile: [{ command: "npm run lint" }] });
+  });
+
+  it("treats the retired parent_readonly policy as an unknown value", () => {
+    const config = resolveConfig(layer({ rolePolicies: { worker: "parent_readonly" } }));
+
+    expect(config.rolePolicies.worker).toBe(defaultConfig.rolePolicies.worker);
   });
 
   it("merges a partial nested object field by field, keeping sibling defaults", () => {

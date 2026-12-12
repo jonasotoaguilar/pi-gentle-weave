@@ -9,6 +9,7 @@
 
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { runGit } from "../git/index.ts";
 import { newId } from "../ids.ts";
 import type { ChangesetDescriptor, IntegrationOutcome, VerifierFreshness } from "./types.ts";
 
@@ -34,6 +35,25 @@ export function changesetsRoot(stateDir: string): string {
 
 export function changesetDirectory(stateDir: string, integrationId: string): string {
   return join(changesetsRoot(stateDir), safeName(integrationId));
+}
+
+/**
+ * Delete one changeset's pin: the `refs/pi-workspaces/changesets/<id>` ref `captureChangeset`
+ * writes so retention keeps the result trees reachable. An absent ref is already the desired state.
+ *
+ * The pin exists only while the changeset is recoverable: a durable merge already applied it and
+ * an explicit discard dropped it, so neither keeps the result trees alive.
+ */
+export async function deleteChangesetRef(
+  repoPath: string,
+  integrationId: string,
+): Promise<boolean> {
+  const result = await runGit(
+    repoPath,
+    ["update-ref", "-d", `refs/pi-workspaces/changesets/${integrationId}`],
+    { allowFailure: true },
+  );
+  return result.code === 0;
 }
 
 async function writeJson(target: string, value: unknown): Promise<void> {

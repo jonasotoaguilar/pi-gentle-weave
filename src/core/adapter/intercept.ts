@@ -2,9 +2,11 @@
  * Launch interception and batch planning (PRD sections 2 and 5).
  *
  * Interception is a pure rewrite of the launch arguments: it injects the prepared working
- * directory of each writer and verify agent, keeps `repository_root` untouched, preserves every
- * unknown field and removes the internal correlation field again. A write-capable launch the
- * adapter cannot intercept is blocked in strict mode instead of being silently shared.
+ * directory of each writer and verify agent, leaves a launch that selects its own worktree exactly
+ * as the model wrote it, preserves every unknown field and removes the internal correlation field
+ * again. Only worker and verify launches are managed: every other agent is returned exactly as the
+ * model wrote it. A managed launch the adapter cannot intercept is blocked in strict mode instead
+ * of being silently shared.
  */
 
 import { resolvePolicy } from "../roles/index.ts";
@@ -67,18 +69,6 @@ function withoutPlan(entry: LaunchArgs): LaunchArgs {
   return rest;
 }
 
-function writeCapable(
-  role: PlannedAgent["role"],
-  capabilities: { write?: boolean; testSideEffects?: boolean },
-): boolean {
-  return (
-    capabilities.write === true ||
-    capabilities.testSideEffects === true ||
-    role === "worker" ||
-    role === "verify"
-  );
-}
-
 /**
  * Plan one batch of launch entries: role, prepared workspace and inherited parent per agent.
  * A nested delegation inherits the immediate parent workspace and is never treated as the root.
@@ -87,13 +77,11 @@ export function batchPlan(input: BatchPlanInput): PlannedAgent[] {
   return launchEntries(input.input).map((entry, agentIndex) => {
     const plan = readLaunchPlan(entry);
     const role = input.adapter.classify({ agent: entry.agent });
-    const capabilities = input.adapter.capabilitiesFor({ agent: entry.agent });
-    // Read-only exploration stays on the parent: no child workspace exists for it.
-    const staysOnParent = role === "explore" && !writeCapable(role, capabilities);
+    // Exploration is never prepared: a plan attached to it never selects a workspace.
     return {
       agentIndex,
       role,
-      workspaceId: staysOnParent ? null : (plan?.workspaceId ?? null),
+      workspaceId: role === "explore" ? null : (plan?.workspaceId ?? null),
       parentWorkspaceId: plan?.parentWorkspaceId ?? null,
       nested: plan?.nested === true,
       delegationId: plan?.delegationId ?? null,
@@ -133,16 +121,8 @@ function refuseOrWarn(
  * Launch entries carry the agent metadata. A continuation entry carries no agent, so its role
  * comes from the delegation recorded for that native task id instead of from a name guess.
  */
-function entryAgent(
-  entry: LaunchArgs,
-  call: InterceptInput,
-): { role: PlannedAgent["role"]; capabilities: { write?: boolean; testSideEffects?: boolean } } {
-  if (entry.agent !== undefined) {
-    return {
-      role: call.adapter.classify({ agent: entry.agent }),
-      capabilities: call.adapter.capabilitiesFor({ agent: entry.agent }),
-    };
-  }
+function entryRole(entry: LaunchArgs, call: InterceptInput): PlannedAgent["role"] {
+  if (entry.agent !== undefined) return call.adapter.classify({ agent: entry.agent });
   const plan = readLaunchPlan(entry);
   const taskId = nonEmptyString(entry.task_id);
   const delegation =
@@ -151,38 +131,37 @@ function entryAgent(
       : taskId === null
         ? null
         : call.registry.delegations.getByTaskId(taskId);
-  return { role: delegation?.role ?? "unknown", capabilities: {} };
+  return delegation?.role ?? "unknown";
 }
 
-function interceptEntry(entry: LaunchArgs, call: InterceptInput): EntryOutcome {
+function interceptEntry(entry: LaunchArgs, call: InterceptInput, index: number): EntryOutcome {
   const discovery = call.adapter.discovery;
   const tool = discovery.tools.find((bound) => bound.name === call.toolName);
   // Not a delegation launch this adapter binds: leave it exactly as it is.
   if (tool === undefined) return { input: entry, decision: "allowed", reason: null };
 
-  const { role, capabilities } = entryAgent(entry, call);
-  const policy = resolvePolicy(role, capabilities, call.config);
-  const writes = writeCapable(role, capabilities);
+  // A launch that delegates to another project is outside this plugin. It is the first check:
+  // nothing is injected, recorded, created or refused, whatever the role would write.
+  if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) {
+    return { input: withoutPlan(entry), decision: "allowed", reason: null };
+  }
+  // The runtime deliberately kept this entry as the model wrote it (a worktree outside this
+  // clone): upstream restricts that field itself, so it is neither isolated nor refused here.
+  if (call.preserved?.includes(index) === true) {
+    return { input: withoutPlan(entry), decision: "allowed", reason: null };
+  }
+
+  const role = entryRole(entry, call);
+  const policy = resolvePolicy(role, call.config);
   const paths = unsupportedWriteCapablePaths(discovery);
   const path = (id: string) => paths.find((candidate) => candidate.id === id) ?? null;
 
-  // A separate repository root is outside the parent's clone and mutually exclusive with the
-  // working-directory field: it can never be isolated, so it is left untouched and refused.
-  if (writes && nonEmptyString(entry[REPOSITORY_FIELD]) !== null) {
-    const unsupported = path(`${GENTLE_SHELL_RUN_TOOL}.${REPOSITORY_FIELD}`);
-    return refuseOrWarn(
-      entry,
-      call.config,
-      unsupported?.reason ?? `${REPOSITORY_FIELD} cannot be isolated`,
-    );
+  // Only worker and verify are managed: every other agent is left exactly as the model wrote it.
+  if (policy === "untouched") {
+    return { input: withoutPlan(entry), decision: "allowed", reason: null };
   }
-
   if (policy === "blocked") {
     return refuseOrWarn(entry, call.config, `role ${role} has no isolation policy`);
-  }
-  if (policy === "parent_readonly") {
-    // Read-only exploration keeps the parent workspace and its original restrictions.
-    return { input: withoutPlan(entry), decision: "allowed", reason: null };
   }
   if (tool.workspaceField === null) {
     // A tool without a working-directory field (continuation) resumes the workspace that is
@@ -218,7 +197,9 @@ function interceptEntry(entry: LaunchArgs, call: InterceptInput): EntryOutcome {
  * message). Never launches anything: the caller executes only an `allowed` or `isolated` result.
  */
 export function interceptToolCall(call: InterceptInput): InterceptResult {
-  const outcomes = launchEntries(call.input).map((entry) => interceptEntry(entry, call));
+  const outcomes = launchEntries(call.input).map((entry, index) =>
+    interceptEntry(entry, call, index),
+  );
   const written = outcomes.map((outcome) => outcome.input);
   const input: InterceptResult["input"] = Array.isArray(call.input) ? written : (written[0] ?? {});
   const decision: LaunchDecision = outcomes.some((outcome) => outcome.decision === "blocked")

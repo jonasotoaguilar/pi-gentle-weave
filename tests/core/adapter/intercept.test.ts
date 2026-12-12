@@ -88,14 +88,15 @@ describe("launch interception", () => {
     expect((result.input as LaunchArgs).workspace_root).toBe(workspace?.path);
   });
 
-  it("blocks a write-capable launch that selects an independent repository root", async () => {
+  it("leaves a write-capable launch that selects an independent repository untouched", async () => {
     const { plan } = await preparedWriter();
     const result = intercept(
       attachLaunchPlan({ agent: "worker", task: "t", repository_root: "/other-clone" }, plan),
     );
 
-    expect(result.decision).toBe("blocked");
-    expect(result.reason).toMatch(/repository_root/);
+    // Another project is outside this plugin: nothing is injected, recorded or refused.
+    expect(result.decision).toBe("allowed");
+    expect(result.reason).toBeUndefined();
     const written = result.input as LaunchArgs;
     expect(written.repository_root).toBe("/other-clone");
     expect(written).not.toHaveProperty("workspace_root");
@@ -134,11 +135,18 @@ describe("launch interception", () => {
     expect(f.registry.workspaces.list({ parentWorkspaceId: f.parent.id })).toHaveLength(2);
   });
 
-  it("blocks an unknown write-capable role in strict mode", () => {
-    const result = intercept({ agent: "helper", task: "do writing" });
+  it("leaves an agent it does not manage untouched in strict mode", () => {
+    const entry = {
+      agent: "helper",
+      task: "do writing",
+      workspace_root: "/parent-workspace",
+    };
 
-    expect(result.decision).toBe("blocked");
-    expect(result.reason).toMatch(/strict mode/);
+    const result = intercept({ ...entry });
+
+    expect(result.decision).toBe("allowed");
+    expect(result.reason).toBeUndefined();
+    expect(result.input).toEqual(entry);
   });
 
   it("never launches a writer without a prepared workspace", () => {
@@ -182,7 +190,7 @@ describe("launch interception", () => {
     expect(result.input).toEqual({ task_id: "task-1", prompt: "finish the review", mode: "task" });
   });
 
-  it("blocks a continuation whose delegation is unknown in strict mode", () => {
+  it("leaves a continuation whose delegation is unknown untouched", () => {
     const result = interceptToolCall({
       toolName: "subagent_continue",
       input: { task_id: "task-absent", prompt: "continue" },
@@ -191,8 +199,8 @@ describe("launch interception", () => {
       config: f.config,
     });
 
-    expect(result.decision).toBe("blocked");
-    expect(result.reason).toMatch(/no isolation policy/);
+    expect(result.decision).toBe("allowed");
+    expect(result.input).toEqual({ task_id: "task-absent", prompt: "continue" });
   });
 
   it("leaves a tool the adapter does not bind untouched", () => {
@@ -216,12 +224,52 @@ describe("launch interception outside strict mode", () => {
     f = await setupAdapter({ strict: false });
   });
 
-  it("warns about an unknown write-capable role instead of blocking it", () => {
+  it("leaves an agent it does not manage untouched", () => {
     const result = intercept({ agent: "helper", task: "do writing" });
 
     expect(result.decision).toBe("allowed");
-    expect(result.reason).toMatch(/strict mode would block/);
+    expect(result.reason).toBeUndefined();
     expect(result.input).not.toHaveProperty(LAUNCH_PLAN_FIELD);
+  });
+});
+
+describe("agents the plugin does not manage", () => {
+  it("leaves an explore launch exactly as the model wrote it, whatever it carries", () => {
+    const entry = {
+      agent: "gentle-ai-explore",
+      task: "map the repository",
+      workspace_root: "/parent-workspace",
+      repository_root: "/another-project",
+    };
+
+    const result = intercept({ ...entry });
+
+    expect(result.decision).toBe("allowed");
+    expect(result.reason).toBeUndefined();
+    expect(result.input).toEqual(entry);
+  });
+
+  it("leaves review, judge and undeclared agents untouched", () => {
+    for (const agent of [
+      "gentle-ai-review",
+      "jd-judge-a",
+      "jd-judge-b",
+      "worker-verify-helper",
+      "my-worker",
+      "an-agent-nobody-declared",
+    ]) {
+      const entry = {
+        agent,
+        task: "do the task",
+        workspace_root: "/parent-workspace",
+      };
+
+      const result = intercept({ ...entry });
+
+      expect(result.decision, agent).toBe("allowed");
+      expect(result.reason, agent).toBeUndefined();
+      expect(result.input, agent).toEqual(entry);
+    }
   });
 });
 

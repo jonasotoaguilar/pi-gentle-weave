@@ -6,6 +6,8 @@
  * guarded and archival-first, and provisional cleanup fails closed on every unknown condition.
  */
 
+export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
+export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
 export {
   createChildWorkspace,
   createRootWorkspace,
@@ -23,6 +25,8 @@ export {
   WorkspaceBlockedError,
   WorkspaceNotFoundError,
 } from "./errors.ts";
+export type { DelegationParent, DelegationParentOptions } from "./external.ts";
+export { resolveDelegationParent } from "./external.ts";
 export type { GitOps } from "./gitops.ts";
 export { defaultGitOps, gitOps } from "./gitops.ts";
 export {

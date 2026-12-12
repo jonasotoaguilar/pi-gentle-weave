@@ -80,6 +80,18 @@ describe("workspace commands", () => {
     expect(report).toContain("showing the registry list instead");
   });
 
+  it("/workspace opens the panel when its argument is not a held route", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    const { pi, ctx } = await startInPrimary();
+
+    await commandHandler(pi, "workspace")("__route unknown-nonce", ctx);
+
+    const report = ctx.notifications.map((notice) => notice.message).join("\n");
+    expect(report).toContain(workspace.displayName);
+    expect(report).toContain("showing the registry list instead");
+    expect(pi.userMessages).toHaveLength(0);
+  });
+
   it("/workspace-new creates a durable named workspace", async () => {
     const { pi, ctx } = await startInPrimary();
     const before = fixture.registry.workspaces.list().length;

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { DelegationAdapter } from "../../src/core/adapter/index.ts";
 import type { WorkspaceConfig } from "../../src/core/config.ts";
 import { defaultConfig } from "../../src/core/config.ts";
@@ -5,10 +6,15 @@ import type { ReconcileResult } from "../../src/core/lifecycle/index.ts";
 import type { Registry } from "../../src/core/registry/index.ts";
 import type { WorkspaceRecord } from "../../src/core/types.ts";
 import type {
+  PiCommandContext,
   PiCommandDefinition,
   PiContext,
   PiHost,
+  PiInputResult,
   PiNotice,
+  PiReplacedContext,
+  PiSessionReplacement,
+  PiSessionSwitchOptions,
   PiToolInfo,
   PiUi,
 } from "../../src/pi/api.ts";
@@ -27,8 +33,21 @@ export interface FakePi extends PiHost {
   readonly commands: Map<string, PiCommandDefinition>;
   readonly notifications: PiNotice[];
   readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
+  /** Messages submitted through `sendUserMessage`, in order. */
+  readonly userMessages: Array<{ text: string; expandPromptTemplates: boolean }>;
+  /** Prompts that actually started an agent run, with the cwd the run executed in. */
+  readonly agentRuns: Array<{ text: string; cwd: string }>;
+  /** The context of the live session; replaced by every session switch. */
+  live: FakeContext;
   /** Dispatch one event through every registered handler; later handlers see mutations. */
   fire(event: string, payload: unknown, ctx?: PiContext): Promise<unknown>;
+  /**
+   * Type one line the way a user would: `/command` runs the command, anything else goes through
+   * the `input` event and starts an agent run unless a handler handled it.
+   */
+  submit(text: string, ctx?: FakeContext): Promise<{ handled: boolean }>;
+  /** Wait for commands started by `sendUserMessage` to finish. */
+  settle(): Promise<void>;
 }
 
 export interface FakePiOptions {
@@ -55,8 +74,59 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     };
   }) as PiHost["on"];
 
+  const userMessages: FakePi["userMessages"] = [];
+  const agentRuns: FakePi["agentRuns"] = [];
+  const pending: Array<Promise<unknown>> = [];
+  let live = createFakeContext();
+
+  async function fireEvent(event: string, payload: unknown, ctx: PiContext): Promise<unknown> {
+    let result: unknown;
+    for (const handler of events.get(event) ?? []) {
+      const handled = await handler(payload, ctx);
+      if (handled !== undefined) result = handled;
+    }
+    return result;
+  }
+
+  async function runCommand(line: string, ctx: FakeContext): Promise<boolean> {
+    const [name = "", ...rest] = line.slice(1).split(" ");
+    const definition = commands.get(name);
+    if (definition === undefined) return false;
+    await definition.handler(rest.join(" "), ctx);
+    return true;
+  }
+
+  async function deliver(
+    text: string,
+    source: "interactive" | "extension",
+    ctx: FakeContext,
+  ): Promise<{ handled: boolean }> {
+    const result = (await fireEvent("input", { type: "input", text, source }, ctx)) as
+      | PiInputResult
+      | undefined;
+    if (result?.action === "handled") return { handled: true };
+    const prompt = result?.action === "transform" ? result.text : text;
+    await fireEvent(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+    agentRuns.push({ text: prompt, cwd: ctx.cwd });
+    return { handled: false };
+  }
+
   const pi = {
     on,
+    sendUserMessage(text: string, options?: { expandPromptTemplates?: boolean }) {
+      const expand = options?.expandPromptTemplates === true;
+      userMessages.push({ text, expandPromptTemplates: expand });
+      const ctx = live;
+      pending.push(
+        expand && text.startsWith("/") && commands.has(text.slice(1).split(" ")[0] ?? "")
+          ? runCommand(text, ctx)
+          : deliver(text, "extension", ctx),
+      );
+    },
     registerCommand(name: string, definition: PiCommandDefinition) {
       commands.set(name, definition);
     },
@@ -73,17 +143,41 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     commands,
     notifications,
     sentMessages,
+    userMessages,
+    agentRuns,
+    get live() {
+      return live;
+    },
+    set live(ctx: FakeContext) {
+      live = ctx;
+    },
     async fire(event, payload, ctx = createFakeContext()) {
-      let result: unknown;
-      for (const handler of events.get(event) ?? []) {
-        const handled = await handler(payload, ctx);
-        if (handled !== undefined) result = handled;
-      }
-      return result;
+      return fireEvent(event, payload, ctx);
+    },
+    async submit(text, ctx = live) {
+      live = ctx;
+      if (text.startsWith("/") && (await runCommand(text, ctx))) return { handled: true };
+      return deliver(text, "interactive", ctx);
+    },
+    async settle() {
+      while (pending.length > 0) await pending.shift();
     },
   };
+  hostOf.set(fake, { fireEvent, deliver, setLive: (ctx) => (live = ctx) });
   return fake;
 }
+
+interface HostInternals {
+  fireEvent(event: string, payload: unknown, ctx: PiContext): Promise<unknown>;
+  deliver(
+    text: string,
+    source: "interactive" | "extension",
+    ctx: FakeContext,
+  ): Promise<{ handled: boolean }>;
+  setLive(ctx: FakeContext): void;
+}
+
+const hostOf = new WeakMap<FakePi, HostInternals>();
 
 export interface FakeContextOptions {
   cwd?: string;
@@ -92,9 +186,13 @@ export interface FakeContextOptions {
   sessionId?: string;
   sessionFile?: string | null;
   sessionName?: string | null;
+  /** Host whose session this context belongs to; required for `switchSession`/`newSession`. */
+  host?: FakePi;
 }
 
-export type FakeContext = PiContext & {
+export type FakeContext = PiCommandContext & {
+  /** Every session switch requested through this context, in order. */
+  switches: Array<{ file: string | null; cancelled: boolean }>;
   notifications: PiNotice[];
   answers: { confirm?: boolean; select?: string; input?: string };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
@@ -123,12 +221,14 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       return answers.input;
     },
   };
-  return {
+  const switches: FakeContext["switches"] = [];
+  const context: FakeContext = {
     cwd,
     hasUI: true,
     ui,
     notifications,
     answers,
+    switches,
     get confirmCalls() {
       return counters.confirmCalls;
     },
@@ -138,7 +238,78 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       getSessionFile: () => options.sessionFile ?? null,
       getSessionName: () => options.sessionName ?? null,
     },
+    async switchSession(file, switchOptions) {
+      return switchTo(context, file, switchOptions);
+    },
+    async newSession() {
+      switches.push({ file: null, cancelled: false });
+      return { cancelled: false };
+    },
   };
+  return context;
+
+  /**
+   * Model Pi's session replacement: the switch is offered to `session_before_switch` handlers (any
+   * of them may cancel it), the old session shuts down with reason `resume`, the new session starts
+   * with the header's cwd and id, then `withSession` runs against the new context.
+   */
+  async function switchTo(
+    old: FakeContext,
+    file: string,
+    switchOptions?: PiSessionSwitchOptions,
+  ): Promise<PiSessionReplacement> {
+    const host = options.host;
+    const internals = host === undefined ? undefined : hostOf.get(host);
+    if (host === undefined || internals === undefined) {
+      throw new Error("createFakeContext needs a `host` to switch sessions");
+    }
+    const header = JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as {
+      id: string;
+      cwd: string;
+    };
+    const before = (await internals.fireEvent(
+      "session_before_switch",
+      { type: "session_before_switch", reason: "resume", targetSessionFile: file },
+      old,
+    )) as { cancel?: boolean } | undefined;
+    if (before?.cancel === true) {
+      switches.push({ file, cancelled: true });
+      return { cancelled: true };
+    }
+    switches.push({ file, cancelled: false });
+    await internals.fireEvent(
+      "session_shutdown",
+      { type: "session_shutdown", reason: "resume" },
+      old,
+    );
+    const replacement = createFakeContext({
+      cwd: header.cwd,
+      sessionId: header.id,
+      sessionFile: file,
+      host,
+    });
+    internals.setLive(replacement);
+    await internals.fireEvent(
+      "session_start",
+      {
+        type: "session_start",
+        reason: "resume",
+        ...(old.sessionManager.getSessionFile() === null
+          ? {}
+          : { previousSessionFile: old.sessionManager.getSessionFile() as string }),
+      },
+      replacement,
+    );
+    const replaced: PiReplacedContext & FakeContext = {
+      ...replacement,
+      async sendUserMessage(text: string) {
+        host.userMessages.push({ text, expandPromptTemplates: false });
+        await internals.deliver(text, "extension", replacement);
+      },
+    };
+    await switchOptions?.withSession?.(replaced);
+    return { cancelled: false };
+  }
 }
 
 /** A complete workspace record; every field the runtime reads has a default. */
@@ -264,6 +435,7 @@ export interface RuntimeStateInput {
   lease?: LeaseBinding | null;
   stateDir?: string;
   sessionId?: string;
+  sessionDirectory?: RuntimeState["sessionDirectory"];
 }
 
 export function runtimeState(input: RuntimeStateInput): RuntimeState {
@@ -282,6 +454,7 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
     reconcile: input.reconcile ?? null,
     stateDir: input.stateDir ?? "/tmp/pi-workspaces-state",
     sessionId: input.sessionId ?? "session-1",
+    sessionDirectory: input.sessionDirectory ?? null,
     discovery: {
       sessionDir: null,
       source: null,

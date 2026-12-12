@@ -50,6 +50,14 @@ describe("documented configuration", () => {
     expect(doc).toContain("debug.log");
   });
 
+  it("documents the role policy defaults that the code ships", async () => {
+    const doc = await readFile(configuration, "utf8");
+
+    for (const [role, policy] of Object.entries(defaultConfig.rolePolicies)) {
+      expect(doc).toContain(`| \`rolePolicies.${role}\` | \`"${policy}"\` |`);
+    }
+  });
+
   it("documents only keys that either take effect or say they are intentionally inert", async () => {
     const doc = await readFile(configuration, "utf8");
     const keys = documentedKeys(doc);

@@ -208,7 +208,8 @@ describe("collectDiagnostics", () => {
         role: "worker",
         executionStatus: "succeeded",
         integrationStatus: "pending",
-        recovery: "reconcile the changeset into the parent workspace",
+        recovery:
+          "decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
       },
       {
         delegationId: "deleg-conflict",
@@ -222,7 +223,7 @@ describe("collectDiagnostics", () => {
     const lines = renderDiagnostics(report);
     expect(lines).toContain("integration.count: 2");
     expect(lines).toContain(
-      "integration: deleg-pending workspace=ws-child role=worker execution=succeeded integration=pending recovery=reconcile the changeset into the parent workspace",
+      "integration: deleg-pending workspace=ws-child role=worker execution=succeeded integration=pending recovery=decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
     );
     expect(lines).not.toContain(expect.stringContaining("deleg-merged"));
   });
@@ -343,7 +344,7 @@ describe("collectDiagnostics", () => {
         "config.adapter: off",
         "config.debug: yes",
         "config.rolePolicy.worker: isolated_write",
-        "config.rolePolicy.unknown: blocked",
+        "config.rolePolicy.unknown: untouched",
         "config.layout.provisionalDir: .pi-worktrees",
         "config.naming.baseRef: <none>",
         "config.provisioning.allowlist: dist/**",
@@ -415,8 +416,8 @@ describe("collectDiagnostics", () => {
       "config.enabled: yes",
       "config.rolePolicy.worker: isolated_write",
       "config.rolePolicy.verify: isolated_verify",
-      "config.rolePolicy.explore: parent_readonly",
-      "config.rolePolicy.unknown: blocked",
+      "config.rolePolicy.explore: untouched",
+      "config.rolePolicy.unknown: untouched",
       "config.strict: yes",
       "config.adapter: auto",
       "config.layout.provisionalDir: .pi-worktrees",

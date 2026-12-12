@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import { getLease } from "../../src/core/registry/index.ts";
+import { acquireLease, getLease, processStartMarker } from "../../src/core/registry/index.ts";
 import type { WorkspaceRecord } from "../../src/core/types.ts";
 import { type InstalledExtension, install } from "../../src/pi/extension.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
@@ -56,17 +56,21 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
-  it("creates nothing and stays unbound in the protected primary checkout", async () => {
+  it("creates nothing and stays unbound in the protected primary checkout until the first prompt", async () => {
     const { extension, pi } = installWith();
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
 
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 
     expect(extension.state()?.binding.kind).toBe("primary");
+    expect(extension.state()?.lease).toBeNull();
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
     const notice = ctx.notifications.find((entry) => entry.message.includes("primary checkout"));
     expect(notice?.kind).toBe("warning");
     expect(notice?.message).toContain("pi-workspaces");
+    // Opening Pi here is a normal start: the first prompt is what creates the workspace.
+    expect(notice?.message).toContain("send your first prompt");
+    expect(notice?.message).not.toContain("launcher");
 
     const blocked = (await pi.fire(
       "tool_call",
@@ -148,6 +152,33 @@ describe("session_start classification", () => {
 
     expect(extension.state()?.binding.kind).toBe("unavailable");
     expect(ctx.notifications.some((notice) => /git repository/i.test(notice.message))).toBe(true);
+  });
+
+  it("takes over a lease this session and process already hold, without a conflict or a new generation", async () => {
+    const record = await managedWorkspace();
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({
+      cwd: record.path,
+      recordedCwd: record.path,
+      sessionId: "session-7",
+    });
+    // The router acquires the lease before switching, so the new session finds it already its own.
+    const acquired = acquireLease(
+      record.id,
+      { sessionId: "session-7", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath: `${fixture.stateDir}/registry.db` },
+    );
+
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+
+    const lease = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
+    expect(lease?.generation).toBe(acquired.generation);
+    expect(lease?.ownerSessionId).toBe("session-7");
+    expect(extension.state()?.lease).toEqual({
+      workspaceId: record.id,
+      generation: acquired.generation,
+    });
+    expect(ctx.notifications.some((notice) => /already leased/.test(notice.message))).toBe(false);
   });
 
   it("releases the lease on session shutdown", async () => {

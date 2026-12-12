@@ -1,11 +1,19 @@
 /**
  * Delegation interception and completion correlation (PRD sections 5 and 8).
  *
- * Every launch entry gets its own prepared child workspace through the adapter, and the launch
- * arguments are rewritten in place (Pi honours `event.input` mutation). A write-capable launch
- * that cannot be isolated is blocked in strict mode. Results are correlated by native task id;
- * execution status and integration status are recorded and reported separately, and integration
- * is never claimed before durable application.
+ * Only worker and verify launches are managed: every launch entry of a managed agent gets its own
+ * prepared child workspace through the adapter, and the launch arguments are rewritten in place
+ * (Pi honours `event.input` mutation). Every other agent — explore, review and judge agents, and any
+ * agent that is not classified — is left exactly as the model wrote it, whatever `workspace_root` or
+ * `repository_root` it carries. The child is born from the worktree its launch names in
+ * `workspace_root`, or from the session's worktree when it names none, so the integration target is
+ * always the worktree the child was born from. A managed launch that cannot be isolated is blocked
+ * in strict mode.
+ *
+ * A completed delegation is correlated by native task id and its child workspace is captured and
+ * retained: `pending` means the delta was captured and is waiting for the parent's decision, so the
+ * parent worktree is never touched here and nothing integrates on its own. The parent reads the
+ * outcome in a block appended to the tool result or in the background completion message.
  */
 
 import {
@@ -15,9 +23,19 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   interceptToolCall,
   type LaunchArgs,
+  REPOSITORY_FIELD,
+  WORKSPACE_FIELD,
 } from "../core/adapter/index.ts";
+import { resolveDelegationParent } from "../core/lifecycle/index.ts";
+import { discardChangeset, retainWorkerResult } from "../core/reconcile/index.ts";
 import type { ExecutionStatus } from "../core/registry/index.ts";
-import type { AgentRole, IntegrationStatus } from "../core/types.ts";
+import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "../core/roles/index.ts";
+import type {
+  AgentRole,
+  DelegationRecord,
+  IntegrationStatus,
+  WorkspaceRecord,
+} from "../core/types.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -57,18 +75,6 @@ function launchEntries(input: unknown): LaunchArgs[] | null {
   return isRecord(input) ? [input] : null;
 }
 
-function writeCapable(
-  role: AgentRole,
-  capabilities: { write?: boolean; testSideEffects?: boolean },
-) {
-  return (
-    capabilities.write === true ||
-    capabilities.testSideEffects === true ||
-    role === "worker" ||
-    role === "verify"
-  );
-}
-
 /**
  * Apply a rewritten launch input to the event's own value in place.
  *
@@ -99,7 +105,7 @@ export interface DelegationCallInput {
 }
 
 export const NO_MANAGED_WORKSPACE_REASON =
-  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Start Pi with the pi-workspaces launcher, or create a workspace with /workspace-new.";
+  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Send your first prompt in the primary checkout to create and route to a provisional workspace, or create one with /workspace-new.";
 
 export const NO_WRITER_LEASE_REASON =
   "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Run /workspace-status before delegating.";
@@ -107,11 +113,132 @@ export const NO_WRITER_LEASE_REASON =
 export const INACTIVE_ADAPTER_REASON =
   "pi-workspaces blocked this delegation launch: the delegation adapter could not be discovered, so strict mode refuses a launch that may write.";
 
+/** Why a launch that names the protected primary checkout creates nothing. */
+export function primaryCheckoutRefusal(path: string): string {
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child born from it would integrate into that checkout, so nothing was created.`;
+}
+
+/** What one launch entry gets: nothing, a parent to be isolated from, or a refusal. */
+type EntryDecision =
+  | { kind: "untouched" }
+  | { kind: "preserved" }
+  | { kind: "refused"; reason: string }
+  | { kind: "failClosed" }
+  | {
+      kind: "prepare";
+      parent: WorkspaceRecord;
+      role: AgentRole;
+      capabilities: AdapterCapabilities;
+    };
+
+interface DecideEntryInput {
+  state: RuntimeState;
+  toolName: string;
+  entry: LaunchArgs;
+  /** The worktree a launch without `workspace_root` is born from; resolved once, on demand. */
+  sessionParent: () => Promise<WorkspaceRecord | null>;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+/**
+ * The worktree a launch without `workspace_root` is born from.
+ *
+ * A session bound to a managed workspace delegates from it. A session started in an unmanaged
+ * worktree of this clone delegates from that worktree, registered implicitly exactly as an explicit
+ * `workspace_root` is registered. A session in the protected primary checkout or outside this clone
+ * has no parent, so a managed launch keeps failing closed there.
+ */
+async function sessionParentOf(state: RuntimeState): Promise<WorkspaceRecord | null> {
+  const binding = state.binding;
+  if (binding.kind === "managed") return binding.workspace;
+  if (binding.kind !== "unmanaged") return null;
+  const registry = state.registry;
+  const repositoryId = state.repository?.id ?? null;
+  if (registry === null || repositoryId === null) return null;
+  const resolved = await resolveDelegationParent({
+    registry,
+    config: state.config,
+    lockDir: state.stateDir,
+    repositoryId,
+    sessionWorkspaceId: null,
+    workspaceRoot: binding.path,
+  });
+  return resolved.kind === "workspace" ? resolved.workspace : null;
+}
+
+/**
+ * Decide one launch entry, in the order the launch fields are resolved: another project first,
+ * then the agent the plugin manages, then the worktree the launch names, then the session's own
+ * worktree. Nothing is created here.
+ */
+async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
+  const { state, entry } = input;
+  const registry = state.registry;
+  if (registry === null) return { kind: "untouched" };
+  // Another project is outside this plugin: no delegation, no worktree, no refusal, no notice.
+  if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) return { kind: "untouched" };
+  // A continuation carries no agent and resumes the workspace recorded for its task id.
+  if (input.toolName !== GENTLE_SHELL_RUN_TOOL || entry.agent === undefined) {
+    return { kind: "untouched" };
+  }
+
+  const role = state.adapter.classify({ agent: entry.agent });
+  const capabilities = state.adapter.capabilitiesFor({ agent: entry.agent });
+  const policy = resolvePolicy(role, state.config);
+  // Only worker and verify are managed: every other agent is returned exactly as written.
+  if (policy === "untouched") return { kind: "untouched" };
+  // A role this configuration refuses never registers a worktree, whatever the launch names.
+  if (policy === "blocked") {
+    const parent = await input.sessionParent();
+    if (parent === null) return { kind: "failClosed" };
+    return { kind: "prepare", parent, role, capabilities };
+  }
+
+  const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
+  if (workspaceRoot !== null) {
+    const repositoryId =
+      state.repository?.id ??
+      (state.binding.kind === "managed" ? state.binding.workspace.repositoryId : null);
+    if (repositoryId === null) {
+      // Without a repository the field cannot be resolved; upstream validates it instead.
+      return { kind: "preserved" };
+    }
+    const resolved = await resolveDelegationParent({
+      registry,
+      config: state.config,
+      lockDir: state.stateDir,
+      repositoryId,
+      sessionWorkspaceId: state.binding.kind === "managed" ? state.binding.workspace.id : null,
+      workspaceRoot,
+    });
+    switch (resolved.kind) {
+      case "workspace":
+        return { kind: "prepare", parent: resolved.workspace, role, capabilities };
+      case "primary":
+        return { kind: "refused", reason: primaryCheckoutRefusal(resolved.path) };
+      case "foreign":
+        // Not a worktree of this clone: upstream restricts the field itself and rejects it.
+        return { kind: "preserved" };
+      case "unbound":
+        return { kind: "untouched" };
+    }
+  }
+
+  // No launch field: the session's own worktree is the parent of the child.
+  const parent = await input.sessionParent();
+  if (parent === null) return { kind: "failClosed" };
+  return { kind: "prepare", parent, role, capabilities };
+}
+
 /**
  * Prepare and intercept one delegation tool call.
  *
  * Returns a block result when the call must not execute; otherwise the event's input has been
- * rewritten in place and the result is null.
+ * rewritten in place and the result is null. Every entry is decided before anything is created, so
+ * a refused launch leaves no worktree, lease or delegation behind.
  */
 export async function interceptDelegation(
   input: DelegationCallInput,
@@ -133,59 +260,77 @@ export async function interceptDelegation(
   }
   if (registry === null) return null;
 
-  const parent = state.binding.kind === "managed" ? state.binding.workspace : null;
-  if (parent !== null && state.lease === null) {
+  // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
+  // worktree, like an explicit `workspace_root`, delegates without one.
+  if (state.binding.kind === "managed" && state.lease === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
-  if (parent === null) {
-    const unsafe = entries.some((entry) =>
-      writeCapable(
-        adapter.classify({ agent: entry.agent }),
-        adapter.capabilitiesFor({
-          agent: entry.agent,
-        }),
-      ),
-    );
-    return unsafe ? { block: true, reason: NO_MANAGED_WORKSPACE_REASON } : null;
+  let sessionParent: Promise<WorkspaceRecord | null> | null = null;
+  const parentOf = () => (sessionParent ??= sessionParentOf(state));
+
+  // Decide every entry first: a refused or failing entry creates nothing at all.
+  const decisions: Array<{ entry: LaunchArgs; decision: EntryDecision }> = [];
+  for (const entry of entries) {
+    decisions.push({
+      entry,
+      decision: await decideEntry({ state, toolName, entry, sessionParent: parentOf }),
+    });
+  }
+
+  if (decisions.some(({ decision }) => decision.kind === "failClosed")) {
+    return { block: true, reason: NO_MANAGED_WORKSPACE_REASON };
+  }
+
+  const refusals: string[] = [];
+  const preserved: number[] = [];
+  decisions.forEach(({ decision }, index) => {
+    if (decision.kind === "preserved") preserved.push(index);
+    if (decision.kind === "refused") {
+      // Non-strict mode runs the launch as the model wrote it, but the refusal stays visible.
+      refusals.push(decision.reason);
+      preserved.push(index);
+    }
+  });
+  if (refusals.length > 0 && state.config.strict) {
+    return { block: true, reason: refusals.join("; ") };
   }
 
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
-  for (const entry of entries) {
+  for (const { entry, decision } of decisions) {
+    if (decision.kind !== "prepare") {
+      preparedEntries.push(entry);
+      continue;
+    }
+    const delegation = registry.delegations.create({
+      role: decision.role,
+      parentWorkspaceId: decision.parent.id,
+    });
     let preparedEntry = entry;
-    // A continuation carries no agent and resumes the workspace recorded for its task id.
-    if (toolName === GENTLE_SHELL_RUN_TOOL && entry.agent !== undefined) {
-      const role = adapter.classify({ agent: entry.agent });
-      const capabilities = adapter.capabilitiesFor({ agent: entry.agent });
-      const delegation = registry.delegations.create({
-        role,
-        parentWorkspaceId: parent.id,
+    try {
+      const prepared = await adapter.prepare({
+        registry,
+        config: state.config,
+        lockDir: state.stateDir,
+        parentWorkspaceId: decision.parent.id,
+        role: decision.role,
+        delegationId: delegation.id,
+        capabilities: decision.capabilities,
       });
-      try {
-        const prepared = await adapter.prepare({
-          registry,
-          config: state.config,
-          lockDir: state.stateDir,
-          parentWorkspaceId: parent.id,
-          role,
+      if (prepared.decision === "blocked") {
+        prepareReasons.push(
+          prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,
+        );
+      } else if (prepared.workspaceId !== null) {
+        preparedEntry = attachLaunchPlan(entry, {
           delegationId: delegation.id,
-          capabilities,
+          workspaceId: prepared.workspaceId,
+          parentWorkspaceId: decision.parent.id,
+          ...(decision.parent.kind === "root" ? {} : { nested: true }),
         });
-        if (prepared.decision === "blocked") {
-          prepareReasons.push(
-            prepared.reason ?? `no isolated workspace was prepared for role ${role}`,
-          );
-        } else if (prepared.workspaceId !== null) {
-          preparedEntry = attachLaunchPlan(entry, {
-            delegationId: delegation.id,
-            workspaceId: prepared.workspaceId,
-            parentWorkspaceId: parent.id,
-            ...(parent.kind === "root" ? {} : { nested: true }),
-          });
-        }
-      } catch (error) {
-        prepareReasons.push(error instanceof Error ? error.message : String(error));
       }
+    } catch (error) {
+      prepareReasons.push(error instanceof Error ? error.message : String(error));
     }
     preparedEntries.push(preparedEntry);
   }
@@ -199,8 +344,9 @@ export async function interceptDelegation(
     adapter,
     registry,
     config: state.config,
+    ...(preserved.length === 0 ? {} : { preserved }),
   });
-  const reasons = [result.reason, ...prepareReasons].filter(
+  const reasons = [result.reason, ...prepareReasons, ...refusals].filter(
     (reason): reason is string => typeof reason === "string" && reason !== "",
   );
   if (result.decision !== "blocked") {
@@ -220,54 +366,152 @@ export async function interceptDelegation(
 export interface CompletionInput {
   state: RuntimeState;
   toolName: string;
+  /**
+   * Identity of this completion event (the tool call id, or the background message identity), so a
+   * duplicated delivery of the same native result captures once.
+   */
+  eventKey?: string;
   result: { details?: unknown; content?: unknown; isError: boolean };
 }
 
-const INTEGRATION_EXPLANATIONS: Readonly<Record<IntegrationStatus, string>> = {
-  not_applicable: "No isolated changes are integrated for this result.",
-  pending:
-    "The changes stay in the child workspace and are not merged yet; reconciliation applies them at a safe parent boundary.",
-  integrating: "Reconciliation is applying the changes now; they are not merged yet.",
-  merged: "The changes were durably applied to the parent workspace.",
-  conflict:
-    "Conflicts were reported and the child workspace was retained. Re-read the affected files after resolution.",
-  failed: "Integration failed; the child workspace was retained for recovery.",
-  discarded: "The recorded changes were discarded.",
-};
+/** What the parent model and the transcript read after a managed delegation finishes. */
+export interface CompletionReport {
+  /**
+   * Plain-English block. The synchronous path appends it to the tool result content; the background
+   * path replaces the completion message content with it. Both reach the parent model.
+   */
+  block: string;
+}
 
-/** Publish pending integration once for a successful isolated execution. */
-function publishPending(
-  state: RuntimeState,
-  delegationId: string,
-  childWorkspaceId: string | null,
-): IntegrationStatus {
-  const registry = state.registry;
-  if (registry === null) return "not_applicable";
-  const delegation = registry.delegations.get(delegationId);
-  if (delegation === null) return "not_applicable";
-  if (delegation.executionStatus !== "succeeded") return delegation.integrationStatus;
-  if (childWorkspaceId === null) return delegation.integrationStatus;
-  if (delegation.integrationStatus !== "not_applicable") return delegation.integrationStatus;
-  const snapshot =
-    registry.snapshots.latestForWorkspace(childWorkspaceId) ??
-    (delegation.baseSnapshotId === null ? null : registry.snapshots.get(delegation.baseSnapshotId));
-  const published = state.adapter.publishIntegration({
-    registry,
-    delegationId,
-    status: "pending",
-    sourceRevision: snapshot?.commitHash ?? null,
-    targetRevision: null,
-  });
-  return published.delegation.integrationStatus;
+/** Execution statuses that mean the delegation stopped; only those have a result to capture. */
+const TERMINAL_EXECUTIONS: readonly ExecutionStatus[] = ["succeeded", "failed", "cancelled"];
+
+/** Integration statuses a newer completion supersedes: captured but not yet decided. */
+const UNDECIDED_INTEGRATIONS: readonly IntegrationStatus[] = ["pending", "conflict", "failed"];
+
+/** Paths named in the block before it summarises the rest as `(+N more)`. */
+const LISTED_PATHS = 5;
+
+/** One retained result, as the block reports it. */
+interface RetainedCompletion {
+  childPath: string;
+  parentPath: string;
+  integrationId: string | null;
+  changed: string[];
+  protectedPaths: string[];
+  empty: boolean;
+}
+
+function fileList(paths: readonly string[]): string {
+  const sorted = [...paths].sort();
+  const shown = sorted.slice(0, LISTED_PATHS);
+  const more = sorted.length - shown.length;
+  return `${shown.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`;
 }
 
 /**
- * Correlate one native delegation result and surface integration status.
+ * Capture and retain the delta of one finished child workspace.
  *
- * Returns the notice to deliver, or null when the result is not correlated or was already
- * reported. `integration=merged` is only ever reported by reading the durable record.
+ * A newer completion of the same delegation supersedes the changeset it still had undecided, so a
+ * continued worker never leaves two pending integrations behind. The capture never commits and
+ * never writes to the parent worktree.
  */
-export function correlateCompletion(input: CompletionInput): PiNotice | null {
+async function retainCompletion(
+  state: RuntimeState,
+  delegation: DelegationRecord,
+): Promise<RetainedCompletion | null> {
+  const registry = state.registry;
+  if (registry === null) return null;
+  if (delegation.childWorkspaceId === null) return null;
+  const child = registry.workspaces.get(delegation.childWorkspaceId);
+  const parent = registry.workspaces.get(delegation.parentWorkspaceId);
+  if (child === null || child.kind === "root" || parent === null) return null;
+
+  if (UNDECIDED_INTEGRATIONS.includes(delegation.integrationStatus)) {
+    for (const integration of registry.integrations.listForWorkspace(child.id)) {
+      if (integration.delegationId !== delegation.id) continue;
+      if (!UNDECIDED_INTEGRATIONS.includes(integration.status)) continue;
+      await discardChangeset({
+        registry,
+        integrationId: integration.id,
+        stateDir: state.stateDir,
+        reason: "superseded by a newer completion of the same delegation",
+      });
+    }
+  }
+
+  const retained = await retainWorkerResult({
+    registry,
+    config: state.config,
+    childWorkspaceId: child.id,
+    stateDir: state.stateDir,
+    lockDir: state.stateDir,
+  });
+  return {
+    childPath: child.path,
+    parentPath: parent.path,
+    integrationId: retained.integrationId,
+    changed: retained.files.changed,
+    protectedPaths: retained.unexpectedChanges.map((change) => change.path),
+    empty: retained.empty,
+  };
+}
+
+function retainedBlock(input: {
+  role: AgentRole;
+  execution: ExecutionStatus;
+  retained: RetainedCompletion;
+}): string {
+  const { role, execution, retained } = input;
+  const lines = [`pi-workspaces: the ${role} finished with execution status ${execution}.`];
+  if (retained.empty) {
+    lines.push(
+      `There was nothing to integrate: the child worktree held no changes, so it was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`,
+    );
+    return lines.join("\n");
+  }
+
+  const count = retained.changed.length;
+  lines.push(
+    `${count} changed file${count === 1 ? "" : "s"} retained in the child worktree and NOT applied to the parent worktree (${retained.parentPath}): ${fileList(retained.changed)}.`,
+  );
+  if (retained.protectedPaths.length > 0) {
+    lines.push(
+      `Role ${role} never reconciles its own ${retained.protectedPaths.length === 1 ? "change" : "changes"}, so ${fileList(retained.protectedPaths)} ${retained.protectedPaths.length === 1 ? "is" : "are"} retained for diagnosis only.`,
+    );
+  }
+  lines.push(
+    `Review the retained child worktree: ${retained.childPath}`,
+    `Integration: ${retained.integrationId}`,
+    `The parent decides with workspace_reconcile({ action, id: "${retained.integrationId}" }): "inspect" reports the retained changes, "integrate" applies them to the parent worktree, "discard" drops them. integrate never commits. integrate and discard remove the child worktree.`,
+  );
+  return lines.join("\n");
+}
+
+function unisolatedBlock(role: AgentRole, execution: ExecutionStatus, parentPath: string): string {
+  return `pi-workspaces: the ${role} finished with execution status ${execution}. It ran without an isolated child worktree, so nothing is retained and its changes, if any, are already in the parent worktree (${parentPath}). No integration record exists for it.`;
+}
+
+function retentionFailureBlock(input: {
+  role: AgentRole;
+  execution: ExecutionStatus;
+  parentPath: string;
+  childPath: string;
+  reason: string;
+}): string {
+  return `pi-workspaces: the ${input.role} finished with execution status ${input.execution}, but its changes could not be retained: ${input.reason}. Nothing was applied to the parent worktree (${input.parentPath}). Review the child worktree (${input.childPath}) before deciding.`;
+}
+
+/**
+ * Correlate one finished delegation, capture its result and report it to the parent.
+ *
+ * Returns the block the parent model reads, or null when the result is not a managed delegation, is
+ * not correlated, has not finished, or was already captured. The child worktree is retained with a
+ * `pending` integration; the parent worktree is never modified and nothing integrates on its own.
+ */
+export async function correlateCompletion(
+  input: CompletionInput,
+): Promise<CompletionReport | null> {
   const state = input.state;
   if (!state.config.enabled) return null;
   const registry = state.registry;
@@ -286,23 +530,41 @@ export function correlateCompletion(input: CompletionInput): PiNotice | null {
   if (observation.delegationId === null) return null;
   const delegation = registry.delegations.get(observation.delegationId);
   if (delegation === null) return null;
-
-  const integration = publishPending(state, delegation.id, delegation.childWorkspaceId);
+  if (!MANAGED_ROLES.includes(delegation.role)) return null;
   const execution = delegation.executionStatus;
-  const key = `${delegation.id}:${execution}:${integration}`;
-  if (state.completed.has(key)) return null;
-  state.completed.add(key);
+  if (!TERMINAL_EXECUTIONS.includes(execution)) return null;
 
-  const task = observation.taskId ?? delegation.taskId ?? delegation.id;
-  return {
-    kind: "info",
-    message: `pi-workspaces: subagent result ${task} execution=${execution}; integration=${integration}. ${INTEGRATION_EXPLANATIONS[integration]}${integrationParagraph(execution)}`,
-  };
-}
+  // One capture per completion event: a duplicated delivery of the same result changes nothing.
+  const eventKey = `${delegation.id}:${input.eventKey ?? execution}`;
+  if (state.completed.has(eventKey)) return null;
+  state.completed.add(eventKey);
 
-function integrationParagraph(execution: ExecutionStatus): string {
-  if (execution === "failed" || execution === "cancelled") {
-    return ` The delegation did not complete (${execution}); nothing is published from it.`;
+  const parent = registry.workspaces.get(delegation.parentWorkspaceId);
+  const parentPath = parent?.path ?? delegation.parentWorkspaceId;
+  const child =
+    delegation.childWorkspaceId === null
+      ? null
+      : registry.workspaces.get(delegation.childWorkspaceId);
+  if (child === null || child.kind === "root") {
+    return { block: unisolatedBlock(delegation.role, execution, parentPath) };
   }
-  return "";
+  // A child that is already gone was decided by an earlier completion or reconciliation: nothing
+  // is left to capture, so a replayed result never reports a second outcome.
+  if (child.lifecycle === "archived") return null;
+
+  try {
+    const retained = await retainCompletion(state, delegation);
+    if (retained === null) return null;
+    return { block: retainedBlock({ role: delegation.role, execution, retained }) };
+  } catch (error) {
+    return {
+      block: retentionFailureBlock({
+        role: delegation.role,
+        execution,
+        parentPath,
+        childPath: child.path,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+    };
+  }
 }

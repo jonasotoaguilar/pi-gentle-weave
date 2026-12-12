@@ -1,9 +1,10 @@
 /**
  * Gentle Shell delegation adapter (PRD section 5).
  *
- * Classification is deterministic and metadata-driven: the launched agent's declared role and
- * capabilities decide the policy, never a substring of its name. Writer and verify launches get
- * one independent child workspace each; explore stays read-only on the parent workspace.
+ * Classification is deterministic and metadata-driven: the pinned agent table and the role tokens
+ * the adapter declares classify a launch, never a substring of its name. The plugin manages only
+ * worker and verify launches: a writer and a verifier get one independent child workspace each, and
+ * every other agent is left exactly as the model wrote it.
  */
 
 import { createChildWorkspace, type LifecycleContext } from "../lifecycle/index.ts";
@@ -15,6 +16,7 @@ import {
   resolvePolicy,
 } from "../roles/index.ts";
 import type { AgentRole } from "../types.ts";
+import { GENTLE_SHELL_AGENTS } from "./agents.ts";
 import {
   advertiseIsolation,
   GENTLE_SHELL_CONTINUE_TOOL,
@@ -219,6 +221,11 @@ function nativeFields(result: NativeDelegationResult): {
   };
 }
 
+/** The pinned agents, overlaid with the metadata the installed tools declare. */
+function declaredAgents(discovery: DiscoveryResult): AgentMetadataMap {
+  return { ...GENTLE_SHELL_AGENTS, ...discovery.agents };
+}
+
 /** Create the Gentle Shell adapter; each instance keeps its own discovery result. */
 export function createGentleShellAdapter(): DelegationAdapter {
   let discovery: DiscoveryResult = {
@@ -239,24 +246,15 @@ export function createGentleShellAdapter(): DelegationAdapter {
       return discovery;
     },
     classify(args: ClassifyArgs): AgentRole {
-      return resolveAgent(args, discovery.agents).role;
+      return resolveAgent(args, declaredAgents(discovery)).role;
     },
     capabilitiesFor(args: ClassifyArgs): AdapterCapabilities {
-      return resolveAgent(args, discovery.agents).capabilities;
+      return resolveAgent(args, declaredAgents(discovery)).capabilities;
     },
     async prepare(launch: PrepareLaunch): Promise<PreparedLaunch> {
-      const policy = resolvePolicy(launch.role, launch.capabilities, launch.config);
-      if (policy === "blocked") {
-        return {
-          role: launch.role,
-          policy,
-          decision: "blocked",
-          workspaceId: null,
-          workspaceRoot: null,
-          reason: `role ${launch.role} has no isolation policy for this delegation`,
-        };
-      }
-      if (policy === "parent_readonly") {
+      const policy = resolvePolicy(launch.role, launch.config);
+      if (policy === "untouched") {
+        // Only worker and verify are managed: this agent is left exactly as the model wrote it.
         return {
           role: launch.role,
           policy,
@@ -266,14 +264,15 @@ export function createGentleShellAdapter(): DelegationAdapter {
           reason: null,
         };
       }
-      // Only worker and verify have isolated child workspaces: any other isolated role cannot
-      // be prepared safely and is never launched as an isolated agent.
-      if (launch.role !== "worker" && launch.role !== "verify") {
-        return unisolated(
-          launch,
+      if (policy === "blocked") {
+        return {
+          role: launch.role,
           policy,
-          `role ${launch.role} cannot have an isolated child workspace`,
-        );
+          decision: "blocked",
+          workspaceId: null,
+          workspaceRoot: null,
+          reason: `role ${launch.role} has no isolation policy for this delegation`,
+        };
       }
       if (!advertiseIsolation(discovery.capabilities)) {
         return unisolated(

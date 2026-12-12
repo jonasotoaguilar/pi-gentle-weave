@@ -4,6 +4,13 @@
  * Pi-independent.
  */
 
+export type {
+  InspectRetainedOptions,
+  RetainedDecisionOptions,
+  RetainedDecisionResult,
+  RetainedInspection,
+} from "./decide.ts";
+export { discardRetained, inspectRetained, integrateRetained } from "./decide.ts";
 export { deltaPathsOf, integrateChangeset } from "./integrate.ts";
 export type { IntegrationNotification } from "./notify.ts";
 export { notificationFor } from "./notify.ts";
@@ -28,6 +35,8 @@ export type {
   RecoveryReport,
 } from "./recovery.ts";
 export { recoverInterruptedIntegrations } from "./recovery.ts";
+export type { RetainedWorkerResult, RetainWorkerResultOptions } from "./retain.ts";
+export { retainWorkerResult } from "./retain.ts";
 export type { RoleProtectionResult } from "./roles.ts";
 export { verifyRoleProtection } from "./roles.ts";
 export type {

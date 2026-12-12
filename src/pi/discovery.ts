@@ -13,7 +13,7 @@
  * `/workspace-status` reports why, so an unavailable runtime never delays or blocks a session.
  */
 
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Registry } from "../core/registry/index.ts";
 import { discoverProjectSessions } from "../core/session/index.ts";
 import type { RepositoryId } from "../core/types.ts";
@@ -24,6 +24,11 @@ import type { DiscoveryState, SessionDirSource } from "./runtime.ts";
 export interface SessionDirectory {
   dir: string;
   source: SessionDirSource;
+  /**
+   * True when Pi stores one directory per working directory (`<dir>/--<cwd>--/<file>`), false when
+   * it writes every session of every cwd straight into `dir` (a configured `--session-dir`).
+   */
+  grouped: boolean;
 }
 
 export interface DiscoveryOutcome {
@@ -79,23 +84,40 @@ export function resolveSessionDirectory(input: {
   const file = nonEmpty(input.sessionFile);
   if (file !== null) {
     const parent = dirname(resolve(file));
+    const grouped = isProjectGroup(basename(parent));
     return {
-      dir: isProjectGroup(basename(parent)) ? dirname(parent) : parent,
+      dir: grouped ? dirname(parent) : parent,
       source: "session-file",
+      grouped,
     };
   }
   const fromEnvironment = nonEmpty(process.env.PI_CODING_AGENT_SESSION_DIR);
   if (fromEnvironment !== null) {
-    return { dir: resolve(fromEnvironment), source: "environment" };
+    return { dir: resolve(fromEnvironment), source: "environment", grouped: false };
   }
   const fromSettings = settingsSessionDir(input.settings);
   if (fromSettings !== null) {
     return {
       dir: isAbsolute(fromSettings) ? fromSettings : resolve(input.cwd, fromSettings),
       source: "settings",
+      grouped: false,
     };
   }
   return null;
+}
+
+/**
+ * Directory that receives the routed session file of `workspacePath`, following Pi's own layout:
+ * the workspace cwd's own project group when Pi groups sessions per working directory, otherwise
+ * the configured flat directory. The encoding is the one Pi uses for `<dir>/--<cwd>--`.
+ */
+export function routedSessionDirectory(input: {
+  sessionDirectory: SessionDirectory;
+  workspacePath: string;
+}): string {
+  if (!input.sessionDirectory.grouped) return input.sessionDirectory.dir;
+  const encoded = input.workspacePath.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-");
+  return join(input.sessionDirectory.dir, `--${encoded}--`);
 }
 
 function unavailableState(sessionDir: SessionDirectory | null, reason: string): DiscoveryState {

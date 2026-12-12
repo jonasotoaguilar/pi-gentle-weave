@@ -79,7 +79,7 @@ const ROLES: readonly AgentRole[] = ["worker", "verify", "explore", "unknown"];
 const POLICIES: readonly RolePolicy[] = [
   "isolated_write",
   "isolated_verify",
-  "parent_readonly",
+  "untouched",
   "blocked",
 ];
 
