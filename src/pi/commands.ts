@@ -21,7 +21,14 @@ import {
   type RestoreCandidate,
   restoreWorkspace,
 } from "./restore.ts";
-import { createPromptSlot, type PromptSlot, routeFirstPrompt, routeNonce } from "./routing.ts";
+import {
+  createPromptSlot,
+  type PromptSlot,
+  resumeConversation,
+  routeFirstPrompt,
+  routeNonce,
+  startConversationInWorkspace,
+} from "./routing.ts";
 import type { DiscoveryState, RuntimeState, SessionBinding } from "./runtime.ts";
 
 export interface CommandDeps {
@@ -167,6 +174,25 @@ async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDe
     return;
   }
   const outcome = await createWorkspaceManager({ state, ctx }).open();
+  if (outcome.kind === "switch") {
+    const request = outcome.request;
+    const result =
+      request.kind === "resume"
+        ? await resumeConversation({
+            ctx,
+            sessionFile: request.sessionFile,
+            label: request.label,
+          })
+        : await startConversationInWorkspace({
+            state,
+            ctx,
+            workspaceId: request.workspaceId,
+          });
+    // After a successful switch this ctx is stale and must not be used again; the replacement
+    // session is its own feedback. A failure left the session untouched, so it is safe to report.
+    if (!result.ok) ctx.ui.notify(result.message, "error");
+    return;
+  }
   if (outcome.kind !== "unavailable") return;
   for (const line of workspaceListLines(state)) ctx.ui.notify(line, "info");
   ctx.ui.notify(`pi-workspaces: ${outcome.reason}`, "info");

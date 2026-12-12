@@ -202,7 +202,7 @@ export type FakeContext = PiCommandContext & {
   /** Every session switch requested through this context, in order. */
   switches: Array<{ file: string | null; cancelled: boolean }>;
   notifications: PiNotice[];
-  answers: { confirm?: boolean; select?: string; input?: string };
+  answers: { confirm?: boolean; select?: string; input?: string; switchCancelled?: boolean };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
   confirmCalls: number;
 };
@@ -270,6 +270,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     const internals = host === undefined ? undefined : hostOf.get(host);
     if (host === undefined || internals === undefined) {
       throw new Error("createFakeContext needs a `host` to switch sessions");
+    }
+    // A cancelled switch is how Pi reports a `session_before_switch` cancellation: nothing is
+    // rebound and the caller must leave the world exactly as it was.
+    if (old.answers.switchCancelled === true) {
+      switches.push({ file, cancelled: true });
+      return { cancelled: true };
     }
     const header = JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as {
       id: string;

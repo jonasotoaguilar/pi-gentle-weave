@@ -18,7 +18,15 @@ import {
   type ManagerData,
 } from "./tui/index.ts";
 
-export type WorkspaceManagerOutcome = { kind: "closed" } | { kind: "unavailable"; reason: string };
+/** A switch the panel asked for; the command performs it after the overlay closes. */
+export type ManagerSwitchRequest =
+  | { kind: "resume"; sessionFile: string; label: string }
+  | { kind: "new-conversation"; workspaceId: string; displayName: string };
+
+export type WorkspaceManagerOutcome =
+  | { kind: "closed" }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "switch"; request: ManagerSwitchRequest };
 
 /** The manager contract the command uses. */
 export interface WorkspaceManager {
@@ -82,7 +90,15 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
         return { kind: "unavailable", reason: data.unavailable };
       }
 
-      const actions = createManagerActions(state);
+      let request: ManagerSwitchRequest | null = null;
+      const actions = createManagerActions(state, {
+        resume: (sessionFile, label) => {
+          request = { kind: "resume", sessionFile, label };
+        },
+        startConversation: (workspaceId, displayName) => {
+          request = { kind: "new-conversation", workspaceId, displayName };
+        },
+      });
       try {
         await custom(
           (tui, theme, keybindings, done) =>
@@ -109,6 +125,8 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           }`,
         };
       }
+      // The overlay is gone now, so the caller can replace the session safely.
+      if (request !== null) return { kind: "switch", request };
       return { kind: "closed" };
     },
   };

@@ -170,6 +170,170 @@ export interface RouteSteps {
   writeRoutedSessionFile?: typeof writeRoutedSessionFile;
 }
 
+export interface StartConversationInput {
+  state: RuntimeState;
+  /** The command context that owns `switchSession`. */
+  ctx: PiCommandContext;
+  /** Managed root workspace the conversation starts in. */
+  workspaceId: string;
+}
+
+export interface StartConversationOutcome {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * Start a new conversation in a managed workspace (PRD 4.6, S5).
+ *
+ * Same order as the first-prompt route, minus the held prompt: take the target's writer lease for
+ * the session id the routed file will carry, write that file into the Pi session directory, record
+ * the association and switch into it. The switch runs the documented replacement lifecycle, so the
+ * old session's shutdown releases its lease before the replacement binds and takes the target's.
+ */
+export async function startConversationInWorkspace(
+  input: StartConversationInput,
+): Promise<StartConversationOutcome> {
+  const { state, ctx, workspaceId } = input;
+  const registry = state.registry;
+  if (registry === null) {
+    return { ok: false, message: "pi-workspaces: the workspace registry is unavailable." };
+  }
+  const workspace = registry.workspaces.get(workspaceId);
+  if (workspace === null) {
+    return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+  }
+  if (workspace.kind !== "root") {
+    return {
+      ok: false,
+      message: `pi-workspaces: ${workspace.displayName} is a ${workspace.kind} worktree and never hosts a new conversation.`,
+    };
+  }
+  if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") {
+    return {
+      ok: false,
+      message: `pi-workspaces: ${workspace.displayName} is ${workspace.lifecycle}; restore it from the recovery group before starting a conversation there.`,
+    };
+  }
+  const sessionDirectory = state.sessionDirectory;
+  if (sessionDirectory === null) {
+    return {
+      ok: false,
+      message:
+        "pi-workspaces: no Pi session directory could be resolved for this session, so a conversation cannot be routed to that workspace.",
+    };
+  }
+
+  const sessionId = newId();
+  // A session already holding this workspace's lease (a conversation started in the workspace it is
+  // bound to) needs no second acquisition: the replacement lifecycle releases that lease on
+  // shutdown and the routed session takes it again on its own `session_start`.
+  const alreadyHeld = state.lease !== null && state.lease.workspaceId === workspace.id;
+  let generation: number | null = null;
+  if (!alreadyHeld) {
+    try {
+      const acquired = acquireLease(
+        workspace.id,
+        { sessionId, pid: process.pid, startMarker: processStartMarker(process.pid) },
+        { dbPath: registry.dbPath },
+      );
+      generation = acquired.generation;
+    } catch (error) {
+      return {
+        ok: false,
+        message: `pi-workspaces: the writer lease for ${workspace.displayName} could not be acquired (${errorMessage(error)}), so nothing was switched.`,
+      };
+    }
+  }
+  const release = (): void => {
+    if (generation !== null) releaseLease(workspace.id, generation, { dbPath: registry.dbPath });
+  };
+
+  let routedFile: string;
+  try {
+    const written = await writeRoutedSessionFile({
+      sessionDir: routedSessionDirectory({
+        sessionDirectory,
+        workspacePath: workspace.path,
+      }),
+      workspacePath: workspace.path,
+      parentSessionFile: ctx.sessionManager.getSessionFile(),
+      newId: () => sessionId,
+    });
+    routedFile = written.file;
+  } catch (error) {
+    release();
+    return {
+      ok: false,
+      message: `pi-workspaces: the routed session file could not be written (${errorMessage(error)}), so nothing was switched.`,
+    };
+  }
+
+  try {
+    registry.sessions.upsert({
+      id: sessionId,
+      repositoryId: workspace.repositoryId,
+      file: routedFile,
+      name: null,
+      meaningful: false,
+    });
+    registry.associations.append({
+      sessionId,
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+  } catch (error) {
+    release();
+    return {
+      ok: false,
+      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.`,
+    };
+  }
+
+  try {
+    const outcome = await ctx.switchSession(routedFile);
+    if (outcome.cancelled) {
+      release();
+      return {
+        ok: false,
+        message: `pi-workspaces: the switch to ${workspace.displayName} was cancelled; nothing changed.`,
+      };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      message: `pi-workspaces: the switch to ${workspace.displayName} failed (${errorMessage(error)}).`,
+    };
+  }
+  return {
+    ok: true,
+    message: `pi-workspaces: new conversation started in ${workspace.displayName} (${workspace.path}).`,
+  };
+}
+
+/** Resume an existing conversation by switching to the session file Pi recorded for it. */
+export async function resumeConversation(input: {
+  ctx: PiCommandContext;
+  sessionFile: string;
+  label: string;
+}): Promise<StartConversationOutcome> {
+  try {
+    const outcome = await input.ctx.switchSession(input.sessionFile);
+    if (outcome.cancelled) {
+      return {
+        ok: false,
+        message: "pi-workspaces: the session switch was cancelled; nothing changed.",
+      };
+    }
+    return { ok: true, message: `pi-workspaces: resumed conversation ${input.label}.` };
+  } catch (error) {
+    return {
+      ok: false,
+      message: `pi-workspaces: the conversation could not be resumed (${errorMessage(error)}).`,
+    };
+  }
+}
+
 export interface RouteInput {
   state: RuntimeState;
   /** The command context that owns `switchSession`. */

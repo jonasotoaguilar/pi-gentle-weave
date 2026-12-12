@@ -43,7 +43,20 @@ const UNAVAILABLE: ActionResult = {
   message: "pi-workspaces: workspace state is unavailable for this session.",
 };
 
-export function createManagerActions(state: RuntimeState): ManagerActions {
+/**
+ * What the panel asks the command to do once its overlay is closed. Session replacement tears down
+ * the runtime the overlay is drawn on, so the panel never switches by itself: it records the target
+ * and the `/workspace` handler performs the switch with the context that owns `switchSession`.
+ */
+export interface ManagerControls {
+  resume(sessionFile: string, label: string): void;
+  startConversation(workspaceId: string, displayName: string): void;
+}
+
+export function createManagerActions(
+  state: RuntimeState,
+  controls?: ManagerControls,
+): ManagerActions {
   const registry = state.registry;
   const repository = state.repository;
   const config = state.config;
@@ -260,12 +273,45 @@ export function createManagerActions(state: RuntimeState): ManagerActions {
       }
     },
 
-    async resumeSession() {
-      return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+    async resumeSession(sessionId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      const session = registry.sessions.get(sessionId);
+      if (session === null) {
+        return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
+      }
+      if (session.file === null) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: Pi recorded no session file for that conversation, so it cannot be resumed from here; resume it from Pi's session list.",
+        };
+      }
+      controls.resume(session.file, session.name ?? sessionId);
+      return {
+        ok: true,
+        message: `switch planned: resuming conversation ${
+          session.name ?? sessionId
+        } in its own workspace once this panel closes.`,
+      };
     },
 
-    async newConversation() {
-      return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+    async newConversation(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      const workspace = registry.workspaces.get(workspaceId);
+      if (workspace === null) {
+        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+      }
+      controls.startConversation(workspaceId, workspace.displayName);
+      return {
+        ok: true,
+        message: `switch planned: starting a new conversation in ${workspace.displayName} once this panel closes. The current conversation is preserved.`,
+      };
     },
 
     async renameSession() {

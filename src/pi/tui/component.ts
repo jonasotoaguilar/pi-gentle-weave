@@ -543,6 +543,25 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
    * worktree without committing, `X` discards it. Both ask first and both remove the child worktree
    * once the retained change is settled. Filter, externals and cleanup stay reachable from the row.
    */
+  /**
+   * A switch is prepared inside the panel and performed by the command once it closes: session
+   * replacement tears down the runtime this overlay is drawn on. The panel closes itself right after
+   * the request is recorded, so the conversation the user picked is the one that starts.
+   */
+  function startSwitch(action: () => Promise<ActionResult>): void {
+    void track(async () => {
+      let result: ActionResult;
+      try {
+        result = await action();
+      } catch (error) {
+        result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      notice = { ok: result.ok, message: result.message };
+      changed();
+      if (result.ok) options.done();
+    });
+  }
+
   function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
     if (pressedLetter(input, "F")) {
       cycleFilter();
@@ -585,7 +604,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "select a managed workspace before starting a conversation.");
         return;
       }
-      void runAction(() => actions.newConversation(workspace.id), { reload: false });
+      startSwitch(() => actions.newConversation(workspace.id));
       return;
     }
     if (pressedLetter(input, "R")) {
@@ -608,7 +627,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "no conversation is selected; nothing was modified.");
         return;
       }
-      void runAction(() => actions.resumeSession(session.id), { reload: false });
+      startSwitch(() => actions.resumeSession(session.id));
     }
   }
 
