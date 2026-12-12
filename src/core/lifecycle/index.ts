@@ -23,6 +23,8 @@ export {
   WorkspaceBlockedError,
   WorkspaceNotFoundError,
 } from "./errors.ts";
+export type { DelegationParent, DelegationParentOptions } from "./external.ts";
+export { resolveDelegationParent } from "./external.ts";
 export type { GitOps } from "./gitops.ts";
 export { defaultGitOps, gitOps } from "./gitops.ts";
 export {

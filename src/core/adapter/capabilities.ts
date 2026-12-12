@@ -110,7 +110,7 @@ export function unsupportedWriteCapablePaths(discovered: DiscoveryResult): Unsup
   }
   paths.push({
     id: `${GENTLE_SHELL_RUN_TOOL}.${REPOSITORY_FIELD}`,
-    reason: `a separate ${REPOSITORY_FIELD} is outside the parent's clone and cannot be snapshotted or reconciled as a child workspace`,
+    reason: `a separate ${REPOSITORY_FIELD} delegates to another project: the plugin leaves that launch exactly as the model wrote it and never isolates it`,
   });
   if (discovered.capabilities.nestedDelegation !== "supported") {
     paths.push({

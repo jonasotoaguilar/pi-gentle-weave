@@ -62,8 +62,8 @@ export interface BlockerOptions {
 }
 
 /**
- * Structural preconditions shared by suspend, archive and removal: leases, active children,
- * pending integrations, a recorded pending move and unresolved reconciliation.
+ * Structural preconditions shared by suspend, archive and removal: provenance, leases, active
+ * children, pending integrations, a recorded pending move and unresolved reconciliation.
  */
 export function structuralBlockers(
   env: LifecycleEnv,
@@ -71,6 +71,15 @@ export function structuralBlockers(
   options: BlockerOptions = {},
 ): WorkspaceBlocker[] {
   const blockers: WorkspaceBlocker[] = [];
+  // A worktree this plugin did not create (registered for delegation, or adopted) is never
+  // renamed, relocated, suspended, archived or removed by it: the user owns that checkout.
+  if (workspace.provenance === "external") {
+    blockers.push({
+      code: "provenance:external",
+      detail:
+        "an external worktree is registered for delegation only; it is never renamed, relocated, suspended, archived or removed by this plugin",
+    });
+  }
   const lease = leaseBlocker(env, workspace.id);
   if (lease !== null) blockers.push(lease);
 

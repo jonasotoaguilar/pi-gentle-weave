@@ -239,6 +239,12 @@ export interface InterceptInput {
   adapter: DelegationAdapter;
   registry: Registry;
   config: WorkspaceConfig;
+  /**
+   * Indices of entries the runtime deliberately left exactly as the model wrote them, because the
+   * launch names a worktree this plugin does not isolate (a path outside the clone, for example).
+   * Such an entry is neither isolated nor refused: upstream validates the field itself.
+   */
+  preserved?: readonly number[];
 }
 
 /** Result of launch interception. */

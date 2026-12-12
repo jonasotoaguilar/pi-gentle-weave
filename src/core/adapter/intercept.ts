@@ -2,9 +2,10 @@
  * Launch interception and batch planning (PRD sections 2 and 5).
  *
  * Interception is a pure rewrite of the launch arguments: it injects the prepared working
- * directory of each writer and verify agent, keeps `repository_root` untouched, preserves every
- * unknown field and removes the internal correlation field again. A write-capable launch the
- * adapter cannot intercept is blocked in strict mode instead of being silently shared.
+ * directory of each writer and verify agent, leaves a launch that selects its own worktree exactly
+ * as the model wrote it, preserves every unknown field and removes the internal correlation field
+ * again. A write-capable launch the adapter cannot intercept is blocked in strict mode instead of
+ * being silently shared.
  */
 
 import { resolvePolicy } from "../roles/index.ts";
@@ -154,28 +155,27 @@ function entryAgent(
   return { role: delegation?.role ?? "unknown", capabilities: {} };
 }
 
-function interceptEntry(entry: LaunchArgs, call: InterceptInput): EntryOutcome {
+function interceptEntry(entry: LaunchArgs, call: InterceptInput, index: number): EntryOutcome {
   const discovery = call.adapter.discovery;
   const tool = discovery.tools.find((bound) => bound.name === call.toolName);
   // Not a delegation launch this adapter binds: leave it exactly as it is.
   if (tool === undefined) return { input: entry, decision: "allowed", reason: null };
 
+  // A launch that delegates to another project is outside this plugin. It is the first check:
+  // nothing is injected, recorded, created or refused, whatever the role would write.
+  if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) {
+    return { input: withoutPlan(entry), decision: "allowed", reason: null };
+  }
+  // The runtime deliberately kept this entry as the model wrote it (a worktree outside this
+  // clone): upstream restricts that field itself, so it is neither isolated nor refused here.
+  if (call.preserved?.includes(index) === true) {
+    return { input: withoutPlan(entry), decision: "allowed", reason: null };
+  }
+
   const { role, capabilities } = entryAgent(entry, call);
   const policy = resolvePolicy(role, capabilities, call.config);
-  const writes = writeCapable(role, capabilities);
   const paths = unsupportedWriteCapablePaths(discovery);
   const path = (id: string) => paths.find((candidate) => candidate.id === id) ?? null;
-
-  // A separate repository root is outside the parent's clone and mutually exclusive with the
-  // working-directory field: it can never be isolated, so it is left untouched and refused.
-  if (writes && nonEmptyString(entry[REPOSITORY_FIELD]) !== null) {
-    const unsupported = path(`${GENTLE_SHELL_RUN_TOOL}.${REPOSITORY_FIELD}`);
-    return refuseOrWarn(
-      entry,
-      call.config,
-      unsupported?.reason ?? `${REPOSITORY_FIELD} cannot be isolated`,
-    );
-  }
 
   if (policy === "blocked") {
     return refuseOrWarn(entry, call.config, `role ${role} has no isolation policy`);
@@ -218,7 +218,9 @@ function interceptEntry(entry: LaunchArgs, call: InterceptInput): EntryOutcome {
  * message). Never launches anything: the caller executes only an `allowed` or `isolated` result.
  */
 export function interceptToolCall(call: InterceptInput): InterceptResult {
-  const outcomes = launchEntries(call.input).map((entry) => interceptEntry(entry, call));
+  const outcomes = launchEntries(call.input).map((entry, index) =>
+    interceptEntry(entry, call, index),
+  );
   const written = outcomes.map((outcome) => outcome.input);
   const input: InterceptResult["input"] = Array.isArray(call.input) ? written : (written[0] ?? {});
   const decision: LaunchDecision = outcomes.some((outcome) => outcome.decision === "blocked")

@@ -88,14 +88,15 @@ describe("launch interception", () => {
     expect((result.input as LaunchArgs).workspace_root).toBe(workspace?.path);
   });
 
-  it("blocks a write-capable launch that selects an independent repository root", async () => {
+  it("leaves a write-capable launch that selects an independent repository untouched", async () => {
     const { plan } = await preparedWriter();
     const result = intercept(
       attachLaunchPlan({ agent: "worker", task: "t", repository_root: "/other-clone" }, plan),
     );
 
-    expect(result.decision).toBe("blocked");
-    expect(result.reason).toMatch(/repository_root/);
+    // Another project is outside this plugin: nothing is injected, recorded or refused.
+    expect(result.decision).toBe("allowed");
+    expect(result.reason).toBeUndefined();
     const written = result.input as LaunchArgs;
     expect(written.repository_root).toBe("/other-clone");
     expect(written).not.toHaveProperty("workspace_root");

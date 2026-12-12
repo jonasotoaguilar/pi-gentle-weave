@@ -2,9 +2,12 @@
  * Delegation interception and completion correlation (PRD sections 5 and 8).
  *
  * Every launch entry gets its own prepared child workspace through the adapter, and the launch
- * arguments are rewritten in place (Pi honours `event.input` mutation). A write-capable launch
- * that cannot be isolated is blocked in strict mode. Results are correlated by native task id;
- * execution status and integration status are recorded and reported separately, and integration
+ * arguments are rewritten in place (Pi honours `event.input` mutation). The child is born from the
+ * worktree its launch names in `workspace_root`, or from the session's worktree when it names
+ * none, so the integration target is always the worktree the child was born from. A launch that
+ * selects another project (`repository_root`) is left exactly as the model wrote it. A write-capable
+ * launch that cannot be isolated is blocked in strict mode. Results are correlated by native task
+ * id; execution status and integration status are recorded and reported separately, and integration
  * is never claimed before durable application.
  */
 
@@ -15,9 +18,13 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   interceptToolCall,
   type LaunchArgs,
+  REPOSITORY_FIELD,
+  WORKSPACE_FIELD,
 } from "../core/adapter/index.ts";
+import { resolveDelegationParent } from "../core/lifecycle/index.ts";
 import type { ExecutionStatus } from "../core/registry/index.ts";
-import type { AgentRole, IntegrationStatus } from "../core/types.ts";
+import { type AdapterCapabilities, resolvePolicy } from "../core/roles/index.ts";
+import type { AgentRole, IntegrationStatus, WorkspaceRecord } from "../core/types.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -107,11 +114,110 @@ export const NO_WRITER_LEASE_REASON =
 export const INACTIVE_ADAPTER_REASON =
   "pi-workspaces blocked this delegation launch: the delegation adapter could not be discovered, so strict mode refuses a launch that may write.";
 
+/** Why a launch that names the protected primary checkout creates nothing. */
+export function primaryCheckoutRefusal(path: string): string {
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child born from it would integrate into that checkout, so nothing was created.`;
+}
+
+/** What one launch entry gets: nothing, a parent to be isolated from, or a refusal. */
+type EntryDecision =
+  | { kind: "untouched" }
+  | { kind: "preserved" }
+  | { kind: "refused"; reason: string }
+  | { kind: "failClosed" }
+  | {
+      kind: "prepare";
+      parent: WorkspaceRecord;
+      role: AgentRole;
+      capabilities: AdapterCapabilities;
+    };
+
+interface DecideEntryInput {
+  state: RuntimeState;
+  toolName: string;
+  entry: LaunchArgs;
+  sessionParent: WorkspaceRecord | null;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+/**
+ * Decide one launch entry, in the order the launch fields are resolved: another project first,
+ * then read-only roles, then the worktree the launch names, then the session's own worktree.
+ * Nothing is created here.
+ */
+async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
+  const { state, entry, sessionParent } = input;
+  const registry = state.registry;
+  if (registry === null) return { kind: "untouched" };
+  // Another project is outside this plugin: no delegation, no worktree, no refusal, no notice.
+  if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) return { kind: "untouched" };
+  // A continuation carries no agent and resumes the workspace recorded for its task id.
+  if (input.toolName !== GENTLE_SHELL_RUN_TOOL || entry.agent === undefined) {
+    return { kind: "untouched" };
+  }
+
+  const role = state.adapter.classify({ agent: entry.agent });
+  const capabilities = state.adapter.capabilitiesFor({ agent: entry.agent });
+  const policy = resolvePolicy(role, capabilities, state.config);
+
+  // Read-only exploration keeps the parent workspace and its original restrictions.
+  if (policy === "parent_readonly") {
+    return sessionParent === null
+      ? { kind: "untouched" }
+      : { kind: "prepare", parent: sessionParent, role, capabilities };
+  }
+  // A role this configuration refuses never registers a worktree, whatever the launch names.
+  if (policy === "blocked") {
+    if (sessionParent !== null) {
+      return { kind: "prepare", parent: sessionParent, role, capabilities };
+    }
+    return writeCapable(role, capabilities) ? { kind: "failClosed" } : { kind: "untouched" };
+  }
+
+  const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
+  if (workspaceRoot !== null) {
+    const repositoryId = state.repository?.id ?? sessionParent?.repositoryId ?? null;
+    if (repositoryId === null) {
+      // Without a repository the field cannot be resolved; upstream validates it instead.
+      return { kind: "preserved" };
+    }
+    const resolved = await resolveDelegationParent({
+      registry,
+      config: state.config,
+      lockDir: state.stateDir,
+      repositoryId,
+      sessionWorkspaceId: sessionParent?.id ?? null,
+      workspaceRoot,
+    });
+    switch (resolved.kind) {
+      case "workspace":
+        return { kind: "prepare", parent: resolved.workspace, role, capabilities };
+      case "primary":
+        return { kind: "refused", reason: primaryCheckoutRefusal(resolved.path) };
+      case "foreign":
+        // Not a worktree of this clone: upstream restricts the field itself and rejects it.
+        return { kind: "preserved" };
+      case "unbound":
+        return { kind: "untouched" };
+    }
+  }
+
+  // No launch field: the session's own worktree is the parent of the child.
+  if (sessionParent === null) {
+    return writeCapable(role, capabilities) ? { kind: "failClosed" } : { kind: "untouched" };
+  }
+  return { kind: "prepare", parent: sessionParent, role, capabilities };
+}
+
 /**
  * Prepare and intercept one delegation tool call.
  *
  * Returns a block result when the call must not execute; otherwise the event's input has been
- * rewritten in place and the result is null.
+ * rewritten in place and the result is null. Every entry is decided before anything is created, so
+ * a refused launch leaves no worktree, lease or delegation behind.
  */
 export async function interceptDelegation(
   input: DelegationCallInput,
@@ -133,59 +239,74 @@ export async function interceptDelegation(
   }
   if (registry === null) return null;
 
-  const parent = state.binding.kind === "managed" ? state.binding.workspace : null;
-  if (parent !== null && state.lease === null) {
+  const sessionParent = state.binding.kind === "managed" ? state.binding.workspace : null;
+  if (sessionParent !== null && state.lease === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
-  if (parent === null) {
-    const unsafe = entries.some((entry) =>
-      writeCapable(
-        adapter.classify({ agent: entry.agent }),
-        adapter.capabilitiesFor({
-          agent: entry.agent,
-        }),
-      ),
-    );
-    return unsafe ? { block: true, reason: NO_MANAGED_WORKSPACE_REASON } : null;
+
+  // Decide every entry first: a refused or failing entry creates nothing at all.
+  const decisions: Array<{ entry: LaunchArgs; decision: EntryDecision }> = [];
+  for (const entry of entries) {
+    decisions.push({
+      entry,
+      decision: await decideEntry({ state, toolName, entry, sessionParent }),
+    });
+  }
+
+  if (decisions.some(({ decision }) => decision.kind === "failClosed")) {
+    return { block: true, reason: NO_MANAGED_WORKSPACE_REASON };
+  }
+
+  const refusals: string[] = [];
+  const preserved: number[] = [];
+  decisions.forEach(({ decision }, index) => {
+    if (decision.kind === "preserved") preserved.push(index);
+    if (decision.kind === "refused") {
+      // Non-strict mode runs the launch as the model wrote it, but the refusal stays visible.
+      refusals.push(decision.reason);
+      preserved.push(index);
+    }
+  });
+  if (refusals.length > 0 && state.config.strict) {
+    return { block: true, reason: refusals.join("; ") };
   }
 
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
-  for (const entry of entries) {
+  for (const { entry, decision } of decisions) {
+    if (decision.kind !== "prepare") {
+      preparedEntries.push(entry);
+      continue;
+    }
+    const delegation = registry.delegations.create({
+      role: decision.role,
+      parentWorkspaceId: decision.parent.id,
+    });
     let preparedEntry = entry;
-    // A continuation carries no agent and resumes the workspace recorded for its task id.
-    if (toolName === GENTLE_SHELL_RUN_TOOL && entry.agent !== undefined) {
-      const role = adapter.classify({ agent: entry.agent });
-      const capabilities = adapter.capabilitiesFor({ agent: entry.agent });
-      const delegation = registry.delegations.create({
-        role,
-        parentWorkspaceId: parent.id,
+    try {
+      const prepared = await adapter.prepare({
+        registry,
+        config: state.config,
+        lockDir: state.stateDir,
+        parentWorkspaceId: decision.parent.id,
+        role: decision.role,
+        delegationId: delegation.id,
+        capabilities: decision.capabilities,
       });
-      try {
-        const prepared = await adapter.prepare({
-          registry,
-          config: state.config,
-          lockDir: state.stateDir,
-          parentWorkspaceId: parent.id,
-          role,
+      if (prepared.decision === "blocked") {
+        prepareReasons.push(
+          prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,
+        );
+      } else if (prepared.workspaceId !== null) {
+        preparedEntry = attachLaunchPlan(entry, {
           delegationId: delegation.id,
-          capabilities,
+          workspaceId: prepared.workspaceId,
+          parentWorkspaceId: decision.parent.id,
+          ...(decision.parent.kind === "root" ? {} : { nested: true }),
         });
-        if (prepared.decision === "blocked") {
-          prepareReasons.push(
-            prepared.reason ?? `no isolated workspace was prepared for role ${role}`,
-          );
-        } else if (prepared.workspaceId !== null) {
-          preparedEntry = attachLaunchPlan(entry, {
-            delegationId: delegation.id,
-            workspaceId: prepared.workspaceId,
-            parentWorkspaceId: parent.id,
-            ...(parent.kind === "root" ? {} : { nested: true }),
-          });
-        }
-      } catch (error) {
-        prepareReasons.push(error instanceof Error ? error.message : String(error));
       }
+    } catch (error) {
+      prepareReasons.push(error instanceof Error ? error.message : String(error));
     }
     preparedEntries.push(preparedEntry);
   }
@@ -199,8 +320,9 @@ export async function interceptDelegation(
     adapter,
     registry,
     config: state.config,
+    ...(preserved.length === 0 ? {} : { preserved }),
   });
-  const reasons = [result.reason, ...prepareReasons].filter(
+  const reasons = [result.reason, ...prepareReasons, ...refusals].filter(
     (reason): reason is string => typeof reason === "string" && reason !== "",
   );
   if (result.decision !== "blocked") {
