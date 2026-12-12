@@ -169,10 +169,13 @@ stateDiagram-v2
 - **While it runs, nothing is merged or removed.** `integrate`, `discard` (and the panel keys `I` and
   `X`) refuse before touching anything, and cleanup refuses both the child and its parent.
   `inspect` keeps working.
-- **A decision and a continuation exclude each other.** Both take the parent workspace's lock: a
-  decision re-checks the delegation after taking it and claims the integration as `integrating`, and
-  the continuation marks `running` only while holding the same lock and only if no integration of the
-  delegation is `integrating`. If the lock is held, the continuation is refused and changes nothing.
+- **A decision and a continuation are ordered by the parent workspace's lock.** A decision re-checks
+  the delegation after taking the lock and claims the integration as `integrating`. The continuation
+  marks `running` only while holding the same lock, and re-reads inside it that the retained child
+  and its result are still there and still undecided. If the lock is held, or the result was decided
+  while the continuation waited, the continuation is refused and changes nothing. The lock is a
+  cross-process file lock, held for the claim and for the merge or removal, not for the whole
+  decision.
 - **The next completion supersedes the previous one.** Captures of one delegation run one at a time,
   so overlapping completions leave exactly one `pending` integration and the earlier ones
   `discarded`. A completion event that was already handled is ignored and writes nothing, and a
@@ -184,6 +187,11 @@ Known limits:
   delegation stays `running` and the actions above keep refusing it. There is no command to release it:
   continue the same task again and let it finish, so that a terminal result is recorded. A
   cancellation on its own is not observed and does not release it.
+- A decision that was interrupted (for example by a crash) can leave its integration marked
+  `integrating`. Inspect the retained result and the parent worktree, then run `workspace_reconcile`
+  on that integration again: when the retained data is intact, the retry settles the stale mark.
+- With `strict` off, a refused continuation is only reported and the call runs as the model wrote it,
+  as for every other refusal of this package. Only `strict` blocks it.
 - The same attempt delivered through both result channels carries no shared identity, so it is handled
   as two completions. This is harmless because the second one supersedes the first.
 - Continuing a worker whose result was already integrated or discarded is not handled: its child
