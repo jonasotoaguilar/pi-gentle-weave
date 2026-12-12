@@ -1,7 +1,9 @@
 # Compatibility spike (milestone 1)
 
 Evidence gathered by reading the installed runtimes; **nothing here is a runtime-tested claim yet**. Items marked
-*unverified* need integration tests against the real Pi and Gentle Shell before the extension relies on them.
+*unverified* need integration tests against the real Pi and Gentle Shell before the extension relies on them. Every
+Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`), not a real Pi session — see
+[docs/testing.md](testing.md) for the gate-by-gate status.
 
 ## Pinned versions
 
@@ -13,7 +15,7 @@ Evidence gathered by reading the installed runtimes; **nothing here is a runtime
 ## Packaging
 
 - Entry point: `export default function (pi: ExtensionAPI)`, may be async. Declared in `package.json` as
-  `"pi": { "extensions": ["./src/extension.ts"] }`; TypeScript is loaded directly, so no build step is shipped.
+  `"pi": { "extensions": ["./src/pi/extension.ts"] }`; TypeScript is loaded directly, so no build step is shipped.
 - Host packages (`@earendil-works/pi-*`, `typebox`) are peer dependencies, never regular dependencies.
 - Local sources are loaded in place (`pi install ./path` or a path in `settings.json`).
 
@@ -37,7 +39,7 @@ Evidence gathered by reading the installed runtimes; **nothing here is a runtime
 | Session identity through Gentle Shell | partial | Only the `orchestrator_session_id` tool; an extension can call `pi.setSessionName` directly, bypassing Gentle Shell state |
 | ODD progress parsing | unsupported upstream | No exported parser; ODD files are `odd/tasks/<feature>.md` with a Markdown task table and must be parsed here |
 | Two-pane `/workspace` TUI | supported | `ctx.ui.custom` with overlay, `registerCommand`, `registerShortcut` |
-| Cross-process leases and cleanup locks | not provided | Must be built here |
+| Cross-process leases and cleanup locks | not provided | Pi provides none; this package builds them (`src/core/registry/`) |
 | Native `/resume` routing | partial | Resume uses the session's recorded cwd; correct only while that directory exists |
 
 ## Open runtime questions
@@ -69,3 +71,30 @@ a managed root workspace, and execs Pi inside it with the remaining arguments. L
 - Integration completion is reported through a separate correlated message (`tool_result`, or the
   `gentle-agents.result` custom message for background runs) because no supported pre-delivery
   completion hook exists. Execution status and integration status are reported separately.
+
+## First-prompt interception limit
+
+The PRD's lazy routing (create the workspace when the first prompt arrives, on exactly that turn)
+is not implementable on Pi 1.10:
+
+- The `input` hook can only continue, transform or mark a prompt handled. There is no way to hold it
+  until a workspace exists, and replaying it later through `pi.sendUserMessage` cannot guarantee
+  exactly-once delivery.
+- A running session cannot be moved to another cwd: the session cwd is recorded at start and only
+  the SDK runtime recreates services for a new cwd.
+
+The consequence is explicit rather than silent: a session that starts in the primary checkout stays
+unbound, creates nothing and has the write-family tools blocked with a message that points at the
+launcher. The first prompt is therefore never executed in the primary checkout by a supported
+workflow, and `pi-workspaces` is the supported alternative. Isolation is advertised only when the
+writer lease is held and the adapter proved its interception path.
+
+## Platform limit: PID-reuse detection is Linux-only
+
+Leases and lock files record the owner pid plus a process start marker, and an owner is considered
+dead when the pid no longer exists or its start marker no longer matches. That marker is the
+`starttime` field of `/proc/<pid>/stat`, so on platforms without `/proc` the marker is `null` and
+liveness falls back to a plain pid check: a reused pid is then indistinguishable from the original
+owner. Leases and locks stay fail-closed (a lease is only taken over after the recorded owner is
+verified dead), but on non-Linux hosts a recycled pid can keep a stale lease alive until it is
+released manually. Linux is the only platform where this is exercised by tests.
