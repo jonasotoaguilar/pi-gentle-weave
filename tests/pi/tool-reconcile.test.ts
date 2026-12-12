@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import type { PiToolDefinition, PiToolExecutionResult, PiToolInfo } from "../../lib/api.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { acquireParentLockAsync } from "../../lib/reconcile/lock.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
 import { commitAll, git, tryGit, writeFileAt } from "../core/git/helpers.ts";
@@ -228,6 +229,40 @@ describe("workspace_reconcile", () => {
     const inspected = await call({ action: "inspect", id: worker.integrationId });
     expect(inspected).toContain(worker.childPath);
     expect(inspected).toContain("pending");
+  });
+
+  it("refuses a continuation while workspace_reconcile holds the parent decision", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const input: Record<string, unknown> = { task_id: "task-1", prompt: "fix the defect" };
+    // The decision takes the parent's reconciliation lock; the test holds it so that both sides
+    // meet deterministically instead of racing for the scheduler.
+    const lock = await acquireParentLockAsync(fixture.stateDir, parent.id);
+    const decided = call({ action: "discard", id: worker.integrationId });
+    let blocked: unknown;
+    try {
+      blocked = await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: CONTINUE_TOOL, toolCallId: "continue-locked", input },
+        ctx,
+      );
+    } finally {
+      lock.release();
+    }
+    const text = await decided;
+
+    expect(blocked).toMatchObject({ block: true });
+    expect((blocked as { reason: string }).reason).toContain(
+      "decision on this retained result is in progress",
+    );
+    expect(input).toEqual({ task_id: "task-1", prompt: "fix the defect" });
+    expect(fixture.registry.delegations.get(worker.delegationId)?.executionStatus).toBe(
+      "succeeded",
+    );
+    // Only the decision went through, and it went through completely.
+    expect(text.toLowerCase()).toContain("discard");
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(await refExists(`refs/pi-workspaces/changesets/${worker.integrationId}`)).toBe(false);
   });
 
   it("refuses a session that is not bound to a root workspace", async () => {

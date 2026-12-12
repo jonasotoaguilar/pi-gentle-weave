@@ -41,7 +41,15 @@ import {
   resolveDelegationParent,
 } from "./lifecycle/index.ts";
 import { discardChangeset, retainWorkerResult } from "./reconcile/index.ts";
-import { type ExecutionStatus, getLease } from "./registry/index.ts";
+import {
+  acquireParentLock,
+  type ExecutionStatus,
+  getLease,
+  type IntegrationRecord,
+  type LockHandle,
+  LockTimeoutError,
+  type Registry,
+} from "./registry/index.ts";
 import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "./roles/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 import type {
@@ -50,6 +58,8 @@ import type {
   DelegationRecord,
   IntegrationStatus,
   LeaseRecord,
+  RolePolicy,
+  WorkspaceId,
   WorkspaceRecord,
 } from "./types.ts";
 
@@ -164,17 +174,29 @@ function deadContinuedChildRefusal(path: string, reasons: readonly string[]): st
   return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with workspace_reconcile, or delegate a fresh worker.`;
 }
 
+/** Why a retained result can no longer be resumed: its child worktree is not registered at all. */
+function unregisteredContinuedChildRefusal(delegation: DelegationRecord): string {
+  return `pi-workspaces refused this continuation: the retained child worktree of delegation ${delegation.id} is no longer registered (its integration is ${delegation.integrationStatus}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect what is left with workspace_reconcile, or delegate a fresh worker.`;
+}
+
 /** What one launch entry gets: nothing, a parent to be isolated from, a resumed attempt, or a refusal. */
 type EntryDecision =
   | { kind: "untouched" }
   | { kind: "preserved" }
   | { kind: "refused"; reason: string }
   | { kind: "failClosed" }
-  | { kind: "resume"; delegationId: DelegationId }
+  | {
+      kind: "resume";
+      delegationId: DelegationId;
+      parentWorkspaceId: WorkspaceId;
+      childWorkspaceId: WorkspaceId;
+    }
   | {
       kind: "prepare";
       parent: ParentRef;
       role: AgentRole;
+      /** Isolation policy of the role: a `blocked` role never gets a worktree. */
+      policy: RolePolicy;
       capabilities: AdapterCapabilities;
     };
 
@@ -322,7 +344,9 @@ function registeredParent(
  * Only the retained case resumes something: a delegation whose result was fully integrated is
  * recreated and one without an isolated child has nothing to resume, so both stay untouched. A
  * retained child that is no longer live (archived, removed, or its directory gone) is refused
- * instead of being marked running, so a dead worktree is never resumed silently.
+ * instead of being marked running, so a dead worktree is never resumed silently. The same holds
+ * for a retained result whose child row is gone: `continuationPlan` can no longer name it, so the
+ * missing registration is refused here, before the plan is trusted.
  */
 async function resumeContinuedDelegation(
   state: RuntimeState,
@@ -334,7 +358,13 @@ async function resumeContinuedDelegation(
   const delegation = registry.delegations.getByTaskId(taskId);
   if (delegation === null) return { kind: "untouched" };
   const plan = continuationPlan({ registry, delegationId: delegation.id });
-  if (plan.action !== "resume" || plan.workspaceId === null) return { kind: "untouched" };
+  if (plan.action !== "resume" || plan.workspaceId === null) {
+    // A result still waiting for a decision whose child row is gone is not "nothing to resume":
+    // the retained child Gentle Shell would resume is no longer registered.
+    return UNDECIDED_INTEGRATIONS.includes(delegation.integrationStatus)
+      ? { kind: "refused", reason: unregisteredContinuedChildRefusal(delegation) }
+      : { kind: "untouched" };
+  }
 
   // Liveness is decided on the record read now, never on the state the plan was derived from.
   const child = registry.workspaces.get(plan.workspaceId);
@@ -349,7 +379,12 @@ async function resumeContinuedDelegation(
   if (reasons.length > 0) {
     return { kind: "refused", reason: deadContinuedChildRefusal(child.path, reasons) };
   }
-  return { kind: "resume", delegationId: delegation.id };
+  return {
+    kind: "resume",
+    delegationId: delegation.id,
+    parentWorkspaceId: delegation.parentWorkspaceId,
+    childWorkspaceId: child.id,
+  };
 }
 
 /**
@@ -380,7 +415,7 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
     const session = await input.sessionParent();
     if (session.kind === "refused") return { kind: "refused", reason: session.reason };
     if (session.kind === "none") return { kind: "failClosed" };
-    return { kind: "prepare", parent: session.parent, role, capabilities };
+    return { kind: "prepare", parent: session.parent, role, policy, capabilities };
   }
 
   const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
@@ -408,6 +443,7 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
               kind: "prepare",
               parent: { kind: "record", workspace: resolved.workspace },
               role,
+              policy,
               capabilities,
             }
           : { kind: "refused", reason: refusal };
@@ -422,6 +458,7 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
             repositoryPath: resolved.repositoryPath,
           },
           role,
+          policy,
           capabilities,
         };
       case "retired":
@@ -445,7 +482,7 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   const session = await input.sessionParent();
   if (session.kind === "refused") return { kind: "refused", reason: session.reason };
   if (session.kind === "none") return { kind: "failClosed" };
-  return { kind: "prepare", parent: session.parent, role, capabilities };
+  return { kind: "prepare", parent: session.parent, role, policy, capabilities };
 }
 
 /** How many entries of one batch a parent's remaining child capacity is already reserved for. */
@@ -463,6 +500,8 @@ interface ParentSlot {
  * earlier entries of this batch that would be prepared for the same parent: the first entries a
  * parent has room for are prepared, every later one is refused. Nothing is created here, so a
  * strict batch that would exceed the bound leaves no registration, delegation row or child behind.
+ * A role this configuration blocks never gets a worktree, so it reserves no slot; an entry that can
+ * be prepared and only fails later keeps reserving, which is the conservative choice.
  * Returns the reason of each refused entry, keyed by its index in the batch.
  */
 function childCapacityRefusals(
@@ -476,6 +515,7 @@ function childCapacityRefusals(
   const slots = new Map<string, ParentSlot>();
   decisions.forEach(({ decision }, index) => {
     if (decision.kind !== "prepare") return;
+    if (decision.policy === "blocked") return;
     const parent = decision.parent;
     let name: string;
     let path: string;
@@ -508,6 +548,110 @@ function childCapacityRefusals(
     slot.allocated += 1;
   });
   return refusals;
+}
+
+/** Why a role this configuration blocks never runs its batch in strict mode. */
+function blockedRoleRefusal(role: AgentRole): string {
+  return `role ${role} has no isolation policy in this configuration, so it never gets an isolated child worktree and strict mode blocks this launch`;
+}
+
+/** Continuation entries of one call, as the claim under the parent lock sees them. */
+type ResumeDecision = Extract<EntryDecision, { kind: "resume" }>;
+
+/** How long a continuation waits for a parent's reconciliation lock before it gives up. */
+const CONTINUATION_LOCK_WAIT_MS = 250;
+
+/** Why a continuation is refused while a decision over the parent's retained results runs. */
+function decisionInProgressRefusal(subject: string): string {
+  return `pi-workspaces refused this continuation: a decision on this retained result is in progress (${subject}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Repeat the continuation once the decision has finished.`;
+}
+
+/** The integration of this delegation that is being published right now, if any. */
+function inFlightIntegrationOf(
+  registry: Registry,
+  delegationId: DelegationId,
+  childWorkspaceId: WorkspaceId,
+): IntegrationRecord | null {
+  return (
+    registry.integrations
+      .listForWorkspace(childWorkspaceId)
+      .find(
+        (integration) =>
+          integration.delegationId === delegationId && integration.status === "integrating",
+      ) ?? null
+  );
+}
+
+/**
+ * Mark the continuations of one call running, under the parent's reconciliation lock.
+ *
+ * `integrateRetained` and `discardRetained` claim their integration as `integrating` while they
+ * hold this lock, so the check and the mark below cannot interleave with a decision: whichever
+ * side takes the lock first is seen by the other as `integrating` (the decision) or `running` (the
+ * continuation). The lock is acquired with a bounded wait, so a continuation that arrives during a
+ * long decision is refused instead of started on top of it.
+ *
+ * Everything here is synchronous on purpose — the acquisition, the check and the write — so no other
+ * operation of this process can run between them and the parent is never held across an await. The
+ * wait is bounded by the lock helper's own timeout, and a lock that stays held is exactly the case
+ * this continuation is refused for.
+ *
+ * Strict mode refuses the whole call: nothing is marked, so a blocked call leaves every delegation
+ * exactly as it was. The reasons of the refused continuations are returned for the caller to block
+ * or report.
+ */
+function claimContinuations(state: RuntimeState, resumes: readonly ResumeDecision[]): string[] {
+  const registry = state.registry;
+  if (registry === null || resumes.length === 0) return [];
+  // One lock per distinct parent, in a stable order: two calls that resume the same parents then
+  // wait in the same order instead of blocking each other.
+  const parents = [...new Set(resumes.map((resume) => resume.parentWorkspaceId))].sort();
+  const handles: LockHandle[] = [];
+  const locked = new Set<WorkspaceId>();
+  try {
+    for (const parentId of parents) {
+      try {
+        handles.push(
+          acquireParentLock(state.stateDir, parentId, { timeoutMs: CONTINUATION_LOCK_WAIT_MS }),
+        );
+        locked.add(parentId);
+      } catch (error) {
+        if (!(error instanceof LockTimeoutError)) throw error;
+      }
+    }
+    const refusals: string[] = [];
+    const ready: ResumeDecision[] = [];
+    for (const resume of resumes) {
+      if (!locked.has(resume.parentWorkspaceId)) {
+        const path = registry.workspaces.get(resume.parentWorkspaceId)?.path;
+        refusals.push(
+          decisionInProgressRefusal(
+            path === undefined
+              ? "the parent worktree is locked by a reconciliation"
+              : `the parent worktree (${path}) is locked by a reconciliation`,
+          ),
+        );
+        continue;
+      }
+      const inFlight = inFlightIntegrationOf(
+        registry,
+        resume.delegationId,
+        resume.childWorkspaceId,
+      );
+      if (inFlight !== null) {
+        refusals.push(decisionInProgressRefusal(`integration ${inFlight.id} is being published`));
+        continue;
+      }
+      ready.push(resume);
+    }
+    if (refusals.length > 0 && state.config.strict) return refusals;
+    for (const resume of ready) {
+      registry.delegations.setExecutionStatus(resume.delegationId, "running");
+    }
+    return refusals;
+  } finally {
+    for (const handle of handles) handle.release();
+  }
 }
 
 /** Why one launch entry of a batch would exceed the configured child concurrency bound. */
@@ -564,6 +708,20 @@ export async function interceptDelegation(
 
   if (decisions.some(({ decision }) => decision.kind === "failClosed")) {
     return { block: true, reason: NO_MANAGED_WORKSPACE_REASON };
+  }
+
+  // A role the configuration blocks never runs its batch: refusing it here, before anything is
+  // created, keeps a strict block from leaving the batch's other child worktrees and delegation
+  // rows behind a call that never runs. Non-strict mode keeps the adapter's report instead.
+  if (state.config.strict) {
+    decisions.forEach((decided, index) => {
+      if (decided.decision.kind !== "prepare") return;
+      if (decided.decision.policy !== "blocked") return;
+      decisions[index] = {
+        entry: decided.entry,
+        decision: { kind: "refused", reason: blockedRoleRefusal(decided.decision.role) },
+      };
+    });
   }
 
   // The configured child bound is a decision-phase read: refusing here is what keeps a strict
@@ -690,15 +848,20 @@ export async function interceptDelegation(
     // run again from here: no call that is blocked above or by the adapter writes an execution
     // status. This happens before the call executes (this returns null), so child removal, the
     // in-flight blockers, cleanup and the reconcile decisions all see the continued attempt.
-    for (const { decision } of decisions) {
-      if (decision.kind === "resume") {
-        registry.delegations.setExecutionStatus(decision.delegationId, "running");
-      }
+    const refusedContinuations = claimContinuations(
+      state,
+      decisions
+        .map(({ decision }) => decision)
+        .filter((decision): decision is ResumeDecision => decision.kind === "resume"),
+    );
+    if (refusedContinuations.length > 0 && state.config.strict) {
+      return { block: true, reason: [...reasons, ...refusedContinuations].join("; ") };
     }
     applyLaunchInput(input.toolInput, result.input);
     // Non-strict mode lets the launch run but never silently: the degraded decision is reported.
-    if (reasons.length > 0) {
-      input.report?.({ kind: "warning", message: `pi-workspaces: ${reasons.join("; ")}` });
+    const notices = [...reasons, ...refusedContinuations];
+    if (notices.length > 0) {
+      input.report?.({ kind: "warning", message: `pi-workspaces: ${notices.join("; ")}` });
     }
     return null;
   }
@@ -814,13 +977,8 @@ async function retainCompletion(
   // the changeset it is publishing, and a second capture would leave two pending records behind.
   // One pending record per delegation, so a completion that arrives mid-integration captures
   // nothing and keeps what is already there.
-  const inFlight = registry.integrations
-    .listForWorkspace(child.id)
-    .find(
-      (integration) =>
-        integration.delegationId === delegation.id && integration.status === "integrating",
-    );
-  if (inFlight !== undefined) {
+  const inFlight = inFlightIntegrationOf(registry, delegation.id, child.id);
+  if (inFlight !== null) {
     throw new Error(
       `an integration of this delegation (${inFlight.id}) is in flight, so this result was not captured again and nothing was discarded; one retained record per delegation is kept`,
     );
@@ -918,12 +1076,12 @@ export async function correlateCompletion(
   // A completion event is decided on its own identity before the native status is observed,
   // because observing writes that status: a replay of an event that was already handled would
   // otherwise overwrite the `running` mark a continuation just set, and the retained child would be
-  // integrated or removed under the live attempt. So a handled event changes nothing at all.
+  // integrated or removed under the live attempt. So a handled event changes nothing at all, and an
+  // event that is not handled below leaves its key available for a later valid delivery.
   const eventKey = input.eventKey ?? null;
   if (eventKey !== null) {
     state.handledEvents ??= new Set<string>();
     if (state.handledEvents.has(eventKey)) return null;
-    state.handledEvents.add(eventKey);
   }
 
   const observation = state.adapter.observe({
@@ -941,6 +1099,14 @@ export async function correlateCompletion(
   if (!MANAGED_ROLES.includes(delegation.role)) return null;
   const execution = delegation.executionStatus;
   if (!TERMINAL_EXECUTIONS.includes(execution)) return null;
+
+  // Only an accepted event consumes its key. An event that was not correlated to a delegation, not
+  // about a managed role, or not terminal yet is not a completion, so it must not make a later
+  // valid completion that carries the same key look like a replay.
+  if (eventKey !== null) {
+    state.handledEvents ??= new Set<string>();
+    state.handledEvents.add(eventKey);
+  }
 
   // A delivery that carries no identity of its own is deduplicated on what it reports.
   if (eventKey === null) {

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
+import { worktreeTree } from "../../../lib/reconcile/gitstate.ts";
 import {
   discardRetained,
   inspectRetained,
@@ -33,6 +34,8 @@ async function repoFacts(path: string) {
     head: (await git(path, ["rev-parse", "HEAD"])).trim(),
     branch: (await git(path, ["symbolic-ref", "--short", "HEAD"])).trim(),
     index: await readIndexBytes(path),
+    // Tree of the whole worktree content (tracked, staged, unstaged, deletions, untracked).
+    tree: await worktreeTree(path),
   };
 }
 
@@ -404,7 +407,7 @@ describe("integrateRetained", () => {
 
 describe("decisions while a continued attempt runs", () => {
   /** A retained worker whose delegation is running again in its own child worktree. */
-  async function continuedChild(status: "queued" | "running") {
+  async function continuedChild(status: "queued" | "running" | "succeeded") {
     await writeFileAt(h.repo, "a.txt", "a\n");
     await commitAll(h.repo, "seed");
     const fixture = await childOf();
@@ -428,6 +431,10 @@ describe("decisions while a continued attempt runs", () => {
         expect(refused.refusedReason).toContain(delegationId);
         expect(refused.refusedReason).toContain(status);
         expect(refused.refusedReason).toMatch(/nothing was/);
+        // The advice promises only what is observed: a cancellation alone reports nothing.
+        expect(refused.refusedReason).toContain(
+          "continue the same task again and let it finish, so a terminal result is recorded; a cancellation alone is not observed",
+        );
         expect(refused.applied).toBe(false);
         expect(refused.removedPath).toBeNull();
         expect(refused.status).toBe("pending");
@@ -453,6 +460,49 @@ describe("decisions while a continued attempt runs", () => {
       expect(inspected.recoveryActions).toEqual(["inspect", "retry", "discard"]);
     },
   );
+
+  it.each(["integrate", "discard"] as const)(
+    "refuses %s when the delegation turned running after the first check",
+    async (action) => {
+      const { parent, child, delegationId, integrationId } = await continuedChild("succeeded");
+      const parentBefore = await repoFacts(parent.path);
+
+      // The cheap liveness check runs synchronously, before the decision's first await, so marking
+      // the delegation running right after the call starts is a continuation that won the race
+      // after that check: only the re-check under the parent lock can still see it.
+      const pending = action === "integrate" ? integrate(integrationId) : discard(integrationId);
+      h.registry.delegations.setExecutionStatus(delegationId, "running");
+      const refused = await pending;
+
+      expect(refused.refusedReason).toContain(delegationId);
+      expect(refused.refusedReason).toContain("running");
+      expect(refused.applied).toBe(false);
+      expect(refused.removedPath).toBeNull();
+      expect(refused.status).toBe("pending");
+      expect(await repoFacts(parent.path)).toEqual(parentBefore);
+      expect(existsSync(child.path)).toBe(true);
+      expect(await refExists(snapshotRef(child.id))).toBe(true);
+      expect(await refExists(changesetRef(integrationId))).toBe(true);
+      expect(must(h.registry.integrations.get(integrationId)).status).toBe("pending");
+      expect(await loadChangesetRecord(h.stateDir, integrationId)).not.toBeNull();
+    },
+  );
+
+  it("names the integration's own status, not the delegation's newer one", async () => {
+    const { child, delegationId, integrationId } = await continuedChild("running");
+    // The parent already decided this older integration while a newer result of the same
+    // delegation is pending, so the delegation records `pending` and this one is `discarded`.
+    h.registry.integrations.setStatus(integrationId, "discarded");
+    h.registry.delegations.setIntegrationStatus(delegationId, "pending");
+
+    const dropped = await discard(integrationId);
+
+    expect(dropped.refusedReason).toContain(integrationId);
+    expect(dropped.refusedReason).toContain("stays discarded");
+    expect(dropped.refusedReason).not.toContain("stays pending");
+    expect(dropped.status).toBe("discarded");
+    expect(existsSync(child.path)).toBe(true);
+  });
 
   it("decides once the continued attempt finished", async () => {
     const { child, delegationId, integrationId } = await continuedChild("running");

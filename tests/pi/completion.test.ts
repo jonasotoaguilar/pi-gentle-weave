@@ -121,6 +121,33 @@ describe("correlateCompletion", () => {
     expect(report).toBeNull();
   });
 
+  it.each(["uncorrelated", "running", "explore"] as const)(
+    "does not consume a completion key on a %s event",
+    async (kind) => {
+      const worker = correlatedDelegation();
+      if (kind === "explore") {
+        registry.delegations.create({
+          role: "explore",
+          taskId: "explore-task",
+          parentWorkspaceId: parent.id,
+        });
+      }
+      const runtime = state();
+      const deliver = (taskId: string, status: string) =>
+        correlateCompletion({
+          state: runtime,
+          toolName: "subagent_run",
+          eventKey: "shared-event",
+          result: { details: { taskId, status }, isError: false },
+        });
+      const firstTask =
+        kind === "explore" ? "explore-task" : kind === "running" ? "task-1" : "unknown";
+      expect(await deliver(firstTask, kind === "running" ? "running" : "completed")).toBeNull();
+      expect(await deliver("task-1", "completed")).not.toBeNull();
+      expect(registry.delegations.get(worker.id)?.executionStatus).toBe("succeeded");
+    },
+  );
+
   it("ignores results whose task id is not correlated", async () => {
     const report = await correlateCompletion({
       state: state(),

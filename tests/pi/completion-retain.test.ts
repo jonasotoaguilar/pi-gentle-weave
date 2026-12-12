@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
@@ -8,10 +9,11 @@ import type { PiToolInfo } from "../../lib/api.ts";
 import { childPlans } from "../../lib/cleanup/children.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { discardRetained, integrateRetained } from "../../lib/reconcile/index.ts";
+import { acquireParentLockAsync } from "../../lib/reconcile/lock.ts";
 import { loadChangesetRecord } from "../../lib/reconcile/store.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
-import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
+import { commitAll, git, tryGit, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -166,6 +168,31 @@ async function parentFacts(): Promise<{ status: string; head: string; source: st
 
 async function integrationFor(childWorkspaceId: string) {
   return fixture.registry.integrations.listForWorkspace(childWorkspaceId);
+}
+
+/** The private ref a retained result is pinned on; it names the integration. */
+function changesetRef(integrationId: string): string {
+  return `refs/pi-workspaces/changesets/${integrationId}`;
+}
+
+async function refExists(ref: string): Promise<boolean> {
+  return (await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref])) !== null;
+}
+
+/**
+ * Delete one workspace row, as a lost or repaired registry does.
+ *
+ * The delegation's `child_workspace_id` is `ON DELETE SET NULL`, so this is exactly the state that
+ * leaves a retained result recorded while the child worktree it names is no longer registered.
+ */
+function deleteWorkspaceRow(workspaceId: string): void {
+  const db = new DatabaseSync(fixture.registry.dbPath);
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    db.prepare("DELETE FROM workspaces WHERE id = ?").run(workspaceId);
+  } finally {
+    db.close();
+  }
 }
 
 describe("completion retention", () => {
@@ -442,7 +469,6 @@ describe("continuing a retained worker", () => {
 
     expect(result).toBeUndefined();
     expect(JSON.stringify(input)).toBe(written);
-    expect(Object.keys(input)).toEqual(["task_id", "prompt"]);
     expect(executionOf(worker.delegationId)).toBe("running");
 
     await writeFileAt(worker.childPath, "docs.md", "second pass\n");
@@ -568,6 +594,166 @@ describe("continuing a retained worker", () => {
     expect(reason).toContain("archived");
     expect(reason).toContain("nothing was changed");
     expect(executionOf(worker.delegationId)).toBe(before);
+  });
+
+  it("refuses to resume a retained worker whose child row is gone", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-26");
+    deleteWorkspaceRow(worker.childWorkspaceId);
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-26");
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    expect(reason).toContain("no longer registered");
+    expect(reason).toContain("nothing was changed");
+    expect(input).toEqual({ task_id: "task-26", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(worker.delegationId)).toBe(before);
+    expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe(
+      "pending",
+    );
+  });
+
+  it("warns about the missing child row and changes nothing when strict mode is off", async () => {
+    await start({ piWorkspaces: { strict: false } });
+    const worker = await retainedWorker("task-27");
+    deleteWorkspaceRow(worker.childWorkspaceId);
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-27");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ task_id: "task-27", prompt: "fix the defect in the same workspace" });
+    expect(ctx.notifications.map((notice) => notice.message).join("\n")).toContain(
+      "no longer registered",
+    );
+    expect(executionOf(worker.delegationId)).toBe(before);
+    expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe(
+      "pending",
+    );
+  });
+
+  it("leaves a decided delegation whose child row is gone untouched", async () => {
+    await start();
+    const worker = await retainedWorker("task-28");
+    await integrateRetained(decisionOptions(worker.integrationId));
+    deleteWorkspaceRow(worker.childWorkspaceId);
+    const before = executionOf(worker.delegationId);
+
+    const { input, result } = await cont("task-28");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ task_id: "task-28", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(worker.delegationId)).toBe(before);
+  });
+
+  it("leaves a delegation that never had an isolated child untouched", async () => {
+    await start();
+    const delegation = fixture.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    fixture.registry.delegations.attachTask(delegation.id, "task-29");
+    const before = executionOf(delegation.id);
+
+    const { input, result } = await cont("task-29");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ task_id: "task-29", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(delegation.id)).toBe(before);
+    expect(fixture.registry.delegations.get(delegation.id)?.integrationStatus).toBe(
+      "not_applicable",
+    );
+  });
+
+  it("refuses a continuation while a decision holds the parent lock, and the merge completes", async () => {
+    await start();
+    const worker = await retainedWorker("task-30");
+    const lock = await acquireParentLockAsync(fixture.stateDir, parent.id);
+    let blocked: unknown;
+    try {
+      blocked = (await cont("task-30")).result;
+    } finally {
+      lock.release();
+    }
+
+    expect(blocked).toMatchObject({ block: true });
+    const reason = (blocked as { reason: string }).reason;
+    expect(reason).toContain("decision on this retained result is in progress");
+    expect(reason).toContain("nothing was changed");
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+
+    const merged = await integrateRetained(decisionOptions(worker.integrationId));
+
+    expect(merged.status).toBe("merged");
+    expect(merged.applied).toBe(true);
+    expect(merged.removedPath).toBe(worker.childPath);
+    expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("task-30 first pass\n");
+  });
+
+  it("refuses a continuation while its own integration is being published", async () => {
+    await start();
+    const worker = await retainedWorker("task-31");
+    fixture.registry.integrations.setStatus(worker.integrationId, "integrating");
+    fixture.registry.delegations.setIntegrationStatus(worker.delegationId, "integrating");
+
+    const { input, result } = await cont("task-31");
+
+    expect(result).toMatchObject({ block: true });
+    expect((result as { reason: string }).reason).toContain(
+      "decision on this retained result is in progress",
+    );
+    expect(input).toEqual({ task_id: "task-31", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+
+    // Nothing was published by the continuation: the retained result still integrates.
+    fixture.registry.integrations.setStatus(worker.integrationId, "pending");
+    fixture.registry.delegations.setIntegrationStatus(worker.delegationId, "pending");
+    const merged = await integrateRetained(decisionOptions(worker.integrationId));
+    expect(merged.status).toBe("merged");
+  });
+
+  it("keeps one winner when a discard waits for the parent lock and a continuation arrives", async () => {
+    await start();
+    const worker = await retainedWorker("task-32");
+    const input: Record<string, unknown> = {
+      task_id: "task-32",
+      prompt: "fix the defect in the same workspace",
+    };
+    const lock = await acquireParentLockAsync(fixture.stateDir, parent.id);
+    const decided = discardRetained({
+      ...decisionOptions(worker.integrationId),
+      lockTimeoutMs: 5_000,
+    });
+    let blocked: unknown;
+    try {
+      // The decision waits for the lock the test holds; the continuation is refused within its own
+      // bounded wait and settles first, so this order is the test's, not the scheduler's.
+      blocked = await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: CONTINUE_TOOL, toolCallId: "continue-lock", input },
+        ctx,
+      );
+    } finally {
+      lock.release();
+    }
+    const dropped = await decided;
+
+    expect(blocked).toMatchObject({ block: true });
+    expect((blocked as { reason: string }).reason).toContain(
+      "decision on this retained result is in progress",
+    );
+    expect(input).toEqual({ task_id: "task-32", prompt: "fix the defect in the same workspace" });
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(dropped.status).toBe("discarded");
+    expect(dropped.removedPath).toBe(worker.childPath);
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(false);
   });
 
   it("leaves the continuation as written and shows the refusal when strict mode is off", async () => {

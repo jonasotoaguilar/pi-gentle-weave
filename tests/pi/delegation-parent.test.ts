@@ -768,6 +768,61 @@ describe("delegation parent", () => {
     expect(await childOf(crowded.id)).toHaveLength(0);
   });
 
+  it("does not reserve a child slot for a role the configuration blocks", async () => {
+    await h.cleanup();
+    await setupParent({
+      patch: {
+        strict: false,
+        rolePolicies: { verify: "blocked" },
+        retention: { maxConcurrentChildren: 1, keepChangesets: true },
+      },
+    });
+    const batch: Record<string, unknown>[] = [
+      { agent: "verify", task: "verify the change" },
+      { agent: "worker", task: "implement" },
+    ];
+
+    const result = await interceptDelegation({
+      state: state({ strict: false }),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result).toBeNull();
+    // The blocked verify never gets a worktree, so it holds no slot: the worker is still isolated.
+    expect(batch[0]?.[WORKSPACE_FIELD]).toBeUndefined();
+    expect(batch[1]?.[WORKSPACE_FIELD]).toBeDefined();
+    const children = await childOf(session.id);
+    expect(children).toHaveLength(1);
+    expect(children[0]?.kind).toBe("worker");
+  });
+
+  it("still blocks the same batch in strict mode, creating nothing", async () => {
+    await h.cleanup();
+    await setupParent({
+      patch: {
+        strict: true,
+        rolePolicies: { verify: "blocked" },
+        retention: { maxConcurrentChildren: 1, keepChangesets: true },
+      },
+    });
+    const batch = [
+      { agent: "verify", task: "verify the change" },
+      { agent: "worker", task: "implement" },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result?.block).toBe(true);
+    // Nothing is prepared for a batch that never runs: no child worktree and no delegation row.
+    expect(await childOf(session.id)).toHaveLength(0);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+  });
+
   it("creates nothing when the extension is disabled", async () => {
     const input: Record<string, unknown> = { agent: "worker", task: "implement" };
 
