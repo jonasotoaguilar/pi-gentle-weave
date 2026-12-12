@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Confirms the published GitHub Release exists, is not a draft and targets the released commit.
+# A different "latest" release only warns: re-running an older tag is legitimate.
+set -euo pipefail
+
+: "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"
+
+fail() { echo "::error::$*"; exit 1; }
+
+draft=$(gh release view "$RELEASE_TAG" --repo "$RELEASE_REPOSITORY" --json isDraft --jq .isDraft) \
+  || fail "no GitHub Release for $RELEASE_TAG"
+[[ "$draft" == "false" ]] || fail "release $RELEASE_TAG is still a draft"
+
+tagged=$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")
+[[ "$tagged" == "$RELEASE_COMMIT" ]] || fail "tag $RELEASE_TAG points at $tagged, expected $RELEASE_COMMIT"
+
+latest=$(gh release view --repo "$RELEASE_REPOSITORY" --json tagName --jq .tagName)
+[[ "$latest" == "$RELEASE_TAG" ]] || echo "::warning::latest release is $latest, not $RELEASE_TAG"
+echo "verify ok: $RELEASE_TAG at $RELEASE_COMMIT"

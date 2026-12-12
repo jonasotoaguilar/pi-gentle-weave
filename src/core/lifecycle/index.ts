@@ -1,0 +1,68 @@
+/**
+ * Workspace lifecycle engine (PRD 4.1, 4.3, 4.4, 4.5, 4.5.1).
+ *
+ * Creation persists its intent before any mutating Git operation, reconciliation never adopts or
+ * removes an unmanaged checkout automatically, relocation is journalled and reversible, removal is
+ * guarded and archival-first, and provisional cleanup fails closed on every unknown condition.
+ */
+
+export {
+  createChildWorkspace,
+  createRootWorkspace,
+} from "./create.ts";
+export {
+  eligibilityForProvisionalCleanup,
+  emptyWorkspaceCleanupCandidates,
+} from "./eligibility.ts";
+export type { WorkspaceBlocker } from "./errors.ts";
+export {
+  AdoptionRefusedError,
+  ChildWorkspaceLimitError,
+  DestinationExistsError,
+  LifecycleError,
+  WorkspaceBlockedError,
+  WorkspaceNotFoundError,
+} from "./errors.ts";
+export type { GitOps } from "./gitops.ts";
+export { defaultGitOps, gitOps } from "./gitops.ts";
+export {
+  adoptExternalWorktree,
+  externalWorktrees,
+  reconcileOnStartup,
+} from "./reconcile.ts";
+export { archiveWorkspace, removeWorkspace } from "./removal.ts";
+// Short transition names used by the specification.
+export {
+  relocateWorkspace,
+  relocateWorkspace as relocate,
+  renameWorkspace,
+  renameWorkspace as rename,
+  resumeWorkspace,
+  resumeWorkspace as resume,
+  suspendWorkspace,
+  suspendWorkspace as suspend,
+} from "./transitions.ts";
+export type {
+  AdoptOptions,
+  ArchiveOptions,
+  ChildWorkspaceOptions,
+  CleanupCandidate,
+  CleanupCandidatesContext,
+  CleanupEligibility,
+  DiscardedState,
+  EligibilityContext,
+  ExternalWorktree,
+  ExternalWorktreeOptions,
+  LifecycleContext,
+  PendingMoveConfirmation,
+  ReconcileOptions,
+  ReconcileResult,
+  RelocateOptions,
+  RelocationResult,
+  RemovalResult,
+  RemoveOptions,
+  RenameOptions,
+  RootWorkspaceOptions,
+  TombstoneRecord,
+  WorkspaceOptions,
+} from "./types.ts";

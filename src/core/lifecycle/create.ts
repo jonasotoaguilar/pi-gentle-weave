@@ -1,0 +1,315 @@
+import { newId, shortId } from "../ids.ts";
+import {
+  childPath,
+  identifiedPath,
+  provisionalBranch,
+  provisionalName,
+  provisionalPath,
+  resolveWorkspaceName,
+  slugify,
+} from "../naming/index.ts";
+import type { Lifecycle, Provenance, RepositoryRecord, WorkspaceRecord } from "../types.ts";
+import { isActiveChild } from "./blockers.ts";
+import {
+  acquireLocks,
+  errorMessage,
+  headRevision,
+  type LifecycleEnv,
+  lifecycleEnv,
+  pathExists,
+  releaseAll,
+  repoScope,
+  requireRepository,
+  requireWorkspace,
+  resolveRecordRepository,
+  workspaceScope,
+} from "./env.ts";
+import { ChildWorkspaceLimitError, DestinationExistsError, LifecycleError } from "./errors.ts";
+import type { ChildWorkspaceOptions, RootWorkspaceOptions } from "./types.ts";
+
+type DestinationState = "absent" | "own" | "occupied";
+
+/**
+ * Create a persistent root workspace.
+ *
+ * The creation intent is persisted before any mutating Git operation, so an interrupted
+ * creation is recoverable. The base is only read (`rev-parse`): no fetch, rebase or merge is
+ * ever performed. Manual creation is durable immediately and keeps its provenance even when it
+ * lives in the provisional directory.
+ */
+export async function createRootWorkspace(options: RootWorkspaceOptions): Promise<WorkspaceRecord> {
+  const env = lifecycleEnv(options);
+  const repository = await resolveRecordRepository(env, options.repoPath);
+  const locks = acquireLocks(env, null, repository.id);
+  try {
+    return await createRootLocked(env, repository, options);
+  } finally {
+    releaseAll(locks);
+  }
+}
+
+async function createRootLocked(
+  env: LifecycleEnv,
+  repository: RepositoryRecord,
+  options: RootWorkspaceOptions,
+): Promise<WorkspaceRecord> {
+  const id = options.id ?? newId();
+  const short = shortId(id);
+  const current = env.registry.workspaces.get(id);
+  if (current !== null && current.creationState === "created") return current;
+
+  const provenance: Provenance = options.provenance ?? "manual";
+  const manualName = options.name ?? null;
+  const manual = manualName !== null;
+  const displayName = manual ? resolveWorkspaceName({ manualName }).name : provisionalName(short);
+  const namingSource = manual ? "manual" : "provisional";
+  const lifecycle: Lifecycle = provenance === "manual" ? "active" : "provisional";
+  const path =
+    current?.path ??
+    (manual
+      ? identifiedPath(
+          repository.primaryPath,
+          slugify(displayName) || "workspace",
+          short,
+          env.config,
+        )
+      : provisionalPath(repository.primaryPath, short, env.config));
+  const branch =
+    current?.branch ?? provisionalBranch(env.config.naming.provisionalBranchPrefix, short);
+
+  const destination = await destinationState(env, repository, current, path);
+  if (destination === "occupied") throw new DestinationExistsError(path);
+
+  const baseRevision =
+    current?.baseRevision ?? (await resolveBaseRevision(env, repository, options.base ?? null));
+
+  // Persist the intent (and open its journal entry) before the worktree is created.
+  const journalId = env.registry.journal.start(repoScope(repository.id), "workspace_create", {
+    workspaceId: id,
+    path,
+    branch,
+    provenance,
+    displayName,
+    baseRevision,
+  });
+  if (current === null) {
+    env.registry.workspaces.createIntent({
+      id,
+      repositoryId: repository.id,
+      kind: "root",
+      provenance,
+      displayName,
+      namingSource,
+      path,
+      branch,
+      baseRevision,
+      lifecycle,
+    });
+  }
+
+  try {
+    if (destination === "absent") {
+      await env.git.createWorktree({
+        repoPath: repository.primaryPath,
+        path,
+        branch,
+        startPoint: baseRevision,
+      });
+    }
+    const adminDir = await env.git.adminDir(path);
+    if (adminDir === null) {
+      throw new LifecycleError(`the created worktree has no administrative directory: ${path}`);
+    }
+    const marker = await env.git.readIdentityMarker(adminDir);
+    if (marker !== null && marker !== id) {
+      throw new DestinationExistsError(`${path} belongs to workspace ${marker}`);
+    }
+    await env.git.writeIdentityMarker(adminDir, id);
+    const created = env.registry.workspaces.markCreated(id, {
+      gitAdminDir: adminDir,
+      branch,
+      baseRevision,
+      lifecycle,
+    });
+    env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir });
+    return created;
+  } catch (error) {
+    env.registry.workspaces.markFailed(id);
+    env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
+    throw error;
+  }
+}
+
+async function destinationState(
+  env: LifecycleEnv,
+  repository: RepositoryRecord,
+  current: WorkspaceRecord | null,
+  path: string,
+): Promise<DestinationState> {
+  const claimedByOther = env.registry.workspaces
+    .list({ repositoryId: repository.id })
+    .some((workspace) => workspace.path === path && workspace.id !== current?.id);
+  if (claimedByOther) return "occupied";
+  if (!(await pathExists(path))) return "absent";
+  if (current === null) return "occupied";
+  const adminDir = await env.git.adminDir(path);
+  if (adminDir === null) return "occupied";
+  const marker = await env.git.readIdentityMarker(adminDir);
+  return marker === null || marker === current.id ? "own" : "occupied";
+}
+
+async function resolveBaseRevision(
+  env: LifecycleEnv,
+  repository: RepositoryRecord,
+  explicit: string | null,
+): Promise<string> {
+  const ref = explicit ?? env.config.naming.baseRef ?? "HEAD";
+  const result = await env.git.runGit(
+    repository.primaryPath,
+    ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+    { allowFailure: true },
+  );
+  const revision = result.stdout.trim();
+  if (result.code !== 0 || revision === "") {
+    throw new LifecycleError(`base ref not found: ${ref}`);
+  }
+  return revision;
+}
+
+/**
+ * Create a temporary child workspace of one delegation attempt. Explore runs without a child
+ * workspace; worker and verify get a detached worktree under the configured child root. Creation
+ * is refused while the configured concurrency bound is already reached.
+ */
+export async function createChildWorkspace(
+  options: ChildWorkspaceOptions,
+): Promise<WorkspaceRecord | null> {
+  const role = options.role;
+  if (role === "explore") return null;
+  if (role !== "worker" && role !== "verify") {
+    throw new LifecycleError(`role ${role} has no isolated child workspace`);
+  }
+
+  const env = lifecycleEnv(options);
+  const parent = requireWorkspace(env, options.parentWorkspaceId);
+  const repository = requireRepository(env, parent.repositoryId);
+  const delegation = env.registry.delegations.get(options.delegationId);
+  if (delegation === null) {
+    throw new LifecycleError(`delegation not found: ${options.delegationId}`);
+  }
+  if (delegation.parentWorkspaceId !== parent.id) {
+    throw new LifecycleError(
+      `delegation ${delegation.id} does not belong to workspace ${parent.id}`,
+    );
+  }
+  if (delegation.role !== role) {
+    throw new LifecycleError(
+      `delegation ${delegation.id} has role ${delegation.role}, not ${role}`,
+    );
+  }
+
+  const locks = acquireLocks(env, parent.id, repository.id);
+  try {
+    return await createChildLocked(env, repository, parent, options, role);
+  } finally {
+    releaseAll(locks);
+  }
+}
+
+async function createChildLocked(
+  env: LifecycleEnv,
+  repository: RepositoryRecord,
+  parent: WorkspaceRecord,
+  options: ChildWorkspaceOptions,
+  role: "worker" | "verify",
+): Promise<WorkspaceRecord> {
+  const id = options.id ?? newId();
+  const short = shortId(id);
+  const current = env.registry.workspaces.get(id);
+  if (current !== null && current.creationState === "created") {
+    if (current.parentWorkspaceId !== parent.id) {
+      throw new LifecycleError(`workspace ${id} belongs to another parent workspace`);
+    }
+    return current;
+  }
+
+  const active = env.registry.workspaces
+    .list({ parentWorkspaceId: parent.id })
+    .filter(isActiveChild).length;
+  const limit = env.config.retention.maxConcurrentChildren;
+  if (active >= limit) throw new ChildWorkspaceLimitError(limit, active);
+
+  const path = current?.path ?? childPath(repository.primaryPath, short, env.config);
+  const baseRevision =
+    current?.baseRevision ?? (await resolveParentRevision(env, parent, repository));
+  const displayName = provisionalName(short);
+
+  const journalId = env.registry.journal.start(
+    workspaceScope(parent.id),
+    "workspace_child_create",
+    { workspaceId: id, path, role },
+  );
+  if (current === null) {
+    env.registry.workspaces.createIntent({
+      id,
+      repositoryId: repository.id,
+      kind: role,
+      provenance: "delegated",
+      displayName,
+      namingSource: "provisional",
+      path,
+      branch: null,
+      baseRevision,
+      parentWorkspaceId: parent.id,
+      lifecycle: "provisional",
+    });
+  }
+
+  try {
+    if (!(await pathExists(path))) {
+      await env.git.createWorktree({
+        repoPath: repository.primaryPath,
+        path,
+        detach: true,
+        startPoint: baseRevision,
+      });
+    }
+    const adminDir = await env.git.adminDir(path);
+    if (adminDir === null) {
+      throw new LifecycleError(
+        `the created child worktree has no administrative directory: ${path}`,
+      );
+    }
+    await env.git.writeIdentityMarker(adminDir, id);
+    const created = env.registry.workspaces.markCreated(id, {
+      gitAdminDir: adminDir,
+      branch: null,
+      baseRevision,
+      lifecycle: "provisional",
+    });
+    env.registry.delegations.attachChild(options.delegationId, id);
+    env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir });
+    return created;
+  } catch (error) {
+    env.registry.workspaces.markFailed(id);
+    env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
+    throw error;
+  }
+}
+
+async function resolveParentRevision(
+  env: LifecycleEnv,
+  parent: WorkspaceRecord,
+  repository: RepositoryRecord,
+): Promise<string> {
+  if (parent.baseRevision !== null) return parent.baseRevision;
+  if (await pathExists(parent.path)) {
+    const revision = await headRevision(env.git, parent.path);
+    if (revision !== null) return revision;
+  }
+  const fallback = await headRevision(env.git, repository.primaryPath);
+  if (fallback === null) {
+    throw new LifecycleError(`cannot resolve a base revision for workspace ${parent.id}`);
+  }
+  return fallback;
+}

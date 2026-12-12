@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and discussion
+    url: https://github.com/jonasotoaguilar/pi-workspaces/discussions
+    about: Usage questions and ideas that are not yet a concrete issue.

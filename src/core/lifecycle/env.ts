@@ -1,0 +1,132 @@
+import { realpath, stat } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  acquireParentLock,
+  acquireRepoLock,
+  defaultStateDir,
+  type LockHandle,
+} from "../registry/index.ts";
+import type { RepositoryId, RepositoryRecord, WorkspaceId, WorkspaceRecord } from "../types.ts";
+import { systemClock } from "../types.ts";
+import { LifecycleError, WorkspaceNotFoundError } from "./errors.ts";
+import { type GitOps, gitOps } from "./gitops.ts";
+import type { LifecycleContext } from "./types.ts";
+
+export interface LifecycleEnv {
+  registry: LifecycleContext["registry"];
+  config: LifecycleContext["config"];
+  git: GitOps;
+  lockDir: string;
+  now(): number;
+  repoLock(repositoryId: RepositoryId): LockHandle;
+  parentLock(workspaceId: WorkspaceId): LockHandle;
+}
+
+/** Resolve the shared environment of one lifecycle operation. */
+export function lifecycleEnv(context: LifecycleContext): LifecycleEnv {
+  const clock = context.clock ?? systemClock;
+  const lockDir = context.lockDir ?? defaultStateDir();
+  return {
+    registry: context.registry,
+    config: context.config,
+    git: gitOps(context.git),
+    lockDir,
+    now: () => clock.now(),
+    repoLock: (repositoryId) => acquireRepoLock(lockDir, repositoryId),
+    parentLock: (workspaceId) => acquireParentLock(lockDir, workspaceId),
+  };
+}
+
+/**
+ * Acquire the locks of an operation in a fixed order: the per-parent lock first (when the
+ * operation belongs to a parent workspace) and the per-repository lock last, so two processes
+ * never deadlock. A partially acquired set is released if a later acquisition fails.
+ */
+export function acquireLocks(
+  env: LifecycleEnv,
+  parentLockId: WorkspaceId | null,
+  repositoryId: RepositoryId,
+): LockHandle[] {
+  const handles: LockHandle[] = [];
+  try {
+    if (parentLockId !== null) handles.push(env.parentLock(parentLockId));
+    handles.push(env.repoLock(repositoryId));
+    return handles;
+  } catch (error) {
+    releaseAll(handles);
+    throw error;
+  }
+}
+
+/** Release every handle, innermost first; a lost ownership is propagated, not hidden. */
+export function releaseAll(handles: LockHandle[]): void {
+  for (const handle of [...handles].reverse()) handle.release();
+}
+
+/** Journal scope of a repository-wide operation. */
+export function repoScope(repositoryId: RepositoryId): string {
+  return `repo:${repositoryId}`;
+}
+
+/** Journal scope of an operation bound to one workspace. */
+export function workspaceScope(workspaceId: WorkspaceId): string {
+  return `workspace:${workspaceId}`;
+}
+
+/**
+ * Resolve the canonical identity of the repository containing `repoPath` and upsert its durable
+ * record. Every operation starts here because registry rows reference the repository.
+ */
+export async function resolveRecordRepository(
+  env: LifecycleEnv,
+  repoPath: string,
+): Promise<RepositoryRecord> {
+  const info = await env.git.resolveRepository(repoPath);
+  return env.registry.repositories.upsert({
+    commonDir: info.commonDir,
+    primaryPath: info.primaryPath,
+  });
+}
+
+export function requireWorkspace(env: LifecycleEnv, workspaceId: WorkspaceId): WorkspaceRecord {
+  const workspace = env.registry.workspaces.get(workspaceId);
+  if (workspace === null) throw new WorkspaceNotFoundError(workspaceId);
+  return workspace;
+}
+
+export function requireRepository(env: LifecycleEnv, repositoryId: RepositoryId): RepositoryRecord {
+  const repository = env.registry.repositories.get(repositoryId);
+  if (repository === null) {
+    throw new LifecycleError(`repository not found: ${repositoryId}`);
+  }
+  return repository;
+}
+
+/** Human-readable message of an unknown thrown value. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Canonical absolute path; falls back to the resolved input when the path is gone. */
+export async function canonicalPath(path: string): Promise<string> {
+  const absolute = resolve(path);
+  return realpath(absolute).catch(() => absolute);
+}
+
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Current `HEAD` commit of a worktree, or null when it cannot be read. */
+export async function headRevision(git: GitOps, path: string): Promise<string | null> {
+  const result = await git.runGit(path, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+  if (result.code !== 0) return null;
+  const value = result.stdout.trim();
+  return value === "" ? null : value;
+}

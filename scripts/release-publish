@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Creates the base GitHub Release with automatic notes. Idempotent per tag.
+# Notes are curated afterwards by editing the published release in place.
+set -euo pipefail
+
+: "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_REPOSITORY:?}"
+
+# Only a definite "not found" allows creation; any other lookup failure aborts.
+if lookup=$(gh api "repos/${RELEASE_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1 >/dev/null); then
+  echo "::notice::GitHub Release $RELEASE_TAG already exists"
+  exit 0
+fi
+if ! grep -q "HTTP 404" <<<"$lookup"; then
+  echo "::error::could not look up release $RELEASE_TAG: $lookup"
+  exit 1
+fi
+
+gh release create "$RELEASE_TAG" \
+  --repo "$RELEASE_REPOSITORY" \
+  --target "$RELEASE_COMMIT" \
+  --title "$RELEASE_TAG" \
+  --generate-notes \
+  --verify-tag \
+  --latest

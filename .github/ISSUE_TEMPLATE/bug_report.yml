@@ -1,0 +1,60 @@
+name: Bug report
+description: Something behaves differently from the documented behavior
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+        - label: I removed tokens, credentials and private paths from everything below
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Workspace lifecycle (create, resume, move, suspend, remove)
+        - Session routing and history
+        - Delegation adapter (worker / verify / explore)
+        - Snapshots and reconciliation
+        - Provisioning and hooks
+        - /workspace TUI
+        - Prompt injection
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Include expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal sequence, ideally from a clean repository.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Extension, Pi, Gentle Shell, Node and Git versions.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and filesystem
+      placeholder: Linux, btrfs
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics output
+      description: Output of the diagnostic command, with sensitive values removed.
+      render: shell

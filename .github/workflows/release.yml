@@ -1,0 +1,175 @@
+name: Release
+
+# Tag-only release that publishes the npm package. No PR required.
+# Flow: git tag -a vX.Y.Z + git push origin vX.Y.Z -> preflight -> release -> verify.
+#
+# npm publication uses Trusted Publishing (OIDC): only the release job holds
+# `id-token: write`, and no npm credential exists in this file or in the
+# `release` environment, so a missing trusted-publisher binding fails loudly
+# instead of falling back to a long-lived token. The npm trusted publisher must
+# be bound to this exact workflow filename (release.yml) and the environment
+# name `release`.
+#
+# The FIRST version cannot use OIDC (npm/cli#8544): publish it once by hand and
+# configure the trusted publisher right after. The idempotent publish step then
+# skips npm for that version and still creates the GitHub Release.
+# See docs/releasing.md.
+#
+# A published version cannot be republished: fix the cause and cut the next patch
+# tag. Re-running the same tag is safe. Never delete a published version.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Checkout exact tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Run release preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x ./scripts/release-preflight ]]; then
+            echo "::error::Missing executable scripts/release-preflight"
+            exit 1
+          fi
+          ./scripts/release-preflight
+
+  release:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Protected environment: the npm trusted publisher binds to this workflow
+    # filename and this environment name, and reviewers are attached here.
+    environment: release
+    permissions:
+      contents: write
+      # Trusted publishing: the publish step exchanges this job's OIDC assertion
+      # for a short-lived registry token. Grant it here and nowhere else.
+      id-token: write
+    env:
+      # Blank out the runner's auto-injected token so no step receives it unless
+      # it opts back in.
+      GITHUB_TOKEN: ""
+    steps:
+      - name: Checkout exact tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.0.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing requires npm >= 11.5.1 and Node >= 22.14.0, and
+      # setup-node's Node 22 bundles npm 10, so npm is pinned to a current major
+      # before the publish step.
+      - name: Install a current npm (trusted publishing requirement)
+        run: npm install -g npm@12
+
+      # Idempotent per version: npm cannot republish, so a tag whose version the
+      # registry already has — the by-hand bootstrap publish of a new package, or
+      # a re-run after a later step failed — is reported and the GitHub Release
+      # below is still created. A version the registry does NOT have is published
+      # with provenance, which fails loudly when the trusted publisher is not
+      # bound to this workflow and environment.
+      #
+      # `--access public` is required for a scoped package; drop it only for an
+      # unscoped one.
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          ./scripts/release-npm
+
+      # Creates the GitHub Release with automatic base notes. Curate the title
+      # and notes afterwards by editing the published release in place — never
+      # from a PR body and never from a repo notes file.
+      - name: Run release publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x ./scripts/release-publish ]]; then
+            echo "::error::Missing executable scripts/release-publish"
+            exit 1
+          fi
+          ./scripts/release-publish
+
+      - name: Remove temporary release material
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/release-material"
+          test ! -e "$RUNNER_TEMP/release-material"
+
+  verify:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      # Confirms the registry exposes this exact version, from outside the
+      # publish job. Reading a public package needs no credential.
+      - name: Verify the npm entry
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          published=$(npm view "${name}@${version}" version)
+          if [[ "$published" != "$version" ]]; then
+            echo "::error::registry reports ${published}, expected ${version}"
+            exit 1
+          fi
+          echo "::notice::npm has ${name}@${version}"
+
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x ./scripts/release-verify ]]; then
+            echo "::error::Missing executable scripts/release-verify"
+            exit 1
+          fi
+          ./scripts/release-verify

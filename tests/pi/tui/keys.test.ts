@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import { harness, managerData, sessionRow, workspaceRow } from "./helpers.ts";
+
+const KEY = {
+  up: "\u001b[A",
+  down: "\u001b[B",
+  tab: "\t",
+  enter: "\r",
+  escape: "\u001b",
+  backspace: "\u007f",
+};
+
+const WORKSPACE = workspaceRow({
+  id: "ws-1",
+  displayName: "identified-work",
+  status: "active",
+  sessions: [sessionRow({ id: "s-1", name: "First conversation" })],
+  sessionCount: 1,
+});
+
+const UNAVAILABLE_PI =
+  "resuming a conversation needs Pi's native session switch, which this build does not provide";
+
+describe("/workspace manager key bindings", () => {
+  it("N opens a name prompt and creates a workspace with an optional name and base", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("N");
+    expect(view.render()).toContain("New workspace name");
+
+    for (const char of "spike") view.input(char);
+    view.input(KEY.enter);
+    expect(view.render()).toContain("New workspace base");
+
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls[0]).toBe("createWorkspace:spike:");
+    expect(view.render()).toContain("done");
+    expect(view.calls).toContain("reload");
+  });
+
+  it("N with an empty name creates an unnamed workspace and Escape cancels", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("N");
+    view.input(KEY.escape);
+    expect(view.calls).toEqual([]);
+    expect(view.closed()).toBe(false);
+
+    view.input("N");
+    view.input(KEY.enter);
+    for (const char of "aim") view.input(char);
+    view.input(KEY.backspace);
+    view.input("n");
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls[0]).toBe("createWorkspace::ain");
+  });
+
+  it("S confirms before suspending or reactivating", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("S");
+    expect(view.render()).toContain("Suspend workspace identified-work");
+    expect(view.calls).toEqual([]);
+
+    view.input("n");
+    expect(view.calls).toEqual([]);
+
+    view.input("S");
+    view.input("y");
+    await view.settle();
+    expect(view.calls).toContain("suspendOrResume:ws-1");
+  });
+
+  it("R renames the selected workspace after an inline prompt", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("R");
+    expect(view.render()).toContain("Rename workspace");
+    for (const char of "renamed") view.input(char);
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls).toContain("rename:ws-1:renamed");
+  });
+
+  it("D requires explicit confirmation before archiving", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("D");
+    expect(view.render()).toContain("Archive workspace");
+    expect(view.calls).toEqual([]);
+
+    view.input("y");
+    await view.settle();
+    expect(view.calls).toContain("archive:ws-1");
+  });
+
+  it("Enter moves the current conversation to the selected workspace", async () => {
+    const target = workspaceRow({ id: "ws-2", displayName: "target", status: "active" });
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
+
+    view.input(KEY.down);
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls).toContain("moveConversation:ws-2");
+  });
+
+  it("C asks for a cleanup scope, previews, then confirms before executing", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [WORKSPACE] }),
+      actionResults: {
+        previewCleanup: { ok: true, message: "eligible=1 protected=0" },
+        executeCleanup: { ok: true, message: "removed=1 sessions-deleted=0" },
+      },
+    });
+
+    view.input("C");
+    expect(view.render()).toContain("Cleanup scope");
+    view.input(KEY.down); // All registered projects
+    view.input(KEY.enter);
+    await view.settle();
+
+    expect(view.calls).toContain("previewCleanup:global");
+    expect(view.render()).toContain("eligible=1 protected=0");
+    expect(view.calls.some((call) => call.startsWith("executeCleanup:"))).toBe(false);
+
+    view.input("y");
+    await view.settle();
+    expect(view.calls).toContain("executeCleanup:global:token");
+    expect(view.render()).toContain("removed=1");
+  });
+
+  it("keeps session-pane actions readable when the Pi API is unavailable", async () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [WORKSPACE],
+        sessionId: "s-1",
+      }),
+      actionResults: {
+        resumeSession: { ok: false, message: UNAVAILABLE_PI },
+        newConversation: { ok: false, message: UNAVAILABLE_PI },
+        renameSession: { ok: false, message: UNAVAILABLE_PI },
+      },
+    });
+
+    view.input(KEY.tab);
+    view.input("N");
+    await view.settle();
+    expect(view.calls).toContain("newConversation:ws-1");
+    expect(view.render()).toContain(UNAVAILABLE_PI);
+
+    view.input("R");
+    for (const char of "renamed") view.input(char);
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("renameSession:s-1:renamed");
+
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("resumeSession:s-1");
+    expect(view.render()).toContain(UNAVAILABLE_PI);
+  });
+
+  it("shows recoverable errors instead of throwing and keeps the manager open", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [WORKSPACE] }),
+      actionResults: {
+        suspendOrResume: { ok: false, message: "workspace ws-1 is leased by another session" },
+      },
+    });
+
+    view.input("S");
+    view.input("y");
+    await view.settle();
+
+    expect(view.render()).toContain("leased by another session");
+    expect(view.closed()).toBe(false);
+    expect(view.calls).toContain("suspendOrResume:ws-1");
+  });
+
+  it("keeps actions read-only for external and recovery rows", async () => {
+    const external = { path: "/tmp/external", branch: "spike", detached: false };
+    const archived = workspaceRow({
+      id: "ws-old",
+      displayName: "archived-work",
+      status: "archived",
+      provenance: "automatic",
+    });
+    const view = harness({
+      data: managerData({ workspaces: [WORKSPACE, archived], externals: [external] }),
+    });
+
+    view.input("A");
+    view.input(KEY.down); // external row
+    view.input("S");
+    await view.settle();
+    expect(view.calls.filter((call) => call.startsWith("suspendOrResume"))).toEqual([]);
+    expect(view.render()).toContain("adoption required");
+
+    view.input(KEY.down); // archived recovery row
+    view.input("D");
+    expect(view.calls).toEqual([]);
+    expect(view.render()).toContain("recovery actions");
+  });
+
+  it("renders branch, dirty, lease, activity, sessions and pending relocation details", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            displayName: "detailed",
+            branch: "workspace/detailed",
+            dirty: true,
+            lease: "held by session-other",
+            pendingMove: "/tmp/next",
+            sessionCount: 2,
+            sessions: [sessionRow(), sessionRow({ id: "s-2", name: "second" })],
+          }),
+        ],
+      }),
+    });
+
+    const rendered = view.render();
+    expect(rendered).toContain("branch: workspace/detailed");
+    expect(rendered).toContain("dirty: yes");
+    expect(rendered).toContain("lease: held by session-other");
+    expect(rendered).toContain("sessions: 2");
+    expect(rendered).toContain("pending move: /tmp/next");
+    expect(rendered).toContain("last activity:");
+  });
+});

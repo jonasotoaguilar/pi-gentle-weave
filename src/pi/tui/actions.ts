@@ -1,0 +1,281 @@
+/**
+ * Action wiring of the `/workspace` manager (PRD 4.6) to the lifecycle, session and cleanup cores.
+ *
+ * Every method returns a result value: a failure is reported by the manager and never thrown into
+ * the TUI. Session resumption and conversation naming depend on Pi APIs this integration surface
+ * does not expose, so they degrade to a readable message instead of pretending to work.
+ */
+
+import type { CleanupPreview } from "../../core/cleanup/index.ts";
+import {
+  archiveWorkspace,
+  createRootWorkspace,
+  externalWorktrees,
+  renameWorkspace,
+  resumeWorkspace,
+  suspendWorkspace,
+} from "../../core/lifecycle/index.ts";
+import { moveConversation } from "../../core/session/index.ts";
+import { describePreview, loadCleanupEngine } from "../cleanup.ts";
+import type { RuntimeState } from "../runtime.ts";
+import { errorMessage } from "./errors.ts";
+import { loadManagerData } from "./loader.ts";
+import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
+
+export const SESSION_SWITCH_UNAVAILABLE =
+  "resuming a conversation needs Pi's native session switch, which this build does not provide; start Pi in the workspace directory and use /resume, or open /workspace again there.";
+
+export const SESSION_RENAME_UNAVAILABLE =
+  "renaming a conversation needs Pi's native session rename API, which this integration surface does not expose; rename it from Pi's session list.";
+
+function message(error: unknown): string {
+  return `pi-workspaces: ${errorMessage(error)}`;
+}
+
+function scopeLabel(scope: CleanupScope): string {
+  return scope === "project" ? "the current project" : "all registered projects";
+}
+
+const UNAVAILABLE: ActionResult = {
+  ok: false,
+  message: "pi-workspaces: workspace state is unavailable for this session.",
+};
+
+export function createManagerActions(state: RuntimeState): ManagerActions {
+  const registry = state.registry;
+  const repository = state.repository;
+  const config = state.config;
+  const currentWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+
+  async function load() {
+    const external = async () => {
+      if (state.reconcile !== null) return state.reconcile.external;
+      if (repository === null || registry === null) return [];
+      return await externalWorktrees({ repoPath: repository.primaryPath, registry });
+    };
+    return await loadManagerData({
+      registry,
+      repositoryId: repository?.id ?? null,
+      sessionId: state.sessionId,
+      currentWorkspaceId,
+      now: () => Date.now(),
+      externalWorktrees: external,
+    });
+  }
+
+  function unavailable(): ActionResult | null {
+    if (registry === null) {
+      return { ok: false, message: "pi-workspaces: the workspace registry is unavailable." };
+    }
+    if (repository === null) {
+      return { ok: false, message: "pi-workspaces: the repository could not be resolved." };
+    }
+    return null;
+  }
+
+  return {
+    async createWorkspace(input) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
+      try {
+        const created = await createRootWorkspace({
+          registry,
+          config,
+          lockDir: state.stateDir,
+          repoPath: repository.primaryPath,
+          name: input.name,
+          base: input.base,
+          provenance: "manual",
+        });
+        return {
+          ok: true,
+          message: `created workspace ${created.displayName} at ${created.path} (branch ${
+            created.branch ?? "detached"
+          }). This Pi process keeps its current directory; start Pi in the new workspace to work there.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async suspendOrResume(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      try {
+        const workspace = registry.workspaces.get(workspaceId);
+        if (workspace === null) {
+          return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+        }
+        if (workspace.lifecycle === "suspended") {
+          const resumed = await resumeWorkspace({
+            registry,
+            config,
+            lockDir: state.stateDir,
+            workspaceId,
+          });
+          return {
+            ok: true,
+            message: `activated workspace ${resumed.displayName} (${resumed.lifecycle}); files, sessions and identity are preserved.`,
+          };
+        }
+        const suspended = await suspendWorkspace({
+          registry,
+          config,
+          lockDir: state.stateDir,
+          workspaceId,
+        });
+        return {
+          ok: true,
+          message: `suspended workspace ${suspended.displayName}; files, sessions, branch and identity are preserved.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async rename(workspaceId, displayName) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      try {
+        const renamed = await renameWorkspace({
+          registry,
+          config,
+          lockDir: state.stateDir,
+          workspaceId,
+          displayName,
+        });
+        return {
+          ok: true,
+          message: `renamed workspace to ${renamed.displayName}; the directory path stays unchanged until relocation is applied at a safe boundary.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async archive(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      try {
+        const archived = await archiveWorkspace({
+          registry,
+          config,
+          lockDir: state.stateDir,
+          workspaceId,
+          reason: "archived from /workspace",
+        });
+        return {
+          ok: true,
+          message: `archived workspace ${archived.displayName}; sessions, branch, files and ODD progress are preserved and it stays listed for recovery.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async moveConversation(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      const fromWorkspaceId =
+        state.binding.kind === "managed"
+          ? state.binding.workspace.id
+          : registry.associations.currentWorkspaceForSession(state.sessionId);
+      if (fromWorkspaceId === null) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: this conversation is not associated with a managed workspace, so there is nothing to move.",
+        };
+      }
+      try {
+        const result = await moveConversation({
+          registry,
+          sessionId: state.sessionId,
+          fromWorkspaceId,
+          toWorkspaceId: workspaceId,
+        });
+        if (!result.moved) return { ok: false, message: `pi-workspaces: ${result.reason}` };
+        return {
+          ok: true,
+          message: `${result.contextEvent?.message ?? result.reason} This Pi process keeps its current directory; resume the conversation in the target workspace to continue there.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async resumeSession() {
+      return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+    },
+
+    async newConversation() {
+      return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+    },
+
+    async renameSession() {
+      return { ok: false, message: SESSION_RENAME_UNAVAILABLE };
+    },
+
+    async previewCleanup(scope): Promise<CleanupActionResult> {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) {
+        return missing ?? UNAVAILABLE;
+      }
+      try {
+        const engine = loadCleanupEngine();
+        const request = {
+          scope,
+          repoPath: repository.primaryPath,
+          registry,
+          config,
+          currentWorkspaceId,
+        };
+        const preview = await engine.preview(request);
+        return {
+          ok: true,
+          message: `${describePreview(preview)} (scope: ${scopeLabel(scope)})`,
+          token: preview,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async executeCleanup(scope, token) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) {
+        return missing ?? UNAVAILABLE;
+      }
+      try {
+        const engine = loadCleanupEngine();
+        const summary = await engine.execute(
+          {
+            scope,
+            repoPath: repository.primaryPath,
+            registry,
+            config,
+            currentWorkspaceId,
+          },
+          token as CleanupPreview,
+        );
+        return {
+          ok: summary.failed.length === 0,
+          message: `cleanup removed=${summary.removed.length} archived=${summary.archived.length} skipped=${summary.skipped.length} failed=${summary.failed.length} preserved-sessions=${summary.preservedSessions} sessions-deleted=${summary.sessionDeletions}.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async reload() {
+      return await load();
+    },
+  };
+}
