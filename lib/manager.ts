@@ -8,8 +8,10 @@
  */
 
 import type { PiContext } from "./api.ts";
+import { collectDiagnostics, renderDiagnostics } from "./diagnostics/index.ts";
 import { externalWorktrees } from "./lifecycle/index.ts";
-import type { RuntimeState } from "./runtime.ts";
+import { getLease } from "./registry/index.ts";
+import type { DiscoveryState, RuntimeState, SessionBinding } from "./runtime.ts";
 import {
   createManagerActions,
   createManagerComponent,
@@ -170,7 +172,89 @@ export function workspaceListLines(state: RuntimeState): string[] {
     }
   }
   if (lines.length === 1) {
-    lines.push("- none yet; create one with /workspace-new");
+    lines.push("- none yet; create one with N");
   }
   return lines;
+}
+
+function describeBinding(binding: SessionBinding): string {
+  switch (binding.kind) {
+    case "managed":
+      return `managed(${binding.workspace.displayName}) path=${binding.workspace.path} lifecycle=${binding.workspace.lifecycle} branch=${binding.workspace.branch ?? "detached"}`;
+    case "primary":
+      return `primary(unbound) path=${binding.primaryPath}`;
+    case "missing":
+      return `missing(${binding.path ?? binding.workspace?.id ?? "unknown"})`;
+    case "unmanaged":
+      return `unmanaged path=${binding.path}`;
+    case "unavailable":
+      return `unavailable reason=${binding.reason}`;
+  }
+}
+
+/** One stable line for the startup discovery outcome, including why it could not run. */
+function describeDiscovery(discovery: DiscoveryState): string {
+  if (discovery.unavailable !== null) return `unavailable (${discovery.unavailable})`;
+  return `sessionDir=${discovery.sessionDir} source=${discovery.source} imported=${discovery.imported} skipped=${discovery.skipped}`;
+}
+
+/**
+ * The diagnostics report the `/workspace` panel shows on `V`: the structured report from
+ * `lib/diagnostics/`, rendered as stable `key: value` lines.
+ */
+export function diagnosticsLines(state: RuntimeState): string[] {
+  const { config, adapter, registry, repository } = state;
+  const workspaces =
+    registry === null
+      ? []
+      : registry.workspaces.list(repository === null ? {} : { repositoryId: repository.id });
+  const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
+  const boundWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  const lease =
+    registry === null || boundWorkspaceId === null
+      ? null
+      : getLease(boundWorkspaceId, { dbPath: registry.dbPath });
+
+  const report = collectDiagnostics({
+    config,
+    adapter: { name: adapter.name, version: adapter.version, discovery: adapter.discovery },
+    repository:
+      repository === null
+        ? null
+        : {
+            id: repository.id,
+            commonDir: repository.commonDir,
+            primaryPath: repository.primaryPath,
+            createdAt: 0,
+          },
+    stateDir: state.stateDir,
+    registryPath: registry?.dbPath ?? `${state.stateDir}/registry.db`,
+    session: {
+      id: state.sessionId,
+      cwd: state.binding.kind === "managed" ? state.binding.workspace.path : null,
+      workspaceId: boundWorkspaceId,
+    },
+    workspaces,
+    lease,
+    delegations:
+      registry === null
+        ? []
+        : registry.delegations
+            .list()
+            .filter((delegation) => workspaceIds.has(delegation.parentWorkspaceId)),
+    journal: registry === null ? [] : registry.journal.list(),
+  });
+
+  return [
+    "pi-workspaces status",
+    `binding: ${describeBinding(state.binding)}`,
+    `recovery: ${
+      state.reconcile === null
+        ? "reconciliation was not run for this session"
+        : `finished=${state.reconcile.finished.length} failed=${state.reconcile.failed.length} missing=${state.reconcile.missing.length} moved=${state.reconcile.moved.length} external=${state.reconcile.external.length}`
+    }`,
+    `discovery: ${describeDiscovery(state.discovery)}`,
+    ...renderDiagnostics(report),
+    "recovery actions: send a prompt to create and route a provisional workspace automatically; /workspace opens the manager, where N creates a workspace, Enter on a recovery row restores one, C previews the scoped cleanup and V shows this report.",
+  ];
 }

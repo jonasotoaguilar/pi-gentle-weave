@@ -158,7 +158,7 @@ export function missingNotice(binding: Extract<SessionBinding, { kind: "missing"
   const reasons = binding.reasons.length === 0 ? "" : ` (${binding.reasons.join("; ")})`;
   return {
     kind: "warning",
-    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: run /workspace-status for the recorded actions, restore the workspace with /workspace-restore or git worktree add, or create a new workspace with /workspace-new and start Pi there.`,
+    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: open /workspace and press V for the recorded actions, restore the archived workspace with Enter on its recovery row (or git worktree add), or create a new workspace with N.`,
   };
 }
 
@@ -169,7 +169,7 @@ export function unmanagedNotice(path: string, associated: WorkspaceRecord | null
       : ` The conversation's workspace is ${associated.displayName} (${associated.path}).`;
   return {
     kind: "warning",
-    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Open /workspace to manage workspaces, or create one with /workspace-new.`,
+    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Open /workspace to manage workspaces, or press N there to create one.`,
   };
 }
 
@@ -183,6 +183,6 @@ export function unavailableNotice(reason: string): PiNotice {
 export function leaseConflictNotice(workspace: WorkspaceRecord): PiNotice {
   return {
     kind: "error",
-    message: `pi-workspaces: workspace ${workspace.displayName} (${workspace.path}) is already leased by another live session. Writes are blocked to keep one active writer per workspace. Create a separate workspace with /workspace-new.`,
+    message: `pi-workspaces: workspace ${workspace.displayName} (${workspace.path}) is already leased by another live session. Writes are blocked to keep one active writer per workspace. Create a separate workspace with N in /workspace.`,
   };
 }

@@ -108,7 +108,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     } catch (error) {
       notices.push({
         kind: "warning",
-        message: `pi-workspaces: startup reconciliation failed: ${errorMessage(error)}. The session continues without recovery results; run /workspace-status for the recorded state.`,
+        message: `pi-workspaces: startup reconciliation failed: ${errorMessage(error)}. The session continues without recovery results; open /workspace and press V for the recorded state.`,
       });
     }
   } catch (error) {
@@ -148,7 +148,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
 
   // Startup session discovery (PRD 4.2): import what Pi already recorded for this repository,
   // once per session start, and report a single coalesced notice only when something changed.
-  // An absent or unreadable session directory never blocks the session; /workspace-status may.
+  // An absent or unreadable session directory never blocks the session; the /workspace panel (V) may.
   let discovery: RuntimeState["discovery"] = {
     sessionDir: null,
     source: null,

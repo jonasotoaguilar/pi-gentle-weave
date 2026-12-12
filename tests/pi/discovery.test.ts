@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { createManagerActions } from "../../lib/tui/index.ts";
 import {
   type SessionFixture,
   sessionHeader,
@@ -11,6 +12,13 @@ import {
   writeSessionFile,
 } from "../core/session/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
+
+/** The diagnostics the panel shows on `V`, which is where `/workspace-status` went. */
+async function diagnostics(extension: InstalledExtension): Promise<string> {
+  const state = extension.state();
+  if (state === null) throw new Error("the extension did not bootstrap");
+  return (await createManagerActions(state).diagnostics()).message;
+}
 
 let fixture: SessionFixture;
 let installed: InstalledExtension | null = null;
@@ -107,8 +115,7 @@ describe("startup session discovery", () => {
     expect(state?.discovery.skipped).toBe(0);
     expect(state?.discovery.unavailable).toBeNull();
 
-    await pi.commands.get("workspace-status")?.handler("", ctx);
-    const status = transcript(ctx);
+    const status = await diagnostics(extension);
     expect(status).toContain(`sessionDir=${sessionDir()}`);
     expect(status).toContain("source=session-file");
     expect(status).toContain("discovery:");
@@ -157,12 +164,11 @@ describe("startup session discovery", () => {
       sessionMessage({ timestamp: "2024-12-03T13:01:00.000Z" }),
     ]);
 
-    const { extension, pi, ctx } = await start({ settings: { sessionDir: sessionDir() } });
+    const { extension } = await start({ settings: { sessionDir: sessionDir() } });
 
     expect(extension.state()?.discovery.source).toBe("settings");
     expect(extension.state()?.discovery.imported).toBe(1);
-    await pi.commands.get("workspace-status")?.handler("", ctx);
-    expect(transcript(ctx)).toContain(`sessionDir=${sessionDir()}`);
+    expect(await diagnostics(extension)).toContain(`sessionDir=${sessionDir()}`);
   });
 
   it("degrades to a quiet skip when the session directory is missing", async () => {
@@ -188,13 +194,12 @@ describe("startup session discovery", () => {
   });
 
   it("skips silently when the session directory cannot be determined and reports it in diagnostics", async () => {
-    const { extension, pi, ctx } = await start();
+    const { extension, ctx } = await start();
 
     expect(discoveryNotices(ctx)).toEqual([]);
     expect(extension.state()?.discovery.unavailable).toContain("could not be determined");
     expect(fixture.registry.sessions.list()).toHaveLength(0);
 
-    await pi.commands.get("workspace-status")?.handler("", ctx);
-    expect(transcript(ctx)).toContain("discovery: unavailable (");
+    expect(await diagnostics(extension)).toContain("discovery: unavailable (");
   });
 });

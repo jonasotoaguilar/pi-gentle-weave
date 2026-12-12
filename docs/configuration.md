@@ -14,8 +14,8 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 }
 ```
 
-Every surface resolves the same configuration, so a workspace created from `/workspace-new`, one
-created by first-prompt routing and one created from the manager never disagree about it.
+Every surface resolves the same configuration, so a workspace created from the `/workspace` panel,
+one created by first-prompt routing and one created by delegation never disagree about it.
 
 ## Merge semantics
 
@@ -208,7 +208,7 @@ A write failure is swallowed, because the log must never fail the operation bein
 
 ## Inspecting the effective configuration
 
-`/workspace-status` reports whether the extension is enabled, the resolved `strict` and `adapter`
+The `/workspace` panel's diagnostics (`V`) report whether the extension is enabled, the resolved `strict` and `adapter`
 values, the pinned versions and the detected adapter capabilities, together with the session
 mapping, leases, pending integrations and incomplete journal entries.
 

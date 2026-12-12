@@ -10,7 +10,7 @@
  * The session directory is derived from a supported Pi surface, in the order Pi resolves it:
  * the current session file (which also reflects `--session-dir`), `PI_CODING_AGENT_SESSION_DIR`,
  * and the `sessionDir` setting. When none is available discovery is skipped silently; only
- * `/workspace-status` reports why, so an unavailable runtime never delays or blocks a session.
+ * `/workspace` (V) reports why, so an unavailable runtime never delays or blocks a session.
  */
 
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -147,7 +147,7 @@ function describeReasons(reasons: readonly string[]): string {
 /**
  * Discover and import the project's sessions once. An absent or unreadable session directory, or
  * an import that fails, degrades to a quiet skip: the session is never blocked, and the reason is
- * available through `/workspace-status`.
+ * available through `/workspace` (V).
  */
 export async function discoverSessions(input: DiscoveryInput): Promise<DiscoveryOutcome> {
   const sessionDir = input.sessionDir;
