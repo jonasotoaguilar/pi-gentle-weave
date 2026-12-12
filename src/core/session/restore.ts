@@ -17,6 +17,7 @@ import { isAbsolute, resolve } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
 import type { StatusFacts } from "../git/index.ts";
 import { type GitOps, gitOps, WorkspaceNotFoundError } from "../lifecycle/index.ts";
+import { createDebugLog, type DebugLog } from "../observability/index.ts";
 import {
   acquireParentLock,
   acquireRepoLock,
@@ -247,6 +248,12 @@ async function restoreLocked(
     };
   }
 
+  const debug = createDebugLog({
+    stateDir: input.lockDir ?? defaultStateDir(),
+    enabled: input.config.debug,
+    ...(input.clock === undefined ? {} : { clock: input.clock }),
+  });
+  const startedAt = Date.now();
   const journalId = input.registry.journal.start(
     workspaceScope(workspace.id),
     "workspace_restore",
@@ -278,10 +285,24 @@ async function restoreLocked(
       revision: source.commit,
       reusedDirectory: directory.kind === "own",
     });
+    debug.log("restore", {
+      workspace: workspace.id,
+      path: restored.path,
+      branch: restored.branch,
+      outcome: "restored",
+      durationMs: Date.now() - startedAt,
+    });
     return { restored: true, workspace: restored };
   } catch (error) {
     const reason = errorMessage(error);
     input.registry.journal.fail(journalId, { workspaceId: workspace.id, error: reason });
+    debug.log("restore", {
+      workspace: workspace.id,
+      path: workspace.path,
+      outcome: "failed",
+      durationMs: Date.now() - startedAt,
+      reason,
+    });
     return {
       restored: false,
       code: "failed",

@@ -93,6 +93,28 @@ describe("restoreArchivedWorkspace", () => {
     expect(restores[0]?.state).toBe("completed");
   });
 
+  it("records the restore in the opt-in debug log only when debug is enabled", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await archive(workspace.id);
+    const logPath = join(fixture.stateDir, "debug.log");
+
+    const quiet = await restoreArchivedWorkspace(options(workspace.id));
+    expect(quiet.restored).toBe(true);
+    expect(existsSync(logPath)).toBe(false);
+
+    await archive(workspace.id);
+    const loud = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      config: { ...fixture.config, debug: true },
+    });
+    expect(loud.restored).toBe(true);
+    const lines = (await readFile(logPath, "utf8")).trim().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("restore");
+    expect(lines[0]).toContain(workspace.id);
+    expect(lines[0]).not.toContain("message");
+  });
+
   it("recreates a removed workspace from its recorded revision and preserved branch", async () => {
     const workspace = await fixture.addWorkspace({ lifecycle: "active" });
     await writeFileAt(workspace.path, "note.md", "kept in the branch\n");
