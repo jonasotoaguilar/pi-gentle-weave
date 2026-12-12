@@ -406,6 +406,23 @@ function mapJournal(row: Row): JournalEntry {
   };
 }
 
+/**
+ * Identity outcomes that are already written and therefore never change again.
+ *
+ * `pending` and `unavailable` may still transition; `assigned` and `preserved` are the result of
+ * the one-time check and are immutable.
+ */
+function isFinalIdentity(identity: SessionIdentityOutcome): boolean {
+  return identity === "assigned" || identity === "preserved";
+}
+
+/** Whether a started journal entry is the identity intent for this session and title. */
+function isIdentityIntent(entry: JournalEntry, id: SessionId, intendedTitle: string): boolean {
+  if (entry.operation !== "session_identity") return false;
+  const payload = entry.payload as { sessionId?: unknown; intendedTitle?: unknown } | null;
+  return payload?.sessionId === id && payload.intendedTitle === intendedTitle;
+}
+
 /** Columns of `workspaces` in insert order. */
 const WORKSPACE_COLUMNS = [
   "id",
@@ -753,6 +770,9 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         const current = sessionRow(id);
         if (current === null) return null;
         if (current.identity !== expected) return null;
+        // The one-time fallback runs once per session: an identity that is already written is
+        // final, so a later call can never erase or replace it.
+        if (isFinalIdentity(current.identity)) return null;
         const name = next.name === undefined ? current.name : next.name;
         if (current.name !== null && name !== null && name !== current.name) return null;
         db.prepare(
@@ -764,6 +784,12 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
     beginIdentityIntent(id, intendedTitle) {
       return withTransaction(db, () => {
         requireSession(id);
+        // A retry of the same intent (crash before mutation) finishes the entry that was opened,
+        // instead of journaling the naming decision twice.
+        const pending = journal
+          .listIncomplete(`session:${id}`)
+          .find((entry) => isIdentityIntent(entry, id, intendedTitle));
+        if (pending !== undefined) return { journalId: pending.id, session: requireSession(id) };
         db.prepare("UPDATE sessions SET intended_title = ? WHERE id = ?").run(intendedTitle, id);
         const journalId = journal.start(`session:${id}`, "session_identity", {
           sessionId: id,
@@ -776,6 +802,10 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
       return withTransaction(db, () => {
         const current = sessionRow(id);
         if (current === null) return null;
+        // Only the entry opened for this session can be completed by it; a foreign journal id
+        // stays started for the session that owns it.
+        const entry = journalRow(journalId);
+        if (entry === null || entry.scope !== `session:${id}`) return null;
         if (current.identity !== "pending") return null;
         const name = next.name === undefined ? current.name : next.name;
         if (current.name !== null && name !== null && name !== current.name) return null;

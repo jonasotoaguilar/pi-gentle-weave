@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { withTransaction } from "./db.ts";
+import { sleepSync } from "./sleep.ts";
 
 /**
  * Schema version of the registry, tracked in `PRAGMA user_version`.
@@ -136,29 +137,73 @@ const MIGRATIONS: readonly string[] = [
   `,
 ];
 
+/** How many times a migration attempt may lose the write lock before it gives up. */
+const BUSY_ATTEMPTS = 10;
+
+/** Backoff between attempts to take the migration write lock, bounded so a caller cannot stall. */
+const BUSY_BACKOFF_MS = 5;
+const BUSY_MAX_BACKOFF_MS = 100;
+
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+
 /** CURRENT version recorded in the database file (0 for a new file). */
 export function readSchemaVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   return Number(row?.user_version ?? 0);
 }
 
-/** Apply pending migrations and return the resulting schema version. */
-export function migrate(db: DatabaseSync): number {
-  let version = readSchemaVersion(db);
+function assertSupported(version: number): void {
   if (version > MIGRATIONS.length) {
     throw new Error(
       `registry schema version ${version} is newer than this build supports (${MIGRATIONS.length})`,
     );
   }
-  while (version < MIGRATIONS.length) {
-    const next = version + 1;
-    const sql = MIGRATIONS[version];
-    if (sql === undefined) throw new Error(`missing migration for version ${next}`);
-    withTransaction(db, () => {
+}
+
+function isBusyError(error: unknown): boolean {
+  const errcode = (error as { errcode?: unknown }).errcode;
+  if (errcode === SQLITE_BUSY || errcode === SQLITE_LOCKED) return true;
+  return /database (table )?is locked/i.test(String((error as Error | undefined)?.message ?? ""));
+}
+
+/**
+ * Apply every pending migration in one transaction, re-checking the version inside it.
+ *
+ * Another process may migrate between the check outside the transaction and acquiring the write
+ * lock; re-reading `user_version` after `BEGIN IMMEDIATE` turns that loser into a no-op instead of
+ * replaying DDL that is already applied.
+ */
+function migrateOnce(db: DatabaseSync): number {
+  const before = readSchemaVersion(db);
+  assertSupported(before);
+  if (before === MIGRATIONS.length) return before;
+
+  let version = before;
+  withTransaction(db, () => {
+    version = readSchemaVersion(db);
+    assertSupported(version);
+    while (version < MIGRATIONS.length) {
+      const next = version + 1;
+      const sql = MIGRATIONS[version];
+      if (sql === undefined) throw new Error(`missing migration for version ${next}`);
       db.exec(sql);
       db.exec(`PRAGMA user_version = ${next}`);
-    });
-    version = next;
-  }
+      version = next;
+    }
+  });
   return version;
+}
+
+/** Apply pending migrations and return the resulting schema version. */
+export function migrate(db: DatabaseSync): number {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return migrateOnce(db);
+    } catch (error) {
+      // A concurrent migration holds the write lock: back off and re-check, never fail the open.
+      if (!isBusyError(error) || attempt >= BUSY_ATTEMPTS) throw error;
+      sleepSync(Math.min(BUSY_BACKOFF_MS * 2 ** attempt, BUSY_MAX_BACKOFF_MS));
+    }
+  }
 }

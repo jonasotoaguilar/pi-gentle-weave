@@ -78,7 +78,7 @@ describe("repository and parent locks", () => {
     reused.release();
   });
 
-  it("refuses to release a lock owned by another token", async () => {
+  it("refuses to release a replaced lock and leaves that file untouched", async () => {
     const lockDir = join(dir, "state");
     const handle = acquireRepoLock(lockDir, "repo-steal", { timeoutMs: 100 });
     const path = repoLockPath(lockDir, "repo-steal");
@@ -86,6 +86,7 @@ describe("repository and parent locks", () => {
     await writeFile(path, stolen, "utf8");
 
     expect(() => handle.release()).toThrow(LockOwnershipError);
+    expect(await readFile(path, "utf8")).toBe(stolen);
   });
 
   it("excludes a second process holding the lock", async () => {
@@ -171,7 +172,8 @@ describe("repository and parent locks", () => {
       raw.acquiredAt = 1;
       await writeFile(path, JSON.stringify(raw), "utf8");
 
-      expect(() => acquireRepoLock(lockDir, "repo-live", { timeoutMs: 300 })).toThrow(
+      // The wait is far longer than any poll or reclaim threshold: liveness alone decides.
+      expect(() => acquireRepoLock(lockDir, "repo-live", { timeoutMs: 1_500 })).toThrow(
         LockTimeoutError,
       );
       expect(JSON.parse(await readFile(path, "utf8")).token).toBe(raw.token);
@@ -201,5 +203,24 @@ describe("repository and parent locks", () => {
     expect(() => acquireRepoLock(lockDir, "repo-corrupt", { timeoutMs: 200 })).toThrow(
       LockTimeoutError,
     );
+  });
+
+  it("keeps a structurally corrupt lock with a live pid fail-closed", async () => {
+    const lockDir = join(dir, "state");
+    const path = repoLockPath(lockDir, "repo-bad-marker");
+    await mkdir(dirname(path), { recursive: true });
+    // Parses as JSON with a live pid, but the start marker cannot identify the owner.
+    const corrupt = JSON.stringify({
+      pid: process.pid,
+      startMarker: 0,
+      token: "corrupt",
+      acquiredAt: 1,
+    });
+    await writeFile(path, corrupt, "utf8");
+
+    expect(() => acquireRepoLock(lockDir, "repo-bad-marker", { timeoutMs: 200 })).toThrow(
+      LockTimeoutError,
+    );
+    expect(await readFile(path, "utf8")).toBe(corrupt);
   });
 });

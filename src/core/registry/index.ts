@@ -23,7 +23,8 @@ export {
   repoLockPath,
 } from "./lock.ts";
 export { defaultRegistryPath, defaultStateDir } from "./paths.ts";
-export { isProcessAlive, processStartMarker } from "./process.ts";
+export type { ProcessOwner } from "./process.ts";
+export { isOwnerAlive, isProcessAlive, processStartMarker } from "./process.ts";
 export type {
   AssociationInput,
   CreateWorkspaceIntent,

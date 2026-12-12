@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOwnerAlive, processStartMarker } from "./process.ts";
+import { sleepSync } from "./sleep.ts";
 
 /** Default wait for a contested lock. */
 const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
@@ -71,37 +72,57 @@ function readLockFile(path: string): LockFileState {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" };
     return { state: "unreadable" };
   }
-  try {
-    const parsed = JSON.parse(raw) as Partial<LockInfo>;
-    if (typeof parsed.pid !== "number" || typeof parsed.token !== "string") {
-      return { state: "unreadable" };
-    }
-    return {
-      state: "held",
-      info: {
-        pid: parsed.pid,
-        startMarker: parsed.startMarker ?? null,
-        token: parsed.token,
-        acquiredAt: parsed.acquiredAt ?? 0,
-      },
-    };
-  } catch {
-    return { state: "unreadable" };
-  }
+  const info = parseLockInfo(raw);
+  return info === null ? { state: "unreadable" } : { state: "held", info };
 }
 
-/** Block the current thread; lock acquisition is synchronous by design. */
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * Parse a lock file, or return null when it does not describe a process.
+ *
+ * A file that parses as JSON but cannot name its owner is structurally corrupt: the caller treats
+ * it as held, because it cannot be proven dead.
+ */
+function parseLockInfo(raw: string): LockInfo | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  const pid = record.pid;
+  const token = record.token;
+  const startMarker = record.startMarker;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
+  if (typeof token !== "string" || token.length === 0) return null;
+  // An absent marker is unknown; a present one must be a usable start marker string.
+  let marker: string | null;
+  if (startMarker === undefined || startMarker === null) {
+    marker = null;
+  } else if (typeof startMarker === "string" && startMarker.length > 0) {
+    marker = startMarker;
+  } else {
+    return null;
+  }
+  return {
+    pid,
+    startMarker: marker,
+    token,
+    acquiredAt: typeof record.acquiredAt === "number" ? record.acquiredAt : 0,
+  };
 }
 
 /**
  * Move a dead owner's lock file aside.
  *
- * `renameSync` is atomic, so only one contender can move a given stale file; the losers see
- * ENOENT and retry the create.
+ * `renameSync` is atomic, but it moves whatever is at the path at that instant: another contender
+ * may have reclaimed the stale file and created its own in between. The moved file is therefore
+ * re-read and compared by token, and a file that belongs to a different acquisition is put back
+ * untouched. Only the dead owner's own file is deleted, so an acquirer never takes ownership of a
+ * lock file it did not create.
  */
-function reclaimDeadLock(path: string, token: string): void {
+function reclaimDeadLock(path: string, deadToken: string, token: string): void {
   const quarantine = `${path}.stale-${token}`;
   try {
     renameSync(path, quarantine);
@@ -109,10 +130,37 @@ function reclaimDeadLock(path: string, token: string): void {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
+  const moved = readLockFile(quarantine);
+  if (moved.state === "missing") return;
+  if (moved.state !== "held" || moved.info.token !== deadToken) {
+    restoreLockFile(quarantine, path);
+    return;
+  }
   try {
     unlinkSync(quarantine);
   } catch {
     // Leaving the quarantined file behind is harmless; it is never read as a live lock.
+  }
+}
+
+/**
+ * Put a quarantined lock file back without overwriting a newer lock.
+ *
+ * `link` fails with EEXIST instead of replacing, so a third contender that already created the lock
+ * keeps it; the displaced file stays in quarantine rather than being destroyed.
+ */
+function restoreLockFile(quarantine: string, path: string): void {
+  try {
+    linkSync(quarantine, path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST" || code === "ENOENT") return;
+    throw error;
+  }
+  try {
+    unlinkSync(quarantine);
+  } catch {
+    // The remaining hard link at `path` carries the same lock file either way.
   }
 }
 
@@ -157,11 +205,21 @@ export function acquireLockFile(path: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_M
   };
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    let created = false;
     try {
       writeFileSync(path, JSON.stringify(info), { flag: "wx" });
-      return createHandle(path, info);
+      created = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+
+    if (created) {
+      // Never hand out a handle whose file is already another acquisition's.
+      const ours = readLockFile(path);
+      if (ours.state === "held" && ours.info.token === info.token) return createHandle(path, info);
+      if (Date.now() >= deadline) throw new LockTimeoutError(path, timeoutMs);
+      sleepSync(POLL_INTERVAL_MS);
+      continue;
     }
 
     const current = readLockFile(path);
@@ -172,7 +230,7 @@ export function acquireLockFile(path: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_M
       sleepSync(POLL_INTERVAL_MS);
       continue;
     }
-    reclaimDeadLock(path, info.token);
+    reclaimDeadLock(path, current.info.token, info.token);
   }
 }
 

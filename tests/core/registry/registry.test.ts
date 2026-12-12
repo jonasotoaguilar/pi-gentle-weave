@@ -433,6 +433,58 @@ describe("sessions and one-time identity", () => {
     expect(must(registry.sessions.get("s-4")).name).toBe("user-title");
   });
 
+  it("refuses to erase an assigned identity through compare-and-set", () => {
+    const repository = seedRepository();
+    registry.sessions.upsert({
+      id: "s-7",
+      repositoryId: repository.id,
+      identity: "assigned",
+      name: "Original",
+    });
+
+    // An identity that is already assigned is immutable, even when the caller matches it.
+    expect(
+      registry.sessions.compareAndSetIdentity("s-7", "assigned", {
+        outcome: "unavailable",
+        name: null,
+      }),
+    ).toBeNull();
+    expect(
+      registry.sessions.compareAndSetIdentity("s-7", "assigned", { outcome: "unavailable" }),
+    ).toBeNull();
+
+    const stored = must(registry.sessions.get("s-7"));
+    expect(stored.identity).toBe("assigned");
+    expect(stored.name).toBe("Original");
+  });
+
+  it("reuses the journal entry on a repeated begin and rejects a foreign journal id", () => {
+    const repository = seedRepository();
+    seedSession("s-8", repository.id);
+    seedSession("s-9", repository.id);
+
+    const first = registry.sessions.beginIdentityIntent("s-8", "title-eight");
+    const retry = registry.sessions.beginIdentityIntent("s-8", "title-eight");
+    expect(retry.journalId).toBe(first.journalId);
+    expect(registry.journal.listIncomplete("session:s-8").map((entry) => entry.id)).toEqual([
+      first.journalId,
+    ]);
+
+    const foreign = registry.sessions.beginIdentityIntent("s-9", "title-nine");
+    expect(
+      registry.sessions.completeIdentityIntent("s-8", foreign.journalId, {
+        outcome: "assigned",
+        name: "title-eight",
+      }),
+    ).toBeNull();
+
+    expect(must(registry.sessions.get("s-8")).identity).toBe("pending");
+    expect(must(registry.journal.get(foreign.journalId)).state).toBe("started");
+    expect(registry.journal.listIncomplete("session:s-9").map((entry) => entry.id)).toEqual([
+      foreign.journalId,
+    ]);
+  });
+
   it("journals the intended title before mutation and completes it once", () => {
     const repository = seedRepository();
     seedSession("s-5", repository.id);

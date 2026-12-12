@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { join } from 'node:path';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+const source = (path) => pathToFileURL(join(process.cwd(), 'src/core/registry', path)).href;
+const R = await import(source('index.ts'));
+const { openDatabase } = await import(source('db.ts'));
+const script = fileURLToPath(import.meta.url);
+const next = (child) => once(child, 'message').then(([m]) => m);
+const send = (m) => process.send(m);
+const [mode, root, target, gate] = process.argv.slice(2);
+const sleep = (n) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n);
+const block = (file) => { const until = Date.now() + 4000; while (!fs.existsSync(file)) { if (Date.now() >= until) throw Error('gate timed out'); sleep(4); } };
+const options = (dbPath) => ({dbPath});
+const owner = (sessionId) => ({sessionId, pid:process.pid, startMarker:R.processStartMarker(process.pid)});
+const lock = (dir,id) => R.acquireRepoLock(dir,id,{timeoutMs:90});
+const digest = (...files) => files.map(p=>fs.existsSync(p)?createHash('sha256').update(fs.readFileSync(p)).digest('hex'):null);
+if (mode.startsWith('child-')) {
+  const kind = mode.slice(6);
+  if (kind === 'stale') {
+    const rename = fs.renameSync;
+    let first = true;
+    fs.renameSync = (...args) => { if (first) { first = false; send('before-rename'); block(gate); } return rename(...args); };
+    syncBuiltinESMExports();
+  }
+  if (kind === 'migrate') {
+    const proto = Object.getPrototypeOf(openDatabase(':memory:'));
+    const exec = proto.exec;
+    let first = true;
+    proto.exec = function(sql) { if (first && sql === 'BEGIN IMMEDIATE') { first = false; send('before-begin'); block(gate); } return exec.call(this, sql); };
+  }
+  send('ready');
+  process.once('message', () => {
+    try {
+      let value;
+      if (kind === 'lease') value = R.acquireLease(target, owner(`s-${process.pid}`), options(root)).generation;
+      else if (kind === 'migrate') { const db=R.openRegistry(root); value=db.schemaVersion; db.close(); }
+      else if (kind === 'crash') { const db=R.openRegistry(root); const repositoryId=db.repositories.upsert({commonDir:root+'.git',primaryPath:root+'.primary'}).id; value=db.workspaces.createIntent({id:target,repositoryId,kind:'root',provenance:'manual',displayName:target,path:root+'.workspace'}).creationState; }
+      else value = lock(root,target).token;
+      send({ok:true,value});
+    } catch(e) { send({ok:false,name:e.name,message:e.message}); }
+  });
+  setInterval(()=>{},1000);
+} else {
+const tmp = fs.mkdtempSync(join(fileURLToPath(new URL('.',import.meta.url)),'probe-'));
+const children = new Map();
+const spawn = async (kind,root,target,gate='') => { const c=fork(script,[`child-${kind}`,root,target,gate],{execArgv:process.execArgv}); children.set(c,once(c,'exit')); assert.equal(await next(c),'ready'); return c; };
+const kill = async(c) => {c.kill('SIGKILL'); await children.get(c); children.delete(c);};
+const start = c => { const p=next(c); c.send('go'); return p; };
+const seed = (db,id,repositoryId) => db.workspaces.createIntent({id,repositoryId,kind:'root',provenance:'manual',displayName:id,path:join(tmp,id)});
+const repository = db => db.repositories.upsert({commonDir:join(tmp,'git-dir'),primaryPath:join(tmp,'primary')}).id;
+let fails=0;
+const check=async(label,fn)=>{try{console.log('PASS',label,JSON.stringify(await fn()));}catch(e){fails++;console.log('FAIL',label,e.message);}finally{for(const c of [...children.keys()]) await kill(c);}};
+if (mode==='concurrency') {
+ await check('S1 live old lock; dead takeover; fresh race; malformed and token rejection',async()=>{
+   const c=await spawn('lock',tmp,'live'); const held=await start(c); assert.equal(held.ok,true);
+   const path=R.repoLockPath(tmp,'live'); const info=JSON.parse(fs.readFileSync(path)); assert.equal(info.pid,c.pid); info.acquiredAt=1; fs.writeFileSync(path,JSON.stringify(info)); const before=digest(path);
+   const expected=`timed out after 90ms waiting for lock ${path}`;
+   assert.throws(()=>lock(tmp,'live'),{name:'LockTimeoutError',message:expected}); assert.deepEqual(digest(path),before);
+   await kill(c); const got=lock(tmp,'live'); assert.notEqual(got.token,held.value); got.release();
+   const a=await spawn('lock',tmp,'fresh'), b=await spawn('lock',tmp,'fresh'); const rr=await Promise.all([start(a),start(b)]);
+   assert.equal(rr.filter(x=>x.ok).length,1); const raced=R.repoLockPath(tmp,'fresh'); assert.deepEqual(rr.find(x=>!x.ok),{ok:false,name:'LockTimeoutError',message:`timed out after 90ms waiting for lock ${raced}`});
+   const bad=R.repoLockPath(tmp,'bad'); fs.writeFileSync(bad,'{broken'); const snap=digest(bad); assert.throws(()=>lock(tmp,'bad'),{name:'LockTimeoutError',message:`timed out after 90ms waiting for lock ${bad}`}); assert.deepEqual(digest(bad),snap);
+   const h=lock(tmp,'token'); fs.writeFileSync(h.path,JSON.stringify({...h.info, token:'other'})); const tokenHash=digest(h.path); assert.throws(()=>h.release(),{name:'LockOwnershipError',message:`lock ${h.path} is no longer owned by this handle`});assert.deepEqual(digest(h.path),tokenHash);
+   return {oldError:expected,race:rr.map(x=>x.ok?'acquired':x.name)};
+ });
+ await check('S1 stale reclaim interleaving preserves new live holder',async()=>{
+   const old=await spawn('lock',tmp,'stale'); assert.equal((await start(old)).ok,true); await kill(old);
+   const gate=join(tmp,'allow-rename'); const a=await spawn('stale',tmp,'stale',gate),b=await spawn('lock',tmp,'stale');
+   assert.equal(await start(a),'before-rename'); const held=await start(b); assert.equal(held.ok,true); const pending=next(a); fs.writeFileSync(gate,''); const result=await pending;
+   const current=JSON.parse(fs.readFileSync(R.repoLockPath(tmp,'stale'))).token;
+   assert.deepEqual({secondAcquired:result.ok,firstStillOwns:current===held.value},{secondAcquired:false,firstStillOwns:true});
+ });
+ await check('S1 structurally corrupt lock with live PID fails closed',()=>{
+   const path=R.repoLockPath(tmp,'corrupt-marker'); fs.writeFileSync(path,JSON.stringify({pid:process.pid,startMarker:0,token:'corrupt',acquiredAt:1})); const before=digest(path); let observed; try {lock(tmp,'corrupt-marker'); observed='acquired';} catch(e) {observed=e.name;}
+   assert.deepEqual({observed,unchanged:digest(path)[0]===before[0]},{observed:'LockTimeoutError',unchanged:true});
+ });
+ await check('S2 lease two-way race, ancient live holder, takeover and release fencing',async()=>{
+   const path=join(tmp,'lease.db'); const db=R.openRegistry(path); seed(db,'l',repository(db));db.close();
+   const a=await spawn('lease',path,'l'),b=await spawn('lease',path,'l'); const result=await Promise.all([start(a),start(b)]);assert.equal(result.filter(r=>r.ok).length,1); const winner=result[0].ok?a:b;const loser=result.find(r=>!r.ok); assert.equal(loser.name,'LeaseHeldError');assert.equal(loser.message,`workspace l is leased by session s-${winner.pid} (pid ${winner.pid})`);
+   const o=options(path),before=digest(path,path+'-wal');
+   assert.throws(()=>R.acquireLease('l',owner('later'),{...o,clock:{now:()=>9e14}}),{name:'LeaseHeldError',message:loser.message});assert.deepEqual(digest(path,path+'-wal'),before);
+   await kill(winner);const second=R.acquireLease('l',owner('second'),o); assert.equal(second.generation,2); assert.throws(()=>R.assertFence('l',1,o),{name:'StaleFenceError',message:'lease for workspace l is at generation 2, not 1'}); R.releaseLease('l',2,o);
+   assert.throws(()=>R.assertFence('l',2,o),{name:'StaleFenceError',message:'no lease is held for workspace l (expected generation 2)'}); const third=R.acquireLease('l',owner('third'),o);assert.equal(third.generation,3); const hash=digest(path,path+'-wal'); assert.throws(()=>R.releaseLease('l',2,o),{name:'StaleFenceError',message:'lease for workspace l is at generation 3, not 2'}); assert.deepEqual(digest(path,path+'-wal'),hash);R.assertFence('l',3,o);
+   return {race:result.map(x=>x.ok?x.value:x.name),generations:[1,second.generation,third.generation]};
+ });
+} else {
+ await check('S3 intent survives SIGKILL; incomplete disappears after markCreated', async()=>{
+   const path=join(tmp,'crash.db');const c=await spawn('crash',path,'interrupted');assert.deepEqual(await start(c),{ok:true,value:'intent'});await kill(c);
+   const db=R.openRegistry(path); assert.deepEqual(db.workspaces.listIncomplete().map(w=>w.id),['interrupted']);db.workspaces.markCreated('interrupted');assert.deepEqual(db.workspaces.listIncomplete(),[]);db.close();
+ });
+ await check('S4 persisted naming intent completes exactly once',()=>{
+   const path=join(tmp,'identity-ok.db');let db=R.openRegistry(path); const rid=repository(db);db.sessions.upsert({repositoryId:rid,id:'s'});const {journalId}=db.sessions.beginIdentityIntent('s','Title');db.close();db=R.openRegistry(path);assert.equal(db.sessions.get('s').intendedTitle,'Title');assert.equal(db.journal.listIncomplete('session:s')[0].id,journalId);assert.equal(db.sessions.completeIdentityIntent('s',journalId,{outcome:'assigned',name:'Title'}).name,'Title');const before=digest(path,path+'-wal');assert.equal(db.sessions.completeIdentityIntent('s',journalId,{outcome:'assigned',name:'Other'}),null);assert.deepEqual(digest(path,path+'-wal'),before);assert.equal(db.journal.get(journalId).state,'completed');db.close();
+ });
+ await check('S4 explicit matching nonpending CAS cannot erase assigned identity',()=>{
+   const path=join(tmp,'identity-cas.db');const db=R.openRegistry(path);db.sessions.upsert({repositoryId:repository(db),id:'s',identity:'assigned',name:'Original'}); const before=digest(path,path+'-wal');const ret=db.sessions.compareAndSetIdentity('s','assigned',{outcome:'unavailable',name:null}); const cur=db.sessions.get('s');assert.deepEqual({refused:ret===null,identity:cur.identity,name:cur.name,unchanged:digest(path,path+'-wal').join()===before.join()},{refused:true,identity:'assigned',name:'Original',unchanged:true});db.close();
+ });
+ await check('S4 begin retry is idempotent and completion rejects unrelated journal id',()=>{
+   const path=join(tmp,'identity-retry.db');let db=R.openRegistry(path);const repositoryId=repository(db); for(const id of ['a','b']) db.sessions.upsert({repositoryId,id});const x=db.sessions.beginIdentityIntent('a','A'), y=db.sessions.beginIdentityIntent('b','B');db.close();db=R.openRegistry(path);const retry=db.sessions.beginIdentityIntent('a','A');const before=digest(path,path+'-wal');const wrong=db.sessions.completeIdentityIntent('a',y.journalId,{outcome:'assigned',name:'A'});assert.deepEqual({same:retry.journalId===x.journalId,wrongRejected:wrong===null,other:db.journal.get(y.journalId).state,unchanged:digest(path,path+'-wal').join()===before.join()},{same:true,wrongRejected:true,other:'started',unchanged:true});db.close();
+ });
+ await check('S5 sequential migrations reopen, connection PRAGMAs, FK rollback leaves DB and WAL unchanged',()=>{
+   const path=join(tmp,'db.db');let db=R.openRegistry(path);assert.equal(db.schemaVersion,R.SCHEMA_VERSION);const rid=repository(db);seed(db,'w',rid);db.close();db=R.openRegistry(path);assert.equal(db.schemaVersion,R.SCHEMA_VERSION);const before=digest(path,path+'-wal');assert.throws(()=>db.associations.append({sessionId:'absent',workspaceId:'w',cwd:tmp}),{message:'FOREIGN KEY constraint failed'});assert.deepEqual(digest(path,path+'-wal'),before);db.close();const raw=openDatabase(path);const settings=['journal_mode','busy_timeout','foreign_keys'].map(k=>Object.values(raw.prepare(`PRAGMA ${k}`).get())[0]);assert.deepEqual(settings,['wal',5000,1]);raw.close();return settings;
+ });
+ await check('S5 concurrent initial migration is idempotent',async()=>{
+   const path=join(tmp,'first.db'),gate=join(tmp,'allow-begin');openDatabase(path).close();const a=await spawn('migrate',path,'',gate),b=await spawn('migrate',path,'',gate);assert.deepEqual(await Promise.all([start(a),start(b)]),['before-begin','before-begin']);const pending=[next(a),next(b)];fs.writeFileSync(gate,'');const results=await Promise.all(pending);assert.deepEqual(results,[{ok:true,value:R.SCHEMA_VERSION},{ok:true,value:R.SCHEMA_VERSION}]);
+ });
+ await check('S6 cwd and cross-workspace moves preserve history and multiple sessions',()=>{
+   const path=join(tmp,'assoc.db');let db=R.openRegistry(path);const repositoryId=repository(db);for(const id of ['a','b']){seed(db,id,repositoryId);db.sessions.upsert({id,repositoryId});} db.associations.append({sessionId:'a',workspaceId:'a',cwd:'/old',associatedAt:1});db.workspaces.updatePath('a','/new');db.associations.append({sessionId:'a',workspaceId:'a',cwd:'/new',associatedAt:2});db.associations.append({sessionId:'a',workspaceId:'b',cwd:'/other',associatedAt:2});db.associations.append({sessionId:'b',workspaceId:'a',cwd:'/new',associatedAt:3});db.close();db=R.openRegistry(path);assert.deepEqual(db.associations.listForSession('a').map(x=>[x.workspaceId,x.cwd]),[['a','/old'],['a','/new'],['b','/other']]);assert.deepEqual(db.associations.listForWorkspace('a').map(x=>x.sessionId),['a','a','b']);assert.equal(db.associations.currentWorkspaceForSession('a'),'b');assert.deepEqual(db.workspaces.get('a').previousPaths,[join(tmp,'a')]);db.close();
+ });
+}
+console.log('failed assertions:',fails,'data:',tmp);process.exitCode=fails?1:0;
+}
