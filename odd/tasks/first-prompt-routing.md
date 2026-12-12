@@ -1,4 +1,4 @@
-# first-prompt-routing — implement PRD 4.1/4.2 session routing as specified
+# first-prompt-routing — implement PRD 4.1/4.2 session routing and retained worker integration
 
 Corrective phase after PR #2 (merged at 89e8208). The shipped plugin replaced the PRD's lazy
 first-prompt routing with a launcher plus a write guard and registered extra commands. This feature
@@ -15,6 +15,10 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 - S7: User, verbatim — "si algo no sabes o no es posible te paras y me reportas, no me lo cambias porque si" — an unverified Pi capability is reported, never worked around silently.
 - S8: Verified mechanism (spike against Pi 1.10.0, RPC mode): the `input` handler can return `{action:"handled"}`; its context has no `switchSession`; `pi.sendUserMessage("/cmd", {expandPromptTemplates:true})` from it runs an extension command whose context has `ctx.switchSession`; `switchSession` to a session file whose header cwd is the workspace emits `session_shutdown` (reason `resume`) then `session_start` (reason `resume`) with the new cwd, and tool cwd follows; the held prompt delivered from `withSession` runs once. A hand-written session file holding only the header line `{"type":"session","version":3,"id":<uuid>,"timestamp":...,"cwd":<workspace>,"parentSession":<old file>}` is accepted by `switchSession`: the new session id equals the header id and the held prompt runs once. Open: interactive TUI mode.
 - S9: Docs stay honest — `docs/compatibility.md`, `docs/testing.md`, `docs/architecture.md` and README describe what is implemented and what is verified, and never claim the lazy routing is unsupported once it is.
+- S10: User, verbatim — "lo de merge al padre automatico no estoy seguro, porque eso dejaria que los cambios ya no esten aislados, como es el padre quien revisa y hace commit si aprueba" — a finished worker's changes stay isolated (retained, `integration_pending`) until the parent decides; the worker never commits and nothing merges into the parent tree on its own.
+- S11: User, verbatim — "no podemos modificar el prompting de gentle shhell, y crar una tool para eso seria agregar complejidad" — no upstream prompt or file is modified; the new surface stays as small as possible.
+- S12: Decision after checking the Pi docs (a package's `bin` on PATH is not documented; `pi.registerTool()` is): one registered tool `workspace_reconcile` with `inspect`, `integrate` and `discard`, available to the root parent only, wrapping the existing `inspectChangeset`, `integrateResult`, `discardChangeset` and `retryIntegration`; the same actions exist as keys in the `/workspace` panel. PRD 7 allows it: "A minimal reconciliation tool may expose inspect/retry/discard; it is not a delegation tool."
+- S13: The PRD sections that prescribe automatic integration (7 and 8) are amended in the same change, so the repository never contradicts its own specification.
 
 ## Tasks
 
@@ -26,7 +30,11 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 | A4 | S2, S3 | Session start after a switch: bootstrap uses the new cwd and session id, lease handover (old released only after the transition), notices not repeated; guard texts rewritten | worker | todo |
 | A5 | S4, S5, S6 | `/workspace` actions switch the session (new workspace, move conversation, resume, new conversation); fold status and restore into the panel; `/workspace` is the only command | worker | todo |
 | A6 | S9 | Correct `docs/compatibility.md`, `docs/testing.md`, `docs/architecture.md`, README and the launcher header comment; the launcher stays an optional convenience | inline | todo |
-| B0 | — | Retained integration instead of automatic merge: separate ODD `odd/tasks/retained-integration.md`, blocked on a user decision about the integration mechanism | — | blocked |
+| B1 | S10 | Map where the automatic integration is triggered today (completion, safe point, notification) | explorer | todo |
+| B2 | S10, S11 | Retain a finished worker's changeset as `integration_pending` instead of publishing it; the notification names the changed files, the retained path and `workspace_reconcile` | worker | todo |
+| B3 | S12 | Register the `workspace_reconcile` tool (root only) over the existing core functions | worker | todo |
+| B4 | S12 | `/workspace` panel group for pending integrations with integrate and discard keys | worker | todo |
+| B5 | S13 | Amend PRD 7 and 8, `docs/architecture.md`, `docs/testing.md`, README for retained integration | inline | todo |
 
 ## Log
 
@@ -34,3 +42,5 @@ brings the runtime back to `PRD.md`. Source of truth: `PRD.md` sections 4.1, 4.2
 - L2: "si algo no sabes o no es posible te paras y me reportas, no me lo cambias porque si, mas aun cambiaste todo y la prd quedo igual, contradiciendo todo el proyecto de la propuesta"
 - L3: "porque 5 comandos, el diseno no era todo en una tui cetralizada, el panel workspace?"
 - L4: decision after the spike report: "Implementar el PRD §4.1 completo" (hold the first prompt, create the workspace, switch the session, deliver once; `/workspace` as the single command; launcher secondary; correct the docs).
+- L5: "pero es posible meterle una bash a un plugin? en ese caso no tendria que ser si una tool? revisaste bien que se puede en pi?"
+- L6: decision: "Una tool workspace_reconcile + panel".
