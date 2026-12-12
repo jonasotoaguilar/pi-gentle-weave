@@ -37,6 +37,23 @@ export interface PiContext {
   sessionManager: PiSessionManager;
 }
 
+/** Where an `input` event came from (docs/extensions.md#input). */
+export type PiInputSource = "interactive" | "rpc" | "extension";
+
+/** `input`: raw user input, before skill and template expansion. */
+export interface PiInputEvent {
+  type: "input";
+  text: string;
+  source: PiInputSource;
+  streamingBehavior?: "steer" | "followUp";
+}
+
+/** `continue` passes the input on, `handled` skips the agent, `transform` rewrites the text. */
+export type PiInputResult =
+  | { action: "continue" }
+  | { action: "handled" }
+  | { action: "transform"; text: string };
+
 export interface PiSessionStartEvent {
   type: "session_start";
   reason: "startup" | "reload" | "new" | "resume" | "fork";
@@ -102,13 +119,51 @@ export interface PiToolInfo {
   parameters?: unknown;
 }
 
+/** Result of a session replacement (`switchSession`, `newSession`). */
+export interface PiSessionReplacement {
+  cancelled: boolean;
+}
+
+/**
+ * Context bound to the replacement session. Only this object may be used for session-bound work
+ * after a switch: the context captured before it is stale (docs/extensions.md, session replacement).
+ */
+export interface PiReplacedContext extends PiContext {
+  sendUserMessage(content: string): Promise<void>;
+}
+
+export interface PiSessionSwitchOptions {
+  withSession?: (ctx: PiReplacedContext) => Promise<void>;
+}
+
+/**
+ * Context given to a command handler. `switchSession` exists only here, never in an event
+ * handler's context.
+ */
+export interface PiCommandContext extends PiContext {
+  switchSession(
+    sessionPath: string,
+    options?: PiSessionSwitchOptions,
+  ): Promise<PiSessionReplacement>;
+  newSession(
+    options?: PiSessionSwitchOptions & { parentSession?: string },
+  ): Promise<PiSessionReplacement>;
+}
+
 export interface PiCommandDefinition {
   description?: string;
-  handler: (args: string, ctx: PiContext) => Promise<void> | void;
+  handler: (args: string, ctx: PiCommandContext) => Promise<void> | void;
 }
 
 /** The Pi extension API surface used by `install()`. */
 export interface PiHost {
+  on(
+    event: "input",
+    handler: (
+      event: PiInputEvent,
+      ctx: PiContext,
+    ) => Promise<PiInputResult | undefined> | PiInputResult | undefined,
+  ): () => void;
   on(
     event: "session_start",
     handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
@@ -140,6 +195,11 @@ export interface PiHost {
     handler: (event: PiMessageEndEvent, ctx: PiContext) => Promise<void> | void,
   ): () => void;
   registerCommand(name: string, definition: PiCommandDefinition): void;
+  /**
+   * Submit a user message. With `expandPromptTemplates` a `/command` text runs the extension
+   * command, which is how an `input` handler (whose context has no `switchSession`) reaches one.
+   */
+  sendUserMessage(content: string, options?: { expandPromptTemplates?: boolean }): void;
   getSettings(): unknown;
   getAllTools(): readonly PiToolInfo[];
   sendMessage(message: {
