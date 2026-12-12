@@ -10,6 +10,11 @@ import {
   retainWorkerResult,
 } from "../../../src/core/reconcile/index.ts";
 import { loadChangesetRecord } from "../../../src/core/reconcile/store.ts";
+import {
+  acquireLease,
+  processStartMarker,
+  releaseLease,
+} from "../../../src/core/registry/index.ts";
 import type { WorkspaceRecord } from "../../../src/core/types.ts";
 import { commitAll, git, readIndexBytes, readText, tryGit, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../lifecycle/helpers.ts";
@@ -37,6 +42,10 @@ async function repoFacts(path: string) {
 
 function snapshotRef(workspaceId: string): string {
   return `refs/pi-workspaces/snapshots/${workspaceId}`;
+}
+
+function changesetRef(integrationId: string): string {
+  return `refs/pi-workspaces/changesets/${integrationId}`;
 }
 
 async function refExists(ref: string): Promise<boolean> {
@@ -187,9 +196,119 @@ describe("integrateRetained", () => {
 
     expect(existsSync(child.path)).toBe(true);
     expect(await refExists(snapshotRef(child.id))).toBe(true);
+    // The result trees stay pinned: a retry reconciles them, an aggressive gc must not prune them.
+    expect(await refExists(changesetRef(integrationId))).toBe(true);
     expect(await loadChangesetRecord(h.stateDir, integrationId)).not.toBeNull();
     expect(await repoFacts(parent.path)).toEqual(parentBefore);
     expect(await readText(parent.path, "f.txt")).toBe("PARENT\ntwo\nthree\n");
+  });
+
+  it("returns the durable merge when the child removal is refused, and cleans up later", async () => {
+    await writeFileAt(h.repo, "a.txt", "a\n");
+    await commitAll(h.repo, "seed");
+    const { parent, child } = await childOf();
+    await writeFileAt(child.path, "a.txt", "worker\n");
+    const integrationId = must((await retain(child)).integrationId);
+    // An edit newer than the capture makes the child unrecoverable, so it cannot be removed.
+    await writeFileAt(child.path, "a.txt", "worker, newer\n");
+
+    const decided = await integrate(integrationId);
+
+    expect(decided.status).toBe("merged");
+    expect(decided.applied).toBe(true);
+    expect(decided.removedPath).toBeNull();
+    expect(decided.childRetainedReason).toContain("child-changed");
+    expect(decided.idempotent).toBe(false);
+    expect(await readText(parent.path, "a.txt")).toBe("worker\n");
+    expect(await readText(child.path, "a.txt")).toBe("worker, newer\n");
+    expect(existsSync(child.path)).toBe(true);
+    expect(await refExists(snapshotRef(child.id))).toBe(true);
+    expect(must(h.registry.integrations.get(integrationId)).status).toBe("merged");
+    // The persisted outcome stays truthful: the child was not removed.
+    expect((await inspect(integrationId)).outcome?.cleanup.workspace).toBe("retained");
+
+    // The obstacle is gone: the repeated call removes the child once and reports it.
+    await writeFileAt(child.path, "a.txt", "worker\n");
+    const again = await integrate(integrationId);
+    expect(again.idempotent).toBe(true);
+    expect(again.applied).toBe(true);
+    expect(again.status).toBe("merged");
+    expect(again.removedPath).toBe(child.path);
+    expect(again.childRetainedReason).toBeNull();
+    expect(existsSync(child.path)).toBe(false);
+    expect(await refExists(snapshotRef(child.id))).toBe(false);
+    expect((await inspect(integrationId)).outcome?.cleanup.workspace).toBe("removed");
+    expect(await readText(parent.path, "a.txt")).toBe("worker\n");
+
+    const third = await integrate(integrationId);
+    expect(third.removedPath).toBeNull();
+    expect(third.childRetainedReason).toBeNull();
+    expect(h.registry.journal.list({ operation: "workspace_child_remove" }).length).toBe(1);
+  });
+
+  it("reports the durable merge again while a live lease keeps the child", async () => {
+    await writeFileAt(h.repo, "a.txt", "a\n");
+    await commitAll(h.repo, "seed");
+    const { parent, child } = await childOf();
+    await writeFileAt(child.path, "a.txt", "worker\n");
+    const integrationId = must((await retain(child)).integrationId);
+    await writeFileAt(child.path, "a.txt", "worker, newer\n");
+    await integrate(integrationId);
+
+    // The edit is reverted, but a live lease now owns the child.
+    await writeFileAt(child.path, "a.txt", "worker\n");
+    const lease = acquireLease(
+      child.id,
+      { sessionId: "session-1", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath: h.registry.dbPath },
+    );
+    let leased: Awaited<ReturnType<typeof integrate>>;
+    try {
+      leased = await integrate(integrationId);
+    } finally {
+      releaseLease(child.id, lease.generation, { dbPath: h.registry.dbPath });
+    }
+
+    expect(leased.idempotent).toBe(true);
+    expect(leased.status).toBe("merged");
+    expect(leased.applied).toBe(true);
+    expect(leased.removedPath).toBeNull();
+    expect(leased.childRetainedReason).toContain("active-lease");
+    expect(existsSync(child.path)).toBe(true);
+    expect(await readText(parent.path, "a.txt")).toBe("worker\n");
+    expect((await inspect(integrationId)).outcome?.cleanup.workspace).toBe("retained");
+
+    // The lease is gone: the same call now removes the child.
+    const released = await integrate(integrationId);
+    expect(released.removedPath).toBe(child.path);
+    expect(released.childRetainedReason).toBeNull();
+    expect(existsSync(child.path)).toBe(false);
+    expect((await inspect(integrationId)).outcome?.cleanup.workspace).toBe("removed");
+  });
+
+  it("pins the retained result so gc cannot prune it before a late integrate", async () => {
+    await writeFileAt(h.repo, "a.txt", "a\n");
+    await commitAll(h.repo, "seed");
+    const { parent, child } = await childOf();
+    await writeFileAt(child.path, "a.txt", "worker\n");
+    const integrationId = must((await retain(child)).integrationId);
+    const ref = changesetRef(integrationId);
+    const record = must(await loadChangesetRecord(h.stateDir, integrationId));
+
+    expect(await refExists(ref)).toBe(true);
+    expect((await git(h.repo, ["rev-parse", `${ref}^{tree}`])).trim()).toBe(
+      record.descriptor.resultTreeHash,
+    );
+
+    await git(h.repo, ["gc", "--prune=now", "--quiet"]);
+
+    const decided = await integrate(integrationId);
+
+    expect(decided.status).toBe("merged");
+    expect(decided.applied).toBe(true);
+    expect(await readText(parent.path, "a.txt")).toBe("worker\n");
+    // The durable merge no longer needs the pin.
+    expect(await refExists(ref)).toBe(false);
   });
 
   it("leaves everything intact while another writer of the parent is in flight", async () => {
@@ -308,6 +427,7 @@ describe("discardRetained", () => {
     expect(await readText(parent.path, "a.txt")).toBe("a\n");
     expect(existsSync(child.path)).toBe(false);
     expect(await refExists(snapshotRef(child.id))).toBe(false);
+    expect(await refExists(changesetRef(integrationId))).toBe(false);
     expect(h.registry.workspaces.get(child.id)?.lifecycle).toBe("archived");
     expect(must(h.registry.integrations.get(integrationId)).status).toBe("discarded");
 

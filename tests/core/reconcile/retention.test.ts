@@ -8,7 +8,7 @@ import {
   integrateResult,
   retryIntegration,
 } from "../../../src/core/reconcile/index.ts";
-import { writeFileAt } from "../git/helpers.ts";
+import { tryGit, writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 
 const harness = createHarness();
@@ -24,6 +24,10 @@ async function directoryExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function changesetRef(integrationId: string): string {
+  return `refs/pi-workspaces/changesets/${integrationId}`;
 }
 
 describe("integrateResult", () => {
@@ -47,6 +51,15 @@ describe("integrateResult", () => {
     expect(outcome.changedPaths).toEqual(["a.txt"]);
     expect(outcome.cleanup.changeset).toBe("retained");
     expect(outcome.cleanup.workspace).toBe("retained");
+    // Reconciliation never removes the worktree, and the durable merge no longer needs the pin.
+    expect(
+      await tryGit(fixture.repo, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        changesetRef(fixture.integrationId),
+      ]),
+    ).toBeNull();
     expect(outcome.changesetPath).not.toBeNull();
     expect(await directoryExists(must(outcome.changesetPath))).toBe(true);
 
@@ -78,7 +91,19 @@ describe("integrateResult", () => {
     expect(outcome.conflictPaths).toContain("f.txt");
     expect(outcome.recoveryActions).toEqual(["inspect", "retry", "discard"]);
     expect(outcome.cleanup.changeset).toBe("retained");
+    expect(outcome.cleanup.workspace).toBe("retained");
     expect(await fixture.read("f.txt")).toBe("PARENT\ntwo\nthree\n");
+    // Nothing was applied, so the retained result stays pinned for a retry.
+    expect(
+      (
+        await tryGit(fixture.repo, [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `${changesetRef(fixture.integrationId)}^{tree}`,
+        ])
+      )?.trim(),
+    ).toBe(changeset.resultTreeHash);
 
     const inspected = await inspectChangeset({
       registry: fixture.registry,
@@ -189,6 +214,16 @@ describe("integrateResult", () => {
     expect(discarded.discarded).toBe(true);
     expect(discarded.changesetRemoved).toBe(true);
     expect(await directoryExists(must(outcome.changesetPath))).toBe(false);
+    // Dropping the record drops its pin as well: the result trees are no longer recoverable and
+    // nothing may keep them alive.
+    expect(
+      await tryGit(fixture.repo, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        changesetRef(fixture.integrationId),
+      ]),
+    ).toBeNull();
     expect(must(fixture.registry.integrations.get(fixture.integrationId)).status).toBe("discarded");
 
     const again = await discardChangeset({

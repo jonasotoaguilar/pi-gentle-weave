@@ -14,18 +14,33 @@
  * A conflict, a failure or an unmet precondition leaves the child, the changeset and the snapshot
  * ref intact and reports the recovery actions. Both decisions are idempotent: a repeated call on
  * an already decided integration reports the recorded outcome and removes nothing twice.
+ *
+ * A durable merge is never reported as an error. Once the parent tree holds the result and the
+ * outcome is persisted `merged`, a refused child removal only keeps the child and says why
+ * (`childRetainedReason`); a later decision over the same integration retries that cleanup.
  */
 
 import { stat } from "node:fs/promises";
 import type { WorkspaceConfig } from "../config.ts";
-import { childSnapshotRef, removeChildWorkspace } from "../lifecycle/child-removal.ts";
-import type { Registry } from "../registry/index.ts";
+import {
+  type ChildRemovalResult,
+  childSnapshotRef,
+  removeChildWorkspace,
+} from "../lifecycle/child-removal.ts";
+import { WorkspaceBlockedError } from "../lifecycle/errors.ts";
+import type { IntegrationRecord, Registry } from "../registry/index.ts";
 import { defaultStateDir } from "../registry/index.ts";
 import type { IntegrationId, IntegrationStatus, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { deltaPathsOf } from "./integrate.ts";
 import { discardChangeset, integrateResult } from "./orchestrate.ts";
-import { changesetDirectory, loadChangesetRecord, loadIntegrationOutcome } from "./store.ts";
 import {
+  changesetDirectory,
+  loadChangesetRecord,
+  loadIntegrationOutcome,
+  saveIntegrationOutcome,
+} from "./store.ts";
+import {
+  type IntegrationFailure,
   type IntegrationOutcome,
   MissingChangesetError,
   type ProtectedChange,
@@ -85,6 +100,8 @@ export interface RetainedDecisionResult {
   recoveryActions: RecoveryAction[];
   /** Child worktree this call removed; null when it stayed or was already gone. */
   removedPath: string | null;
+  /** Readable reason the child worktree stayed; null when it was removed or already gone. */
+  childRetainedReason: string | null;
   /** True when the integration was already decided and this call only reported its outcome. */
   idempotent: boolean;
   outcome: IntegrationOutcome | null;
@@ -186,12 +203,14 @@ export async function integrateRetained(
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
   if (isDecided(integration.status)) {
-    return decidedFromOutcome(
-      "integrate",
-      integration.id,
-      integration.status,
+    const settlement = await settleChildAfterMerge(
+      options,
+      stateDir,
+      integration,
       await loadIntegrationOutcome(stateDir, integration.id),
+      (await loadChangesetRecord(stateDir, integration.id))?.descriptor.resultTreeHash ?? null,
     );
+    return decidedFromOutcome("integrate", integration.id, integration.status, settlement);
   }
   const record = await loadChangesetRecord(stateDir, integration.id);
   if (record === null) {
@@ -227,20 +246,20 @@ export async function integrateRetained(
       unexpectedChanges: outcome.unexpectedChanges,
       recoveryActions: outcome.recoveryActions,
       removedPath: null,
+      childRetainedReason: notAppliedReason(outcome.status, outcome.failure),
       idempotent: false,
       outcome,
     };
   }
 
   // Durable application happened: only now is the child directory disposable.
-  const removal = await removeChildWorkspace({
-    registry: options.registry,
-    config: options.config,
-    ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
-    workspaceId: integration.workspaceId,
-    expectedTreeHash: record.descriptor.resultTreeHash,
-    reason: "integration merged",
-  });
+  const settlement = await settleChildAfterMerge(
+    options,
+    stateDir,
+    integration,
+    outcome,
+    record.descriptor.resultTreeHash,
+  );
   return {
     integrationId: integration.id,
     action: "integrate",
@@ -250,9 +269,10 @@ export async function integrateRetained(
     conflictPaths: [],
     unexpectedChanges: [],
     recoveryActions: outcome.recoveryActions,
-    removedPath: removal.removedPath,
+    removedPath: settlement.removedPath,
+    childRetainedReason: settlement.childRetainedReason,
     idempotent: false,
-    outcome,
+    outcome: settlement.outcome,
   };
 }
 
@@ -269,12 +289,11 @@ export async function discardRetained(
   const stateDir = options.stateDir ?? defaultStateDir();
   const integration = requireIntegration(options.registry, options.integrationId);
   if (isDecided(integration.status)) {
-    return decidedFromOutcome(
-      "discard",
-      integration.id,
-      integration.status,
-      await loadIntegrationOutcome(stateDir, integration.id),
-    );
+    return decidedFromOutcome("discard", integration.id, integration.status, {
+      outcome: await loadIntegrationOutcome(stateDir, integration.id),
+      removedPath: null,
+      childRetainedReason: null,
+    });
   }
   const record = await loadChangesetRecord(stateDir, integration.id);
   const removal = await removeChildWorkspace({
@@ -301,17 +320,98 @@ export async function discardRetained(
     unexpectedChanges: [],
     recoveryActions: ["inspect"],
     removedPath: removal.removedPath,
+    childRetainedReason: null,
     idempotent: false,
     outcome: null,
   };
+}
+
+/** What a durable merge left behind: the outcome, the removal, and why the child stayed. */
+interface ChildSettlement {
+  outcome: IntegrationOutcome | null;
+  removedPath: string | null;
+  childRetainedReason: string | null;
+}
+
+/** Readable reason a refused child removal kept the worktree (blockers carry code and detail). */
+function refusalReason(error: WorkspaceBlockedError): string {
+  return error.blockers.map((blocker) => `${blocker.code}: ${blocker.detail}`).join("; ");
+}
+
+/** Readable reason the child stayed because the integration was not applied. */
+function notAppliedReason(status: IntegrationStatus, failure: IntegrationFailure | null): string {
+  const cause = failure === null ? status : `${status} (${failure})`;
+  return `the child workspace stayed because the integration did not apply: ${cause}`;
+}
+
+/**
+ * Remove the child after a durable merge, or keep it with a readable reason.
+ *
+ * The parent tree already holds the result and the outcome is persisted `merged`, so a refused
+ * removal must never surface as an error for an operation that took effect. The persisted outcome
+ * is rewritten to say what actually happened to the worktree, and the cleanup stays idempotent: a
+ * later decision over the same integration retries the removal and reports it.
+ */
+async function settleChildAfterMerge(
+  options: RetainedDecisionOptions,
+  stateDir: string,
+  integration: IntegrationRecord,
+  outcome: IntegrationOutcome | null,
+  expectedTreeHash: string | null,
+): Promise<ChildSettlement> {
+  const workspace = options.registry.workspaces.get(integration.workspaceId);
+  if (workspace === null || !(await pathExists(workspace.path))) {
+    return { outcome, removedPath: null, childRetainedReason: null };
+  }
+  if (outcome === null) {
+    return {
+      outcome,
+      removedPath: null,
+      childRetainedReason:
+        "the child workspace stayed because no recorded outcome proves a durable merge",
+    };
+  }
+  if (outcome.status !== "merged" || !outcome.applied) {
+    return {
+      outcome,
+      removedPath: null,
+      childRetainedReason: notAppliedReason(outcome.status, outcome.failure),
+    };
+  }
+  let removal: ChildRemovalResult;
+  try {
+    removal = await removeChildWorkspace({
+      registry: options.registry,
+      config: options.config,
+      ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
+      workspaceId: integration.workspaceId,
+      expectedTreeHash,
+      reason: "integration merged",
+    });
+  } catch (error) {
+    if (error instanceof WorkspaceBlockedError) {
+      return { outcome, removedPath: null, childRetainedReason: refusalReason(error) };
+    }
+    throw error;
+  }
+  const settled: IntegrationOutcome = {
+    ...outcome,
+    cleanup: { ...outcome.cleanup, workspace: "removed" },
+  };
+  // A dropped changeset has no directory left to update; the returned outcome still tells it.
+  if (outcome.cleanup.changeset !== "removed") {
+    await saveIntegrationOutcome(stateDir, settled);
+  }
+  return { outcome: settled, removedPath: removal.removedPath, childRetainedReason: null };
 }
 
 function decidedFromOutcome(
   action: "integrate" | "discard",
   integrationId: IntegrationId,
   status: IntegrationStatus,
-  outcome: IntegrationOutcome | null,
+  settlement: ChildSettlement,
 ): RetainedDecisionResult {
+  const { outcome } = settlement;
   return {
     integrationId,
     action,
@@ -321,7 +421,8 @@ function decidedFromOutcome(
     conflictPaths: outcome?.conflictPaths ?? [],
     unexpectedChanges: outcome?.unexpectedChanges ?? [],
     recoveryActions: recoveryActionsFor(status, outcome),
-    removedPath: null,
+    removedPath: settlement.removedPath,
+    childRetainedReason: settlement.childRetainedReason,
     idempotent: true,
     outcome,
   };

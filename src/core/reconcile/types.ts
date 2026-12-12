@@ -202,8 +202,12 @@ export interface IntegrationOutcome {
   verifier: VerifierFreshness;
   cleanup: {
     changeset: "retained" | "removed" | "not_created";
-    /** Worktree removal belongs to the lifecycle layer; reconciliation never removes it. */
-    workspace: "retained";
+    /**
+     * What actually happened to the child worktree. Reconciliation never removes it, so it stays
+     * `retained` here; the decision layer rewrites the persisted outcome to `removed` once it
+     * removed the child after a durable merge.
+     */
+    workspace: "retained" | "removed";
   };
   changesetPath: string | null;
 }

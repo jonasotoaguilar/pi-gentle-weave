@@ -13,21 +13,38 @@ afterEach(async () => {
   await harness.cleanup();
 });
 
+const CHANGESET_REF_PREFIX = "refs/pi-workspaces/changesets/";
+
 /**
  * Everything the capture must leave untouched in the child worktree. `status` runs first so its
  * stat-cache refresh happens before the index is read, in both the "before" and the "after" call.
+ * The changeset pin is excluded because retention adds it on purpose; it is asserted on its own.
  */
 async function workerFacts(path: string) {
+  const refs = await git(path, ["for-each-ref", "--format=%(refname) %(objectname)"]);
   return {
     status: await git(path, ["status", "--porcelain"]),
     head: (await git(path, ["rev-parse", "HEAD"])).trim(),
-    refs: (await git(path, ["for-each-ref", "--format=%(refname) %(objectname)"])).trim(),
+    refs: refs
+      .split("\n")
+      .filter((line) => line !== "" && !line.startsWith(CHANGESET_REF_PREFIX))
+      .join("\n"),
     index: await readIndexBytes(path),
   };
 }
 
 function snapshotRef(workspaceId: string): string {
   return `refs/pi-workspaces/snapshots/${workspaceId}`;
+}
+
+function changesetRef(integrationId: string): string {
+  return `refs/pi-workspaces/changesets/${integrationId}`;
+}
+
+/** Every private ref of the clone, so a leaked pin or snapshot is visible. */
+async function privateRefs(path: string): Promise<string[]> {
+  const output = await git(path, ["for-each-ref", "--format=%(refname)", "refs/pi-workspaces/"]);
+  return output.split("\n").filter((ref) => ref !== "");
 }
 
 describe("retainWorkerResult", () => {
@@ -54,7 +71,8 @@ describe("retainWorkerResult", () => {
     expect(retained.unexpectedChanges).toEqual([]);
 
     // The capture used a temporary index: the child's real index, HEAD, branch-free refs and
-    // working-tree status are exactly what they were before.
+    // working-tree status are exactly what they were before. Retention adds exactly one private
+    // ref, the pin asserted below.
     expect(await workerFacts(fixture.workerPath)).toEqual(before);
     expect(existsSync(fixture.workerPath)).toBe(true);
 
@@ -80,6 +98,13 @@ describe("retainWorkerResult", () => {
     expect(record.descriptor.changes.find((change) => change.path === "remove.txt")?.status).toBe(
       "deleted",
     );
+
+    // The result trees are pinned on a private ref named from the integration id, so an
+    // aggressive gc cannot prune them before a late integrate.
+    expect(await privateRefs(fixture.workerPath)).toContain(changesetRef(integrationId));
+    expect(
+      (await git(fixture.repo, ["rev-parse", `${changesetRef(integrationId)}^{tree}`])).trim(),
+    ).toBe(record.descriptor.resultTreeHash);
   });
 
   it("creates no record and removes the child when the delta is empty", async () => {
@@ -123,6 +148,10 @@ describe("retainWorkerResult", () => {
         "refs/pi-workspaces/snapshots/base-snapshot",
       ]),
     ).not.toBeNull();
+    // An empty capture creates no changeset, so it must not leave a pin behind either.
+    expect(await privateRefs(fixture.repo)).not.toContainEqual(
+      expect.stringMatching(CHANGESET_REF_PREFIX),
+    );
   });
 
   it("retains a verify child's source edits for diagnosis and reports them", async () => {

@@ -9,6 +9,9 @@
  *
  * The capture never commits on any branch: `captureChangeset` builds the result tree in a private
  * temporary index, so the child's index, HEAD and working files are exactly what the agent left.
+ * The result commit is pinned on `refs/pi-workspaces/changesets/<integrationId>` (the ref
+ * convention `captureChangeset` already owns), so an aggressive `git gc` cannot prune the retained
+ * result trees before the parent decides.
  */
 
 import type { WorkspaceConfig } from "../config.ts";
@@ -20,7 +23,7 @@ import { defaultStateDir } from "../registry/index.ts";
 import type { IntegrationId, WorkspaceId } from "../types.ts";
 import { deltaPathsOf } from "./integrate.ts";
 import { verifyRoleProtection } from "./roles.ts";
-import { saveChangesetRecord } from "./store.ts";
+import { deleteChangesetRef, saveChangesetRecord } from "./store.ts";
 import type { ChangesetDescriptor, ProtectedChange, VerifierFreshness } from "./types.ts";
 
 export interface RetainWorkerResultOptions {
@@ -85,7 +88,9 @@ export async function retainWorkerResult(
     throw new Error(`the parent workspace of ${child.id} is not registered`);
   }
 
-  const capture = await captureChangeset(child.path, baseTreeHash);
+  // The integration id names the pin of the result trees, so it exists before the capture.
+  const integrationId = newId();
+  const capture = await captureChangeset(child.path, baseTreeHash, { changesetId: integrationId });
   // The delegation records the role that produced the result; the workspace kind records what the
   // child was created for. Both agree in production and the delegation is the primary record.
   const role = delegation?.role ?? child.kind;
@@ -96,6 +101,8 @@ export async function retainWorkerResult(
   };
 
   if (capture.changes.length === 0) {
+    // There is no changeset to retain, so its pin must not outlive this call.
+    await deleteChangesetRef(child.path, integrationId);
     await removeChildWorkspace({
       registry,
       config: options.config,
@@ -108,7 +115,6 @@ export async function retainWorkerResult(
   }
 
   // The integration is created only for a real delta: an empty capture is not a decision.
-  const integrationId = newId();
   registry.integrations.create({
     id: integrationId,
     workspaceId: child.id,

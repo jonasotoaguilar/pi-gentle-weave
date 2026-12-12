@@ -17,6 +17,7 @@ import { isSafeIntegrationPoint } from "./safepoint.ts";
 import {
   type ChangesetRecord,
   changesetDirectory,
+  deleteChangesetRef,
   loadChangesetRecord,
   loadIntegrationOutcome,
   removeChangesetRecord,
@@ -220,6 +221,9 @@ export async function integrateResult(
 
   if (result.applied) {
     setStatus(registry, integration, "merged");
+    // The durable merge already applied the result, so its pin is no longer needed. A failure to
+    // delete it only keeps unreferenced objects alive; it never affects the merge itself.
+    await deleteChangesetRef(options.repoPath, integrationId);
     const cleanup = await settleRetainedChangeset(options, stateDir, integrationId);
     const outcome = makeOutcome(context, {
       status: "merged",
@@ -348,8 +352,17 @@ export async function discardChangeset(
   options: DiscardChangesetOptions,
 ): Promise<DiscardChangesetResult> {
   const stateDir = options.stateDir ?? defaultStateDir();
+  // Read before the record goes away: it names the repository holding the pin.
+  const record = await loadChangesetRecord(stateDir, options.integrationId);
   const removed = await removeChangesetRecord(stateDir, options.integrationId);
   const integration = options.registry.integrations.get(options.integrationId);
+  // Dropping the retained data drops its pin as well; nothing keeps the result trees alive.
+  const repoPath =
+    record?.repoPath ??
+    (integration === null
+      ? null
+      : (options.registry.workspaces.get(integration.workspaceId)?.path ?? null));
+  if (repoPath !== null) await deleteChangesetRef(repoPath, options.integrationId);
   if (integration === null) {
     return { discarded: false, changesetRemoved: removed, integration: null };
   }
