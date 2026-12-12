@@ -138,6 +138,9 @@ export async function relocateWorkspace(options: RelocateOptions): Promise<Reloc
  * child, no pending integration, no unresolved reconciliation, a supported move, a free
  * destination), every applied move is journalled by the relocation itself, and a workspace whose
  * prerequisites still fail keeps its `pendingMove` untouched instead of being moved unsafely.
+ *
+ * Only the repository lock is held: every mutating operation holds that same lock, so exclusion
+ * holds without inverting the parent-then-repository lock order the single-workspace operations use.
  */
 export async function applyPendingMoves(
   options: ReconcileOptions,

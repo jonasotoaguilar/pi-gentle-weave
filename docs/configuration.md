@@ -54,7 +54,10 @@ Isolation policy per classified role. Allowed values: `isolated_write`, `isolate
 |---|---|---|---|
 | `naming.provisionalBranchPrefix` | string | `"workspace/"` | Branch prefix of a new workspace |
 | `naming.baseRef` | string \| null | `null` | Base ref for new workspaces; `null` uses the repository's configured base and then `HEAD` |
-| `naming.renameBranchOnIdentify` | boolean | `false` | Parsed and reported only: no code path renames a branch when an ODD identifies a workspace, and a published branch is never renamed automatically (`tests/core/lifecycle/transitions.test.ts`) |
+
+Branch renaming on ODD identification is deliberately not automated: renaming a branch the moment an
+ODD identifies a workspace would disturb existing Git and stacked-PR workflows, so a branch is only
+renamed by an explicit relocation request, and a published branch is never renamed automatically.
 
 ### `relocation`
 

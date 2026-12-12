@@ -155,10 +155,6 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
         base.naming.provisionalBranchPrefix,
       ),
       baseRef: baseRef(naming.baseRef, base.naming.baseRef),
-      renameBranchOnIdentify: bool(
-        naming.renameBranchOnIdentify,
-        base.naming.renameBranchOnIdentify,
-      ),
     },
     relocation: { deferred: bool(relocation.deferred, base.relocation.deferred) },
     provisioning: {

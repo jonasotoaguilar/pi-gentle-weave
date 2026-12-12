@@ -424,7 +424,6 @@ describe("collectDiagnostics", () => {
       "config.layout.childRoot: .pi-worktrees/.children",
       "config.naming.provisionalBranchPrefix: workspace/",
       "config.naming.baseRef: <none>",
-      "config.naming.renameBranchOnIdentify: no",
       "config.relocation.deferred: yes",
       "config.provisioning.allowlist: <none>",
       "config.provisioning.nodeModules: private",

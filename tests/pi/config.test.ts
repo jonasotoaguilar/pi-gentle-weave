@@ -43,6 +43,18 @@ describe("resolveConfig defaults", () => {
       }),
     );
   });
+
+  it("ignores the removed naming.renameBranchOnIdentify key instead of crashing", () => {
+    const config = resolveConfig(
+      layer({ naming: { renameBranchOnIdentify: true, provisionalBranchPrefix: "wip/" } }),
+    );
+
+    expect(config).not.toHaveProperty("naming.renameBranchOnIdentify");
+    expect(config.naming).toEqual({
+      ...defaultConfig.naming,
+      provisionalBranchPrefix: "wip/",
+    });
+  });
 });
 
 describe("resolveConfig layer merging", () => {
