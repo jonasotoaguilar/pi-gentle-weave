@@ -1,0 +1,629 @@
+/**
+ * Interactive `/workspace` component (PRD 4.6).
+ *
+ * Keyboard-only two-pane manager: the left pane lists persistent workspaces, the right pane lists
+ * the root conversations of the focused workspace with its details above them. Focus decides the
+ * action bar. Nothing mutates on selection alone; every change runs through an explicit action, is
+ * confirmed when destructive, and reports recoverable errors as a message instead of throwing.
+ */
+
+import { matchesKey } from "@earendil-works/pi-tui";
+import { errorMessage } from "./errors.ts";
+import { nextStatusFilter } from "./status.ts";
+import type {
+  ActionResult,
+  CleanupScope,
+  ManagerActions,
+  ManagerComponent,
+  ManagerData,
+  ManagerTheme,
+  ManagerViewState,
+  Pane,
+  SessionRow,
+} from "./types.ts";
+import {
+  DEFAULT_VIEWPORT,
+  type ManagerEntry,
+  renderManager,
+  scrollOffset,
+  selectedEntry,
+  visibleEntries,
+} from "./view.ts";
+
+export interface ManagerComponentOptions {
+  data: ManagerData;
+  actions: ManagerActions;
+  theme: ManagerTheme;
+  done: (value?: unknown) => void;
+  requestRender: () => void;
+  /** Terminal key decoding; defaults to the real Pi TUI decoder. */
+  match?: (data: string, keybinding: string) => boolean;
+  now?: () => number;
+  viewport?: number;
+  initial?: Partial<ManagerViewState>;
+}
+
+type PromptState =
+  | { kind: "new-name"; label: string; value: string }
+  | { kind: "new-base"; label: string; value: string; name: string | null }
+  | { kind: "rename"; label: string; value: string; workspaceId: string }
+  | { kind: "rename-session"; label: string; value: string; sessionId: string };
+
+interface ConfirmState {
+  message: string;
+  run: () => Promise<ActionResult>;
+}
+
+interface ChoiceState {
+  title: string;
+  options: readonly string[];
+  index: number;
+}
+
+interface NoticeState {
+  ok: boolean;
+  message: string;
+}
+
+const SCOPE_OPTIONS = ["Current project", "All registered projects"] as const;
+
+export function createManagerComponent(options: ManagerComponentOptions): ManagerComponent {
+  const match =
+    options.match ??
+    ((data: string, keybinding: string) =>
+      matchesKey(data, keybinding as Parameters<typeof matchesKey>[1]));
+  const now = options.now ?? (() => Date.now());
+  const viewport = options.viewport ?? DEFAULT_VIEWPORT;
+  const theme = options.theme;
+  const actions = options.actions;
+
+  let data = options.data;
+  const view: ManagerViewState = {
+    filter: "active",
+    pane: "workspaces",
+    workspaceIndex: 0,
+    sessionIndex: 0,
+    showExternals: false,
+    ...options.initial,
+  };
+  const offsets = { workspaces: 0, sessions: 0 };
+  let prompt: PromptState | null = null;
+  let choice: ChoiceState | null = null;
+  let confirm: ConfirmState | null = null;
+  let notice: NoticeState | null = null;
+  let busy = false;
+  let pending: Promise<void> = Promise.resolve();
+  let cache: { width: number; revision: number; lines: string[] } | null = null;
+  let revision = 0;
+
+  const entries = (): ReturnType<typeof visibleEntries> =>
+    visibleEntries(data, view.filter, view.showExternals, now());
+
+  const focusedEntry = (): ManagerEntry | null => selectedEntry(entries(), view.workspaceIndex);
+
+  const focusedWorkspace = () => {
+    const entry = focusedEntry();
+    if (entry === null || entry.kind === "external") return null;
+    return entry.workspace;
+  };
+
+  const sessions = (): readonly SessionRow[] => focusedWorkspace()?.sessions ?? [];
+
+  const selectedSession = (): SessionRow | null => sessions()[view.sessionIndex] ?? null;
+
+  function changed(): void {
+    revision += 1;
+    cache = null;
+    options.requestRender();
+  }
+
+  function say(ok: boolean, message: string): void {
+    notice = { ok, message };
+    changed();
+  }
+
+  function clampSelection(): void {
+    const list = entries();
+    if (list.entries.length === 0) {
+      view.workspaceIndex = 0;
+    } else if (view.workspaceIndex >= list.entries.length) {
+      view.workspaceIndex = list.entries.length - 1;
+    }
+    const sessionCount = sessions().length;
+    if (sessionCount === 0) {
+      view.sessionIndex = 0;
+    } else if (view.sessionIndex >= sessionCount) {
+      view.sessionIndex = sessionCount - 1;
+    }
+  }
+
+  function revealWorkspace(): void {
+    const list = entries();
+    const line = list.lines.findIndex((entry) => entry.index === view.workspaceIndex);
+    offsets.workspaces = scrollOffset(
+      offsets.workspaces,
+      Math.max(0, line),
+      viewport,
+      list.lines.length,
+    );
+  }
+
+  function revealSession(): void {
+    offsets.sessions = scrollOffset(
+      offsets.sessions,
+      view.sessionIndex,
+      viewport,
+      sessions().length,
+    );
+  }
+
+  /** Track one action: visible while in flight, then reported and followed by a reload. */
+  function track(work: () => Promise<void>): Promise<void> {
+    busy = true;
+    changed();
+    const next = pending.then(async () => {
+      try {
+        await work();
+      } catch (error) {
+        notice = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      } finally {
+        busy = false;
+        changed();
+      }
+    });
+    pending = next.catch(() => undefined);
+    return next;
+  }
+
+  function runAction(
+    action: () => Promise<ActionResult>,
+    options: { reload?: boolean; reloadAlways?: boolean } = {},
+  ): Promise<void> {
+    return track(async () => {
+      let result: ActionResult;
+      try {
+        result = await action();
+      } catch (error) {
+        result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      notice = { ok: result.ok, message: result.message };
+      const shouldReload = options.reloadAlways === true || (result.ok && options.reload !== false);
+      if (shouldReload) await reload();
+    });
+  }
+
+  async function reload(): Promise<void> {
+    data = await actions.reload();
+    clampSelection();
+    changed();
+  }
+
+  function matchKey(data: string, keybinding: string): boolean {
+    return match(data, keybinding);
+  }
+
+  /** Match one letter from the PRD table in either case. */
+  function pressedLetter(input: string, letter: string): boolean {
+    const lower = letter.toLowerCase();
+    return match(input, lower) || match(input, `shift+${lower}`);
+  }
+
+  function cycleFilter(): void {
+    view.filter = nextStatusFilter(view.filter);
+    view.workspaceIndex = 0;
+    view.sessionIndex = 0;
+    offsets.workspaces = 0;
+    offsets.sessions = 0;
+    changed();
+  }
+
+  function toggleExternals(): void {
+    view.showExternals = !view.showExternals;
+    clampSelection();
+    changed();
+  }
+
+  function focusPane(pane: Pane): void {
+    view.pane = pane;
+    changed();
+  }
+
+  function move(delta: number): void {
+    if (prompt !== null) return;
+    if (choice !== null) {
+      const count = choice.options.length;
+      choice = { ...choice, index: (choice.index + delta + count) % count };
+      changed();
+      return;
+    }
+    if (view.pane === "workspaces") {
+      const count = entries().entries.length;
+      if (count === 0) return;
+      view.workspaceIndex = Math.min(Math.max(view.workspaceIndex + delta, 0), count - 1);
+      view.sessionIndex = 0;
+      offsets.sessions = 0;
+      revealWorkspace();
+    } else {
+      const count = sessions().length;
+      if (count === 0) return;
+      view.sessionIndex = Math.min(Math.max(view.sessionIndex + delta, 0), count - 1);
+      revealSession();
+    }
+    changed();
+  }
+
+  function openPrompt(next: PromptState): void {
+    prompt = next;
+    confirm = null;
+    choice = null;
+    changed();
+  }
+
+  function submitPrompt(): void {
+    const current = prompt;
+    if (current === null) return;
+    prompt = null;
+    switch (current.kind) {
+      case "new-name":
+        openPrompt({
+          kind: "new-base",
+          label: "New workspace base branch or commit (empty for the configured base)",
+          value: "",
+          name: current.value.trim() === "" ? null : current.value.trim(),
+        });
+        return;
+      case "new-base": {
+        const base = current.value.trim() === "" ? null : current.value.trim();
+        void runAction(() => actions.createWorkspace({ name: current.name, base }));
+        return;
+      }
+      case "rename": {
+        const displayName = current.value.trim();
+        if (displayName === "") {
+          changed();
+          return;
+        }
+        void runAction(() => actions.rename(current.workspaceId, displayName));
+        return;
+      }
+      case "rename-session": {
+        const displayName = current.value.trim();
+        if (displayName === "") {
+          changed();
+          return;
+        }
+        void runAction(() => actions.renameSession(current.sessionId, displayName), {
+          reload: false,
+        });
+        return;
+      }
+    }
+  }
+
+  function promptKey(input: string): void {
+    const current = prompt;
+    if (current === null) return;
+    if (matchKey(input, "escape")) {
+      prompt = null;
+      notice = { ok: false, message: "cancelled; nothing was modified." };
+      changed();
+      return;
+    }
+    if (matchKey(input, "enter") || matchKey(input, "return")) {
+      submitPrompt();
+      return;
+    }
+    if (matchKey(input, "backspace")) {
+      prompt = { ...current, value: current.value.slice(0, -1) };
+      changed();
+      return;
+    }
+    if (isPrintable(input)) {
+      prompt = { ...current, value: current.value + input };
+      changed();
+    }
+  }
+
+  function isPrintable(input: string): boolean {
+    if (input.length !== 1) return false;
+    const code = input.codePointAt(0) ?? 0;
+    return code >= 0x20 && code !== 0x7f;
+  }
+
+  function cancelOverlay(): boolean {
+    if (prompt !== null) {
+      prompt = null;
+      say(false, "cancelled; nothing was modified.");
+      return true;
+    }
+    if (choice !== null) {
+      choice = null;
+      say(false, "cancelled; nothing was modified.");
+      return true;
+    }
+    if (confirm !== null) {
+      confirm = null;
+      say(false, "cancelled; nothing was modified.");
+      return true;
+    }
+    return false;
+  }
+
+  function startConfirm(message: string, run: () => Promise<ActionResult>): void {
+    confirm = { message, run };
+    changed();
+  }
+
+  function destroyAction(entry: ManagerEntry): void {
+    if (entry.kind === "external") {
+      say(
+        false,
+        "unmanaged external worktree: explicit adoption is required before managed operations (adoption is not available in this view).",
+      );
+      return;
+    }
+    if (entry.kind === "recovery") {
+      say(
+        false,
+        "recovery item: inspect its history; recovery actions are listed by /workspace-status.",
+      );
+      return;
+    }
+    const workspace = entry.workspace;
+    const suspending = workspace.status !== "suspended";
+    startConfirm(
+      `${suspending ? "Suspend" : "Activate"} workspace ${workspace.displayName}? ${
+        suspending
+          ? "Files, sessions, identity and branch are preserved; active jobs and leases block suspension."
+          : "The workspace returns to its previous lifecycle state."
+      }`,
+      () => actions.suspendOrResume(workspace.id),
+    );
+  }
+
+  function archiveAction(entry: ManagerEntry): void {
+    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+      say(false, "only managed root workspaces can be archived; nothing was modified.");
+      return;
+    }
+    const workspace = entry.workspace;
+    startConfirm(
+      `Archive workspace ${workspace.displayName}? Sessions, branch, files and ODD progress are preserved; removal is guarded separately.`,
+      () => actions.archive(workspace.id),
+    );
+  }
+
+  function renameAction(entry: ManagerEntry): void {
+    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+      say(false, "only managed root workspaces can be renamed; nothing was modified.");
+      return;
+    }
+    openPrompt({
+      kind: "rename",
+      label: `Rename workspace ${entry.workspace.displayName} (empty cancels)`,
+      value: "",
+      workspaceId: entry.workspace.id,
+    });
+  }
+
+  function moveAction(entry: ManagerEntry): void {
+    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+      say(
+        false,
+        "the current conversation can only move to a managed workspace; nothing was modified.",
+      );
+      return;
+    }
+    void runAction(() => actions.moveConversation(entry.workspace.id));
+  }
+
+  function cleanupAction(): void {
+    choice = { title: "Cleanup scope", options: SCOPE_OPTIONS, index: 0 };
+    changed();
+  }
+
+  function submitChoice(): void {
+    const current = choice;
+    if (current === null) return;
+    choice = null;
+    const scope: CleanupScope = current.index === 0 ? "project" : "global";
+    const scopeLabel = current.index === 0 ? "the current project" : "all registered projects";
+    void track(async () => {
+      let preview: ActionResult & { token?: unknown };
+      try {
+        preview = await actions.previewCleanup(scope);
+      } catch (error) {
+        preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      if (!preview.ok) {
+        notice = { ok: false, message: preview.message };
+        return;
+      }
+      const token = preview.token;
+      confirm = {
+        message: `${preview.message}. Remove eligible provisional workspaces in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
+        run: () => actions.executeCleanup(scope, token),
+      };
+      changed();
+    });
+  }
+
+  function workspacesKey(input: string): void {
+    const entry = focusedEntry();
+    if (pressedLetter(input, "N")) {
+      openPrompt({
+        kind: "new-name",
+        label: "New workspace name (empty for an automatic provisional name)",
+        value: "",
+      });
+      return;
+    }
+    if (pressedLetter(input, "F")) {
+      cycleFilter();
+      return;
+    }
+    if (pressedLetter(input, "A")) {
+      toggleExternals();
+      return;
+    }
+    if (pressedLetter(input, "S")) {
+      if (entry === null) {
+        say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      destroyAction(entry);
+      return;
+    }
+    if (pressedLetter(input, "R")) {
+      if (entry === null) {
+        say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      renameAction(entry);
+      return;
+    }
+    if (pressedLetter(input, "D")) {
+      if (entry === null) {
+        say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      archiveAction(entry);
+      return;
+    }
+    if (pressedLetter(input, "C")) {
+      cleanupAction();
+      return;
+    }
+    if (matchKey(input, "enter") || matchKey(input, "return")) {
+      if (entry === null) {
+        say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      moveAction(entry);
+    }
+  }
+
+  function sessionsKey(input: string): void {
+    const workspace = focusedWorkspace();
+    if (pressedLetter(input, "N")) {
+      if (workspace === null) {
+        say(false, "select a managed workspace before starting a conversation.");
+        return;
+      }
+      void runAction(() => actions.newConversation(workspace.id), { reload: false });
+      return;
+    }
+    if (pressedLetter(input, "R")) {
+      const session = selectedSession();
+      if (session === null) {
+        say(false, "no conversation is selected; nothing was modified.");
+        return;
+      }
+      openPrompt({
+        kind: "rename-session",
+        label: `Rename conversation ${session.name} (empty cancels)`,
+        value: "",
+        sessionId: session.id,
+      });
+      return;
+    }
+    if (matchKey(input, "enter") || matchKey(input, "return")) {
+      const session = selectedSession();
+      if (session === null) {
+        say(false, "no conversation is selected; nothing was modified.");
+        return;
+      }
+      void runAction(() => actions.resumeSession(session.id), { reload: false });
+    }
+  }
+
+  function handleInput(input: string): void {
+    if (busy) return;
+    if (prompt !== null) {
+      promptKey(input);
+      return;
+    }
+
+    if (choice !== null) {
+      if (matchKey(input, "escape")) {
+        choice = null;
+        say(false, "cancelled; nothing was modified.");
+        return;
+      }
+      if (matchKey(input, "enter") || matchKey(input, "return")) {
+        submitChoice();
+        return;
+      }
+      if (matchKey(input, "up")) move(-1);
+      if (matchKey(input, "down")) move(1);
+      return;
+    }
+
+    if (confirm !== null) {
+      if (matchKey(input, "escape") || pressedLetter(input, "N")) {
+        cancelOverlay();
+        return;
+      }
+      if (pressedLetter(input, "Y") || matchKey(input, "enter") || matchKey(input, "return")) {
+        const pendingConfirm = confirm;
+        confirm = null;
+        void runAction(pendingConfirm.run, { reloadAlways: true });
+      }
+      return;
+    }
+
+    if (matchKey(input, "escape")) {
+      options.done();
+      return;
+    }
+    if (matchKey(input, "tab")) {
+      focusPane(view.pane === "workspaces" ? "sessions" : "workspaces");
+      return;
+    }
+    if (matchKey(input, "up")) {
+      move(-1);
+      return;
+    }
+    if (matchKey(input, "down")) {
+      move(1);
+      return;
+    }
+
+    if (view.pane === "workspaces") workspacesKey(input);
+    else sessionsKey(input);
+  }
+
+  return {
+    render(width: number): string[] {
+      if (cache !== null && cache.width === width && cache.revision === revision) {
+        return cache.lines;
+      }
+      const lines = renderManager({
+        data,
+        view,
+        offsets,
+        width,
+        theme,
+        viewport,
+        now: now(),
+        prompt: prompt === null ? null : { label: prompt.label, value: prompt.value },
+        choice,
+        confirm: confirm === null ? null : { message: confirm.message },
+        notice,
+        busy,
+      });
+      cache = { width, revision, lines };
+      return lines;
+    },
+    handleInput,
+    invalidate(): void {
+      cache = null;
+    },
+    state(): ManagerViewState {
+      return { ...view };
+    },
+    settled(): Promise<void> {
+      return pending;
+    },
+  };
+}

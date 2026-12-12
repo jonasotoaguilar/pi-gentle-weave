@@ -1,17 +1,26 @@
 /**
  * `/workspace` manager entry point (PRD 4.6).
  *
- * The two-pane TUI is a separate task (T10). This module is the typed seam the command calls:
- * `createWorkspaceManager` decides how the manager opens, and `workspaceListLines` renders the
- * minimal registry list used until the TUI lands. The list never mutates state.
+ * The command calls `createWorkspaceManager`, which opens the two-pane TUI through the public
+ * `ctx.ui.custom()` surface with data loaded once. When the host has no interactive TUI surface, or
+ * the manager cannot load, it reports a readable reason and the command falls back to the plain
+ * registry list. The list never mutates state.
  */
 
+import { externalWorktrees } from "../core/lifecycle/index.ts";
 import type { PiContext } from "./api.ts";
 import type { RuntimeState } from "./runtime.ts";
+import {
+  createManagerActions,
+  createManagerComponent,
+  loadManagerData,
+  type ManagerCustomUi,
+  type ManagerData,
+} from "./tui/index.ts";
 
 export type WorkspaceManagerOutcome = { kind: "closed" } | { kind: "unavailable"; reason: string };
 
-/** The manager contract the T10 TUI will implement. */
+/** The manager contract the command uses. */
 export interface WorkspaceManager {
   open(): Promise<WorkspaceManagerOutcome>;
 }
@@ -21,14 +30,86 @@ export interface WorkspaceManagerContext {
   ctx: PiContext;
 }
 
-export const MANAGER_UNWIRED_REASON =
-  "the interactive /workspace manager is not wired in this build (tracked as T10); showing the registry list instead.";
+/** Reason reported when the host cannot open a custom TUI; the command then shows the registry list. */
+export const MANAGER_FALLBACK_REASON =
+  "the interactive /workspace manager needs the Pi TUI surface (ctx.ui.custom) and is unavailable in this host; showing the registry list instead.";
 
-/** Default manager: no TUI yet, so the command falls back to the plain list view. */
-export function createWorkspaceManager(_context: WorkspaceManagerContext): WorkspaceManager {
+type CustomUi = NonNullable<ManagerCustomUi["custom"]>;
+
+/** `ctx.ui.custom` when the host provides it; never assumed. */
+function customUi(ctx: PiContext): CustomUi | null {
+  const candidate = (ctx.ui as unknown as ManagerCustomUi).custom;
+  return typeof candidate === "function" ? candidate.bind(ctx.ui) : null;
+}
+
+function viewportFor(rows: number): number {
+  return Math.max(3, Math.min(12, rows - 14));
+}
+
+export function createWorkspaceManager(context: WorkspaceManagerContext): WorkspaceManager {
   return {
-    async open() {
-      return { kind: "unavailable", reason: MANAGER_UNWIRED_REASON };
+    async open(): Promise<WorkspaceManagerOutcome> {
+      const { state, ctx } = context;
+      const custom = customUi(ctx);
+      if (custom === null) return { kind: "unavailable", reason: MANAGER_FALLBACK_REASON };
+
+      let data: ManagerData;
+      try {
+        data = await loadManagerData({
+          registry: state.registry,
+          repositoryId: state.repository?.id ?? null,
+          sessionId: state.sessionId,
+          currentWorkspaceId: state.binding.kind === "managed" ? state.binding.workspace.id : null,
+          now: () => Date.now(),
+          externalWorktrees: async () => {
+            if (state.reconcile !== null) return state.reconcile.external;
+            if (state.repository === null || state.registry === null) return [];
+            return await externalWorktrees({
+              repoPath: state.repository.primaryPath,
+              registry: state.registry,
+            });
+          },
+        });
+      } catch (error) {
+        return {
+          kind: "unavailable",
+          reason: `the workspace manager could not load registry data: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        };
+      }
+      if (data.unavailable !== null) {
+        return { kind: "unavailable", reason: data.unavailable };
+      }
+
+      const actions = createManagerActions(state);
+      try {
+        await custom(
+          (tui, theme, keybindings, done) =>
+            createManagerComponent({
+              data,
+              actions,
+              theme,
+              done,
+              requestRender: () => tui.requestRender(),
+              match: (input, keybinding) => keybindings.matches(input, keybinding),
+              viewport: viewportFor(tui.terminal?.rows ?? 24),
+            }),
+          {
+            overlay: true,
+            blocked: { kind: "question", message: "workspace manager" },
+            overlayOptions: { anchor: "center", width: "90%", minWidth: 60, maxHeight: "85%" },
+          },
+        );
+      } catch (error) {
+        return {
+          kind: "unavailable",
+          reason: `the interactive manager could not open: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        };
+      }
+      return { kind: "closed" };
     },
   };
 }

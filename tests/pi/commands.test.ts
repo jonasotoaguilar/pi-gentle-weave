@@ -73,7 +73,7 @@ describe("workspace commands", () => {
     const report = ctx.notifications.map((notice) => notice.message).join("\n");
     expect(report).toContain(workspace.displayName);
     expect(report).toContain(workspace.path);
-    expect(report).toContain("T10");
+    expect(report).toContain("showing the registry list instead");
   });
 
   it("/workspace-new creates a durable named workspace", async () => {
