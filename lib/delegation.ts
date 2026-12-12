@@ -356,6 +356,11 @@ function registeredParent(
  * instead of being marked running, so a dead worktree is never resumed silently. The same holds
  * for a retained result whose child row is gone: `continuationPlan` can no longer name it, so the
  * missing registration is refused here, before the plan is trusted.
+ *
+ * The execution status is deliberately not a reason to refuse here: a delegation already `running`
+ * is the case this call recovers, because an abandoned continued attempt never reports a result on
+ * its own. `continuationRefusalUnderLock` re-reads it and accepts the same status, refusing only
+ * `queued`.
  */
 async function resumeContinuedDelegation(
   state: RuntimeState,
@@ -570,8 +575,15 @@ type ResumeDecision = Extract<EntryDecision, { kind: "resume" }>;
 /** How long a continuation waits for a parent's reconciliation lock before it gives up. */
 const CONTINUATION_LOCK_WAIT_MS = 250;
 
-/** Execution statuses of a delegation another attempt already claimed. */
-const CLAIMED_EXECUTIONS: readonly ExecutionStatus[] = ["queued", "running"];
+/**
+ * Execution status that still keeps a continuation from starting.
+ *
+ * A `running` delegation is not one of them: the mark itself is idempotent and every guard that
+ * matters reads the same field, so re-marking an attempt that is already running is the only way a
+ * continuation abandoned without a terminal result is ever recovered. A `queued` delegation has not
+ * started yet, so resuming it would mark over an attempt that never ran.
+ */
+const UNSTARTED_EXECUTIONS: readonly ExecutionStatus[] = ["queued"];
 
 /**
  * Why a continuation is refused while another operation holds the parent workspace's lock.
@@ -587,29 +599,35 @@ function parentWorkspaceLockedRefusal(path: string | null): string {
 /**
  * Why a continuation is refused over an integration still claimed as `integrating`.
  *
- * The parent lock is free, so no operation is publishing it right now: the claim was left behind
- * by a decision that did not settle it, which a repeated decision over that integration clears
- * while the retained data is intact.
+ * A free parent lock does not prove the decision behind the claim stopped: the claim is written
+ * under that lock, but a decision may still be working on the state it read, and a decision that
+ * was interrupted leaves the same row. The message says what the row records and what may explain
+ * it, never which one it is.
  */
 function interruptedDecisionRefusal(integrationId: IntegrationId | null): string {
   const subject =
     integrationId === null
-      ? "an integration of this delegation is still claimed as integrating"
-      : `integration ${integrationId} of this delegation is still claimed as integrating`;
-  return `pi-workspaces refused this continuation: ${subject} although no operation holds the parent workspace's lock, so an earlier decision on this retained result may have been interrupted: nothing was changed, and running workspace_reconcile on that integration again settles it before the continuation is repeated.`;
+      ? "an integration of this delegation is marked integrating"
+      : `integration ${integrationId} of this delegation is marked integrating`;
+  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, workspace_reconcile on that integration settles it while the retained data is intact.`;
 }
 
 /**
- * Why a continuation is refused because what it checked before the lock no longer holds.
+ * Why a continuation is refused for something its locked re-read found.
  *
- * Only the in-lock recheck can observe this: the continuation read its state, waited for the lock
- * and another operation changed the result in between.
+ * The message states only what that read proves and names no moment of change: some of these facts
+ * were already true before the continuation was called, and the lock cannot tell when they held.
  */
-function continuationChangedRefusal(detail: string): string {
-  return `pi-workspaces refused this continuation: ${detail} while it was waiting for the parent workspace's lock, so nothing was changed: the delegation keeps its recorded status and no retained result is resumed. Delegate a fresh worker, or repeat the continuation once the parent's decisions over this result have settled.`;
+function continuationLockedRefusal(found: string): string {
+  return `pi-workspaces refused this continuation: when it was re-read under the parent workspace's lock, ${found}, so nothing was changed: the delegation keeps its recorded status and no retained result is resumed. Delegate a fresh worker, or repeat the continuation once the parent's decisions over this result have settled.`;
 }
 
-/** The integration of this delegation that is being published right now, if any. */
+/** Why a continuation is refused because the retained result of its delegation is already decided. */
+function continuationDecidedRefusal(status: IntegrationStatus): string {
+  return continuationLockedRefusal(`its retained result was already ${status}`);
+}
+
+/** The integration of this delegation that is still marked `integrating`, if any. */
 function inFlightIntegrationOf(
   registry: Registry,
   delegationId: DelegationId,
@@ -625,24 +643,48 @@ function inFlightIntegrationOf(
   );
 }
 
+/** What the blocking probe of one retained changeset pin proved. */
+type PinState = { kind: "present" } | { kind: "absent" } | { kind: "unknown"; reason: string };
+
 /**
  * Whether the retained result of one integration is still pinned, read synchronously.
  *
  * Retention pins the result trees on `refs/pi-workspaces/changesets/<integrationId>` and a decision
  * drops that pin with the retained data, so its absence means there is no retained result left to
- * resume. The continuation's critical section is synchronous by design, so Git is asked with a
- * blocking spawn (a few milliseconds) instead of widening the lock across an await.
+ * resume. The probe keeps fixed arguments, no shell and the child worktree as its working directory,
+ * and it runs with a blocking spawn because the continuation's critical section is synchronous by
+ * design (a few milliseconds instead of widening the lock across an await).
+ *
+ * `rev-parse --verify --quiet` exits 1 for a ref it cannot resolve, and that exit alone proves the
+ * pin is absent. A Git that could not be spawned, or that failed for another reason, proves nothing
+ * about the pin: it is reported as unverified with its own reason so the caller fails closed
+ * instead of claiming the retained changeset is gone.
  */
-function changesetPinExists(childPath: string, integrationId: IntegrationId): boolean {
+function changesetPinState(childPath: string, integrationId: IntegrationId): PinState {
   try {
     execFileSync(
       "git",
       ["rev-parse", "--verify", "--quiet", `refs/pi-workspaces/changesets/${integrationId}`],
       { cwd: childPath, stdio: "ignore" },
     );
-    return true;
-  } catch {
-    return false;
+    return { kind: "present" };
+  } catch (error) {
+    const failure = error as {
+      status?: number | null;
+      code?: string | number;
+      signal?: string | null;
+    };
+    if (failure.status === 1) return { kind: "absent" };
+    if (typeof failure.status === "number") {
+      return { kind: "unknown", reason: `git exited with status ${failure.status}` };
+    }
+    if (typeof failure.code === "string") {
+      return { kind: "unknown", reason: `git could not be spawned (${failure.code})` };
+    }
+    if (typeof failure.signal === "string") {
+      return { kind: "unknown", reason: `git was terminated by ${failure.signal}` };
+    }
+    return { kind: "unknown", reason: "git failed without an exit status" };
   }
 }
 
@@ -650,34 +692,35 @@ function changesetPinExists(childPath: string, integrationId: IntegrationId): bo
  * Re-check, under the parent lock, everything the continuation decided on state it read before it.
  *
  * Returns the refusal that leaves every row, worktree and ref untouched, or null when the resumed
- * attempt may be marked `running`. Every read is synchronous, so no other operation of this process
- * can run between the check and the write.
+ * attempt may be marked `running`. A delegation already `running` is accepted: marking it again is
+ * idempotent and every guard reads the same field. Every read is synchronous, so no other operation
+ * of this process can run between the check and the write.
  */
 function continuationRefusalUnderLock(state: RuntimeState, resume: ResumeDecision): string | null {
   const registry = state.registry;
   if (registry === null) return null;
   const delegation = registry.delegations.get(resume.delegationId);
   if (delegation === null) {
-    return continuationChangedRefusal("its delegation row was removed");
+    return continuationLockedRefusal("its delegation row was no longer there");
   }
-  if (CLAIMED_EXECUTIONS.includes(delegation.executionStatus)) {
-    return continuationChangedRefusal(`its delegation is now ${delegation.executionStatus}`);
+  if (UNSTARTED_EXECUTIONS.includes(delegation.executionStatus)) {
+    return continuationLockedRefusal(
+      `its delegation was recorded as ${delegation.executionStatus}, so it never started`,
+    );
   }
   if (delegation.childWorkspaceId !== resume.childWorkspaceId) {
-    return continuationChangedRefusal("its delegation now names another child worktree");
+    return continuationLockedRefusal("its delegation named another child worktree");
   }
   if (delegation.integrationStatus === "integrating") {
     const claim = inFlightIntegrationOf(registry, delegation.id, resume.childWorkspaceId);
     return interruptedDecisionRefusal(claim?.id ?? null);
   }
   if (!UNDECIDED_INTEGRATIONS.includes(delegation.integrationStatus)) {
-    return continuationChangedRefusal(
-      `the retained result was decided (its integration is ${delegation.integrationStatus})`,
-    );
+    return continuationDecidedRefusal(delegation.integrationStatus);
   }
   const child = registry.workspaces.get(resume.childWorkspaceId);
   if (child === null) {
-    return continuationChangedRefusal("the child worktree it would resume is no longer registered");
+    return continuationLockedRefusal("the child worktree it would resume was no longer registered");
   }
   const reasons = livenessReasons(child, () => directoryExistsSync(child.path));
   if (reasons.length > 0) return deadContinuedChildRefusal(child.path, reasons);
@@ -690,12 +733,25 @@ function continuationRefusalUnderLock(state: RuntimeState, resume: ResumeDecisio
     integrations
       .filter((integration) => UNDECIDED_INTEGRATIONS.includes(integration.status))
       .at(-1) ?? null;
-  // A decided integration already dropped its pin with the retained data; an unreadable pin means
-  // the same thing for this continuation: there is no retained result left to continue.
-  if (retained === null || !changesetPinExists(child.path, retained.id)) {
-    return continuationChangedRefusal("its retained changeset is gone");
+  if (retained === null) {
+    // Nothing undecided is recorded for this delegation: name the status of what it has left, or
+    // say that nothing was recorded, instead of claiming a missing pin nothing was asked about.
+    const last = integrations.at(-1) ?? null;
+    return last === null
+      ? continuationLockedRefusal("no retained result of this delegation was recorded")
+      : continuationDecidedRefusal(last.status);
   }
-  return null;
+  const pin = changesetPinState(child.path, retained.id);
+  switch (pin.kind) {
+    case "present":
+      return null;
+    case "absent":
+      return continuationLockedRefusal("its retained changeset is no longer there");
+    case "unknown":
+      return continuationLockedRefusal(
+        `its retained changeset could not be verified (${pin.reason})`,
+      );
+  }
 }
 
 /**

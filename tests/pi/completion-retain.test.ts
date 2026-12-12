@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import type { PiToolInfo } from "../../lib/api.ts";
+import type { PiNotice, PiToolInfo } from "../../lib/api.ts";
 import { childPlans } from "../../lib/cleanup/children.ts";
 import { interceptDelegation } from "../../lib/delegation.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
@@ -178,6 +178,57 @@ function changesetRef(integrationId: string): string {
 
 async function refExists(ref: string): Promise<boolean> {
   return (await tryGit(parent.path, ["rev-parse", "--verify", "--quiet", ref])) !== null;
+}
+
+/** Every integration row of the registry, oldest first per workspace. */
+function integrationRows() {
+  return fixture.registry.workspaces
+    .list()
+    .flatMap((workspace) => fixture.registry.integrations.listForWorkspace(workspace.id));
+}
+
+/**
+ * Everything a refused continuation must leave exactly as it was.
+ *
+ * The retained-state rows are read back from the registry, the parent's HEAD, tree, status and
+ * worktree list from Git, and each named child directory and changeset pin from disk. The database
+ * files are not compared byte for byte: every tool call, refused or not, renews the session's
+ * writer lease, so the registry legitimately gains that one heartbeat page.
+ */
+async function noWriteFacts(input: {
+  children: readonly string[];
+  integrations: readonly string[];
+}) {
+  return {
+    delegations: fixture.registry.delegations.list(),
+    workspaces: fixture.registry.workspaces.list(),
+    integrations: integrationRows(),
+    parent: {
+      head: (await git(parent.path, ["rev-parse", "HEAD"])).trim(),
+      tree: (await git(parent.path, ["rev-parse", "HEAD^{tree}"])).trim(),
+      status: (await git(parent.path, ["status", "--porcelain=v2"])).trimEnd(),
+      worktrees: await git(parent.path, ["worktree", "list", "--porcelain"]),
+    },
+    children: input.children.map((path) => [path, existsSync(path)] as const),
+    refs: await Promise.all(
+      input.integrations.map(
+        async (id) => [changesetRef(id), await refExists(changesetRef(id))] as const,
+      ),
+    ),
+  };
+}
+
+/**
+ * `noWriteFacts` with the delegation marks blanked, for the one entry a non-strict batch accepts:
+ * re-marking it `running` writes only those two columns of that one row.
+ */
+function withoutWrittenMarks(facts: Awaited<ReturnType<typeof noWriteFacts>>) {
+  return {
+    ...facts,
+    delegations: facts.delegations.map(
+      ({ executionStatus: _status, updatedAt: _at, ...row }) => row,
+    ),
+  };
 }
 
 /**
@@ -428,7 +479,11 @@ describe("continuing a retained worker", () => {
    * Issue continuations through the same intercept path, with `interleave` awaited between their
    * pre-lock checks and the parent lock. Nothing else about the call differs from `cont`.
    */
-  async function contWithGap(taskIds: readonly string[], interleave: () => Promise<void>) {
+  async function contWithGap(
+    taskIds: readonly string[],
+    interleave: () => Promise<void>,
+    report?: (notice: PiNotice) => void,
+  ) {
     const entries = taskIds.map((taskId) => ({
       task_id: taskId,
       prompt: "fix the defect in the same workspace",
@@ -441,6 +496,7 @@ describe("continuing a retained worker", () => {
       toolName: CONTINUE_TOOL,
       toolInput,
       beforeClaimContinuations: interleave,
+      ...(report === undefined ? {} : { report }),
     });
     return { input: toolInput, result };
   }
@@ -742,9 +798,19 @@ describe("continuing a retained worker", () => {
 
     expect(result).toMatchObject({ block: true });
     const staleReason = (result as { reason: string }).reason;
-    expect(staleReason).toContain("interrupted");
+    // The claim is all the row proves: the message reports it and the possibilities it leaves,
+    // never which one happened.
+    expect(staleReason).toContain(`integration ${worker.integrationId}`);
+    expect(staleReason).toContain("marked integrating");
+    expect(staleReason).toContain("may still be running");
+    expect(staleReason).toContain("may have been interrupted");
+    expect(staleReason).toContain("nothing was changed");
+    expect(staleReason).toContain("Repeat the continuation");
     expect(staleReason).toContain("workspace_reconcile");
     expect(staleReason).toContain("settles it");
+    expect(staleReason).toContain("retained data is intact");
+    expect(staleReason).not.toContain("an earlier decision");
+    expect(staleReason).not.toContain("while it was waiting");
     expect(input).toEqual({ task_id: "task-31", prompt: "fix the defect in the same workspace" });
     expect(executionOf(worker.delegationId)).toBe("succeeded");
     expect(existsSync(worker.childPath)).toBe(true);
@@ -757,19 +823,168 @@ describe("continuing a retained worker", () => {
     expect(merged.status).toBe("merged");
   });
 
-  it("refuses a continuation whose retained result was integrated while it waited", async () => {
+  it("reports a decided integration even when its pin still exists", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-decided-row");
+    const { result } = await contWithGap(["task-decided-row"], async () => {
+      fixture.registry.integrations.setStatus(worker.integrationId, "merged");
+    });
+    expect(result).toMatchObject({ block: true, reason: expect.stringContaining("merged") });
+    const reason = (result as { reason: string }).reason;
+    // The row says decided, not gone: the intact pin is not evidence of a missing changeset.
+    expect(reason).toContain("its retained result was already merged");
+    expect(reason).not.toContain("changeset is gone");
+    expect(reason).not.toContain("no longer there");
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+  });
+
+  it("refuses a continuation whose retained pin cannot be verified, and changes nothing", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-pin-unverified");
+    const snapshot = await noWriteFacts({
+      children: [worker.childPath],
+      integrations: [worker.integrationId],
+    });
+    const pathBefore = process.env.PATH;
+    let result: unknown;
+    try {
+      // Git is the only thing the critical section spawns, so a PATH without it leaves the pin
+      // unverifiable without touching the repo, the child or the machine's configuration.
+      process.env.PATH = fixture.root;
+      result = (await cont("task-pin-unverified")).result;
+    } finally {
+      process.env.PATH = pathBefore;
+    }
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    // Fail closed on the probe, never report its failure as a missing changeset.
+    expect(reason).toContain("could not be verified");
+    expect(reason).toContain("ENOENT");
+    expect(reason).toContain("nothing was changed");
+    expect(reason).not.toContain("no longer there");
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
+  });
+
+  it("refuses a continuation of a delegation that never started", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-queued");
+    fixture.registry.delegations.setExecutionStatus(worker.delegationId, "queued");
+    const snapshot = await noWriteFacts({
+      children: [worker.childPath],
+      integrations: [worker.integrationId],
+    });
+
+    const { input, result } = await cont("task-queued");
+
+    expect(result).toMatchObject({ block: true });
+    const reason = (result as { reason: string }).reason;
+    expect(reason).toContain("recorded as queued");
+    expect(reason).toContain("nothing was changed");
+    expect(input).toEqual({
+      task_id: "task-queued",
+      prompt: "fix the defect in the same workspace",
+    });
+    expect(executionOf(worker.delegationId)).toBe("queued");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
+  });
+
+  it("recovers a delegation an abandoned continuation left running in strict mode", async () => {
+    await start({ piWorkspaces: { strict: true } });
+    const worker = await retainedWorker("task-abandoned");
+    expect((await cont("task-abandoned")).result).toBeUndefined();
+    expect(executionOf(worker.delegationId)).toBe("running");
+
+    // The attempt is abandoned: it never reports a terminal result. Repeating the continuation is
+    // the documented recovery path, and it is idempotent over the running mark.
+    const { input, result } = await cont("task-abandoned");
+
+    expect(result).toBeUndefined();
+    expect(input).toEqual({
+      task_id: "task-abandoned",
+      prompt: "fix the defect in the same workspace",
+    });
+    expect(executionOf(worker.delegationId)).toBe("running");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+
+    // The recovered attempt then finishes: the delegation leaves running and integrates.
+    await writeFileAt(worker.childPath, "docs.md", "recovered pass\n");
+    const block = await complete("task-abandoned", "completed");
+    expect(block).toContain(worker.childPath);
+    expect(executionOf(worker.delegationId)).toBe("succeeded");
+    const pending = (await integrationFor(worker.childWorkspaceId)).filter(
+      (integration) => integration.status === "pending",
+    );
+    const current = pending[0];
+    if (current === undefined) throw new Error("expected one pending integration");
+    const merged = await integrateRetained(decisionOptions(current.id));
+    expect(merged.status).toBe("merged");
+    expect(merged.removedPath).toBe(worker.childPath);
+  });
+
+  it.each([true, false])(
+    "accepts a second continuation that finds the first one running (strict: %s)",
+    async (strict) => {
+      await start({ piWorkspaces: { strict } });
+      const worker = await retainedWorker("task-concurrent");
+
+      // The first continuation completes inside the gap, before the second takes the lock: the
+      // second therefore re-reads `running`, which is not a reason to refuse it.
+      const notices: string[] = [];
+      const { result } = await contWithGap(
+        ["task-concurrent"],
+        async () => {
+          expect((await cont("task-concurrent")).result).toBeUndefined();
+          expect(executionOf(worker.delegationId)).toBe("running");
+        },
+        (notice) => notices.push(notice.message),
+      );
+
+      expect(result).toBeNull();
+      expect(notices).toEqual([]);
+      expect(executionOf(worker.delegationId)).toBe("running");
+      expect(existsSync(worker.childPath)).toBe(true);
+      expect(await refExists(changesetRef(worker.integrationId))).toBe(true);
+      expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe(
+        "pending",
+      );
+    },
+  );
+
+  it("refuses a continuation whose retained result was integrated before it took the lock", async () => {
     await start({ piWorkspaces: { strict: true } });
     const worker = await retainedWorker("task-33");
     const before = executionOf(worker.delegationId);
     const outcomes: Array<Awaited<ReturnType<typeof integrateRetained>>> = [];
+    let snapshot: Awaited<ReturnType<typeof noWriteFacts>> | null = null;
 
     const { input, result } = await contWithGap(["task-33"], async () => {
       outcomes.push(await integrateRetained(decisionOptions(worker.integrationId)));
+      // The decision completed by the time the continuation reaches its locked re-read: every
+      // fact below is what the refused call must leave exactly as it was.
+      snapshot = await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      });
     });
     const [merged] = outcomes;
 
-    // The decision completed while the continuation waited: child removed, pin dropped, and the
-    // parent really received the result. The continuation must not mark the delegation running.
+    // The decision ran first: child removed, pin dropped, and the parent really received the
+    // result. The continuation must not mark the delegation running.
     expect(merged?.status).toBe("merged");
     expect(merged?.removedPath).toBe(worker.childPath);
     expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("task-33 first pass\n");
@@ -779,21 +994,34 @@ describe("continuing a retained worker", () => {
     expect(result).toMatchObject({ block: true });
     const reason = (result as { reason: string }).reason;
     expect(reason).toContain("nothing was changed");
-    expect(reason).toContain("decided");
+    expect(reason).toContain("when it was re-read under the parent workspace's lock");
+    expect(reason).toContain("its retained result was already merged");
+    expect(reason).not.toContain("while it was waiting");
     expect(input).toEqual({ task_id: "task-33", prompt: "fix the defect in the same workspace" });
     expect(executionOf(worker.delegationId)).toBe(before);
     expect(executionOf(worker.delegationId)).not.toBe("running");
     expect(fixture.registry.delegations.get(worker.delegationId)?.integrationStatus).toBe("merged");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
   });
 
-  it("refuses a continuation whose retained result was discarded while it waited", async () => {
+  it("refuses a continuation whose retained result was discarded before it took the lock", async () => {
     await start({ piWorkspaces: { strict: true } });
     const worker = await retainedWorker("task-34");
     const before = executionOf(worker.delegationId);
     const outcomes: Array<Awaited<ReturnType<typeof discardRetained>>> = [];
+    let snapshot: Awaited<ReturnType<typeof noWriteFacts>> | null = null;
 
     const { input, result } = await contWithGap(["task-34"], async () => {
       outcomes.push(await discardRetained(decisionOptions(worker.integrationId)));
+      snapshot = await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      });
     });
     const [dropped] = outcomes;
 
@@ -805,10 +1033,18 @@ describe("continuing a retained worker", () => {
     expect(result).toMatchObject({ block: true });
     const reason = (result as { reason: string }).reason;
     expect(reason).toContain("nothing was changed");
-    expect(reason).toContain("decided");
+    expect(reason).toContain("when it was re-read under the parent workspace's lock");
+    expect(reason).toContain("its retained result was already discarded");
+    expect(reason).not.toContain("while it was waiting");
     expect(input).toEqual({ task_id: "task-34", prompt: "fix the defect in the same workspace" });
     expect(executionOf(worker.delegationId)).toBe(before);
     expect(executionOf(worker.delegationId)).not.toBe("running");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
   });
 
   it("refuses a continuation whose retained result was discarded through workspace_reconcile", async () => {
@@ -816,9 +1052,14 @@ describe("continuing a retained worker", () => {
     const worker = await retainedWorker("task-35");
     const before = executionOf(worker.delegationId);
     let decided = "";
+    let snapshot: Awaited<ReturnType<typeof noWriteFacts>> | null = null;
 
     const { input, result } = await contWithGap(["task-35"], async () => {
       decided = await reconcile({ action: "discard", id: worker.integrationId });
+      snapshot = await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      });
     });
 
     expect(decided.toLowerCase()).toContain("discard");
@@ -828,13 +1069,21 @@ describe("continuing a retained worker", () => {
     expect(result).toMatchObject({ block: true });
     const reason = (result as { reason: string }).reason;
     expect(reason).toContain("nothing was changed");
-    expect(reason).toContain("decided");
+    expect(reason).toContain("when it was re-read under the parent workspace's lock");
+    expect(reason).toContain("its retained result was already discarded");
+    expect(reason).not.toContain("while it was waiting");
     expect(input).toEqual({ task_id: "task-35", prompt: "fix the defect in the same workspace" });
     expect(executionOf(worker.delegationId)).toBe(before);
     expect(executionOf(worker.delegationId)).not.toBe("running");
+    expect(
+      await noWriteFacts({
+        children: [worker.childPath],
+        integrations: [worker.integrationId],
+      }),
+    ).toEqual(snapshot);
   });
 
-  it("marks the continuation running when nothing was decided while it waited", async () => {
+  it("marks the continuation running when nothing was decided before it took the lock", async () => {
     await start();
     const worker = await retainedWorker("task-36");
 
@@ -858,23 +1107,43 @@ describe("continuing a retained worker", () => {
       const kept = await retainedWorker("task-38");
       const decidedBefore = executionOf(decided.delegationId);
       const keptBefore = executionOf(kept.delegationId);
+      const notices: string[] = [];
+      let snapshot: Awaited<ReturnType<typeof noWriteFacts>> | null = null;
 
-      const { input, result } = await contWithGap(["task-37", "task-38"], async () => {
-        await discardRetained(decisionOptions(decided.integrationId));
-      });
+      const { input, result } = await contWithGap(
+        ["task-37", "task-38"],
+        async () => {
+          await discardRetained(decisionOptions(decided.integrationId));
+          snapshot = await noWriteFacts({
+            children: [decided.childPath, kept.childPath],
+            integrations: [decided.integrationId, kept.integrationId],
+          });
+        },
+        (notice) => notices.push(notice.message),
+      );
 
       // The interleaved decision only invalidated the first entry of the batch.
       expect(existsSync(decided.childPath)).toBe(false);
       expect(existsSync(kept.childPath)).toBe(true);
       expect(Array.isArray(input)).toBe(true);
       expect((input as unknown[]).length).toBe(2);
+      const after = await noWriteFacts({
+        children: [decided.childPath, kept.childPath],
+        integrations: [decided.integrationId, kept.integrationId],
+      });
+      if (snapshot === null) throw new Error("expected the interleave to take a snapshot");
 
       if (strict) {
         expect(result).toMatchObject({ block: true });
-        expect((result as { reason: string }).reason).toContain("nothing was changed");
+        const reason = (result as { reason: string }).reason;
+        expect(reason).toContain("nothing was changed");
+        expect(reason).toContain("its retained result was already discarded");
         expect(executionOf(decided.delegationId)).toBe(decidedBefore);
         expect(executionOf(kept.delegationId)).toBe(keptBefore);
         expect(executionOf(kept.delegationId)).not.toBe("running");
+        // A strict block writes nothing at all, not even for the entry the decision left valid.
+        expect(after).toEqual(snapshot);
+        expect(notices).toEqual([]);
         return;
       }
       // Non-strict writes nothing for the refused entry and marks only the one the decision left
@@ -882,6 +1151,12 @@ describe("continuing a retained worker", () => {
       expect(result).toBeNull();
       expect(executionOf(decided.delegationId)).toBe(decidedBefore);
       expect(executionOf(kept.delegationId)).toBe("running");
+      // The only write of the accepted entry is its own execution mark.
+      expect(withoutWrittenMarks(after)).toEqual(withoutWrittenMarks(snapshot));
+      const warning = notices.join("\n");
+      expect(warning).toContain("pi-workspaces:");
+      expect(warning).toContain("its retained result was already discarded");
+      expect(warning).toContain("nothing was changed");
     },
   );
 
@@ -910,15 +1185,20 @@ describe("continuing a retained worker", () => {
     expect(executionOf(worker.delegationId)).toBe("succeeded");
     expect(existsSync(worker.childPath)).toBe(true);
 
-    // A claim left behind by an interrupted decision is the only case that says so.
+    // A claim of this delegation is the only case that reports one; it names the possibilities
+    // and promises only the recovery that works while the retained data is intact.
     fixture.registry.integrations.setStatus(worker.integrationId, "integrating");
     fixture.registry.delegations.setIntegrationStatus(worker.delegationId, "integrating");
     const { result } = await cont("task-39");
     expect(result).toMatchObject({ block: true });
     const interruptedReason = (result as { reason: string }).reason;
-    expect(interruptedReason).toContain("interrupted");
+    expect(interruptedReason).toContain("marked integrating");
+    expect(interruptedReason).toContain("may still be running");
+    expect(interruptedReason).toContain("may have been interrupted");
+    expect(interruptedReason).toContain("Repeat the continuation");
     expect(interruptedReason).toContain("workspace_reconcile");
     expect(interruptedReason).toContain("settles it");
+    expect(interruptedReason).toContain("retained data is intact");
     expect(interruptedReason).toContain("nothing was changed");
     expect(interruptedReason).not.toContain("another operation");
     expect(executionOf(worker.delegationId)).toBe("succeeded");
