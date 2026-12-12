@@ -1,6 +1,7 @@
 /**
- * Session module (PRD 4.2, 4.3): routing of conversations to workspaces, first ODD binding with
- * one-time naming, the one-time session identity fallback and conversation moves.
+ * Session module (PRD 4.2, 4.3, 4.5): routing of conversations to workspaces, first ODD binding with
+ * one-time naming, the one-time session identity fallback, conversation moves, project session
+ * discovery and restoration of an archived workspace.
  *
  * Every function is Pi-independent. Decisions are returned as explicit actions so the Pi
  * integration layer performs the runtime work itself.
@@ -8,6 +9,17 @@
 
 export type { BindOddAction, BindOddInput, BindOddResult } from "./bind.ts";
 export { bindOdd } from "./bind.ts";
+export type {
+  DiscoveredSession,
+  DiscoverProjectSessionsInput,
+  SessionClassification,
+  SessionDiscoveryResult,
+  SessionImportAdded,
+  SessionImportCollision,
+  SessionImportReport,
+  SessionImportSkipped,
+} from "./discover.ts";
+export { discoverProjectSessions } from "./discover.ts";
 export type {
   SessionIdentityApi,
   SessionIdentityInput,
@@ -21,6 +33,15 @@ export type {
   StaleContextNotice,
 } from "./move.ts";
 export { moveConversation, staleContextNotice } from "./move.ts";
+export type {
+  ContinueElsewhere,
+  RestoreArchivedWorkspaceInput,
+  RestoreRefusal,
+  RestoreRefusalCode,
+  RestoreResult,
+  RestoreSuccess,
+} from "./restore.ts";
+export { restoreArchivedWorkspace } from "./restore.ts";
 export type {
   SessionRecoveryTarget,
   SessionRoute,

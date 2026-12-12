@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
 import { newId, shortId } from "../../../src/core/ids.ts";
 import type { Registry } from "../../../src/core/registry/index.ts";
@@ -45,6 +45,55 @@ export interface SessionFixture {
   /** Register the session (when needed) and record its association with the workspace. */
   associate(sessionId: string, workspaceId: string, cwd?: string): void;
   cleanup(): Promise<void>;
+}
+
+/** Documented Pi session header line (docs/session-format.md). */
+export function sessionHeader(input: {
+  id: string;
+  cwd: string;
+  timestamp: string;
+  version?: number;
+}): string {
+  return JSON.stringify({
+    type: "session",
+    version: input.version ?? 3,
+    id: input.id,
+    timestamp: input.timestamp,
+    cwd: input.cwd,
+  });
+}
+
+/** A conversation message entry carrying an entry timestamp and a message timestamp. */
+export function sessionMessage(input: { timestamp: string; text?: string }): string {
+  return JSON.stringify({
+    type: "message",
+    id: `entry-${input.timestamp}`,
+    parentId: null,
+    timestamp: input.timestamp,
+    message: {
+      role: "user",
+      content: input.text ?? "hello",
+      timestamp: Date.parse(input.timestamp),
+    },
+  });
+}
+
+/** A session metadata entry: the visible name a `/name` sets. */
+export function sessionInfo(input: { timestamp: string; name: string | null }): string {
+  return JSON.stringify({
+    type: "session_info",
+    id: `info-${input.timestamp}`,
+    parentId: null,
+    timestamp: input.timestamp,
+    name: input.name,
+  });
+}
+
+/** Write a JSONL session-shaped file, creating its directory. */
+export async function writeSessionFile(file: string, lines: readonly string[]): Promise<string> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${lines.join("\n")}\n`);
+  return file;
 }
 
 /**
