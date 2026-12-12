@@ -26,3 +26,4 @@ Second phase after PR #1 (merged at 796670c). Source of truth: `PRD.md` plus the
 ## Log
 
 - L1: "pues mergea y continuas, porque te paras, o ya quedo la implementacion lista? todo el plan/prd"
+- L2: docs follow-up after G8 — `docs/architecture.md`, `docs/testing.md` and `README.md` no longer claim restore and discovery are unreachable; the manager recovery group restores on `Enter` and `/workspace-restore` exists.

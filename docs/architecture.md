@@ -37,9 +37,12 @@ is the launcher that starts Pi inside a managed workspace.
 and renders it as `key: value` lines. `/workspace-status` renders the same report through
 `diagnosticsLines` in `src/pi/commands.ts`.
 
-Session restore and session discovery are core modules with no Pi-facing caller yet: neither
-`restoreArchivedWorkspace` nor `discoverProjectSessions` is reachable from a command, a TUI action
-or a startup hook, so today they are API surface plus tests. `docs/testing.md` records that gap.
+Session restore is reachable from `/workspace-restore [name or id]` (`src/pi/restore.ts`) and from
+`Enter` on an archived row of the `/workspace` recovery group; the Pi bootstrap calls
+`discoverProjectSessions` once on `session_start` (`src/pi/discovery.ts`), resolving the Pi session
+directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
+that order. A missing or unreadable session directory degrades to a quiet skip that only
+`/workspace-status` reports.
 
 `relocateWorkspace` records the intended move as `pendingMove` when `relocation.deferred` is true.
 Startup reconciliation (`reconcileOnStartup`, called by the launcher and the Pi bootstrap) applies every

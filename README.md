@@ -94,10 +94,11 @@ Workspaces are created next to the repository, never inside it:
 | `/workspace-new [name] [base]` | Creates a durable root workspace from the configured base (or `HEAD`) |
 | `/workspace-status` | Reports the resolved configuration switches, pinned versions, adapter capabilities, workspace binding, leases, pending integrations and incomplete journal entries |
 | `/workspace-cleanup` | Previews the scoped cleanup of unused provisional workspaces, asks for confirmation and then executes exactly that previewed plan |
+| `/workspace-restore [name or id]` | Lists archived workspaces with their recorded branch and revision, or restores one from that recorded state |
 
-The archived-workspace restore and the project session discovery exist as core APIs
-(`src/core/session/restore.ts`, `src/core/session/discover.ts`) but are not reachable from a command,
-a TUI action or a startup hook yet; see [docs/architecture.md](docs/architecture.md) and the
+`Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
+existing Pi sessions non-destructively once per start, with a single notice only when something was
+actually imported or skipped. See [docs/architecture.md](docs/architecture.md) and the
 "Not covered yet" table in [docs/testing.md](docs/testing.md).
 
 ## Known limitations
@@ -105,10 +106,10 @@ a TUI action or a startup hook yet; see [docs/architecture.md](docs/architecture
 - **No lazy first-prompt routing.** Pi 1.10 cannot hold the first prompt or rebuild a running session
   on another cwd, so the launcher is the supported start path. A session that starts in the primary
   checkout stays unbound and read-only for write-family tools.
-- **Restore and session discovery are not wired into a user-facing entry point.** The `/workspace`
-  manager lists archived workspaces in its recovery group but offers no restore action, and nothing
-  calls discovery automatically, so both are reached through the core API today. Discovery also
-  never creates a workspace for a session whose recorded workspace is gone.
+- **Restore only revives archived workspaces.** A workspace whose directory is gone is refused by the
+  core (`not-archived`) and the manager reports that reason instead of repairing the record. Session
+  discovery never creates a workspace for a session whose recorded workspace is gone: that session is
+  classified `missing-workspace` and keeps its association.
 - **No real-runtime validation yet.** Pi-facing behaviour is tested against a fake host, and no test
   runs against a real Gentle Shell installation.
 - **The debug log is off by default.** With `piWorkspaces.debug: false` there is no log file at all;
