@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { defaultConfig } from "../../../src/core/config.ts";
-import { MANAGED_ROLES, resolvePolicy } from "../../../src/core/roles/index.ts";
+import { defaultConfig } from "../../../lib/config.ts";
+import { MANAGED_ROLES, resolvePolicy } from "../../../lib/roles/index.ts";
 
 describe("role policy", () => {
   it("manages only worker and verify", () => {

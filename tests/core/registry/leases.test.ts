@@ -12,8 +12,8 @@ import {
   processStartMarker,
   releaseLease,
   StaleFenceError,
-} from "../../../src/core/registry/index.ts";
-import type { Clock } from "../../../src/core/types.ts";
+} from "../../../lib/registry/index.ts";
+import type { Clock } from "../../../lib/types.ts";
 import {
   holdingLeaseFixture,
   must,

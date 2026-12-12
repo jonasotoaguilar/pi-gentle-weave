@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-const source = (path) => pathToFileURL(join(process.cwd(), 'src/core/registry', path)).href;
+const source = (path) => pathToFileURL(join(process.cwd(), 'lib/registry', path)).href;
 const R = await import(source('index.ts'));
 const { openDatabase } = await import(source('db.ts'));
 const script = fileURLToPath(import.meta.url);

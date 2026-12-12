@@ -2,20 +2,16 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listWorktrees } from "../../../src/core/git/index.ts";
-import { shortId } from "../../../src/core/ids.ts";
+import { listWorktrees } from "../../../lib/git/index.ts";
+import { shortId } from "../../../lib/ids.ts";
 import {
   applyPendingMoves,
   createRootWorkspace,
   reconcileOnStartup,
   relocateWorkspace,
-} from "../../../src/core/lifecycle/index.ts";
-import {
-  acquireLease,
-  processStartMarker,
-  releaseLease,
-} from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
+} from "../../../lib/lifecycle/index.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 
 let h: LifecycleFixture;

@@ -7,13 +7,13 @@
  * missing workspace produces a recovery notice instead of a silent fallback.
  */
 
-import type { DelegationAdapter } from "../core/adapter/index.ts";
-import type { WorkspaceConfig } from "../core/config.ts";
-import type { ReconcileResult } from "../core/lifecycle/index.ts";
-import type { Registry } from "../core/registry/index.ts";
-import type { WorkspaceRecord } from "../core/types.ts";
+import type { DelegationAdapter } from "./adapter/index.ts";
 import type { PiNotice } from "./api.ts";
+import type { WorkspaceConfig } from "./config.ts";
 import type { SessionDirectory } from "./discovery.ts";
+import type { ReconcileResult } from "./lifecycle/index.ts";
+import type { Registry } from "./registry/index.ts";
+import type { WorkspaceRecord } from "./types.ts";
 
 export interface RuntimeRepository {
   id: string;

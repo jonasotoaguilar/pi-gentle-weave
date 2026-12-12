@@ -7,14 +7,14 @@ import {
   listWorktrees,
   type RunGitOptions,
   runGit,
-} from "../../../src/core/git/index.ts";
-import { newId, shortId } from "../../../src/core/ids.ts";
+} from "../../../lib/git/index.ts";
+import { newId, shortId } from "../../../lib/ids.ts";
 import {
   ChildWorkspaceLimitError,
   createChildWorkspace,
   createRootWorkspace,
   DestinationExistsError,
-} from "../../../src/core/lifecycle/index.ts";
+} from "../../../lib/lifecycle/index.ts";
 import { commitAll, git } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 

@@ -2,11 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { DelegationAdapter } from "../../src/core/adapter/index.ts";
-import { openRegistry, type Registry } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { interceptDelegation } from "../../src/pi/delegation.ts";
-import type { SessionBinding } from "../../src/pi/runtime.ts";
+import type { DelegationAdapter } from "../../lib/adapter/index.ts";
+import { interceptDelegation } from "../../lib/delegation.ts";
+import { openRegistry, type Registry } from "../../lib/registry/index.ts";
+import type { SessionBinding } from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { createStubAdapter, runtimeState, testConfig } from "./fake.ts";
 
 const RUN_TOOL = "subagent_run";

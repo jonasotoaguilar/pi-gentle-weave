@@ -26,8 +26,8 @@ import {
   type HookDefinition,
   type HookName,
   type WorkspaceConfig,
-} from "../core/config.ts";
-import type { AgentRole, RolePolicy } from "../core/types.ts";
+} from "./config.ts";
+import type { AgentRole, RolePolicy } from "./types.ts";
 
 /** Settings key owned by this extension. */
 export const SETTINGS_KEY = "piWorkspaces";

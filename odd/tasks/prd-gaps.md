@@ -20,8 +20,8 @@ Second phase after PR #1 (merged at 796670c). Source of truth: `PRD.md` plus the
 | G3 | S2 | Honor or remove the inert flags: implement `debug` and `relocation.deferred`, drop or implement `naming.renameBranchOnIdentify` | worker | done — 005fb55 (flag removed and documented keys guarded); `debug` and `relocation.deferred` implemented in 43ec130 |
 | G4 | S2 | Restore flow for an archived provisional workspace back to active, with session associations preserved | worker | done — 6aa9d4d (`src/core/session/restore.ts`); restore debug event in 782782c |
 | G5 | S2 | Session discovery from Pi's session storage, non-destructive import with collision detection | worker | done — 6aa9d4d (`src/core/session/discover.ts`); import rollback through `registry.sessions.removeMany` in 43ec130 |
-| G6 | S5 | Update `docs/testing.md`, `docs/configuration.md`, `docs/architecture.md`, README | inline | in progress |
-| G7 | S1 | Full verification and a second PR | inline | in progress |
+| G6 | S5 | done — update `docs/testing.md`, `docs/configuration.md`, `docs/architecture.md`, README | inline | done — reconciled in phase 5 with the current layout and the delivered surfaces |
+| G7 | S1 | done — full verification and a second PR | inline | merged with PR #2; the docs follow-up (G6) finished in phase 5 (`odd/tasks/workspace-reconcile.md`) |
 
 ## Log
 

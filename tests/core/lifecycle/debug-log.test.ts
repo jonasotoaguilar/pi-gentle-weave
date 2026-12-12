@@ -2,13 +2,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { shortId } from "../../../src/core/ids.ts";
+import { shortId } from "../../../lib/ids.ts";
 import {
   applyPendingMoves,
   createRootWorkspace,
   relocateWorkspace,
   removeWorkspace,
-} from "../../../src/core/lifecycle/index.ts";
+} from "../../../lib/lifecycle/index.ts";
 import { commitAll, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 

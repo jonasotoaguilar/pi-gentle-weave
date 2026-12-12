@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRole } from "../../../src/core/roles/index.ts";
+import { classifyRole } from "../../../lib/roles/index.ts";
 
 describe("classifyRole", () => {
   it("matches adapter-declared roles exactly", () => {

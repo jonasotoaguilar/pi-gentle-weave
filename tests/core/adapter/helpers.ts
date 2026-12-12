@@ -2,19 +2,19 @@ import type {
   DelegationAdapter,
   DelegationToolDescriptor,
   PrepareLaunch,
-} from "../../../src/core/adapter/index.ts";
+} from "../../../lib/adapter/index.ts";
 import {
   createGentleShellAdapter,
   GENTLE_SHELL_TARGET_VERSION,
-} from "../../../src/core/adapter/index.ts";
-import { createRootWorkspace } from "../../../src/core/lifecycle/index.ts";
-import type { AdapterCapabilities } from "../../../src/core/roles/index.ts";
+} from "../../../lib/adapter/index.ts";
+import { createRootWorkspace } from "../../../lib/lifecycle/index.ts";
+import type { AdapterCapabilities } from "../../../lib/roles/index.ts";
 import type {
   AgentRole,
   DelegationRecord,
   IntegrationStatus,
   WorkspaceRecord,
-} from "../../../src/core/types.ts";
+} from "../../../lib/types.ts";
 import { type ConfigPatch, type LifecycleFixture, setupLifecycle } from "../lifecycle/helpers.ts";
 
 /**

@@ -9,20 +9,16 @@ import {
   readIdentityMarker,
   resolveRepository,
   writeIdentityMarker,
-} from "../../../src/core/git/index.ts";
-import { newId, shortId } from "../../../src/core/ids.ts";
+} from "../../../lib/git/index.ts";
+import { newId, shortId } from "../../../lib/ids.ts";
 import {
   AdoptionRefusedError,
   adoptExternalWorktree,
   createRootWorkspace,
   externalWorktrees,
   reconcileOnStartup,
-} from "../../../src/core/lifecycle/index.ts";
-import {
-  provisionalBranch,
-  provisionalName,
-  provisionalPath,
-} from "../../../src/core/naming/index.ts";
+} from "../../../lib/lifecycle/index.ts";
+import { provisionalBranch, provisionalName, provisionalPath } from "../../../lib/naming/index.ts";
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;

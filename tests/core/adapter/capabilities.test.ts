@@ -5,7 +5,7 @@ import {
   GENTLE_SHELL_TARGETS,
   undiscoveredCapabilities,
   unsupportedWriteCapablePaths,
-} from "../../../src/core/adapter/index.ts";
+} from "../../../lib/adapter/index.ts";
 import { SHELL_TOOLS } from "./helpers.ts";
 
 describe("capability discovery", () => {

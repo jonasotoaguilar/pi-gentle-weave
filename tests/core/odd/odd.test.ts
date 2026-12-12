@@ -5,7 +5,7 @@ import {
   isOddTaskPath,
   parseOddTaskFile,
   progressSource,
-} from "../../../src/core/odd/index.ts";
+} from "../../../lib/odd/index.ts";
 
 /** Inline copy of the real `odd/tasks/*.md` shape (see odd/tasks/pi-workspaces.md). */
 const FEATURE_MD = `# pi-workspaces — build the extension

@@ -14,11 +14,11 @@
  */
 
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { Registry } from "../core/registry/index.ts";
-import { discoverProjectSessions } from "../core/session/index.ts";
-import type { RepositoryId } from "../core/types.ts";
 import type { PiNotice } from "./api.ts";
+import type { Registry } from "./registry/index.ts";
 import type { DiscoveryState, SessionDirSource } from "./runtime.ts";
+import { discoverProjectSessions } from "./session/index.ts";
+import type { RepositoryId } from "./types.ts";
 
 /** A session directory Pi uses, and which supported surface it came from. */
 export interface SessionDirectory {

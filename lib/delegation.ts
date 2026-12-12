@@ -25,19 +25,14 @@ import {
   type LaunchArgs,
   REPOSITORY_FIELD,
   WORKSPACE_FIELD,
-} from "../core/adapter/index.ts";
-import { resolveDelegationParent } from "../core/lifecycle/index.ts";
-import { discardChangeset, retainWorkerResult } from "../core/reconcile/index.ts";
-import type { ExecutionStatus } from "../core/registry/index.ts";
-import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "../core/roles/index.ts";
-import type {
-  AgentRole,
-  DelegationRecord,
-  IntegrationStatus,
-  WorkspaceRecord,
-} from "../core/types.ts";
+} from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
+import { resolveDelegationParent } from "./lifecycle/index.ts";
+import { discardChangeset, retainWorkerResult } from "./reconcile/index.ts";
+import type { ExecutionStatus } from "./registry/index.ts";
+import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "./roles/index.ts";
 import type { RuntimeState } from "./runtime.ts";
+import type { AgentRole, DelegationRecord, IntegrationStatus, WorkspaceRecord } from "./types.ts";
 
 export interface DelegationToolLike {
   name: string;

@@ -7,8 +7,8 @@ import type {
   ManagerTheme,
   SessionRow,
   WorkspaceRow,
-} from "../../../src/pi/tui/index.ts";
-import { createManagerComponent } from "../../../src/pi/tui/index.ts";
+} from "../../../lib/tui/index.ts";
+import { createManagerComponent } from "../../../lib/tui/index.ts";
 
 /** Theme stand-in that keeps text readable in assertions (no ANSI sequences). */
 export function plainTheme(): ManagerTheme {

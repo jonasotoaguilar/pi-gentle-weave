@@ -3,11 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import { loadChangesetRecord } from "../../src/core/reconcile/store.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import type { PiToolInfo } from "../../src/pi/api.ts";
-import { type InstalledExtension, install } from "../../src/pi/extension.ts";
+import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import type { PiToolInfo } from "../../lib/api.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { loadChangesetRecord } from "../../lib/reconcile/store.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { SHELL_TOOLS } from "../core/adapter/helpers.ts";
 import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
@@ -342,11 +342,7 @@ describe("completion retention", () => {
 });
 
 describe("integration wording", () => {
-  const SOURCES = [
-    "src/pi/delegation.ts",
-    "src/core/reconcile/notify.ts",
-    "src/core/diagnostics/index.ts",
-  ];
+  const SOURCES = ["lib/delegation.ts", "lib/reconcile/notify.ts", "lib/diagnostics/index.ts"];
 
   it("never describes integration at a safe parent boundary", async () => {
     for (const relative of SOURCES) {

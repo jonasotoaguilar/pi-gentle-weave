@@ -13,7 +13,7 @@ export function must<T>(value: T | null | undefined): T {
 
 /** Absolute file URL of the registry entry point, importable from a child process fixture. */
 export function registryModuleUrl(): string {
-  return new URL("../../../src/core/registry/index.ts", import.meta.url).href;
+  return new URL("../../../lib/registry/index.ts", import.meta.url).href;
 }
 
 export interface FixtureProcess {

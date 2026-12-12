@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bindOdd } from "../../../src/core/session/index.ts";
+import { bindOdd } from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 const PRIMARY_ODD = "odd/tasks/pi-workspaces.md";

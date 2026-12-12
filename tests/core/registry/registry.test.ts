@@ -2,9 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Registry } from "../../../src/core/registry/index.ts";
-import { openRegistry } from "../../../src/core/registry/index.ts";
-import type { Clock } from "../../../src/core/types.ts";
+import type { Registry } from "../../../lib/registry/index.ts";
+import { openRegistry } from "../../../lib/registry/index.ts";
+import type { Clock } from "../../../lib/types.ts";
 import { must } from "./helpers.ts";
 
 class TestClock implements Clock {

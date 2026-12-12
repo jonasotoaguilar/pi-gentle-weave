@@ -1,7 +1,7 @@
 /**
  * Scoped provisional-cleanup wiring (PRD 4.5.1).
  *
- * The engine lives in `src/core/cleanup`: preview is non-destructive and lock-free, execution
+ * The engine lives in `lib/cleanup/`: preview is non-destructive and lock-free, execution
  * revalidates every candidate, locks only around its own operation and never deletes sessions,
  * branches or unpublished work. This module adapts it to the command surface, which shows the
  * preview first and asks for confirmation before executing the exact previewed plan.
@@ -13,10 +13,10 @@ import {
   type CleanupSummary,
   executeCleanup,
   previewCleanup,
-} from "../core/cleanup/index.ts";
-import type { WorkspaceConfig } from "../core/config.ts";
-import type { Registry } from "../core/registry/index.ts";
-import type { WorkspaceId } from "../core/types.ts";
+} from "./cleanup/index.ts";
+import type { WorkspaceConfig } from "./config.ts";
+import type { Registry } from "./registry/index.ts";
+import type { WorkspaceId } from "./types.ts";
 
 export type { CleanupPreview, CleanupScope, CleanupSummary };
 

@@ -1,16 +1,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
 import {
   captureChangeset,
   captureSnapshot,
   createWorktree,
   resolveRepository,
-} from "../../../src/core/git/index.ts";
-import type { ChangesetDescriptor } from "../../../src/core/reconcile/index.ts";
-import { openRegistry, type Registry } from "../../../src/core/registry/index.ts";
-import type { AgentRole } from "../../../src/core/types.ts";
+} from "../../../lib/git/index.ts";
+import type { ChangesetDescriptor } from "../../../lib/reconcile/index.ts";
+import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
+import type { AgentRole } from "../../../lib/types.ts";
 import { commitAll, git, readText, writeFileAt } from "../git/helpers.ts";
 
 /** Narrow a nullable value or fail the test with a clear message. */

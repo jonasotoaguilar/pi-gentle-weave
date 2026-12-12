@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
 
 const configuration = fileURLToPath(new URL("../../../docs/configuration.md", import.meta.url));
 

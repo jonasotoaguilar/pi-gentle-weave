@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultConfig, type WorkspaceConfig } from "../../../src/core/config.ts";
+import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
 import {
   childPath,
   identifiedPath,
@@ -10,7 +10,7 @@ import {
   sanitizeBranchName,
   slugify,
   uniqueSlug,
-} from "../../../src/core/naming/index.ts";
+} from "../../../lib/naming/index.ts";
 
 const cfg = defaultConfig;
 

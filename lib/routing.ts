@@ -21,15 +21,15 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { newId } from "../core/ids.ts";
-import { createRootWorkspace } from "../core/lifecycle/index.ts";
-import { provisionWorkspace } from "../core/provision/index.ts";
-import { acquireLease, processStartMarker, releaseLease } from "../core/registry/index.ts";
-import { writeRoutedSessionFile } from "../core/session/index.ts";
-import type { WorkspaceRecord } from "../core/types.ts";
 import type { PiCommandContext, PiContext, PiInputEvent, PiInputResult, PiNotice } from "./api.ts";
 import { routedSessionDirectory } from "./discovery.ts";
+import { newId } from "./ids.ts";
+import { createRootWorkspace } from "./lifecycle/index.ts";
+import { provisionWorkspace } from "./provision/index.ts";
+import { acquireLease, processStartMarker, releaseLease } from "./registry/index.ts";
 import type { LeaseBinding, RuntimeState } from "./runtime.ts";
+import { writeRoutedSessionFile } from "./session/index.ts";
+import type { WorkspaceRecord } from "./types.ts";
 
 /** Argument that marks an internal route invocation of `/workspace`. */
 const ROUTE_ARGUMENT = "__route";

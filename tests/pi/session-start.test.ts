@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRootWorkspace } from "../../src/core/lifecycle/index.ts";
-import { acquireLease, getLease, processStartMarker } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
-import { type InstalledExtension, install } from "../../src/pi/extension.ts";
+import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 

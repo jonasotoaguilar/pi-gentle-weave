@@ -6,7 +6,7 @@ import {
   integrateResult,
   type ReconcileHooks,
   recoverInterruptedIntegrations,
-} from "../../../src/core/reconcile/index.ts";
+} from "../../../lib/reconcile/index.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 

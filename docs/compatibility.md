@@ -15,7 +15,7 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 ## Packaging
 
 - Entry point: `export default function (pi: ExtensionAPI)`, may be async. Declared in `package.json` as
-  `"pi": { "extensions": ["./src/pi/extension.ts"] }`; TypeScript is loaded directly, so no build step is shipped.
+  `"pi": { "extensions": ["./extensions/pi-workspaces.ts"] }`; TypeScript is loaded directly, so no build step is shipped.
 - Host packages (`@earendil-works/pi-*`, `typebox`) are peer dependencies, never regular dependencies.
 - Local sources are loaded in place (`pi install ./path` or a path in `settings.json`).
 
@@ -39,7 +39,7 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 | Session identity through Gentle Shell | partial | Only the `orchestrator_session_id` tool; an extension can call `pi.setSessionName` directly, bypassing Gentle Shell state |
 | ODD progress parsing | unsupported upstream | No exported parser; ODD files are `odd/tasks/<feature>.md` with a Markdown task table and must be parsed here |
 | Two-pane `/workspace` TUI | supported | `ctx.ui.custom` with overlay, `registerCommand`, `registerShortcut` |
-| Cross-process leases and cleanup locks | not provided | Pi provides none; this package builds them (`src/core/registry/`) |
+| Cross-process leases and cleanup locks | not provided | Pi provides none; this package builds them (`lib/registry/`) |
 | Native `/resume` routing | partial | Resume uses the session's recorded cwd; correct only while that directory exists |
 
 ## Open runtime questions
@@ -60,9 +60,13 @@ to the primary checkout.
 Three upstream limits shape the current design. They are properties of Pi 1.10, not temporary gaps in this
 repository, and the code depends on them rather than working around them.
 
-1. **No first-prompt deferral.** The `input` hook can continue, transform or mark a prompt handled; it cannot hold
-   one until a workspace exists, and replaying it later through `pi.sendUserMessage` cannot guarantee exactly-once
-   delivery. Lazy routing therefore cannot be claimed, and the `pi-workspaces` launcher is the supported start path.
+1. **First-prompt deferral needs two surfaces, and both exist.** The `input` hook can hold a prompt by returning
+   `{action:"handled"}`, but its context has no `switchSession`. A command handler does have one, and
+   `pi.sendUserMessage("/workspace __route <nonce>", { expandPromptTemplates: true })` reaches it from the `input`
+   handler. Routing therefore holds the prompt, creates and provisions the workspace, takes its writer lease, writes
+   the routed session file, switches, and delivers the prompt once inside `withSession` (verified against Pi 1.10 in
+   RPC mode; the interactive TUI path is the open item tracked in `docs/testing.md`). There is no launcher: the
+   package ships no `bin` and no CLI entry point.
 2. **No in-place cwd change.** A session records its cwd at start and cannot be rebuilt on another directory from
    inside an extension; only the SDK runtime recreates services for a new cwd. A session that starts in the primary
    checkout stays unbound and write-family tools are blocked there, and moving a conversation between workspaces
@@ -73,39 +77,44 @@ repository, and the code depends on them rather than working around them.
    a file whose first line is not a `session` header is skipped with that reason, and an entry in the middle of a
    large file is deliberately not read. If Pi changes the format, discovery skips files loudly instead of guessing.
 
-## Launcher limitation (Pi 1.10)
+## Session replacement is the routing mechanism (Pi 1.10)
 
-Lazy first-prompt routing is not supported: `input` cannot hold or defer a prompt, and a running
-session cannot be rebuilt on another cwd in place (see the matrix above). The supported alternative
-is the `pi-workspaces` launcher, which resolves the repository and configuration, creates or reuses
-a managed root workspace, and execs Pi inside it with the remaining arguments. Limits of this build:
+A session cannot be rebuilt on another cwd in place, and an extension cannot change a running
+session's directory. What Pi does support is replacing the session with another session file whose
+`session` header carries the target cwd: `ctx.switchSession(file)` emits `session_shutdown` for the
+old session, rebinds the runtime and emits `session_start` with the new cwd, and every tool then runs
+there. This build writes that header itself (one line, created exclusively, never rewriting an
+existing Pi session file) and routes both directions with it:
 
-- Every invocation reuses the latest managed root workspace of the repository unless `--new` or
-  `--name` is given; the extension cannot move an existing conversation to another workspace.
-- A session that starts in the primary checkout stays unbound: nothing is created and write-family
-  tools are blocked with a message pointing at the launcher. Read-only tools keep working.
+- A first prompt typed in the primary checkout is held and routed into a new provisioned workspace.
+- `Enter` on a conversation in `/workspace` resumes it in its own workspace.
+- `N` on a conversation pane starts a new conversation in the selected workspace.
+
+Limits of this build:
+
+- A session that starts in the primary checkout stays unbound until its first prompt: nothing is
+  created and write-family tools are blocked. Read-only tools keep working.
 - A conversation whose recorded workspace is missing gets a recovery notice instead of a silent
   switch to another checkout.
 - Integration completion is reported through a separate correlated message (`tool_result`, or the
   `gentle-agents.result` custom message for background runs) because no supported pre-delivery
   completion hook exists. Execution status and integration status are reported separately.
 
-## First-prompt interception limit
+## First-prompt interception
 
-The PRD's lazy routing (create the workspace when the first prompt arrives, on exactly that turn)
-is not implementable on Pi 1.10:
+The first prompt of a session that starts in the primary checkout is intercepted, not executed there:
 
-- The `input` hook can only continue, transform or mark a prompt handled. There is no way to hold it
-  until a workspace exists, and replaying it later through `pi.sendUserMessage` cannot guarantee
-  exactly-once delivery.
-- A running session cannot be moved to another cwd: the session cwd is recorded at start and only
-  the SDK runtime recreates services for a new cwd.
+- The `input` hook returns `{action:"handled"}` and the prompt is held in a single-flight slot.
+- The route runs in the internal `/workspace __route <nonce>` command, which is the only surface
+  with `switchSession`; a stale or unknown nonce opens the panel instead of routing.
+- The route creates and provisions a provisional workspace, takes its writer lease for the session
+  id the routed file will carry, writes that file, records the association and switches.
+- The prompt is delivered once inside `withSession`. A failure before delivery releases everything
+  and says the prompt was not sent; a failure during or after delivery is reported as uncertain and
+  is never replayed.
 
-The consequence is explicit rather than silent: a session that starts in the primary checkout stays
-unbound, creates nothing and has the write-family tools blocked with a message that points at the
-launcher. The first prompt is therefore never executed in the primary checkout by a supported
-workflow, and `pi-workspaces` is the supported alternative. Isolation is advertised only when the
-writer lease is held and the adapter proved its interception path.
+Isolation is advertised only when the writer lease is held and the adapter proved its interception
+path. The interactive TUI path of the same mechanism is the open verification item.
 
 ## Platform limit: PID-reuse detection is Linux-only
 

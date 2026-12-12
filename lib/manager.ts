@@ -7,8 +7,8 @@
  * registry list. The list never mutates state.
  */
 
-import { externalWorktrees } from "../core/lifecycle/index.ts";
 import type { PiContext } from "./api.ts";
+import { externalWorktrees } from "./lifecycle/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 import {
   createManagerActions,

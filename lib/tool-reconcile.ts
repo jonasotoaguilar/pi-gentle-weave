@@ -12,14 +12,14 @@
  * belongs to the session that owns the parent worktree.
  */
 
+import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
 import {
   discardRetained,
   inspectRetained,
   integrateRetained,
   type RetainedDecisionResult,
   type RetainedInspection,
-} from "../core/reconcile/index.ts";
-import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
+} from "./reconcile/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 export const RECONCILE_TOOL = "workspace_reconcile";

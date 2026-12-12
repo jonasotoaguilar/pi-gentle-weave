@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createWorktree, resolveRepository } from "../../../src/core/git/index.ts";
+import { createWorktree, resolveRepository } from "../../../lib/git/index.ts";
 import {
   archiveWorkspace,
   createRootWorkspace,
@@ -11,8 +11,8 @@ import {
   reconcileOnStartup,
   removeWorkspace,
   resolveDelegationParent,
-} from "../../../src/core/lifecycle/index.ts";
-import type { RepositoryId, WorkspaceRecord } from "../../../src/core/types.ts";
+} from "../../../lib/lifecycle/index.ts";
+import type { RepositoryId, WorkspaceRecord } from "../../../lib/types.ts";
 import { blockerCodes, type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;

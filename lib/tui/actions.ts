@@ -6,7 +6,8 @@
  * does not expose, so they degrade to a readable message instead of pretending to work.
  */
 
-import type { CleanupPreview } from "../../core/cleanup/index.ts";
+import type { CleanupPreview } from "../cleanup/index.ts";
+import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
 import {
   archiveWorkspace,
   createRootWorkspace,
@@ -14,12 +15,11 @@ import {
   renameWorkspace,
   resumeWorkspace,
   suspendWorkspace,
-} from "../../core/lifecycle/index.ts";
-import { discardRetained, inspectRetained, integrateRetained } from "../../core/reconcile/index.ts";
-import { moveConversation } from "../../core/session/index.ts";
-import { describePreview, loadCleanupEngine } from "../cleanup.ts";
+} from "../lifecycle/index.ts";
+import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
+import { moveConversation } from "../session/index.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
 import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";

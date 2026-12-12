@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GitError, listWorktrees } from "../../../src/core/git/index.ts";
-import { shortId } from "../../../src/core/ids.ts";
+import { GitError, listWorktrees } from "../../../lib/git/index.ts";
+import { shortId } from "../../../lib/ids.ts";
 import {
   createRootWorkspace,
   relocateWorkspace,
@@ -11,13 +11,13 @@ import {
   resumeWorkspace,
   suspendWorkspace,
   WorkspaceBlockedError,
-} from "../../../src/core/lifecycle/index.ts";
+} from "../../../lib/lifecycle/index.ts";
 import {
   acquireLease,
   getLease,
   processStartMarker,
   releaseLease,
-} from "../../../src/core/registry/index.ts";
+} from "../../../lib/registry/index.ts";
 import { git } from "../git/helpers.ts";
 import { blockerCodes, type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 

@@ -6,7 +6,7 @@ import {
   GitError,
   readOrCreateRepoId,
   resolveRepository,
-} from "../../../src/core/git/index.ts";
+} from "../../../lib/git/index.ts";
 import { createHarness, git } from "./helpers.ts";
 
 const harness = createHarness();

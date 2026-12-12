@@ -1,7 +1,7 @@
 /**
  * Public surface of the `/workspace` manager TUI (PRD 4.6).
  *
- * `createWorkspaceManager` in `src/pi/manager.ts` wires these pieces to `ctx.ui.custom`; tests drive
+ * `createWorkspaceManager` in `lib/manager.ts` wires these pieces to `ctx.ui.custom`; tests drive
  * the component, the loader and the render function directly with real terminal key sequences.
  */
 

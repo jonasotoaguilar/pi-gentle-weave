@@ -7,10 +7,10 @@
  * already emits a versioned marker line, so re-composition is a no-op.
  */
 
-import type { DelegationAdapter } from "../core/adapter/index.ts";
-import { advertiseIsolation } from "../core/adapter/index.ts";
-import type { WorkspaceConfig } from "../core/config.ts";
-import { composeSystemPrompt } from "../core/prompt/index.ts";
+import type { DelegationAdapter } from "./adapter/index.ts";
+import { advertiseIsolation } from "./adapter/index.ts";
+import type { WorkspaceConfig } from "./config.ts";
+import { composeSystemPrompt } from "./prompt/index.ts";
 import type { SessionBinding } from "./runtime.ts";
 
 export interface InjectionInput {

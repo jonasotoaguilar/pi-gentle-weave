@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { ChangeEntry } from "../../../src/core/git/index.ts";
+import type { ChangeEntry } from "../../../lib/git/index.ts";
 import {
   type IntegrationOutcome,
   integrateResult,
   verifyRoleProtection,
-} from "../../../src/core/reconcile/index.ts";
+} from "../../../lib/reconcile/index.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { createHarness } from "./helpers.ts";
 

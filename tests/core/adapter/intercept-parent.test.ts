@@ -5,7 +5,7 @@ import {
   LAUNCH_PLAN_FIELD,
   type LaunchArgs,
   type LaunchPlan,
-} from "../../../src/core/adapter/index.ts";
+} from "../../../lib/adapter/index.ts";
 import { type AdapterFixture, delegate, prepareInput, setupAdapter } from "./helpers.ts";
 
 let f: AdapterFixture;

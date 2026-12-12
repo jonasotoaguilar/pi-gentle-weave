@@ -7,7 +7,7 @@
  * missing workspaces are recovery states and never enter the three-state filter.
  */
 
-import type { WorkspaceRecord } from "../../core/types.ts";
+import type { WorkspaceRecord } from "../types.ts";
 import { type ManagerStatus, STATUS_FILTERS, type StatusFilter } from "./types.ts";
 
 /**

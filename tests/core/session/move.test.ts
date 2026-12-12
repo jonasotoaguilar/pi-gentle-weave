@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { acquireLease, processStartMarker } from "../../../src/core/registry/index.ts";
-import { moveConversation, staleContextNotice } from "../../../src/core/session/index.ts";
+import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
+import { moveConversation, staleContextNotice } from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 describe("moveConversation", () => {

@@ -8,22 +8,21 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import type { DelegationAdapter } from "../core/adapter/index.ts";
-import type { WorkspaceConfig } from "../core/config.ts";
-import { resolveRepository } from "../core/git/index.ts";
-import type { ReconcileResult } from "../core/lifecycle/index.ts";
-import { reconcileOnStartup } from "../core/lifecycle/index.ts";
-import type { Registry } from "../core/registry/index.ts";
+import type { DelegationAdapter } from "./adapter/index.ts";
+import type { PiContext, PiNotice } from "./api.ts";
+import type { WorkspaceConfig } from "./config.ts";
+import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
+import { resolveRepository } from "./git/index.ts";
+import type { ReconcileResult } from "./lifecycle/index.ts";
+import { reconcileOnStartup } from "./lifecycle/index.ts";
+import type { Registry } from "./registry/index.ts";
 import {
   acquireLease,
   defaultStateDir,
   LeaseHeldError,
   openRegistry,
   processStartMarker,
-} from "../core/registry/index.ts";
-import type { WorkspaceRecord } from "../core/types.ts";
-import type { PiContext, PiNotice } from "./api.ts";
-import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
+} from "./registry/index.ts";
 import { consumeRoutedSession } from "./routing.ts";
 import {
   boundNotice,
@@ -36,6 +35,7 @@ import {
   unavailableNotice,
   unmanagedNotice,
 } from "./runtime.ts";
+import type { WorkspaceRecord } from "./types.ts";
 
 export interface BootstrapInput {
   ctx: PiContext;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ORCHESTRATOR_BLOCK } from "../../src/core/prompt/index.ts";
-import { orchestratorInjection } from "../../src/pi/prompt.ts";
+import { ORCHESTRATOR_BLOCK } from "../../lib/prompt/index.ts";
+import { orchestratorInjection } from "../../lib/prompt-host.ts";
 import { createStubAdapter, testConfig, workspaceRecord } from "./fake.ts";
 
 const ANCHOR =

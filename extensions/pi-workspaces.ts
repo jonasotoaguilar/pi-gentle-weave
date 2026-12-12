@@ -21,22 +21,22 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createGentleShellAdapter } from "../core/adapter/index.ts";
-import { heartbeatLease, releaseLease } from "../core/registry/index.ts";
-import type { PiContext, PiHost, PiNotice } from "./api.ts";
-import { bootstrapSession } from "./bootstrap.ts";
-import { registerWorkspaceCommands } from "./commands.ts";
-import { resolveConfig } from "./config.ts";
+import { createGentleShellAdapter } from "../lib/adapter/index.ts";
+import type { PiContext, PiHost, PiNotice } from "../lib/api.ts";
+import { bootstrapSession } from "../lib/bootstrap.ts";
+import { registerWorkspaceCommands } from "../lib/commands.ts";
+import { resolveConfig } from "../lib/config-host.ts";
 import {
   correlateCompletion,
   delegationToolDescriptors,
   interceptDelegation,
-} from "./delegation.ts";
-import { evaluateWriteGuard } from "./guard.ts";
-import { orchestratorInjection } from "./prompt.ts";
-import { createPromptSlot, holdFirstPrompt } from "./routing.ts";
-import type { RuntimeState } from "./runtime.ts";
-import { reconcileToolDefinition } from "./tool-reconcile.ts";
+} from "../lib/delegation.ts";
+import { evaluateWriteGuard } from "../lib/guard.ts";
+import { orchestratorInjection } from "../lib/prompt-host.ts";
+import { heartbeatLease, releaseLease } from "../lib/registry/index.ts";
+import { createPromptSlot, holdFirstPrompt } from "../lib/routing.ts";
+import type { RuntimeState } from "../lib/runtime.ts";
+import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
   /** Durable state directory; defaults to the registry state dir (`PI_WORKSPACES_STATE_DIR`). */

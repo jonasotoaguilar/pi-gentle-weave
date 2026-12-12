@@ -7,11 +7,11 @@
  */
 
 import { existsSync } from "node:fs";
-import { statusFacts } from "../../core/git/status.ts";
-import type { ExternalWorktree } from "../../core/lifecycle/index.ts";
-import type { Registry } from "../../core/registry/index.ts";
-import { getLease } from "../../core/registry/index.ts";
-import type { WorkspaceRecord } from "../../core/types.ts";
+import { statusFacts } from "../git/status.ts";
+import type { ExternalWorktree } from "../lifecycle/index.ts";
+import type { Registry } from "../registry/index.ts";
+import { getLease } from "../registry/index.ts";
+import type { WorkspaceRecord } from "../types.ts";
 import { errorMessage } from "./errors.ts";
 import { loadOddRows, sessionOddView } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";

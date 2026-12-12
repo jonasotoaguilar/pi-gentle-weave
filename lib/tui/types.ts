@@ -6,7 +6,7 @@
  * component be driven by a fake in tests without a terminal and avoids importing Pi internals.
  */
 
-import type { OddProgressSource } from "../../core/odd/index.ts";
+import type { OddProgressSource } from "../odd/index.ts";
 
 /** Status shown for a workspace in the manager. Archived/missing lives outside the filter cycle. */
 export type ManagerStatus = "active" | "provisional" | "suspended" | "archived" | "missing";

@@ -1,10 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { DelegationAdapter } from "../../src/core/adapter/index.ts";
-import type { WorkspaceConfig } from "../../src/core/config.ts";
-import { defaultConfig } from "../../src/core/config.ts";
-import type { ReconcileResult } from "../../src/core/lifecycle/index.ts";
-import type { Registry } from "../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
+import type { DelegationAdapter } from "../../lib/adapter/index.ts";
 import type {
   PiCommandContext,
   PiCommandDefinition,
@@ -18,13 +13,18 @@ import type {
   PiToolDefinition,
   PiToolInfo,
   PiUi,
-} from "../../src/pi/api.ts";
+} from "../../lib/api.ts";
+import type { WorkspaceConfig } from "../../lib/config.ts";
+import { defaultConfig } from "../../lib/config.ts";
+import type { ReconcileResult } from "../../lib/lifecycle/index.ts";
+import type { Registry } from "../../lib/registry/index.ts";
 import type {
   LeaseBinding,
   RuntimeRepository,
   RuntimeState,
   SessionBinding,
-} from "../../src/pi/runtime.ts";
+} from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 
 export type Handler = (event: unknown, ctx: PiContext) => unknown;
 

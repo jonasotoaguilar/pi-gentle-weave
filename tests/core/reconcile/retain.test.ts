@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { retainWorkerResult } from "../../../src/core/reconcile/index.ts";
-import { loadChangesetRecord } from "../../../src/core/reconcile/store.ts";
+import { retainWorkerResult } from "../../../lib/reconcile/index.ts";
+import { loadChangesetRecord } from "../../../lib/reconcile/store.ts";
 import { git, readIndexBytes, tryGit, writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 

@@ -7,11 +7,11 @@
  * `/workspace` manager, turning every failure into a readable message instead of a thrown error.
  */
 
-import type { Registry } from "../core/registry/index.ts";
-import { type RestoreResult, restoreArchivedWorkspace } from "../core/session/index.ts";
-import type { RepositoryId, WorkspaceId, WorkspaceRecord } from "../core/types.ts";
 import type { NoticeKind } from "./api.ts";
+import type { Registry } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
+import { type RestoreResult, restoreArchivedWorkspace } from "./session/index.ts";
+import type { RepositoryId, WorkspaceId, WorkspaceRecord } from "./types.ts";
 
 /** An archived workspace as the restore will revive it. */
 export interface RestoreCandidate {

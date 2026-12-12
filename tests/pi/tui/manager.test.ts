@@ -2,14 +2,14 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openRegistry, type Registry } from "../../../src/core/registry/index.ts";
-import { createWorkspaceManager, MANAGER_FALLBACK_REASON } from "../../../src/pi/manager.ts";
+import { createWorkspaceManager, MANAGER_FALLBACK_REASON } from "../../../lib/manager.ts";
+import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
 import type {
   ManagerComponent,
   ManagerComponentFactory,
   ManagerKeybindings,
   ManagerTui,
-} from "../../../src/pi/tui/index.ts";
+} from "../../../lib/tui/index.ts";
 import { createFakeContext, createStubAdapter, runtimeState } from "../fake.ts";
 import { plainTheme } from "./helpers.ts";
 

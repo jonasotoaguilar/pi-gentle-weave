@@ -2,10 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExternalWorktree } from "../../../src/core/lifecycle/index.ts";
-import { openRegistry, type Registry } from "../../../src/core/registry/index.ts";
-import type { WorkspaceRecord } from "../../../src/core/types.ts";
-import { loadManagerData, workspaceStatus } from "../../../src/pi/tui/index.ts";
+import type { ExternalWorktree } from "../../../lib/lifecycle/index.ts";
+import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
+import { loadManagerData, workspaceStatus } from "../../../lib/tui/index.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { harness, managerData } from "./helpers.ts";
 
 const ODD = `# feature — parser work

@@ -2,7 +2,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { HookContext } from "../../../src/core/hooks/index.ts";
+import type { HookContext } from "../../../lib/hooks/index.ts";
 import {
   DEFAULT_HOOK_TIMEOUT_MS,
   HOOK_NAMES,
@@ -12,7 +12,7 @@ import {
   OUTPUT_TRUNCATION_MARKER,
   runHooks,
   workspaceHooksFor,
-} from "../../../src/core/hooks/index.ts";
+} from "../../../lib/hooks/index.ts";
 
 const HOOK_SCRIPT = `
 const fs = require("node:fs");

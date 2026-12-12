@@ -3,7 +3,7 @@
  *
  * The adapter describes an existing delegation system, classifies its launches from declared
  * metadata, prepares isolated workspaces, rewrites the launch arguments and records correlation
- * and integration state. Nothing here imports Pi: runtime wiring lives in `src/pi/`.
+ * and integration state. Nothing here imports Pi: runtime wiring lives in the host-facing files in `lib/`.
  */
 
 import type { WorkspaceConfig } from "../config.ts";

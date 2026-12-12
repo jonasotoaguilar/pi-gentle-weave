@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openRegistry, SCHEMA_VERSION } from "../../../src/core/registry/index.ts";
+import { openRegistry, SCHEMA_VERSION } from "../../../lib/registry/index.ts";
 import { must } from "./helpers.ts";
 
 let dir: string;

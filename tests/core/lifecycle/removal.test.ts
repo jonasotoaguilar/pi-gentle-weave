@@ -5,12 +5,8 @@ import {
   createChildWorkspace,
   createRootWorkspace,
   removeWorkspace,
-} from "../../../src/core/lifecycle/index.ts";
-import {
-  acquireLease,
-  processStartMarker,
-  releaseLease,
-} from "../../../src/core/registry/index.ts";
+} from "../../../lib/lifecycle/index.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
 import { commitAll, tryGit, writeFileAt } from "../git/helpers.ts";
 import { blockerCodes, type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 

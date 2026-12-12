@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { removeWorkspace } from "../../../src/core/lifecycle/index.ts";
-import type { Registry } from "../../../src/core/registry/index.ts";
-import { discoverProjectSessions } from "../../../src/core/session/index.ts";
+import { removeWorkspace } from "../../../lib/lifecycle/index.ts";
+import type { Registry } from "../../../lib/registry/index.ts";
+import { discoverProjectSessions } from "../../../lib/session/index.ts";
 import {
   type SessionFixture,
   sessionHeader,

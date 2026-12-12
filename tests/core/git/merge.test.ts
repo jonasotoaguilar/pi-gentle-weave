@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mergeTrees } from "../../../src/core/git/index.ts";
+import { mergeTrees } from "../../../lib/git/index.ts";
 import { commitAll, createHarness, git, readIndexBytes, writeFileAt } from "./helpers.ts";
 
 const harness = createHarness();

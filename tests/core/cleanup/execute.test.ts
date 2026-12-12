@@ -1,9 +1,9 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { CleanupPreview } from "../../../src/core/cleanup/index.ts";
-import { executeCleanup, previewCleanup } from "../../../src/core/cleanup/index.ts";
-import { archiveWorkspace, removeWorkspace } from "../../../src/core/lifecycle/index.ts";
+import type { CleanupPreview } from "../../../lib/cleanup/index.ts";
+import { executeCleanup, previewCleanup } from "../../../lib/cleanup/index.ts";
+import { archiveWorkspace, removeWorkspace } from "../../../lib/lifecycle/index.ts";
 import { git } from "../git/helpers.ts";
 import { dirtyWorkspace, setupCleanup } from "./helpers.ts";
 

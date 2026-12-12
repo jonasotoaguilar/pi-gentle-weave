@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceRecord } from "../../src/core/types.ts";
 import {
   evaluateWriteGuard,
   isWriteCapableTool,
   MISSING_WORKSPACE_REASON,
   PRIMARY_CHECKOUT_REASON,
-} from "../../src/pi/guard.ts";
-import type { SessionBinding } from "../../src/pi/runtime.ts";
+} from "../../lib/guard.ts";
+import type { SessionBinding } from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { workspaceRecord } from "./fake.ts";
 
 function managed(record: Partial<WorkspaceRecord> = {}): SessionBinding {

@@ -1,7 +1,7 @@
 /**
  * ODD data shown by the manager (PRD 4.6), read once when the manager opens.
  *
- * Progress comes from the real Gentle Shell ODD task files through `src/core/odd`: a workspace's
+ * Progress comes from the real Gentle Shell ODD task files through `lib/odd/`: a workspace's
  * active/primary/associated documents are parsed once per load, a retained document of an archived
  * workspace is labelled as a historical snapshot, and an unreadable or unparsable document shows
  * "unknown" instead of a fabricated count. Session rows never borrow the live shared progress for a
@@ -10,8 +10,8 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseOddTaskFile } from "../../core/odd/index.ts";
-import type { WorkspaceRecord } from "../../core/types.ts";
+import { parseOddTaskFile } from "../odd/index.ts";
+import type { WorkspaceRecord } from "../types.ts";
 import type { OddRow, SessionOddView } from "./types.ts";
 
 export type OddFileReader = (path: string) => Promise<string>;

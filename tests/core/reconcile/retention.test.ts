@@ -1,13 +1,13 @@
 import { stat } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultConfig } from "../../../src/core/config.ts";
+import { defaultConfig } from "../../../lib/config.ts";
 import {
   discardChangeset,
   type IntegrationOutcome,
   inspectChangeset,
   integrateResult,
   retryIntegration,
-} from "../../../src/core/reconcile/index.ts";
+} from "../../../lib/reconcile/index.ts";
 import { tryGit, writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 

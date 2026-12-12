@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { integrateChangeset } from "../../../src/core/reconcile/index.ts";
+import { integrateChangeset } from "../../../lib/reconcile/index.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 

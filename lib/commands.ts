@@ -9,12 +9,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { collectDiagnostics, renderDiagnostics } from "../core/diagnostics/index.ts";
-import { createRootWorkspace } from "../core/lifecycle/index.ts";
-import { getLease } from "../core/registry/index.ts";
 import type { PiCommandContext, PiCommandDefinition, PiContext, PiHost } from "./api.ts";
-import { describePreview, loadCleanupEngine } from "./cleanup.ts";
+import { describePreview, loadCleanupEngine } from "./cleanup-host.ts";
+import { collectDiagnostics, renderDiagnostics } from "./diagnostics/index.ts";
+import { createRootWorkspace } from "./lifecycle/index.ts";
 import { createWorkspaceManager, workspaceListLines } from "./manager.ts";
+import { getLease } from "./registry/index.ts";
 import {
   archivedRestoreCandidates,
   findRootWorkspace,
@@ -68,7 +68,7 @@ function describeDiscovery(discovery: DiscoveryState): string {
 }
 
 /**
- * Diagnostics for `/workspace-status`: the structured report from `src/core/diagnostics`,
+ * Diagnostics for `/workspace-status`: the structured report from `lib/diagnostics/`,
  * rendered as stable `key: value` lines.
  */
 export function diagnosticsLines(state: RuntimeState): string[] {

@@ -1,57 +1,67 @@
 # Architecture
 
-pi-workspaces is a Pi extension plus a launcher. It keeps the primary checkout protected, runs
+pi-workspaces is a Pi extension. It keeps the primary checkout protected, runs
 write-capable and verification agents in private Git worktrees, and reconciles their results back
 into a parent workspace. Delegation stays with the existing tool (Gentle Shell); this package owns
 the workspace lifecycle.
 
-## Two layers: core and Pi
+## Package layout: one entry file and one `lib/`
 
-`src/core/` is Pi-independent TypeScript (Node >= 22.19, `node:sqlite`, the Git CLI). It never
-imports Pi. `src/pi/` is the only place that touches the Pi extension API, and `src/cli/launch.ts`
-is the launcher that starts Pi inside a managed workspace.
+The package is one Pi entry point, `extensions/pi-workspaces.ts`, plus a single `lib/` directory
+holding every module in its own subfolder. There is no `src/`, no `core/` versus `pi/` split and no
+directory named after the host inside a host plugin. The pure modules are Pi-independent TypeScript
+(Node >= 22.19, `node:sqlite`, the Git CLI) and never import Pi; `tests/architecture.test.ts` enforces
+that rule over the module directories instead of encoding it in the directory names. The files in
+`lib/` that do touch the Pi extension API are the host-facing ones (`api.ts`, `bootstrap.ts`,
+`commands.ts`, `config-host.ts`, `delegation.ts`, `discovery.ts`, `guard.ts`, `manager.ts`,
+`prompt-host.ts`, `restore.ts`, `routing.ts`, `runtime.ts`, `tool-reconcile.ts`, `tui/`), and a
+Pi-facing file whose name would collide with a module folder takes the `-host` suffix
+(`lib/config-host.ts` next to `lib/config.ts`, `lib/cleanup-host.ts` next to `lib/cleanup/`).
+
+The package ships no launcher and no `bin`: first-prompt routing happens inside the extension.
 
 | Module | Responsibility |
 |---|---|
-| `src/core/types.ts`, `src/core/ids.ts`, `src/core/config.ts` | Domain records, opaque ids, configuration shape and defaults |
-| `src/core/git/` | Git runner, repository identity, worktree listing, snapshot, changeset, index-free three-way merge |
-| `src/core/registry/` | SQLite registry, operation journal, cross-process locks, writer leases with fencing |
-| `src/core/lifecycle/` | Create, discover/adopt, recover, suspend, rename, relocate (`relocateWorkspace` records a deferred move), `applyPendingMoves` and archive/remove workspaces |
-| `src/core/session/` | Session routing, first ODD binding, one-time session identity, conversation moves, restoration of an archived workspace (`restoreArchivedWorkspace`) and discovery/import of existing Pi sessions (`discoverProjectSessions`) |
-| `src/core/odd/` | ODD task-file parsing, progress and ODD event classification |
-| `src/core/naming/` | Slugs, display names, branch names and the workspace directory layout |
-| `src/core/reconcile/` | Journaled three-way integration, safe points, publication, conflict recovery, notifications |
-| `src/core/provision/` | Provisioning allowlists, private dependency copies and reuse strategies |
-| `src/core/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
-| `src/core/indexadapter/` | Optional code-index adapter contract and preparation policy |
-| `src/core/cleanup/` | Scoped provisional cleanup: preview, execute, archived sessions, size measurement |
-| `src/core/adapter/` | Delegation-adapter contract, Gentle Shell capabilities, interception, correlation, continuation |
-| `src/core/roles/` | Role classification from declared metadata and role policy resolution |
-| `src/core/prompt/` | Stable prompt blocks and additive composition |
-| `src/core/diagnostics/` | Pure diagnostic report and its stable text rendering |
-| `src/core/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
-| `src/pi/` | Runtime binding, write guard, delegation interception, commands, `/workspace` TUI, prompt injection |
-| `src/cli/launch.ts` | `pi-workspaces` launcher: resolve repository, create or reuse a workspace, exec Pi in it |
+| `lib/types.ts`, `lib/ids.ts`, `lib/config.ts` | Domain records, opaque ids, configuration shape and defaults |
+| `lib/git/` | Git runner, repository identity, worktree listing, snapshot, changeset, index-free three-way merge |
+| `lib/registry/` | SQLite registry, operation journal, cross-process locks, writer leases with fencing |
+| `lib/lifecycle/` | Create, discover/adopt, recover, suspend, rename, relocate (`relocateWorkspace` records a deferred move), `applyPendingMoves` and archive/remove workspaces |
+| `lib/session/` | Session routing, first ODD binding, one-time session identity, conversation moves, restoration of an archived workspace (`restoreArchivedWorkspace`) and discovery/import of existing Pi sessions (`discoverProjectSessions`) |
+| `lib/odd/` | ODD task-file parsing, progress and ODD event classification |
+| `lib/naming/` | Slugs, display names, branch names and the workspace directory layout |
+| `lib/reconcile/` | Journaled three-way integration, safe points, publication, conflict recovery, notifications |
+| `lib/provision/` | Provisioning allowlists, private dependency copies and reuse strategies |
+| `lib/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
+| `lib/indexadapter/` | Optional code-index adapter contract and preparation policy |
+| `lib/cleanup/` | Scoped provisional cleanup: preview, execute, archived sessions, size measurement |
+| `lib/adapter/` | Delegation-adapter contract, Gentle Shell capabilities, interception, correlation, continuation |
+| `lib/roles/` | Role classification from declared metadata and role policy resolution |
+| `lib/prompt/` | Stable prompt blocks and additive composition |
+| `lib/diagnostics/` | Pure diagnostic report and its stable text rendering |
+| `lib/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
+| `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `workspace_reconcile`, commands, `/workspace` TUI, prompt injection |
+| `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions |
+| `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
 
-`src/core/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
+`lib/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
 and renders it as `key: value` lines. `/workspace-status` renders the same report through
-`diagnosticsLines` in `src/pi/commands.ts`.
+`diagnosticsLines` in `lib/commands.ts`.
 
-Session restore is reachable from `/workspace-restore [name or id]` (`src/pi/restore.ts`) and from
+Session restore is reachable from `/workspace-restore [name or id]` (`lib/restore.ts`) and from
 `Enter` on an archived row of the `/workspace` recovery group; the Pi bootstrap calls
-`discoverProjectSessions` once on `session_start` (`src/pi/discovery.ts`), resolving the Pi session
+`discoverProjectSessions` once on `session_start` (`lib/discovery.ts`), resolving the Pi session
 directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
 that order. A missing or unreadable session directory degrades to a quiet skip that only
 `/workspace-status` reports.
 
 `relocateWorkspace` records the intended move as `pendingMove` when `relocation.deferred` is true.
-Startup reconciliation (`reconcileOnStartup`, called by the launcher and the Pi bootstrap) applies every
+Startup reconciliation (`reconcileOnStartup`, called by the Pi bootstrap) applies every
 recorded move whose prerequisites still hold, through the locked entry point it already holds the
 repository lock for; `applyPendingMoves` is the public entry point that takes that lock itself, so a
 caller that is not already reconciling can apply the recorded moves at its own safe boundary. Either
 way a workspace that fails a prerequisite keeps its path and its `pendingMove`, and a second run is a
-no-op. Today the launcher, the Pi bootstrap and reconciliation are the only callers; no command or
-TUI action triggers a move on demand.
+no-op. The Pi bootstrap and reconciliation are the only callers today; no command or TUI action
+triggers a move on demand.
 
 ## Durable state layout
 
@@ -74,7 +84,7 @@ files record the owner pid, a process start marker and an acquisition token. The
 beside the registry, is opened only when `config.debug` is on (off means no file and no directory is
 touched), keeps at most two files of 64 KiB each by renaming `debug.log` to `debug.log.1` instead of
 growing, and swallows a write failure so diagnostics never fail the operation they instrument
-(`src/core/observability/index.ts`, `tests/core/observability/debug-log.test.ts`).
+(`lib/observability/index.ts`, `tests/core/observability/debug-log.test.ts`).
 
 ### Journal operations
 
