@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -21,6 +21,8 @@ beforeEach(async () => {
   registry = openRegistry(join(stateDir, "registry.db"));
   registry.repositories.upsert({ commonDir: "/tmp/repo/.git", primaryPath: "/tmp/repo" });
   const id = registry.repositories.getByCommonDir("/tmp/repo/.git")?.id ?? "repo-1";
+  // A bound workspace is a live parent only while its directory exists.
+  await mkdir(join(stateDir, "parent"), { recursive: true });
   parent = registry.workspaces.markCreated(
     registry.workspaces.createIntent({
       repositoryId: id,

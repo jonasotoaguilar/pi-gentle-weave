@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createWorktree, resolveRepository } from "../../../lib/git/index.ts";
 import {
+  adoptExternalWorktree,
   archiveWorkspace,
   createRootWorkspace,
   eligibilityForProvisionalCleanup,
@@ -68,7 +69,27 @@ describe("delegation parent resolution", () => {
     expect(resolved.kind).toBe("workspace");
     if (resolved.kind !== "workspace") throw new Error("expected a workspace parent");
     expect(resolved.workspace.id).toBe(session.id);
-    expect(resolved.registered).toBe(true);
+  });
+
+  it("retires a session workspace that is archived when the launch names no workspace", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    await archiveWorkspace({ ...h.context(), workspaceId: session.id });
+    // The directory is untouched: the lifecycle alone already rules the workspace out as a parent.
+    expect(existsSync(session.path)).toBe(true);
+    const before = h.registry.workspaces.list();
+
+    const resolved = await resolveDelegationParent({
+      ...h.context(),
+      repositoryId: await repositoryId(),
+      sessionWorkspaceId: session.id,
+      workspaceRoot: null,
+    });
+
+    expect(resolved.kind).toBe("retired");
+    if (resolved.kind !== "retired") throw new Error("expected a retired parent");
+    expect(resolved.workspace.id).toBe(session.id);
+    expect(resolved.reasons).toEqual(["the registry lifecycle is archived"]);
+    expect(h.registry.workspaces.list()).toEqual(before);
   });
 
   it("reports an unbound session with no launch field instead of inventing a parent", async () => {
@@ -92,35 +113,104 @@ describe("delegation parent resolution", () => {
     expect(resolved.kind).toBe("workspace");
     if (resolved.kind !== "workspace") throw new Error("expected a workspace parent");
     expect(resolved.workspace.id).toBe(other.id);
-    expect(resolved.registered).toBe(true);
     expect(h.registry.workspaces.list()).toHaveLength(2);
   });
 
-  it("registers an unmanaged worktree of the clone once, only for delegation", async () => {
+  it("reports an unmanaged worktree as external without registering it", async () => {
     const session = await createRootWorkspace({ ...h.context(), name: "session" });
     const path = await unmanagedWorktree("shared");
+    const before = h.registry.workspaces.list();
 
     const first = await externalParent(session, path);
 
-    expect(first.kind).toBe("workspace");
-    if (first.kind !== "workspace") throw new Error("expected a workspace parent");
-    expect(first.registered).toBe(false);
-    expect(first.workspace.path).toBe(path);
-    expect(first.workspace.provenance).toBe("external");
-    expect(first.workspace.kind).toBe("root");
-    expect(first.workspace.lifecycle).toBe("active");
+    expect(first.kind).toBe("external");
+    if (first.kind !== "external") throw new Error("expected an external parent");
+    expect(first.path).toBe(path);
+    // Resolution decides; registration belongs to the delegation entry actually prepared.
+    expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
+    expect(h.registry.workspaces.list()).toEqual(before);
+
+    // Registered implicitly for delegation: it is a worktree of this clone, not a copy or rename.
+    const adopted = await adoptExternalWorktree({ ...h.context(), repoPath: h.repo, path });
+
+    expect(adopted.path).toBe(path);
+    expect(adopted.provenance).toBe("external");
+    expect(adopted.kind).toBe("root");
+    expect(adopted.lifecycle).toBe("active");
+    expect(adopted.displayName).toBe("shared");
     expect(existsSync(path)).toBe(true);
-    // Registered implicitly: it is a worktree of this clone, not a copy or a rename.
-    expect(first.workspace.displayName).toBe("shared");
 
     const second = await externalParent(session, path);
 
     expect(second.kind).toBe("workspace");
     if (second.kind !== "workspace") throw new Error("expected a workspace parent");
-    expect(second.workspace.id).toBe(first.workspace.id);
-    expect(second.registered).toBe(true);
-    expect(second.workspace.displayName).toBe(first.workspace.displayName);
+    expect(second.workspace.id).toBe(adopted.id);
     expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(1);
+  });
+
+  it("retires a parent whose registry record is archived", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    const archived = await createRootWorkspace({ ...h.context(), name: "archived" });
+    await archiveWorkspace({ ...h.context(), workspaceId: archived.id });
+    // The directory is still on disk: the lifecycle alone already rules it out as a parent.
+    expect(existsSync(archived.path)).toBe(true);
+    const before = h.registry.workspaces.list();
+
+    const resolved = await externalParent(session, archived.path);
+
+    expect(resolved.kind).toBe("retired");
+    if (resolved.kind !== "retired") throw new Error("expected a retired parent");
+    expect(resolved.workspace.id).toBe(archived.id);
+    expect(resolved.reasons).toEqual(["the registry lifecycle is archived"]);
+    expect(h.registry.workspaces.list()).toEqual(before);
+  });
+
+  it("retires a parent whose directory no longer exists", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    const gone = await createRootWorkspace({ ...h.context(), name: "gone" });
+    await rm(gone.path, { recursive: true, force: true });
+
+    const resolved = await externalParent(session, gone.path);
+
+    expect(resolved.kind).toBe("retired");
+    if (resolved.kind !== "retired") throw new Error("expected a retired parent");
+    expect(resolved.workspace.id).toBe(gone.id);
+    expect(resolved.reasons).toEqual(["its directory no longer exists"]);
+    expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(0);
+  });
+
+  it("retires a parent whose directory was replaced by a file", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    const replaced = await createRootWorkspace({ ...h.context(), name: "replaced" });
+    const before = h.registry.workspaces.list();
+    await rm(replaced.path, { recursive: true, force: true });
+    await writeFile(replaced.path, "not a directory");
+
+    const resolved = await externalParent(session, replaced.path);
+
+    expect(resolved.kind).toBe("retired");
+    if (resolved.kind !== "retired") throw new Error("expected a retired parent");
+    expect(resolved.workspace.id).toBe(replaced.id);
+    expect(resolved.reasons).toEqual(["its directory no longer exists"]);
+    expect(h.registry.workspaces.list()).toEqual(before);
+  });
+
+  it("retires a parent whose ancestor directory was replaced by a file", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    const nested = await createRootWorkspace({ ...h.context(), name: "nested" });
+    const ancestor = dirname(nested.path);
+    await rm(ancestor, { recursive: true, force: true });
+    await writeFile(ancestor, "not a directory");
+    const before = h.registry.workspaces.list();
+
+    // `stat` answers ENOTDIR here; a liveness check must report the parent as gone, not throw.
+    const resolved = await externalParent(session, nested.path);
+
+    expect(resolved.kind).toBe("retired");
+    if (resolved.kind !== "retired") throw new Error("expected a retired parent");
+    expect(resolved.workspace.id).toBe(nested.id);
+    expect(resolved.reasons).toEqual(["its directory no longer exists"]);
+    expect(h.registry.workspaces.list()).toEqual(before);
   });
 
   it("refuses the protected primary checkout", async () => {
@@ -148,8 +238,8 @@ describe("implicitly registered external worktrees", () => {
   async function registeredExternal(): Promise<WorkspaceRecord> {
     const session = await createRootWorkspace({ ...h.context(), name: "session" });
     const resolved = await externalParent(session, await unmanagedWorktree("delegation-target"));
-    if (resolved.kind !== "workspace") throw new Error("expected a workspace parent");
-    return resolved.workspace;
+    if (resolved.kind !== "external") throw new Error("expected an external parent");
+    return await adoptExternalWorktree({ ...h.context(), repoPath: h.repo, path: resolved.path });
   }
 
   it("never enters the unused-workspace cleanup eligibility", async () => {

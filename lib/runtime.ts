@@ -12,6 +12,7 @@ import type { PiNotice } from "./api.ts";
 import type { WorkspaceConfig } from "./config.ts";
 import type { SessionDirectory } from "./discovery.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
+import { livenessReasons } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
@@ -88,8 +89,6 @@ export interface ClassificationInput {
   pathExists: (path: string) => boolean;
 }
 
-const ACTIVE_LIFECYCLES = new Set(["provisional", "active", "suspended"]);
-
 /**
  * Classify a session start from the recorded cwd.
  *
@@ -104,13 +103,7 @@ export function classifySessionCwd(input: ClassificationInput): SessionBinding {
         null);
 
   if (associated !== null) {
-    const reasons: string[] = [];
-    if (!ACTIVE_LIFECYCLES.has(associated.lifecycle)) {
-      reasons.push(`the registry lifecycle is ${associated.lifecycle}`);
-    }
-    if (!input.pathExists(associated.path)) {
-      reasons.push("its directory no longer exists");
-    }
+    const reasons = livenessReasons(associated, (path) => input.pathExists(path));
     if (reasons.length > 0) {
       return { kind: "missing", workspace: associated, path: associated.path, reasons };
     }
@@ -118,14 +111,8 @@ export function classifySessionCwd(input: ClassificationInput): SessionBinding {
 
   const managed = input.workspaces.find((workspace) => workspace.path === input.cwd);
   if (managed !== undefined) {
-    if (ACTIVE_LIFECYCLES.has(managed.lifecycle) && input.pathExists(managed.path)) {
-      return { kind: "managed", workspace: managed };
-    }
-    const reasons: string[] = [];
-    if (!ACTIVE_LIFECYCLES.has(managed.lifecycle)) {
-      reasons.push(`the registry lifecycle is ${managed.lifecycle}`);
-    }
-    if (!input.pathExists(managed.path)) reasons.push("its directory no longer exists");
+    const reasons = livenessReasons(managed, (path) => input.pathExists(path));
+    if (reasons.length === 0) return { kind: "managed", workspace: managed };
     return { kind: "missing", workspace: managed, path: managed.path, reasons };
   }
 

@@ -9,8 +9,13 @@
  */
 
 import type { RepositoryId, WorkspaceId, WorkspaceRecord } from "../types.ts";
-import { canonicalPath, lifecycleEnv, requireRepository } from "./env.ts";
-import { adoptExternalWorktree } from "./reconcile.ts";
+import {
+  canonicalPath,
+  directoryExists,
+  lifecycleEnv,
+  livenessReasons,
+  requireRepository,
+} from "./env.ts";
 import type { LifecycleContext } from "./types.ts";
 
 /** Input of delegation parent resolution. */
@@ -25,8 +30,18 @@ export interface DelegationParentOptions extends LifecycleContext {
 
 /** Where a delegated child is born from. */
 export type DelegationParent =
-  /** The parent: a registered workspace, or one registered now for this delegation. */
-  | { kind: "workspace"; workspace: WorkspaceRecord; registered: boolean }
+  /** The parent is a registered managed workspace of this repository. */
+  | { kind: "workspace"; workspace: WorkspaceRecord }
+  /**
+   * The named path belongs to a registered workspace that is not live (archived, missing, or its
+   * directory is gone), so no child is born from it and nothing is registered on its behalf.
+   */
+  | { kind: "retired"; workspace: WorkspaceRecord; reasons: readonly string[] }
+  /**
+   * The named path is an unmanaged worktree of this clone. It is a pure descriptor: the caller
+   * registers it when it actually prepares a child, so resolution never writes to the registry.
+   */
+  | { kind: "external"; path: string; repositoryPath: string }
   /** The launch names the protected primary checkout, where integration is never allowed. */
   | { kind: "primary"; path: string }
   /** The launch names a path that is not a worktree of this clone: upstream restricts the field. */
@@ -34,12 +49,21 @@ export type DelegationParent =
   /** No launch field and no bound workspace: the caller keeps its fail-closed behavior. */
   | { kind: "unbound" };
 
+/** A parent ready to be prepared: a registered workspace, or a worktree still to be registered. */
+export type ParentRef =
+  | { kind: "record"; workspace: WorkspaceRecord }
+  /**
+   * An unmanaged worktree, with the primary checkout of the repository that was resolved for it:
+   * registering it must never fall back to a session-start snapshot of the repository path.
+   */
+  | { kind: "external"; path: string; repositoryPath: string };
+
 /**
  * Resolve the worktree a child workspace is born from.
  *
- * Existing state is only read, except for one deliberate side effect: an unmanaged worktree of
- * the same clone is registered as an external workspace, idempotently, so the child can be created
- * from it and its changes integrated back into it.
+ * Existing state is only read: an unmanaged worktree of the same clone is reported as an external
+ * descriptor, and the caller registers it once the launch it belongs to is actually prepared, so a
+ * launch that is refused later leaves the registry untouched.
  */
 export async function resolveDelegationParent(
   options: DelegationParentOptions,
@@ -51,9 +75,14 @@ export async function resolveDelegationParent(
       options.sessionWorkspaceId === null
         ? null
         : env.registry.workspaces.get(options.sessionWorkspaceId);
-    return session === null
-      ? { kind: "unbound" }
-      : { kind: "workspace", workspace: session, registered: true };
+    if (session === null) return { kind: "unbound" };
+    // A session workspace that stopped being live is no parent either: the same rule holds for
+    // both branches, so an archived or missing workspace is never reported as usable here.
+    const isDirectory = await directoryExists(session.path);
+    // The record's own path is the one just checked.
+    const reasons = livenessReasons(session, () => isDirectory);
+    if (reasons.length > 0) return { kind: "retired", workspace: session, reasons };
+    return { kind: "workspace", workspace: session };
   }
 
   const repository = requireRepository(env, options.repositoryId);
@@ -63,8 +92,15 @@ export async function resolveDelegationParent(
   }
 
   const managed = await managedWorkspace(env, repository.id, workspaceRoot, target);
-  if (managed !== null) return { kind: "workspace", workspace: managed, registered: true };
-
+  if (managed !== null) {
+    // A record that exists but is not live (archived, missing, or gone from disk) is a recovery
+    // case, never a parent: it is refused before adoption can register its path as external.
+    const isDirectory = await directoryExists(managed.path);
+    // The record's own path is the one just checked.
+    const reasons = livenessReasons(managed, () => isDirectory);
+    if (reasons.length > 0) return { kind: "retired", workspace: managed, reasons };
+    return { kind: "workspace", workspace: managed };
+  }
   const worktrees = await env.git.listWorktrees(repository.primaryPath);
   const entry = worktrees.find(
     (candidate) =>
@@ -76,12 +112,8 @@ export async function resolveDelegationParent(
   // The main worktree is the primary checkout under another spelling: it stays protected.
   if (entry.adminDir === null) return { kind: "primary", path: entry.path };
 
-  const registered = await adoptExternalWorktree({
-    ...options,
-    repoPath: repository.primaryPath,
-    path: entry.path,
-  });
-  return { kind: "workspace", workspace: registered, registered: false };
+  // Registered by the caller for the child it prepares, never here.
+  return { kind: "external", path: entry.path, repositoryPath: repository.primaryPath };
 }
 
 /** Registered workspace of this repository that already occupies the named path. */
