@@ -148,6 +148,21 @@ describe("delegation parent resolution", () => {
     expect(h.registry.workspaces.list({ provenance: "external" })).toHaveLength(1);
   });
 
+  it("reports an unmanaged worktree replaced by a file as not a directory", async () => {
+    const session = await createRootWorkspace({ ...h.context(), name: "session" });
+    const path = await unmanagedWorktree("replaced-by-file");
+    await rm(path, { recursive: true, force: true });
+    await writeFile(path, "not a directory\n", "utf8");
+    const before = h.registry.workspaces.list();
+
+    const resolved = await externalParent(session, path);
+
+    expect(resolved.kind).toBe("notDirectory");
+    if (resolved.kind !== "notDirectory") throw new Error("expected a dead parent path");
+    expect(resolved.path).toBe(path);
+    expect(h.registry.workspaces.list()).toEqual(before);
+  });
+
   it("retires a parent whose registry record is archived", async () => {
     const session = await createRootWorkspace({ ...h.context(), name: "session" });
     const archived = await createRootWorkspace({ ...h.context(), name: "archived" });

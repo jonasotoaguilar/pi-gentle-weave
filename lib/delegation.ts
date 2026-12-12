@@ -31,6 +31,8 @@ import type { PiNotice, PiToolCallResult } from "./api.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
 import {
   adoptExternalWorktree,
+  type ChildCapacity,
+  childCapacity,
   directoryExists,
   LifecycleError,
   leaseBlocker,
@@ -152,6 +154,11 @@ export function parentLeaseRefusal(
   return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), whose writer lease ${why}, so nothing was created.`;
 }
 
+/** Why a launch whose parent worktree is not a directory anymore creates nothing. */
+function deadParentPathRefusal(path: string): string {
+  return `pi-workspaces refused this delegation launch: the parent worktree ${path} is not a directory any more, so no child workspace can be born from it.`;
+}
+
 /** Why a continuation cannot resume the child worktree recorded for its task id. */
 function deadContinuedChildRefusal(path: string, reasons: readonly string[]): string {
   return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with workspace_reconcile, or delegate a fresh worker.`;
@@ -176,8 +183,16 @@ interface DecideEntryInput {
   toolName: string;
   entry: LaunchArgs;
   /** The worktree a launch without `workspace_root` is born from; resolved once, on demand. */
-  sessionParent: () => Promise<ParentRef | null>;
+  sessionParent: () => Promise<SessionParentDecision>;
 }
+
+/** What the session's own worktree gives a launch that names none. */
+type SessionParentDecision =
+  | { kind: "parent"; parent: ParentRef }
+  /** The session's worktree is not there as a directory, so no child can be born from it. */
+  | { kind: "refused"; reason: string }
+  /** No worktree of this session is a delegation parent: the launch fails closed. */
+  | { kind: "none" };
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
@@ -193,7 +208,7 @@ function nonEmptyString(value: unknown): string | null {
  * exactly as an explicit `workspace_root` is registered. A session in the protected primary checkout
  * or outside this clone has no parent, so a managed launch keeps failing closed there.
  */
-async function sessionParentOf(state: RuntimeState): Promise<ParentRef | null> {
+async function sessionParentOf(state: RuntimeState): Promise<SessionParentDecision> {
   const binding = state.binding;
   if (binding.kind === "managed") {
     // The binding is a session-start snapshot; the registry is the source of truth. A workspace
@@ -203,12 +218,14 @@ async function sessionParentOf(state: RuntimeState): Promise<ParentRef | null> {
     const isDirectory = await directoryExists(workspace.path);
     // The record's own path is the one just checked.
     const reasons = livenessReasons(workspace, () => isDirectory);
-    return reasons.length === 0 ? { kind: "record", workspace } : null;
+    return reasons.length === 0
+      ? { kind: "parent", parent: { kind: "record", workspace } }
+      : { kind: "none" };
   }
-  if (binding.kind !== "unmanaged") return null;
+  if (binding.kind !== "unmanaged") return { kind: "none" };
   const registry = state.registry;
   const repositoryId = state.repository?.id ?? null;
-  if (registry === null || repositoryId === null) return null;
+  if (registry === null || repositoryId === null) return { kind: "none" };
   const resolved = await resolveDelegationParent({
     registry,
     config: state.config,
@@ -219,15 +236,23 @@ async function sessionParentOf(state: RuntimeState): Promise<ParentRef | null> {
   });
   switch (resolved.kind) {
     case "workspace":
-      return { kind: "record", workspace: resolved.workspace };
+      return { kind: "parent", parent: { kind: "record", workspace: resolved.workspace } };
     case "external":
       return {
-        kind: "external",
-        path: resolved.path,
-        repositoryPath: resolved.repositoryPath,
+        kind: "parent",
+        parent: {
+          kind: "external",
+          path: resolved.path,
+          repositoryPath: resolved.repositoryPath,
+        },
       };
+    case "notDirectory":
+      // The worktree this session runs in was replaced by a file (or sits below one): the launch
+      // is refused with what is true, instead of being reported as another project or failing
+      // closed as if the session were unbound.
+      return { kind: "refused", reason: deadParentPathRefusal(resolved.path) };
     default:
-      return null;
+      return { kind: "none" };
   }
 }
 
@@ -352,9 +377,10 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   if (policy === "untouched") return { kind: "untouched" };
   // A role this configuration refuses never registers a worktree, whatever the launch names.
   if (policy === "blocked") {
-    const parent = await input.sessionParent();
-    if (parent === null) return { kind: "failClosed" };
-    return { kind: "prepare", parent, role, capabilities };
+    const session = await input.sessionParent();
+    if (session.kind === "refused") return { kind: "refused", reason: session.reason };
+    if (session.kind === "none") return { kind: "failClosed" };
+    return { kind: "prepare", parent: session.parent, role, capabilities };
   }
 
   const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
@@ -403,6 +429,8 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
           kind: "refused",
           reason: retiredParentRefusal(resolved.workspace, resolved.reasons),
         };
+      case "notDirectory":
+        return { kind: "refused", reason: deadParentPathRefusal(resolved.path) };
       case "primary":
         return { kind: "refused", reason: primaryCheckoutRefusal(resolved.path) };
       case "foreign":
@@ -414,9 +442,80 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   }
 
   // No launch field: the session's own worktree is the parent of the child.
-  const parent = await input.sessionParent();
-  if (parent === null) return { kind: "failClosed" };
-  return { kind: "prepare", parent, role, capabilities };
+  const session = await input.sessionParent();
+  if (session.kind === "refused") return { kind: "refused", reason: session.reason };
+  if (session.kind === "none") return { kind: "failClosed" };
+  return { kind: "prepare", parent: session.parent, role, capabilities };
+}
+
+/** How many entries of one batch a parent's remaining child capacity is already reserved for. */
+interface ParentSlot {
+  name: string;
+  path: string;
+  workspaceId: string | null;
+  allocated: number;
+}
+
+/**
+ * Refuse the entries of a batch that would exceed the configured child bound, per parent.
+ *
+ * The bound is read at the decision phase with the rule child creation enforces, extended by the
+ * earlier entries of this batch that would be prepared for the same parent: the first entries a
+ * parent has room for are prepared, every later one is refused. Nothing is created here, so a
+ * strict batch that would exceed the bound leaves no registration, delegation row or child behind.
+ * Returns the reason of each refused entry, keyed by its index in the batch.
+ */
+function childCapacityRefusals(
+  state: RuntimeState,
+  decisions: readonly { entry: LaunchArgs; decision: EntryDecision }[],
+): Map<number, string> {
+  const refusals = new Map<number, string>();
+  const registry = state.registry;
+  if (registry === null) return refusals;
+  const env = lifecycleEnv({ registry, config: state.config, lockDir: state.stateDir });
+  const slots = new Map<string, ParentSlot>();
+  decisions.forEach(({ decision }, index) => {
+    if (decision.kind !== "prepare") return;
+    const parent = decision.parent;
+    let name: string;
+    let path: string;
+    let workspaceId: string | null;
+    if (parent.kind === "record") {
+      name = parent.workspace.displayName;
+      path = parent.workspace.path;
+      workspaceId = parent.workspace.id;
+    } else {
+      // An external parent registered by an earlier batch already holds children; one that is not
+      // registered yet cannot hold a managed child.
+      const registered =
+        registry.workspaces.list().find((workspace) => workspace.path === parent.path) ?? null;
+      name = registered?.displayName ?? parent.path;
+      path = parent.path;
+      workspaceId = registered?.id ?? null;
+    }
+    // A distinct external path is a distinct parent, even before it is registered.
+    const key = workspaceId === null ? `path:${path}` : `record:${workspaceId}`;
+    let slot = slots.get(key);
+    if (slot === undefined) {
+      slot = { name, path, workspaceId, allocated: 0 };
+      slots.set(key, slot);
+    }
+    const capacity = childCapacity(env, slot.workspaceId, slot.allocated);
+    if (capacity.exceeded) {
+      refusals.set(index, childCapacityRefusal(slot.name, slot.path, capacity));
+      return;
+    }
+    slot.allocated += 1;
+  });
+  return refusals;
+}
+
+/** Why one launch entry of a batch would exceed the configured child concurrency bound. */
+function childCapacityRefusal(name: string, path: string, capacity: ChildCapacity): string {
+  const subject = name === path ? path : `${name} (${path})`;
+  const held = capacity.active === 1 ? "child workspace" : "child workspaces";
+  const more = capacity.pending === 0 ? "this launch" : "this batch";
+  return `pi-workspaces refused this delegation launch: its parent worktree ${subject} already holds ${capacity.active} active ${held} and ${more} would add more than the configured bound of ${capacity.limit} allows, so no child workspace was prepared for it.`;
 }
 
 /**
@@ -451,7 +550,7 @@ export async function interceptDelegation(
   if (state.binding.kind === "managed" && state.lease === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
-  let sessionParent: Promise<ParentRef | null> | null = null;
+  let sessionParent: Promise<SessionParentDecision> | null = null;
   const parentOf = () => (sessionParent ??= sessionParentOf(state));
 
   // Decide every entry first: a refused or failing entry creates nothing at all.
@@ -465,6 +564,14 @@ export async function interceptDelegation(
 
   if (decisions.some(({ decision }) => decision.kind === "failClosed")) {
     return { block: true, reason: NO_MANAGED_WORKSPACE_REASON };
+  }
+
+  // The configured child bound is a decision-phase read: refusing here is what keeps a strict
+  // batch that would exceed it from creating a registration, a delegation row or a child for the
+  // entries before the refusal, which creation could only discover after the fact.
+  for (const [index, reason] of childCapacityRefusals(state, decisions)) {
+    const refused = decisions[index];
+    if (refused !== undefined) refused.decision = { kind: "refused", reason };
   }
 
   const refusals: string[] = [];

@@ -9,7 +9,9 @@
 export { leaseBlocker } from "./blockers.ts";
 export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
 export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
+export type { ChildCapacity } from "./create.ts";
 export {
+  childCapacity,
   createChildWorkspace,
   createRootWorkspace,
 } from "./create.ts";
