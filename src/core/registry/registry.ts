@@ -245,6 +245,8 @@ export interface Registry {
     create(input: IntegrationInput): IntegrationRecord;
     get(id: IntegrationId): IntegrationRecord | null;
     listForWorkspace(workspaceId: WorkspaceId): IntegrationRecord[];
+    /** Retained results in this repository still waiting for the parent's decision, oldest first. */
+    listUndecided(repositoryId: RepositoryId): IntegrationRecord[];
     setStatus(id: IntegrationId, status: IntegrationStatus): IntegrationRecord;
   };
   journal: {
@@ -1037,6 +1039,16 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
       return queryAll(
         "SELECT * FROM integrations WHERE workspace_id = ? ORDER BY created_at ASC, rowid ASC",
         [workspaceId],
+        mapIntegration,
+      );
+    },
+    listUndecided(repositoryId) {
+      return queryAll(
+        `SELECT i.* FROM integrations i
+           JOIN workspaces w ON w.id = i.workspace_id
+          WHERE w.repository_id = ? AND i.status IN ('pending', 'conflict', 'failed')
+          ORDER BY i.created_at ASC, i.rowid ASC`,
+        [repositoryId],
         mapIntegration,
       );
     },

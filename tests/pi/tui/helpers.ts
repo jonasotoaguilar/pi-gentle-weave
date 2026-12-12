@@ -64,6 +64,7 @@ export function managerData(overrides: Partial<ManagerData> = {}): ManagerData {
     loadedAt: 0,
     workspaces: [],
     externals: [],
+    integrations: [],
     externalStatus: null,
     unavailable: null,
     ...overrides,
@@ -97,6 +98,18 @@ export function fakeActions(
     async suspendOrResume(id) {
       calls.push(`suspendOrResume:${id}`);
       return pick("suspendOrResume");
+    },
+    async inspectIntegration(id) {
+      calls.push(`inspectIntegration:${id}`);
+      return pick("inspectIntegration");
+    },
+    async integrateIntegration(id) {
+      calls.push(`integrateIntegration:${id}`);
+      return pick("integrateIntegration");
+    },
+    async discardIntegration(id) {
+      calls.push(`discardIntegration:${id}`);
+      return pick("discardIntegration");
     },
     async rename(id, name) {
       calls.push(`rename:${id}:${name}`);

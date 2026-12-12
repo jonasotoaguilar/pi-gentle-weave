@@ -15,7 +15,13 @@ import type { WorkspaceRecord } from "../../core/types.ts";
 import { errorMessage } from "./errors.ts";
 import { loadOddRows, sessionOddView } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
-import type { ExternalRow, ManagerData, SessionRow, WorkspaceRow } from "./types.ts";
+import type {
+  ExternalRow,
+  ManagerData,
+  PendingIntegrationRow,
+  SessionRow,
+  WorkspaceRow,
+} from "./types.ts";
 
 export interface LoadManagerInput {
   registry: Registry | null;
@@ -37,6 +43,7 @@ function unavailable(reason: string, input: LoadManagerInput): ManagerData {
     loadedAt: input.now(),
     workspaces: [],
     externals: [],
+    integrations: [],
     externalStatus: null,
     unavailable: reason,
   };
@@ -73,9 +80,33 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     loadedAt: input.now(),
     workspaces,
     externals,
+    integrations: loadIntegrations(registry, repositoryId),
     externalStatus,
     unavailable: null,
   };
+}
+
+/**
+ * Retained results waiting for this session's decision. Read straight from the registry so the
+ * panel never guesses: a worker's change is only listed while its integration is undecided.
+ */
+function loadIntegrations(registry: Registry, repositoryId: string): PendingIntegrationRow[] {
+  const rows: PendingIntegrationRow[] = [];
+  for (const integration of registry.integrations.listUndecided(repositoryId)) {
+    const child = registry.workspaces.get(integration.workspaceId);
+    const delegation =
+      integration.delegationId === null ? null : registry.delegations.get(integration.delegationId);
+    const parent =
+      delegation === null ? null : registry.workspaces.get(delegation.parentWorkspaceId);
+    rows.push({
+      id: integration.id,
+      status: integration.status,
+      role: delegation?.role ?? "worker",
+      workspaceName: parent?.displayName ?? "unknown workspace",
+      childPath: child?.path ?? null,
+    });
+  }
+  return rows;
 }
 
 async function loadWorkspace(

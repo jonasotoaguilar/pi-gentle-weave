@@ -103,7 +103,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "external") return null;
+    if (entry === null || entry.kind === "external" || entry.kind === "integration") return null;
     return entry.workspace;
   };
 
@@ -355,6 +355,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function destroyAction(entry: ManagerEntry): void {
+    if (entry.kind === "integration") {
+      say(false, "a pending integration is decided with I or X; nothing was modified.");
+      return;
+    }
     if (entry.kind === "external") {
       say(
         false,
@@ -473,6 +477,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   function workspacesKey(input: string): void {
     const entry = focusedEntry();
+    if (entry !== null && entry.kind === "integration") {
+      integrationKey(entry.integration, input);
+      return;
+    }
     if (pressedLetter(input, "N")) {
       openPrompt({
         kind: "new-name",
@@ -528,6 +536,46 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       moveAction(entry);
     }
+  }
+
+  /**
+   * A pending integration is decided, never mutated by selection: `I` integrates it into the parent
+   * worktree without committing, `X` discards it. Both ask first and both remove the child worktree
+   * once the retained change is settled. Filter, externals and cleanup stay reachable from the row.
+   */
+  function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
+    if (pressedLetter(input, "F")) {
+      cycleFilter();
+      return;
+    }
+    if (pressedLetter(input, "A")) {
+      toggleExternals();
+      return;
+    }
+    if (pressedLetter(input, "C")) {
+      cleanupAction();
+      return;
+    }
+    if (pressedLetter(input, "I") || pressedLetter(input, "X")) {
+      const action = pressedLetter(input, "I") ? "integrate" : "discard";
+      void track(async () => {
+        const inspection = await actions.inspectIntegration(integration.id);
+        const verb =
+          action === "integrate"
+            ? "Integrate these changes into the parent worktree (nothing is committed)?"
+            : "Discard these changes for good?";
+        startConfirm(`${inspection.message} ${verb}`, () =>
+          action === "integrate"
+            ? actions.integrateIntegration(integration.id)
+            : actions.discardIntegration(integration.id),
+        );
+      });
+      return;
+    }
+    say(
+      false,
+      "this row is a pending integration: press I to integrate it or X to discard it; nothing was modified.",
+    );
   }
 
   function sessionsKey(input: string): void {

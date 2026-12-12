@@ -14,6 +14,7 @@ import type {
   ManagerData,
   ManagerTheme,
   ManagerViewState,
+  PendingIntegrationRow,
   SessionRow,
   StatusFilter,
   WorkspaceRow,
@@ -27,7 +28,8 @@ export type ManagerEntry =
   | { kind: "managed"; workspace: WorkspaceRow }
   | { kind: "pinned"; workspace: WorkspaceRow }
   | { kind: "recovery"; workspace: WorkspaceRow }
-  | { kind: "external"; external: ExternalRow };
+  | { kind: "external"; external: ExternalRow }
+  | { kind: "integration"; integration: PendingIntegrationRow };
 
 export interface EntryLine {
   text: string;
@@ -122,6 +124,16 @@ export function visibleEntries(
     }
     if (matched.length === 0) {
       group(`no ${filter} workspaces · F cycles the status filter`);
+    }
+  }
+
+  if (data.integrations.length > 0) {
+    group(`Pending integrations (${data.integrations.length})`);
+    for (const integration of data.integrations) {
+      push(
+        { kind: "integration", integration },
+        `⟳ ${integration.workspaceName} · ${integration.role} · ${integration.status} · I integrate · X discard`,
+      );
     }
   }
 
@@ -313,6 +325,18 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null): string
     lines.push(theme.fg("muted", "unmanaged external worktree; sessions are not tracked here"));
     return lines;
   }
+  if (focused?.kind === "integration") {
+    lines.push(
+      theme.fg(
+        "muted",
+        `retained ${focused.integration.role} result for ${focused.integration.workspaceName} · child worktree: ${focused.integration.childPath ?? "already removed"}`,
+      ),
+    );
+    lines.push(
+      theme.fg("dim", "I integrates it into the parent worktree and never commits · X discards it"),
+    );
+    return lines;
+  }
   const workspace = focused === null ? null : focused.workspace;
   if (workspace === null) {
     lines.push(theme.fg("muted", "(select a workspace to see its conversations)"));
@@ -381,6 +405,13 @@ export function actionBar(view: ManagerViewState, focused: ManagerEntry | null):
   if (view.pane === "sessions") {
     return [
       "N new conversation · Enter resume · R rename conversation · Tab workspaces · Esc close",
+    ];
+  }
+  if (focused?.kind === "integration") {
+    return [
+      `${focused.integration.workspaceName} · ${focused.integration.role} · ${focused.integration.status}`,
+      "I integrate (never commits) · X discard · F filter · Tab sessions · Esc close",
+      "both decisions remove the child worktree once the retained change is settled",
     ];
   }
   const lifecycle = [

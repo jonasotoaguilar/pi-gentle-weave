@@ -71,6 +71,20 @@ export interface ExternalRow {
   detached: boolean;
 }
 
+/**
+ * A retained worker result still waiting for the parent's decision (S12). Integrating and
+ * discarding are the same two actions the `workspace_reconcile` tool exposes.
+ */
+export interface PendingIntegrationRow {
+  id: string;
+  status: string;
+  role: string;
+  /** Parent workspace the retained change would be applied to. */
+  workspaceName: string;
+  /** Child worktree holding the retained change; null when it was already removed. */
+  childPath: string | null;
+}
+
 export interface ManagerData {
   repositoryId: string | null;
   currentWorkspaceId: string | null;
@@ -78,6 +92,8 @@ export interface ManagerData {
   loadedAt: number;
   workspaces: readonly WorkspaceRow[];
   externals: readonly ExternalRow[];
+  /** Retained results awaiting a decision, independent of the status filter. */
+  integrations: readonly PendingIntegrationRow[];
   /** Why the external list could not be produced, if it could not. */
   externalStatus: string | null;
   /** Set when the manager cannot show live data; the view renders it as a readable message. */
@@ -117,6 +133,12 @@ export interface ManagerActions {
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
   previewCleanup(scope: CleanupScope): Promise<CleanupActionResult>;
   executeCleanup(scope: CleanupScope, token: unknown): Promise<ActionResult>;
+  /** What integrating or discarding this retained result would do, with the changed files. */
+  inspectIntegration(integrationId: string): Promise<ActionResult>;
+  /** Apply the retained change to its parent worktree. Never commits. */
+  integrateIntegration(integrationId: string): Promise<ActionResult>;
+  /** Drop the retained change. */
+  discardIntegration(integrationId: string): Promise<ActionResult>;
   reload(): Promise<ManagerData>;
 }
 

@@ -15,6 +15,7 @@ import {
   resumeWorkspace,
   suspendWorkspace,
 } from "../../core/lifecycle/index.ts";
+import { discardRetained, inspectRetained, integrateRetained } from "../../core/reconcile/index.ts";
 import { moveConversation } from "../../core/session/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
@@ -62,6 +63,48 @@ export function createManagerActions(state: RuntimeState): ManagerActions {
       now: () => Date.now(),
       externalWorktrees: external,
     });
+  }
+
+  /** The panel decides a retained result from the workspace that owns it, never from a child. */
+  function integrationGuard(): ActionResult | null {
+    if (state.binding.kind === "managed" && state.binding.workspace.kind === "root") return null;
+    return {
+      ok: false,
+      message:
+        "pi-workspaces: integrating or discarding a retained result is the root workspace's decision, and this session is not bound to a managed root workspace.",
+    };
+  }
+
+  async function decideIntegration(
+    integrationId: string,
+    action: "integrate" | "discard",
+  ): Promise<ActionResult> {
+    const missing = unavailable() ?? integrationGuard();
+    if (missing !== null) return missing;
+    if (registry === null) return UNAVAILABLE;
+    try {
+      const options = {
+        registry,
+        config,
+        integrationId,
+        stateDir: state.stateDir,
+        lockDir: state.stateDir,
+      };
+      const decision =
+        action === "integrate"
+          ? await integrateRetained({ ...options, verifier: null })
+          : await discardRetained(options);
+      const child =
+        decision.removedPath === null
+          ? `child worktree kept: ${decision.childRetainedReason ?? "it was already removed"}`
+          : `child worktree removed: ${decision.removedPath}`;
+      return {
+        ok: decision.applied || decision.status === "discarded",
+        message: `${decision.action}: status ${decision.status}, ${decision.changedPaths.length} changed path${decision.changedPaths.length === 1 ? "" : "s"}; nothing was committed; ${child}.`,
+      };
+    } catch (error) {
+      return { ok: false, message: message(error) };
+    }
   }
 
   function unavailable(): ActionResult | null {
@@ -280,6 +323,40 @@ export function createManagerActions(state: RuntimeState): ManagerActions {
       } catch (error) {
         return { ok: false, message: message(error) };
       }
+    },
+
+    async inspectIntegration(integrationId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      try {
+        const inspection = await inspectRetained({
+          registry,
+          integrationId,
+          stateDir: state.stateDir,
+        });
+        const files = inspection.files.changed;
+        const listed = files.slice(0, 5).join(", ");
+        const more = files.length > 5 ? ` (+${files.length - 5} more)` : "";
+        return {
+          ok: true,
+          message: `retained ${inspection.status}: ${files.length} changed file${
+            files.length === 1 ? "" : "s"
+          } ${listed}${more} in ${
+            inspection.workspacePath ?? "a child worktree that is already removed"
+          }. Integrating applies them to the parent worktree and never commits; discarding drops them.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async integrateIntegration(integrationId) {
+      return await decideIntegration(integrationId, "integrate");
+    },
+
+    async discardIntegration(integrationId) {
+      return await decideIntegration(integrationId, "discard");
     },
 
     async reload() {

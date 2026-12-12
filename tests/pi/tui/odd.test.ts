@@ -330,4 +330,29 @@ describe("manager data loading", () => {
     expect(data.unavailable).toContain("registry");
     expect(harness({ data }).render()).toContain("registry");
   });
+
+  it("lists only the retained results this repository still has to decide", async () => {
+    const root = await workspace({ name: "root-work", lifecycle: "active" });
+    const child = await workspace({ name: "worker-1", kind: "worker", parentWorkspaceId: root.id });
+    const pending = registry.integrations.create({
+      workspaceId: child.id,
+      status: "pending",
+      delegationId: null,
+    });
+    registry.integrations.create({ workspaceId: child.id, status: "merged", delegationId: null });
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-current",
+      currentWorkspaceId: null,
+      now: () => now,
+      probeGit: false,
+      externalWorktrees: async () => [],
+    });
+
+    expect(data.integrations.map((row) => row.id)).toEqual([pending.id]);
+    expect(data.integrations[0]?.status).toBe("pending");
+    expect(data.integrations[0]?.childPath).toBe(child.path);
+  });
 });
