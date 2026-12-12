@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { collectDiagnostics, renderDiagnostics } from "../core/diagnostics/index.ts";
 import { createRootWorkspace } from "../core/lifecycle/index.ts";
 import { getLease } from "../core/registry/index.ts";
-import type { PiCommandDefinition, PiContext, PiHost } from "./api.ts";
+import type { PiCommandContext, PiCommandDefinition, PiContext, PiHost } from "./api.ts";
 import { describePreview, loadCleanupEngine } from "./cleanup.ts";
 import { createWorkspaceManager, workspaceListLines } from "./manager.ts";
 import {
@@ -21,10 +21,13 @@ import {
   type RestoreCandidate,
   restoreWorkspace,
 } from "./restore.ts";
+import { createPromptSlot, type PromptSlot, routeFirstPrompt, routeNonce } from "./routing.ts";
 import type { DiscoveryState, RuntimeState, SessionBinding } from "./runtime.ts";
 
 export interface CommandDeps {
   state(): RuntimeState | null;
+  /** Single-flight slot of held first prompts, shared with the `input` handler. */
+  slot: PromptSlot;
 }
 
 const DISABLED_MESSAGE =
@@ -114,7 +117,7 @@ export function diagnosticsLines(state: RuntimeState): string[] {
     }`,
     `discovery: ${describeDiscovery(state.discovery)}`,
     ...renderDiagnostics(report),
-    "recovery actions: /workspace-new creates a workspace; /workspace-restore restores an archived workspace from its recorded branch and revision; /workspace lists managed workspaces; /workspace-cleanup previews and removes eligible provisional workspaces; start the pi-workspaces launcher to run Pi inside a managed workspace.",
+    "recovery actions: send a prompt to create and route a provisional workspace automatically; /workspace lists and manages workspaces and conversations; /workspace-new creates a workspace; /workspace-restore restores an archived workspace from its recorded branch and revision; /workspace-cleanup previews and removes eligible provisional workspaces.",
   ];
 }
 
@@ -150,10 +153,17 @@ export function parseNewWorkspaceArgs(args: string): {
   return { name, base, error: null };
 }
 
-async function runWorkspace(_args: string, ctx: PiContext, deps: CommandDeps): Promise<void> {
+async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
   const state = deps.state();
   if (state === null) {
     ctx.ui.notify(DISABLED_MESSAGE, "info");
+    return;
+  }
+  // `/workspace __route <nonce>` is the internal route of a held first prompt; the nonce must match
+  // the held slot. Anything else (including a stale nonce) opens the panel as usual.
+  const nonce = routeNonce(args);
+  if (nonce !== null && deps.slot.held?.nonce === nonce) {
+    await routeFirstPrompt({ state, ctx, slot: deps.slot, nonce });
     return;
   }
   const outcome = await createWorkspaceManager({ state, ctx }).open();
@@ -338,7 +348,7 @@ const COMMANDS: Readonly<
     string,
     {
       description: string;
-      handler: (args: string, ctx: PiContext, deps: CommandDeps) => Promise<void>;
+      handler: (args: string, ctx: PiCommandContext, deps: CommandDeps) => Promise<void>;
     }
   >
 > = {
@@ -363,10 +373,11 @@ const COMMANDS: Readonly<
 
 /** Register the workspace commands on a Pi host. */
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
+  const resolved: CommandDeps = { state: deps.state, slot: deps.slot ?? createPromptSlot() };
   for (const [name, definition] of Object.entries(COMMANDS)) {
     const command: PiCommandDefinition = {
       description: definition.description,
-      handler: (args, ctx) => definition.handler(args, ctx, deps),
+      handler: (args, ctx) => definition.handler(args, ctx, resolved),
     };
     host.registerCommand(name, command);
   }

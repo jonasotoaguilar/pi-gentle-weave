@@ -2,6 +2,9 @@
  * Pi extension entry point (T8): wires the Pi-independent core into Pi 1.10.
  *
  * Event usage, per `docs/extensions.md` of the installed package:
+ * - `input`: hold the first prompt of a session that is unbound in the primary checkout and route
+ *   it to a new workspace through the internal `/workspace __route <nonce>` command (PRD 4.1);
+ *   every other input continues untouched.
  * - `session_start` / `session_shutdown`: bind or release the workspace runtime and lease.
  * - `tool_call`: primary-checkout write guard (argument-free block) and delegation interception
  *   (`event.input` mutation is honoured by Pi; no schema is modified).
@@ -28,6 +31,7 @@ import {
 } from "./delegation.ts";
 import { evaluateWriteGuard } from "./guard.ts";
 import { orchestratorInjection } from "./prompt.ts";
+import { createPromptSlot, holdFirstPrompt } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 export interface ExtensionOptions {
@@ -49,6 +53,7 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
+  const slot = createPromptSlot();
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -121,6 +126,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     closeState();
   });
 
+  host.on("input", (event, ctx) => {
+    return holdFirstPrompt({
+      event,
+      state,
+      slot,
+      send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
+      notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
+    });
+  });
+
   host.on("before_agent_start", (event, ctx) => {
     if (state === null) return undefined;
     renewLease(ctx);
@@ -179,7 +194,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (notice !== null) deliverIntegration(host, ctx, notice);
   });
 
-  registerWorkspaceCommands(host, { state: () => state });
+  registerWorkspaceCommands(host, { state: () => state, slot });
 
   return {
     state: () => state,

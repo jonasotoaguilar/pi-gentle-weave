@@ -13,6 +13,7 @@ import type { ReconcileResult } from "../core/lifecycle/index.ts";
 import type { Registry } from "../core/registry/index.ts";
 import type { WorkspaceRecord } from "../core/types.ts";
 import type { PiNotice } from "./api.ts";
+import type { SessionDirectory } from "./discovery.ts";
 
 export interface RuntimeRepository {
   id: string;
@@ -62,6 +63,11 @@ export interface RuntimeState {
   readonly reconcile: ReconcileResult | null;
   readonly stateDir: string;
   readonly sessionId: string;
+  /**
+   * Pi session directory resolved for this session (and whether Pi groups it per cwd); null when no
+   * supported surface names one, in which case a conversation cannot be routed.
+   */
+  readonly sessionDirectory: SessionDirectory | null;
   /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
   readonly discovery: DiscoveryState;
   binding: SessionBinding;
@@ -129,9 +135,6 @@ export function classifySessionCwd(input: ClassificationInput): SessionBinding {
   return { kind: "unmanaged", path: input.cwd };
 }
 
-/** Launcher the primary-checkout notice points at (the supported alternative to lazy routing). */
-export const LAUNCHER = "pi-workspaces";
-
 export function boundNotice(workspace: WorkspaceRecord, generation: number): PiNotice {
   return {
     kind: "info",
@@ -146,7 +149,7 @@ export function primaryNotice(associated: WorkspaceRecord | null): PiNotice {
       : ` This conversation was last associated with workspace ${associated.displayName} (${associated.path}).`;
   return {
     kind: "warning",
-    message: `pi-workspaces: this session started in the protected primary checkout, so no workspace was created and write-capable tools are blocked.${association} Start Pi in a managed workspace with the launcher: ${LAUNCHER} [pi args] (add --new or --name <name> for a fresh workspace), or create one with /workspace-new. Read-only tools remain available.`,
+    message: `pi-workspaces: this session started in the protected primary checkout, so no workspace exists yet and write-capable tools stay blocked until it is bound.${association} Opening Pi here is a normal start: send your first prompt and pi-workspaces creates and provisions a provisional workspace, takes its writer lease and routes the conversation there before the prompt runs once. Run /workspace to browse existing workspaces and conversations first. Read-only tools remain available.`,
   };
 }
 
@@ -155,7 +158,7 @@ export function missingNotice(binding: Extract<SessionBinding, { kind: "missing"
   const reasons = binding.reasons.length === 0 ? "" : ` (${binding.reasons.join("; ")})`;
   return {
     kind: "warning",
-    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: run /workspace-status for the recorded actions, restore the workspace with the launcher or git worktree add, or create a new workspace with /workspace-new and start Pi there.`,
+    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: run /workspace-status for the recorded actions, restore the workspace with /workspace-restore or git worktree add, or create a new workspace with /workspace-new and start Pi there.`,
   };
 }
 
@@ -166,7 +169,7 @@ export function unmanagedNotice(path: string, associated: WorkspaceRecord | null
       : ` The conversation's workspace is ${associated.displayName} (${associated.path}).`;
   return {
     kind: "warning",
-    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Use the ${LAUNCHER} launcher to start in a managed workspace, or create one with /workspace-new.`,
+    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Open /workspace to manage workspaces, or create one with /workspace-new.`,
   };
 }
 
@@ -180,6 +183,6 @@ export function unavailableNotice(reason: string): PiNotice {
 export function leaseConflictNotice(workspace: WorkspaceRecord): PiNotice {
   return {
     kind: "error",
-    message: `pi-workspaces: workspace ${workspace.displayName} (${workspace.path}) is already leased by another live session. Writes are blocked to keep one active writer per workspace. Start a separate workspace with ${LAUNCHER} --new.`,
+    message: `pi-workspaces: workspace ${workspace.displayName} (${workspace.path}) is already leased by another live session. Writes are blocked to keep one active writer per workspace. Create a separate workspace with /workspace-new.`,
   };
 }

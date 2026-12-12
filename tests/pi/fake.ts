@@ -249,8 +249,9 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   return context;
 
   /**
-   * Model Pi's session replacement: the old session shuts down with reason `resume`, the new
-   * session starts with the header's cwd and id, then `withSession` runs against the new context.
+   * Model Pi's session replacement: the switch is offered to `session_before_switch` handlers (any
+   * of them may cancel it), the old session shuts down with reason `resume`, the new session starts
+   * with the header's cwd and id, then `withSession` runs against the new context.
    */
   async function switchTo(
     old: FakeContext,
@@ -266,6 +267,15 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       id: string;
       cwd: string;
     };
+    const before = (await internals.fireEvent(
+      "session_before_switch",
+      { type: "session_before_switch", reason: "resume", targetSessionFile: file },
+      old,
+    )) as { cancel?: boolean } | undefined;
+    if (before?.cancel === true) {
+      switches.push({ file, cancelled: true });
+      return { cancelled: true };
+    }
     switches.push({ file, cancelled: false });
     await internals.fireEvent(
       "session_shutdown",
@@ -425,6 +435,7 @@ export interface RuntimeStateInput {
   lease?: LeaseBinding | null;
   stateDir?: string;
   sessionId?: string;
+  sessionDirectory?: RuntimeState["sessionDirectory"];
 }
 
 export function runtimeState(input: RuntimeStateInput): RuntimeState {
@@ -443,6 +454,7 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
     reconcile: input.reconcile ?? null,
     stateDir: input.stateDir ?? "/tmp/pi-workspaces-state",
     sessionId: input.sessionId ?? "session-1",
+    sessionDirectory: input.sessionDirectory ?? null,
     discovery: {
       sessionDir: null,
       source: null,

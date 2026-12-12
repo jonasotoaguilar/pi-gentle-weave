@@ -24,6 +24,7 @@ import {
 import type { WorkspaceRecord } from "../core/types.ts";
 import type { PiContext, PiNotice } from "./api.ts";
 import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
+import { consumeRoutedSession } from "./routing.ts";
 import {
   boundNotice,
   classifySessionCwd,
@@ -69,6 +70,14 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
   const sessionId = input.ctx.sessionManager.getSessionId();
   const notices: PiNotice[] = [];
   const registryPath = resolve(stateDir, "registry.db");
+  const sessionDirectory = resolveSessionDirectory({
+    sessionFile: input.ctx.sessionManager.getSessionFile(),
+    settings: input.settings ?? {},
+    cwd: input.ctx.cwd,
+  });
+  // A session this process just routed inherits its workspace from the route: the association and
+  // the writer lease were recorded before the switch, so its start repeats neither.
+  const routed = consumeRoutedSession(sessionId);
 
   let repository: RuntimeState["repository"] = null;
   let registry: Registry | null = null;
@@ -120,6 +129,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       reconcile: null,
       stateDir,
       sessionId,
+      sessionDirectory,
       discovery: {
         sessionDir: null,
         source: null,
@@ -148,11 +158,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
   };
   if (repository !== null) {
     const resolved = await discoverSessions({
-      sessionDir: resolveSessionDirectory({
-        sessionFile: input.ctx.sessionManager.getSessionFile(),
-        settings: input.settings ?? {},
-        cwd: input.ctx.cwd,
-      }),
+      sessionDir: sessionDirectory,
       registry,
       repositoryId: repository.id,
       repoPath: repository.primaryPath,
@@ -188,6 +194,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     reconcile,
     stateDir,
     sessionId,
+    sessionDirectory,
     discovery,
     binding,
     lease: null,
@@ -214,13 +221,15 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         name: input.ctx.sessionManager.getSessionName(),
         meaningful: false,
       });
-      registry.associations.append({
-        sessionId,
-        workspaceId: binding.workspace.id,
-        cwd: sessionCwd,
-      });
+      if (!routed) {
+        registry.associations.append({
+          sessionId,
+          workspaceId: binding.workspace.id,
+          cwd: sessionCwd,
+        });
+      }
       registry.workspaces.touch(binding.workspace.id);
-      notices.push(boundNotice(binding.workspace, lease.generation));
+      if (!routed) notices.push(boundNotice(binding.workspace, lease.generation));
     } catch (error) {
       if (error instanceof LeaseHeldError) {
         notices.push(leaseConflictNotice(binding.workspace));

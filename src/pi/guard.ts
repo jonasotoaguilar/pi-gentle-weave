@@ -4,7 +4,9 @@
  * The guard is argument-free by design: it never inspects or rewrites tool arguments, because a
  * path inside a workspace can still be a symlink or an absolute reference to the primary
  * checkout. Instead it refuses the whole write-capable call while the session is not a bound
- * workspace writer, and points the user at the launcher.
+ * workspace writer, and tells the user how to get the pending work into a workspace: resend the
+ * prompt (the lazy router then routes it) or open `/workspace`. It is the backstop for a route that
+ * failed before the session was bound, and it stays in force in every routing failure path.
  */
 
 import type { PiToolCallResult } from "./api.ts";
@@ -25,7 +27,7 @@ export const BUILTIN_WRITE_TOOLS: readonly string[] = [
 const WRITE_FAMILY_PREFIXES: readonly string[] = ["write", "edit", "patch"];
 
 export const PRIMARY_CHECKOUT_REASON =
-  "pi-workspaces blocked this write: the session is unbound and the working directory is the protected primary checkout, so no agent-side write may run here. Start Pi with the pi-workspaces launcher in a managed workspace, or create one with /workspace-new, then retry. Read-only tools remain available.";
+  "pi-workspaces blocked this write: this session is unbound in the protected primary checkout, so no agent-side write may run here. Opening Pi in the primary checkout is a normal start: send your prompt again so it can be routed to a new workspace, or open /workspace to select a workspace first. Read-only tools remain available.";
 
 export const MISSING_WORKSPACE_REASON =
   "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for recovery actions.";
@@ -66,7 +68,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
         : {
             block: true,
             reason:
-              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status and start a separate workspace with pi-workspaces --new.",
+              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace, or create a separate workspace with /workspace-new.",
           };
     case "unmanaged":
     case "unavailable":

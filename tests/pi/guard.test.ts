@@ -110,4 +110,11 @@ describe("evaluateWriteGuard", () => {
     expect(PRIMARY_CHECKOUT_REASON).toContain("pi-workspaces");
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
   });
+
+  it("tells the user to resend the prompt or open /workspace, not to use the launcher", () => {
+    expect(PRIMARY_CHECKOUT_REASON).toContain("primary checkout");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("send your prompt again");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("/workspace");
+    expect(PRIMARY_CHECKOUT_REASON).not.toContain("launcher");
+  });
 });
