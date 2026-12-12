@@ -69,15 +69,13 @@ Workspaces are created next to the repository, never inside it:
 | Identified root | `<parent>/<project>-worktrees/<slug>-<short-id>` |
 | Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
 
-## Commands
+## Command
+
+There is exactly one command. Every workspace and conversation action is a key inside its panel.
 
 | Command | What it does |
 |---|---|
-| `/workspace` | Opens the two-pane manager: status filter, workspace list, session rows, the pending-integrations group (`I` integrate, `X` discard) and the actions New, Rename, Suspend/Resume, Remove, Move and Cleanup |
-| `/workspace-new [name] [base]` | Creates a durable root workspace from the configured base (or `HEAD`) |
-| `/workspace-status` | Reports the resolved configuration switches, pinned versions, adapter capabilities, workspace binding, leases, pending integrations and incomplete journal entries |
-| `/workspace-cleanup` | Previews the scoped cleanup of unused provisional workspaces, asks for confirmation and then executes exactly that previewed plan |
-| `/workspace-restore [name or id]` | Lists archived workspaces with their recorded branch and revision, or restores one from that recorded state |
+| `/workspace` | Opens the manager: status filter, workspace list, session rows, the pending-integrations group and the action bar. Keys: `N` new workspace · `F` status filter · `A` externals · `S` suspend/activate · `Enter` move conversation (or restore an archived row) · `R` rename · `D` archive · `C` cleanup · `V` diagnostics · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was

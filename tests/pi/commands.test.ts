@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { createManagerActions } from "../../lib/tui/index.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -39,33 +40,17 @@ function commandHandler(pi: FakePi, name: string) {
   return command.handler;
 }
 
-describe("workspace commands", () => {
-  it("/workspace-status reports capabilities, mapping, leases, integrations and versions", async () => {
-    const workspace = await createRootWorkspace(fixture.context());
-    const delegation = fixture.registry.delegations.create({
-      role: "worker",
-      parentWorkspaceId: workspace.id,
-      executionStatus: "succeeded",
-      integrationStatus: "pending",
-    });
-    expect(delegation.integrationStatus).toBe("pending");
+/** The panel's actions, driven directly: every workspace operation lives behind them now. */
+function actionsOf(extension: InstalledExtension) {
+  const state = extension.state();
+  if (state === null) throw new Error("the extension did not bootstrap");
+  return createManagerActions(state);
+}
 
-    const { pi, ctx } = await startInPrimary();
-    await commandHandler(pi, "workspace-status")("", ctx);
-
-    const report = ctx.notifications.map((notice) => notice.message).join("\n");
-    expect(report).toContain("target.pi: ");
-    expect(report).toContain("target.gentleShell: ");
-    expect(report).toContain("adapter.capability.toolCallMutation:");
-    expect(report).toContain("adapter.capability.completionHook: unsupported");
-    expect(report).toContain("session.mapping: unbound");
-    expect(report).toContain("workspace.id: <none>");
-    expect(report).toContain("workspace.lease: ");
-    expect(report).toContain("integration.count: 1");
-    expect(report).toContain("config.enabled: yes");
-    expect(report).toContain("journal.count: ");
-    expect(report).toContain("unavailable:");
-    expect(report).toContain("recovery actions:");
+describe("workspace command surface", () => {
+  it("registers exactly one command: /workspace", async () => {
+    const { pi } = await startInPrimary();
+    expect([...pi.commands.keys()]).toEqual(["workspace"]);
   });
 
   it("/workspace opens the manager seam and shows the registry list", async () => {
@@ -92,58 +77,84 @@ describe("workspace commands", () => {
     expect(pi.userMessages).toHaveLength(0);
   });
 
-  it("/workspace-new creates a durable named workspace", async () => {
-    const { pi, ctx } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    await commandHandler(pi, "workspace-new")("alpha", ctx);
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => workspace.displayName.startsWith("alpha"));
-    expect(created?.namingSource).toBe("manual");
-    expect(fixture.registry.workspaces.list()).toHaveLength(before + 1);
-    expect(ctx.notifications.some((notice) => notice.message.includes(created?.path ?? ""))).toBe(
-      true,
-    );
-  });
-
-  it("/workspace-new accepts an explicit base and rejects an unknown one", async () => {
-    const { pi, ctx } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    await commandHandler(pi, "workspace-new")("--base does-not-exist", ctx);
-
-    expect(fixture.registry.workspaces.list()).toHaveLength(before);
-    expect(
-      ctx.notifications.some(
-        (notice) => notice.kind === "error" && notice.message.includes("base ref not found"),
-      ),
-    ).toBe(true);
-  });
-
-  it("/workspace-cleanup previews and protects a manual workspace", async () => {
-    await createRootWorkspace(fixture.context());
-    const { pi, ctx } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    await commandHandler(pi, "workspace-cleanup")("", ctx);
-
-    const report = ctx.notifications.map((notice) => notice.message).join("\n");
-    expect(report).toContain("no eligible workspaces in scope");
-    expect(ctx.confirmCalls).toBe(0);
-    expect(fixture.registry.workspaces.list()).toHaveLength(before);
-    expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
-  });
-
-  it("commands explain the disabled switch instead of creating anything", async () => {
+  it("the command explains the disabled switch instead of creating anything", async () => {
     const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
     installed = install(pi, { stateDir: fixture.stateDir });
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
 
-    await commandHandler(pi, "workspace-new")("alpha", ctx);
+    await commandHandler(pi, "workspace")("", ctx);
 
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
     expect(ctx.notifications[0]?.message).toContain("disabled");
+  });
+});
+
+describe("panel actions", () => {
+  it("V reports capabilities, mapping, leases, integrations and versions", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    fixture.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+      executionStatus: "succeeded",
+      integrationStatus: "pending",
+    });
+
+    const { extension } = await startInPrimary();
+    const report = (await actionsOf(extension).diagnostics()).message;
+
+    expect(report).toContain("target.pi: ");
+    expect(report).toContain("target.gentleShell: ");
+    expect(report).toContain("adapter.capability.toolCallMutation:");
+    expect(report).toContain("adapter.capability.completionHook: unsupported");
+    expect(report).toContain("session.mapping: unbound");
+    expect(report).toContain("workspace.id: <none>");
+    expect(report).toContain("workspace.lease: ");
+    expect(report).toContain("integration.count: 1");
+    expect(report).toContain("config.enabled: yes");
+    expect(report).toContain("journal.count: ");
+    expect(report).toContain("unavailable:");
+    expect(report).toContain("recovery actions:");
+  });
+
+  it("N creates a durable named workspace", async () => {
+    const { extension } = await startInPrimary();
+    const before = fixture.registry.workspaces.list().length;
+
+    const result = await actionsOf(extension).createWorkspace({ name: "alpha", base: null });
+
+    const created = fixture.registry.workspaces
+      .list()
+      .find((workspace) => workspace.displayName.startsWith("alpha"));
+    expect(result.ok, result.message).toBe(true);
+    expect(created?.namingSource).toBe("manual");
+    expect(fixture.registry.workspaces.list()).toHaveLength(before + 1);
+    expect(result.message).toContain(created?.path ?? "");
+  });
+
+  it("N rejects an unknown base without creating anything", async () => {
+    const { extension } = await startInPrimary();
+    const before = fixture.registry.workspaces.list().length;
+
+    const result = await actionsOf(extension).createWorkspace({
+      name: null,
+      base: "does-not-exist",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("base ref not found");
+    expect(fixture.registry.workspaces.list()).toHaveLength(before);
+  });
+
+  it("C previews and protects a manual workspace", async () => {
+    await createRootWorkspace(fixture.context());
+    const { extension } = await startInPrimary();
+    const before = fixture.registry.workspaces.list().length;
+
+    const preview = await actionsOf(extension).previewCleanup("project");
+
+    expect(preview.ok, preview.message).toBe(true);
+    expect(preview.message).toContain("protected=1");
+    expect(fixture.registry.workspaces.list()).toHaveLength(before);
+    expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
   });
 });

@@ -30,7 +30,7 @@ export const PRIMARY_CHECKOUT_REASON =
   "pi-workspaces blocked this write: this session is unbound in the protected primary checkout, so no agent-side write may run here. Opening Pi in the primary checkout is a normal start: send your prompt again so it can be routed to a new workspace, or open /workspace to select a workspace first. Read-only tools remain available.";
 
 export const MISSING_WORKSPACE_REASON =
-  "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for recovery actions.";
+  "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Open /workspace and press V for the recovery actions.";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -68,7 +68,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
         : {
             block: true,
             reason:
-              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace, or create a separate workspace with /workspace-new.",
+              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Open /workspace and press V, or create a separate workspace with N.",
           };
     case "unmanaged":
     case "unavailable":
