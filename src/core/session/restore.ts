@@ -17,7 +17,7 @@ import { isAbsolute, resolve } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
 import type { StatusFacts } from "../git/index.ts";
 import { type GitOps, gitOps, WorkspaceNotFoundError } from "../lifecycle/index.ts";
-import { createDebugLog, type DebugLog } from "../observability/index.ts";
+import { createDebugLog } from "../observability/index.ts";
 import {
   acquireParentLock,
   acquireRepoLock,
