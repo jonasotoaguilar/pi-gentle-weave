@@ -12,10 +12,12 @@ import {
   archiveWorkspace,
   type RemovalResult,
   type RemoveOptions,
+  removeChildWorkspace,
   removeWorkspace,
 } from "../lifecycle/index.ts";
 import type { LockHandle } from "../registry/index.ts";
 import type { RepositoryId, SessionId, WorkspaceId } from "../types.ts";
+import { type ChildPlan, childPlans } from "./children.ts";
 import { type CleanupContext, type CleanupEnv, cleanupEnv, errorMessage } from "./env.ts";
 import { type CleanupPreview, type CleanupWorkspacePlan, workspacePlan } from "./preview.ts";
 
@@ -42,6 +44,8 @@ export interface CleanupSkip {
 
 export interface CleanupSummary {
   removed: WorkspaceId[];
+  /** Worker and verify worktrees the cascade removed; always a subset of the previewed plan. */
+  removedSubagents: WorkspaceId[];
   archived: WorkspaceId[];
   skipped: CleanupSkip[];
   failed: CleanupSkip[];
@@ -61,6 +65,7 @@ export async function executeCleanup(input: ExecuteCleanupInput): Promise<Cleanu
   };
   const summary: CleanupSummary = {
     removed: [],
+    removedSubagents: [],
     archived: [],
     skipped: [],
     failed: [],
@@ -71,6 +76,9 @@ export async function executeCleanup(input: ExecuteCleanupInput): Promise<Cleanu
   const preserved = new Set<SessionId>();
 
   for (const group of input.plan.groups) {
+    // The cascade runs before the parents: a parent that waits for its children finds them gone,
+    // and a child that stopped being removable stops exactly its own removal.
+    await runChildren(env, input, group.repositoryId, group.children, summary);
     for (const candidate of group.workspaces) {
       if (candidate.action === "none") continue;
       if (input.cancel?.aborted === true) {
@@ -84,6 +92,82 @@ export async function executeCleanup(input: ExecuteCleanupInput): Promise<Cleanu
 
   summary.preservedSessions = preserved.size;
   return summary;
+}
+
+/**
+ * Remove the planned child worktrees of one repository, revalidating each one immediately before it
+ * goes. The lifecycle removal path verifies the child's tree against its retained changeset, so a
+ * child that changed after the preview is refused instead of deleted.
+ */
+async function runChildren(
+  env: CleanupEnv,
+  input: ExecuteCleanupInput,
+  repositoryId: RepositoryId,
+  planned: readonly ChildPlan[],
+  summary: CleanupSummary,
+): Promise<void> {
+  const removable = planned.filter((plan) => plan.removable);
+  if (removable.length === 0) return;
+
+  for (const child of removable) {
+    if (input.cancel?.aborted === true) {
+      summary.cancelled = true;
+      return;
+    }
+    // Revalidate: a lease taken, an agent resumed or a decision undone since the preview fails
+    // closed for this child alone.
+    const fresh = (
+      await childPlans({
+        registry: env.registry,
+        repositoryId,
+        currentWorkspaceId: input.currentWorkspaceId ?? null,
+        counted: null,
+      })
+    ).find((plan) => plan.workspaceId === child.workspaceId);
+    if (fresh === undefined) {
+      summary.skipped.push({
+        repositoryId,
+        workspaceId: child.workspaceId,
+        reason: "the child worktree is no longer registered",
+      });
+      continue;
+    }
+    if (!fresh.removable) {
+      summary.skipped.push({
+        repositoryId,
+        workspaceId: child.workspaceId,
+        reason: `state changed since the preview: ${fresh.reasons.join(", ")}`,
+      });
+      continue;
+    }
+
+    let lock: LockHandle | null = null;
+    try {
+      lock = env.workspaceLock(child.workspaceId);
+      const journalId = env.registry.journal.start(`repo:${repositoryId}`, "subagent_cleanup", {
+        workspaceId: child.workspaceId,
+        path: child.path,
+        role: child.role,
+      });
+      await removeChildWorkspace({
+        registry: env.registry,
+        config: env.config,
+        lockDir: env.lockDir,
+        workspaceId: child.workspaceId,
+        reason: "cleanup removed this subagent worktree",
+      });
+      env.registry.journal.complete(journalId, { path: child.path });
+      summary.removedSubagents.push(child.workspaceId);
+    } catch (error) {
+      summary.failed.push({
+        repositoryId,
+        workspaceId: child.workspaceId,
+        reason: errorMessage(error),
+      });
+    } finally {
+      lock?.release();
+    }
+  }
 }
 
 async function runCandidate(
