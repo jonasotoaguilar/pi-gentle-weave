@@ -49,3 +49,9 @@ export type {
   SessionRouteInput,
 } from "./route.ts";
 export { routeSession } from "./route.ts";
+export type {
+  RoutedSessionFile,
+  RoutedSessionHeader,
+  WriteRoutedSessionFileInput,
+} from "./routed-file.ts";
+export { writeRoutedSessionFile } from "./routed-file.ts";
