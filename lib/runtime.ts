@@ -41,6 +41,24 @@ export interface LeaseBinding {
   generation: number;
 }
 
+/** Why a session is due to move (or enter) a workspace after the current tool call. */
+export type PendingMoveKind = "created" | "resume" | "enter";
+
+/**
+ * Plain-data intent recorded by the ODD write route (I3) and consumed by the move (I4):
+ * which workspace, which ODD, and the tool call that caused it. Nothing switches the
+ * session while this is only recorded.
+ */
+export interface PendingMove {
+  workspaceId: string;
+  /** Repository-relative ODD path, or null for a plain enter into a workspace. */
+  oddPath: string | null;
+  kind: PendingMoveKind;
+  toolCallId: string;
+  /** Epoch milliseconds when the move was recorded. */
+  at: number;
+}
+
 /** Where the session directory Pi uses was derived from (PRD 4.2). */
 export type SessionDirSource = "session-file" | "environment" | "settings";
 
@@ -74,6 +92,12 @@ export interface RuntimeState {
   binding: SessionBinding;
   /** Writer leases held by this session, by workspace id (home plus extras; see `lease-set.ts`). */
   leases: Map<string, number>;
+  /** Pending session move recorded by the ODD write route; null when no move is due. */
+  pendingMove: PendingMove | null;
+  /** Model-facing notes kept per tool call id until its `tool_result` is patched. */
+  toolNotes: Map<string, string>;
+  /** Canonical worktree roots already registered with Gentle Shell for this session. */
+  registeredRoots: Set<string>;
   /** One-shot notices already emitted to the user or model. */
   readonly notified: Set<string>;
   /** Delegation results already reported; notification coalescing (PRD section 8). */

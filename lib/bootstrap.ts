@@ -139,6 +139,9 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       },
       binding: { kind: "unavailable", reason },
       leases: new Map<string, number>(),
+      pendingMove: null,
+      toolNotes: new Map<string, string>(),
+      registeredRoots: new Set<string>(),
       notified: new Set<string>(),
       completed: new Set<string>(),
     };
@@ -198,6 +201,9 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     discovery,
     binding,
     leases: new Map<string, number>(),
+    pendingMove: null,
+    toolNotes: new Map<string, string>(),
+    registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
   };

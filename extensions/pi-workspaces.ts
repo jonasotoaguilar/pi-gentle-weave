@@ -33,6 +33,7 @@ import {
 } from "../lib/delegation.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
+import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { createPromptSlot, holdFirstPrompt } from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
@@ -147,6 +148,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
     renewLease(ctx);
+    // The ODD route runs first: a handled call redirects the write before the tool runs and
+    // skips the guard for that call (I3). Nothing switches the session in this task.
+    const routed = await routeOddWrite({
+      state,
+      toolName: event.toolName,
+      toolInput: event.input,
+      toolCallId: event.toolCallId,
+      cwd: ctx.cwd,
+      host: oddWriteHost(host),
+    });
+    if (routed !== undefined) {
+      return routed.block ? { block: true, reason: routed.reason } : undefined;
+    }
     const guard = evaluateWriteGuard({
       enabled: true,
       toolName: event.toolName,
@@ -173,9 +187,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       eventKey: `tool:${event.toolCallId}`,
       result: { details: event.details, content: event.content, isError: event.isError },
     });
-    if (report === null) return undefined;
+    const note = state.toolNotes.get(event.toolCallId);
+    if (note !== undefined) state.toolNotes.delete(event.toolCallId);
+    if (report === null && note === undefined) return undefined;
+    const appended = [report?.block, note].filter(
+      (part): part is string => typeof part === "string" && part !== "",
+    );
     // The patched content is what the parent model reads and what the transcript keeps.
-    return { content: toolResultContent(event.content, report.block) };
+    return { content: toolResultContent(event.content, appended.join("\n\n")) };
   });
 
   host.on("message_end", async (event) => {
@@ -204,6 +223,28 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state: () => state,
     close: async () => {
       closeState();
+    },
+  };
+}
+
+/**
+ * Host port for the ODD route's Gentle Shell registration: `appendEntry` is a Pi API
+ * method, while the change event goes on the Pi event bus (`pi.events.emit` on the real
+ * host, `emit` on the fake). Both stay optional so a host without them simply skips
+ * registration.
+ */
+function oddWriteHost(host: PiHost): OddWriteHostPort {
+  const bus = host as unknown as {
+    events?: { emit?: (name: string, data: unknown) => void };
+  };
+  return {
+    appendEntry: (type, data) => host.appendEntry?.(type, data),
+    emit: (name, data) => {
+      if (host.emit !== undefined) {
+        host.emit(name, data);
+        return;
+      }
+      bus.events?.emit?.(name, data);
     },
   };
 }

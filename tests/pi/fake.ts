@@ -36,6 +36,10 @@ export interface FakePi extends PiHost {
   readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
   /** Messages submitted through `sendUserMessage`, in order. */
   readonly userMessages: Array<{ text: string; expandPromptTemplates: boolean }>;
+  /** Session entries appended through `appendEntry`, in order. */
+  readonly entries: Array<{ type: string; data: unknown }>;
+  /** Events emitted through `emit`, in order. */
+  readonly emitted: Array<{ name: string; data: unknown }>;
   /** Prompts that actually started an agent run, with the cwd the run executed in. */
   readonly agentRuns: Array<{ text: string; cwd: string }>;
   /** The context of the live session; replaced by every session switch. */
@@ -79,6 +83,8 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   }) as PiHost["on"];
 
   const userMessages: FakePi["userMessages"] = [];
+  const entries: FakePi["entries"] = [];
+  const emitted: FakePi["emitted"] = [];
   const agentRuns: FakePi["agentRuns"] = [];
   const pending: Array<Promise<unknown>> = [];
   let live = createFakeContext();
@@ -149,6 +155,12 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     sendMessage(message: { customType: string; content: string; display: boolean }) {
       sentMessages.push(message);
     },
+    appendEntry(type: string, data: unknown) {
+      entries.push({ type, data });
+    },
+    emit(name: string, data: unknown) {
+      emitted.push({ name, data });
+    },
   } satisfies PiHost;
 
   const fake: FakePi = {
@@ -160,6 +172,8 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     notifications,
     sentMessages,
     userMessages,
+    entries,
+    emitted,
     agentRuns,
     get live() {
       return live;
@@ -486,6 +500,9 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
     },
     binding: input.binding,
     leases: input.leases ?? new Map<string, number>(),
+    pendingMove: null,
+    toolNotes: new Map<string, string>(),
+    registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
   };

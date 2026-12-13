@@ -1,0 +1,595 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resolveRepository } from "../../lib/git/index.ts";
+import { createOrReuseOddWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { routeOddWrite } from "../../lib/odd-route.ts";
+import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
+import type { RuntimeState } from "../../lib/runtime.ts";
+import { createFakePi, createStubAdapter, runtimeState } from "../pi/fake.ts";
+import { commitAll, git } from "./git/helpers.ts";
+import { type LifecycleFixture, setupLifecycle } from "./lifecycle/helpers.ts";
+
+let h: LifecycleFixture;
+
+beforeEach(async () => {
+  h = await setupLifecycle();
+});
+
+afterEach(async () => {
+  await h.cleanup();
+});
+
+async function repository() {
+  const info = await resolveRepository(h.repo);
+  const record = h.registry.repositories.upsert({
+    commonDir: info.commonDir,
+    primaryPath: info.primaryPath,
+  });
+  return {
+    id: record.id,
+    commonDir: record.commonDir,
+    topLevel: info.topLevel,
+    primaryPath: record.primaryPath,
+  };
+}
+
+async function primaryState(
+  extra: { config?: RuntimeState["config"] } = {},
+): Promise<RuntimeState> {
+  return runtimeState({
+    adapter: createStubAdapter(),
+    binding: { kind: "primary", primaryPath: h.repo },
+    registry: h.registry,
+    repository: await repository(),
+    config: extra.config ?? h.config,
+    stateDir: h.stateDir,
+    sessionId: "session-1",
+  });
+}
+
+function host() {
+  return createFakePi();
+}
+
+const realWrite = async (input: { path: string; content?: string }) => {
+  await mkdir(dirname(input.path), { recursive: true });
+  await writeFile(input.path, input.content ?? "content\n");
+};
+
+describe("routeOddWrite from the primary checkout", () => {
+  it("rule 1: creates the ODD workspace, rewrites in place, records created pendingMove and note; the real write lands in the worktree and primary stays clean", async () => {
+    const state = await primaryState();
+    const pi = host();
+    const input: Record<string, unknown> = {
+      path: "odd/tasks/my-feature.md",
+      content: "# My feature\n",
+    };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-1",
+      cwd: h.repo,
+      host: pi,
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "block" in result ? result.block : undefined).not.toBe(true);
+    const workspace = h.registry.workspaces.list()[0];
+    if (!workspace) throw new Error("workspace was not created");
+    expect(workspace.primaryOdd).toEqual({ path: "odd/tasks/my-feature.md", aliases: [] });
+    expect(workspace.branch).toBe("my-feature");
+    expect(input.path).toBe(join(workspace.path, "odd/tasks/my-feature.md"));
+    expect(state.pendingMove).toMatchObject({
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/my-feature.md",
+      kind: "created",
+      toolCallId: "call-1",
+    });
+    expect(typeof state.pendingMove?.at).toBe("number");
+    const note = state.toolNotes.get("call-1") ?? "";
+    expect(note).toContain(join(workspace.path, "odd/tasks/my-feature.md"));
+    expect(note).toContain("my-feature");
+    expect(note).toContain("worktree managed by pi-workspaces");
+    expect(note).toContain("will move there when the turn ends");
+
+    await realWrite(input as { path: string; content?: string });
+    expect(await readFile(join(workspace.path, "odd/tasks/my-feature.md"), "utf8")).toBe(
+      "# My feature\n",
+    );
+    expect(await git(h.repo, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("rule 2: redirects an owned ODD edit to its existing workspace with kind resume", async () => {
+    const created = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/owned.md" }));
+    const state = await primaryState();
+    const pi = host();
+    const input: Record<string, unknown> = {
+      path: "odd/tasks/owned.md",
+      edits: [{ oldText: "a", newText: "b" }],
+    };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "edit",
+      toolInput: input,
+      toolCallId: "call-2",
+      cwd: h.repo,
+      host: pi,
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(created.created).toBe(true);
+    expect(input.path).toBe(join(created.workspace.path, "odd/tasks/owned.md"));
+    expect(state.pendingMove).toMatchObject({
+      workspaceId: created.workspace.id,
+      oddPath: "odd/tasks/owned.md",
+      kind: "resume",
+      toolCallId: "call-2",
+    });
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+  });
+
+  it("rule 2: blocks an archived owner's ODD with a restore-from-/workspace reason and does not rewrite", async () => {
+    const created = await createOrReuseOddWorkspace(
+      h.context({ oddPath: "odd/tasks/archived-odd.md" }),
+    );
+    h.registry.workspaces.setLifecycle(created.workspace.id, "archived");
+    const state = await primaryState();
+    const input: Record<string, unknown> = { path: "odd/tasks/archived-odd.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-3",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("must be restored from /workspace");
+    }
+    expect(input.path).toBe("odd/tasks/archived-odd.md");
+    expect(state.pendingMove).toBeNull();
+  });
+
+  it("rule 3: a write by absolute path into a managed root records enter without rewriting", async () => {
+    const workspace = await createRootWorkspace({ ...h.context(), name: "owned-work" });
+    const state = await primaryState();
+    const target = join(workspace.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "export {};\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-4",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(input.path).toBe(target);
+    expect(state.pendingMove).toMatchObject({
+      workspaceId: workspace.id,
+      kind: "enter",
+      toolCallId: "call-4",
+    });
+    const note = state.toolNotes.get("call-4") ?? "";
+    expect(note).toContain(target);
+    expect(note).toContain("will move there when the turn ends");
+  });
+
+  it("rule 5: blocks when the target lease is held by another live session, naming the holder and never rewriting", async () => {
+    const created = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/leased.md" }));
+    acquireLease(
+      created.workspace.id,
+      {
+        sessionId: "other-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    const state = await primaryState();
+    const pi = host();
+    const input: Record<string, unknown> = { path: "odd/tasks/leased.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-5",
+      cwd: h.repo,
+      host: pi,
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("other-session");
+      expect(result.reason).toContain("being worked in another session");
+    }
+    expect(input.path).toBe("odd/tasks/leased.md");
+    expect(state.pendingMove).toBeNull();
+    expect(pi.entries).toEqual([]);
+  });
+
+  it("rule 6: registration happens once per workspace root per session, before the rewrite", async () => {
+    const state = await primaryState();
+    const pi = host();
+    const seenPaths: unknown[] = [];
+    const input: Record<string, unknown> = { path: "odd/tasks/reg-odd.md", content: "x\n" };
+    const observingHost = {
+      appendEntry(type: string, data: unknown) {
+        seenPaths.push(input.path);
+        pi.appendEntry?.(type, data);
+      },
+      emit(name: string, data: unknown) {
+        pi.emit?.(name, data);
+      },
+    };
+
+    const first = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-6a",
+      cwd: h.repo,
+      host: observingHost,
+    });
+    const workspace = h.registry.workspaces.list()[0];
+    if (!workspace) throw new Error("workspace was not created");
+    expect(first?.handled && !first.block ? first.registrationErrors : ["bad"]).toEqual([]);
+    expect(seenPaths).toEqual(["odd/tasks/reg-odd.md"]);
+    expect(pi.entries).toHaveLength(1);
+    expect(pi.entries[0]).toEqual({
+      type: "gentle-pi.session-worktree/v1",
+      data: {
+        sessionId: "session-1",
+        root: workspace.path,
+        evidence: "pi-workspaces",
+      },
+    });
+    expect(pi.emitted).toEqual([
+      { name: "gentle-pi:session-worktree-changed", data: { sessionId: "session-1" } },
+    ]);
+    expect(state.registeredRoots.has(workspace.path)).toBe(true);
+
+    const secondInput: Record<string, unknown> = {
+      path: "odd/tasks/reg-odd.md",
+      content: "y\n",
+    };
+    await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: secondInput,
+      toolCallId: "call-6b",
+      cwd: h.repo,
+      host: observingHost,
+    });
+    expect(pi.entries).toHaveLength(1);
+    expect(pi.emitted).toHaveLength(1);
+  });
+
+  it("rule 6: registration failures are swallowed and recorded in the result", async () => {
+    const state = await primaryState();
+    const failingHost = {
+      appendEntry() {
+        throw new Error("registry boom");
+      },
+      emit() {},
+    };
+    const input: Record<string, unknown> = { path: "odd/tasks/fail-reg.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-6c",
+      cwd: h.repo,
+      host: failingHost,
+    });
+
+    expect(result?.handled).toBe(true);
+    if (result?.handled && !result.block) {
+      expect(result.registrationErrors).toHaveLength(1);
+      expect(result.registrationErrors[0]).toContain("registry boom");
+    }
+    const workspace = h.registry.workspaces.list()[0];
+    expect(input.path).toBe(join(workspace?.path ?? "", "odd/tasks/fail-reg.md"));
+    expect(state.pendingMove?.kind).toBe("created");
+  });
+
+  it("rule 9: a creation failure blocks with the cause, does not rewrite and never throws", async () => {
+    await git(h.repo, ["branch", "my-feature"]);
+    const state = await primaryState();
+    const input: Record<string, unknown> = { path: "odd/tasks/my-feature.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-9",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("branch already exists: my-feature");
+    }
+    expect(input.path).toBe("odd/tasks/my-feature.md");
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+  });
+});
+
+describe("routeOddWrite in a bound home workspace", () => {
+  it("rule 4: an ODD owned by the home workspace (incl. alias) is untouched", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    h.registry.workspaces.setOdd(home.workspace.id, {
+      primaryOdd: { path: "odd/tasks/home-odd.md", aliases: ["odd/tasks/alias.md"] },
+      activeOdd: "odd/tasks/home-odd.md",
+    });
+    const repo = await repository();
+    const homeRecord = h.registry.workspaces.get(home.workspace.id) ?? home.workspace;
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: homeRecord },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+
+    for (const path of ["odd/tasks/home-odd.md", "odd/tasks/alias.md"]) {
+      const input: Record<string, unknown> = { path, content: "x\n" };
+      const result = await routeOddWrite({
+        state,
+        toolName: "write",
+        toolInput: input,
+        toolCallId: `call-${path}`,
+        cwd: home.workspace.path,
+        host: host(),
+      });
+      expect(result).toBeUndefined();
+      expect(input.path).toBe(path);
+    }
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+  });
+
+  it("rule 4: a new ODD created in the home creates a workspace from the default branch and records created", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const mainHead = (await git(h.repo, ["rev-parse", "refs/heads/main"])).trim();
+    const repo = await repository();
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home.workspace },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+    const input: Record<string, unknown> = { path: "odd/tasks/next-odd.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-created-home",
+      cwd: home.workspace.path,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    const created = h.registry.workspaces
+      .list()
+      .find((workspace) => workspace.id !== home.workspace.id);
+    if (!created) throw new Error("second workspace was not created");
+    expect(created.baseRevision).toBe(mainHead);
+    expect(input.path).toBe(join(created.path, "odd/tasks/next-odd.md"));
+    expect(state.pendingMove).toMatchObject({
+      workspaceId: created.id,
+      oddPath: "odd/tasks/next-odd.md",
+      kind: "created",
+    });
+  });
+
+  it("rule 4: an ODD owned by another workspace written inside it takes an extra lease, registers and does not move", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const other = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/other-odd.md" }));
+    const repo = await repository();
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home.workspace },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+    const pi = host();
+    const target = join(other.workspace.path, "odd/tasks/other-odd.md");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-other",
+      cwd: home.workspace.path,
+      host: pi,
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(input.path).toBe(target);
+    expect(state.pendingMove).toBeNull();
+    expect(state.leases.has(other.workspace.id)).toBe(true);
+    expect(getLease(other.workspace.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe(
+      "session-1",
+    );
+    expect(pi.entries).toHaveLength(1);
+    expect(pi.entries[0]?.data).toMatchObject({ root: other.workspace.path });
+    const note = state.toolNotes.get("call-other") ?? "";
+    expect(note).toContain(target);
+    expect(note).toContain("registered");
+    expect(note).not.toContain("will move there when the turn ends");
+  });
+
+  it("rules 4+5: an ODD owned by another workspace whose lease is live-held blocks naming the holder", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const other = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/other-odd.md" }));
+    acquireLease(
+      other.workspace.id,
+      {
+        sessionId: "holder-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    const repo = await repository();
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home.workspace },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+    const target = join(other.workspace.path, "odd/tasks/other-odd.md");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-other-held",
+      cwd: home.workspace.path,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("holder-session");
+      expect(result.reason).toContain("being worked in another session");
+    }
+    expect(state.leases.has(other.workspace.id)).toBe(false);
+    expect(state.pendingMove).toBeNull();
+  });
+});
+
+describe("routeOddWrite not handled (rule 8)", () => {
+  it("returns undefined for other tools, non-string paths, non-ODD primary paths and ODD paths outside the repo", async () => {
+    const state = await primaryState();
+    const cases: Array<{ toolName: string; toolInput: unknown; cwd: string }> = [
+      { toolName: "read", toolInput: { path: "odd/tasks/x.md" }, cwd: h.repo },
+      { toolName: "write", toolInput: { path: 42 }, cwd: h.repo },
+      { toolName: "write", toolInput: { path: "src/x.ts" }, cwd: h.repo },
+      {
+        toolName: "write",
+        toolInput: { path: join(h.root, "elsewhere", "odd", "tasks", "x.md") },
+        cwd: h.repo,
+      },
+      { toolName: "bash", toolInput: { path: "odd/tasks/x.md" }, cwd: h.repo },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const result = await routeOddWrite({
+        state,
+        toolName: item.toolName,
+        toolInput: item.toolInput,
+        toolCallId: `call-8-${index}`,
+        cwd: item.cwd,
+        host: host(),
+      });
+      expect(result).toBeUndefined();
+    }
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+  });
+
+  it("returns undefined when disabled or when there is no registry/repository", async () => {
+    const disabled = await primaryState({ config: { ...h.config, enabled: false } });
+    expect(
+      await routeOddWrite({
+        state: disabled,
+        toolName: "write",
+        toolInput: { path: "odd/tasks/x.md" },
+        toolCallId: "call-disabled",
+        cwd: h.repo,
+        host: host(),
+      }),
+    ).toBeUndefined();
+
+    const noRegistry = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "primary", primaryPath: h.repo },
+      registry: null,
+      repository: await repository(),
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+    });
+    expect(
+      await routeOddWrite({
+        state: noRegistry,
+        toolName: "write",
+        toolInput: { path: "odd/tasks/x.md" },
+        toolCallId: "call-noreg",
+        cwd: h.repo,
+        host: host(),
+      }),
+    ).toBeUndefined();
+
+    const noRepository = await primaryState();
+    (noRepository as { repository: unknown }).repository = null;
+    expect(
+      await routeOddWrite({
+        state: noRepository,
+        toolName: "write",
+        toolInput: { path: "odd/tasks/x.md" },
+        toolCallId: "call-norepo",
+        cwd: h.repo,
+        host: host(),
+      }),
+    ).toBeUndefined();
+    expect(existsSync(join(h.repo, "odd/tasks/x.md"))).toBe(false);
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+  });
+
+  it("preserves the existing guard behaviour for a plain primary write the route does not handle", async () => {
+    const { evaluateWriteGuard, PRIMARY_CHECKOUT_REASON } = await import("../../lib/guard.ts");
+    const state = await primaryState();
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: { path: "src/x.ts" },
+      toolCallId: "call-preserve",
+      cwd: h.repo,
+      host: host(),
+    });
+    expect(result).toBeUndefined();
+    expect(
+      evaluateWriteGuard({
+        enabled: true,
+        toolName: "write",
+        binding: state.binding,
+        hasLease: false,
+      }),
+    ).toEqual({ block: true, reason: PRIMARY_CHECKOUT_REASON });
+    await commitAll(h.repo, "keep main");
+  });
+});
