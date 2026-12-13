@@ -280,8 +280,7 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
    as fallback, after the spikes.
 4. **`N` in the panel.** New ODD: asks for a title, creates worktree, branch and a document skeleton from
    the feature-document format. Or remove `N` and let the agent create ODDs. Recommended: keep it.
-6. **New ODD while in a worktree.** Fork from the base ref (default branch), keeping A with its session.
-   Recommended. Alternative: base on A's branch when A is unmerged.
+6. **New ODD while in a worktree.** Decided: fork from the base ref (default branch), keeping A with its session.
 5. **Windows.** Gentle Shell supports it; the pid-reuse marker here is Linux-only. Keep Linux-only for now
    and say so, or take `updatedAt` freshness from `agent-status` as the liveness proof on every platform.
 
@@ -310,3 +309,14 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
   continue prompt, or fire it without awaiting.
 - Not verified: TUI rendering of `display:true`; a switch into a file written by `forkFrom`; behavior with
   a slow real model.
+
+## 8. Decisions taken
+
+- Writes in the primary checkout without an ODD are blocked until an ODD exists.
+- A second session on a leased ODD is blocked while the holder is `working` and offered takeover when `idle`.
+- The ODD write is redirected before the tool runs; carrying the ODD file is the fallback.
+- A new ODD created from a worktree is based on the default branch; the original session stays with its ODD.
+- An ODD owned by another workspace and edited from the current home is associated, not moved to; the
+  other workspace's lease is taken only when the session writes there.
+- Whenever a worktree is created, adopted or associated for a session, it is registered with Gentle Shell
+  (the effect of `session_worktree_register`) and the agent is told in the tool result.
