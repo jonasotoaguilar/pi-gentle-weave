@@ -43,7 +43,7 @@ the sessions that worked or are working on them (running or idle).
   `session_worktree_register` adds a same-clone worktree to the session (`GS/extensions/gentle-shell.ts:2683`);
   new sessions and forks do **not** inherit registrations (`GS/docs/gentle-shell.md:196`). Writing into a
   worktree outside the project root from a primary-cwd session therefore needs registration or hits the
-  safety policy. Our own explorer subagent was blocked from `GS`/`OW` for exactly this reason.
+  safety policy. Our own explorer subagent was blocked from reading `GS` for exactly this reason.
 - Subagents are child processes (`GENTLE_PI_AGENTS_CHILD=1`) launched with `workspace_root`; only the
   parent session writes the feature document.
 - The orchestrator's own workflow: large tasks create `odd/tasks/<feature>.md` before the first source
