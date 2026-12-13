@@ -18,6 +18,7 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  advertiseIsolation,
   attachLaunchPlan,
   continuationPlan,
   type DelegationToolDescriptor,
@@ -25,6 +26,7 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   interceptToolCall,
   type LaunchArgs,
+  type PreparedLaunch,
   REPOSITORY_FIELD,
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
@@ -34,7 +36,9 @@ import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
 import {
   adoptExternalWorktree,
   type ChildCapacity,
+  carriesOdd,
   childCapacity,
+  createSubWorkspace,
   directoryExists,
   directoryExistsSync,
   LifecycleError,
@@ -830,6 +834,44 @@ function childCapacityRefusal(name: string, path: string, capacity: ChildCapacit
   return `pi-workspaces refused this delegation launch: its parent worktree ${subject} already holds ${capacity.active} active ${held} and ${more} would add more than the configured bound of ${capacity.limit} allows, so no child workspace was prepared for it.`;
 }
 
+/** Prepare one ODD-derived sub-workspace as an isolated launch. */
+async function prepareSubWorkspace(input: {
+  registry: Registry;
+  config: RuntimeState["config"];
+  lockDir: string;
+  parentWorkspaceId: WorkspaceId;
+  role: AgentRole;
+  policy: RolePolicy;
+  delegationId: DelegationId;
+}): Promise<PreparedLaunch> {
+  const child = await createSubWorkspace({
+    registry: input.registry,
+    config: input.config,
+    lockDir: input.lockDir,
+    parentWorkspaceId: input.parentWorkspaceId,
+    role: input.role,
+    delegationId: input.delegationId,
+  });
+  if (child === null) {
+    return {
+      role: input.role,
+      policy: input.policy,
+      decision: "blocked",
+      workspaceId: null,
+      workspaceRoot: null,
+      reason: "sub-workspace preparation returned no child workspace",
+    };
+  }
+  return {
+    role: input.role,
+    policy: input.policy,
+    decision: "isolated",
+    workspaceId: child.id,
+    workspaceRoot: child.path,
+    reason: null,
+  };
+}
+
 /**
  * Prepare and intercept one delegation tool call.
  *
@@ -970,15 +1012,36 @@ export async function interceptDelegation(
         role: decision.role,
         parentWorkspaceId: parent.id,
       });
-      const prepared = await adapter.prepare({
-        registry,
-        config: state.config,
-        lockDir: state.stateDir,
-        parentWorkspaceId: parent.id,
-        role: decision.role,
-        delegationId: delegation.id,
-        capabilities: decision.capabilities,
-      });
+      // A parent that carries an ODD (its own, or one an explicit
+      // `workspace_root` resolved to — the explicit root is the parent here,
+      // so it still wins over the session's workspace) delegates into a
+      // sub-workspace derived from that ODD. Only when the adapter advertises
+      // safe isolation: otherwise the adapter's own preparation refuses or
+      // downgrades exactly as it does for every other launch. A parent with
+      // no bound ODD keeps today's ordinary child through the adapter.
+      const deriveSubWorkspace =
+        carriesOdd(parent) &&
+        (decision.policy === "isolated_write" || decision.policy === "isolated_verify") &&
+        advertiseIsolation(adapter.discovery.capabilities);
+      const prepared = deriveSubWorkspace
+        ? await prepareSubWorkspace({
+            registry,
+            config: state.config,
+            lockDir: state.stateDir,
+            parentWorkspaceId: parent.id,
+            role: decision.role,
+            policy: decision.policy,
+            delegationId: delegation.id,
+          })
+        : await adapter.prepare({
+            registry,
+            config: state.config,
+            lockDir: state.stateDir,
+            parentWorkspaceId: parent.id,
+            role: decision.role,
+            delegationId: delegation.id,
+            capabilities: decision.capabilities,
+          });
       if (prepared.decision === "blocked") {
         prepareReasons.push(
           prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,

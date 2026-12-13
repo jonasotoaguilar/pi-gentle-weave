@@ -45,6 +45,8 @@ export {
   reconcileOnStartup,
 } from "./reconcile.ts";
 export { archiveWorkspace, removeWorkspace } from "./removal.ts";
+export type { SubWorkspaceOptions } from "./sub-workspace.ts";
+export { carriesOdd, createSubWorkspace, subWorkspaceName } from "./sub-workspace.ts";
 // Short transition names used by the specification.
 export {
   applyPendingMoves,
