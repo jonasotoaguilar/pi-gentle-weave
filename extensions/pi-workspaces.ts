@@ -8,8 +8,7 @@
  * - `tool_result` / `message_end`: capture and retain a finished delegation's changes and report the
  *   outcome in the tool result (or in the replacement background message), never in the parent tree.
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
- * - `registerCommand`: `/workspace`, `/workspace-new`, `/workspace-restore`, `/workspace-status`,
- *   `/workspace-cleanup`.
+ * - `registerCommand`: `/workspace` (also `alt+e`) and the read-only `/workspace-status`.
  * - `registerTool`: `workspace_reconcile`, the root parent's decision surface for a retained
  *   worker result (inspect / integrate / discard; it never commits).
  *

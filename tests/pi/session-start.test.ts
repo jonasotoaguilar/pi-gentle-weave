@@ -124,7 +124,8 @@ describe("session_start classification", () => {
     const notice = ctx.notifications.find((entry) => entry.message.includes("is missing"));
     expect(notice?.kind).toBe("warning");
     expect(notice?.message).toContain("/workspace");
-    expect(notice?.message).toContain("press V");
+    expect(notice?.message).toContain("/workspace-status");
+    expect(notice?.message).not.toContain("press V");
 
     const blocked = (await pi.fire(
       "tool_call",

@@ -80,7 +80,7 @@ There is exactly one command. Every workspace and conversation action is a key i
 
 | Command | What it does |
 |---|---|
-| `/workspace` (also `alt+e`) | Opens the manager: project groups with their ODD rows, session rows, the pending-integrations group and the action bar. Keys: `N` new conversation · `F` status filter · `A` externals · `S` suspend/activate · `Enter` open a row, collapse/expand a project, restore an archived row or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup · `V` diagnostics · `/` search · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
+| `/workspace` (also `alt+e`) | Opens the manager: project groups with their ODD rows, session rows, the pending-integrations group and the action bar. Keys: `N` new conversation · `F` status filter · `A` externals · `S` suspend/activate · `Enter` open a row, collapse/expand a project, restore an archived row or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup · `/` search · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was

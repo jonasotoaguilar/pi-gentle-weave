@@ -35,7 +35,7 @@ its result comes back.
 | Lifecycle | Create, adopt, rename, relocate, suspend, resume, archive, restore and remove workspaces, each journaled |
 | Cleanup | Previewed, scoped, and cascading to subagent worktrees and orphans; it refuses to remove anything holding unintegrated work |
 | Sessions | Existing Pi sessions are discovered and imported without ever being overwritten or deleted |
-| Observability | A `V` diagnostic report and an opt-in, bounded, payload-free debug log |
+| Observability | A `/workspace-status` report and an opt-in, bounded, payload-free debug log |
 
 ## Module layers
 

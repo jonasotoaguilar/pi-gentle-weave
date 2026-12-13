@@ -35,7 +35,7 @@ export const PRIMARY_CHECKOUT_REASON =
   "pi-workspaces blocked this write in the primary checkout: create the ODD first at odd/tasks/<feature>.md: writing it creates the workspace and moves this session there. Read-only tools remain available.";
 
 export const MISSING_WORKSPACE_REASON =
-  "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Open /workspace and press V for the recovery actions.";
+  "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for the recorded state, then open /workspace to restore it.";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -73,7 +73,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
         : {
             block: true,
             reason:
-              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status to see who holds it, then open /workspace and press V, or create a separate workspace with N.",
+              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or create a separate one with N.",
           };
     case "unmanaged":
     case "unavailable":

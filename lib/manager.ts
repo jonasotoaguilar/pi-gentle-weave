@@ -258,6 +258,6 @@ export function diagnosticsLines(state: RuntimeState): string[] {
     }`,
     `discovery: ${describeDiscovery(state.discovery)}`,
     ...renderDiagnostics(report),
-    "recovery actions: /workspace (alt+w) opens the manager, where N creates a workspace and switches into it, Enter opens one, Enter on a recovery row restores it and C previews the scoped cleanup.",
+    "recovery actions: /workspace (alt+e) opens the manager, where N creates a workspace and switches into it, Enter opens one, Enter on a recovery row restores it and C previews the scoped cleanup.",
   ];
 }

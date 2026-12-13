@@ -213,7 +213,8 @@ describe("evaluateWriteGuard", () => {
   it("keeps the message templates stable for the commands and diagnostics", () => {
     expect(PRIMARY_CHECKOUT_REASON).toContain("pi-workspaces");
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace");
-    expect(MISSING_WORKSPACE_REASON).toContain("press V");
+    expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
+    expect(MISSING_WORKSPACE_REASON).not.toContain("press V");
   });
 
   it("names the next step instead of only refusing, in one or two lines and without warning wording", () => {
