@@ -73,6 +73,9 @@ export async function setupLifecycle(patch: ConfigPatch = {}): Promise<Lifecycle
         registry,
         config,
         lockDir: stateDir,
+        // Root creation requires a manual name now; tests that mean to exercise the
+        // legacy unnamed rows seed a registry record directly instead.
+        name: "workspace",
         ...(overrides ?? ({} as T)),
       } as FixtureContext & T;
     },

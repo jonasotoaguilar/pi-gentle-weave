@@ -3,9 +3,6 @@ import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
 import {
   childPath,
   identifiedPath,
-  provisionalBranch,
-  provisionalName,
-  provisionalPath,
   resolveWorkspaceName,
   sanitizeBranchName,
   slugify,
@@ -56,30 +53,7 @@ describe("uniqueSlug", () => {
   });
 });
 
-describe("provisional names and branches", () => {
-  it("builds workspace-<id> names", () => {
-    expect(provisionalName("a82f")).toBe("workspace-a82f");
-  });
-
-  it("builds the configured provisional branch", () => {
-    expect(provisionalBranch("workspace/", "a82f")).toBe("workspace/a82f");
-    expect(provisionalBranch("ws", "a82f")).toBe("wsa82f");
-  });
-
-  it("rejects a short id that could escape the directory", () => {
-    expect(() => provisionalName("../a82f")).toThrow(/short id/i);
-    expect(() => provisionalName("a/b")).toThrow(/short id/i);
-    expect(() => provisionalBranch("workspace/", "..")).toThrow(/short id/i);
-  });
-});
-
 describe("layout calculators", () => {
-  it("places provisional workspaces under <parent>/.pi-worktrees/<project>-<id>", () => {
-    expect(provisionalPath("/repos/acme/app", "a82f", cfg)).toBe(
-      "/repos/acme/.pi-worktrees/app-a82f",
-    );
-  });
-
   it("places identified workspaces under <parent>/<project>-worktrees/<slug>-<id>", () => {
     expect(identifiedPath("/repos/acme/app", "odd-binding", "a82f", cfg)).toBe(
       "/repos/acme/app-worktrees/odd-binding-a82f",
@@ -95,9 +69,8 @@ describe("layout calculators", () => {
   it("honours configured layout roots", () => {
     const custom: WorkspaceConfig = {
       ...cfg,
-      layout: { provisionalDir: "tmp/ws", identifiedDirSuffix: "-ws", childRoot: "tmp/children" },
+      layout: { identifiedDirSuffix: "-ws", childRoot: "tmp/children" },
     };
-    expect(provisionalPath("/repos/acme/app", "a82f", custom)).toBe("/repos/acme/tmp/ws/app-a82f");
     expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
       "/repos/acme/app-ws/slug-a82f",
     );
@@ -105,7 +78,6 @@ describe("layout calculators", () => {
   });
 
   it("rejects traversal in slugs, ids and short ids", () => {
-    expect(() => provisionalPath("/repos/acme/app", "../evil", cfg)).toThrow(/short id/i);
     expect(() => identifiedPath("/repos/acme/app", "../evil", "a82f", cfg)).toThrow(/slug/i);
     expect(() => identifiedPath("/repos/acme/app", "ok", "../../evil", cfg)).toThrow(/short id/i);
     expect(() => childPath("/repos/acme/app", "..", cfg)).toThrow(/id/i);
@@ -123,7 +95,7 @@ describe("resolveWorkspaceName", () => {
     ).toEqual({ name: "My Feature", source: "manual", changed: true });
   });
 
-  it("applies automatic ODD naming exactly once", () => {
+  it("names a legacy provisional row from its ODD exactly once", () => {
     const first = resolveWorkspaceName({
       odd: { path: "odd/tasks/pi-workspaces.md", title: "pi-workspaces — build the extension" },
       current: { displayName: "workspace-a82f", namingSource: "provisional" },
@@ -159,7 +131,7 @@ describe("resolveWorkspaceName", () => {
     ).toEqual({ name: "pi-workspaces", source: "odd", changed: true });
   });
 
-  it("keeps the provisional name when the ODD identity yields no usable slug", () => {
+  it("keeps a legacy provisional name when the ODD identity yields no usable slug", () => {
     expect(
       resolveWorkspaceName({
         odd: { path: "odd/tasks/日本語.md" },

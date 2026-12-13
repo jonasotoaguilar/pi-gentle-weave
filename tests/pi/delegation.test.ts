@@ -88,7 +88,7 @@ function state(
     registry,
     stateDir,
     config: testConfig({ strict: true }),
-    lease: binding.kind === "managed" ? { workspaceId: binding.workspace.id, generation: 1 } : null,
+    leases: binding.kind === "managed" ? new Map([[binding.workspace.id, 1]]) : new Map(),
   });
 }
 
@@ -171,7 +171,7 @@ describe("interceptDelegation", () => {
         registry,
         stateDir,
         config: testConfig({ strict: false }),
-        lease: { workspaceId: parent.id, generation: 1 },
+        leases: new Map([[parent.id, 1]]),
       }),
       toolName: RUN_TOOL,
       toolInput: { agent: "worker" },
@@ -244,8 +244,9 @@ describe("interceptDelegation", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("managed workspace");
-    // Opening Pi in the primary checkout is a normal start now: the first prompt creates it.
-    expect(result?.reason).toContain("first prompt");
+    // Opening Pi in the primary checkout is a normal start now: nothing is created for a
+    // prompt; the message names the ODD write / panel as the next step.
+    expect(result?.reason).toContain("odd/tasks/");
     expect(result?.reason).not.toContain("launcher");
   });
 

@@ -1,5 +1,6 @@
 /**
- * Scoped provisional workspace cleanup (PRD 4.5.1).
+ * Scoped cleanup (PRD 4.5.1): legacy provisional roots recorded by older builds, plus
+ * settled delegation children and orphans.
  *
  * Preview is non-destructive and lock-free; execution revalidates each candidate, locks only
  * around its own operation, journals independently, and reports removed/archived/skipped/failed

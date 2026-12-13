@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { createManagerActions } from "../../lib/tui/index.ts";
+import { diagnosticsLines } from "../../lib/manager.ts";
 import {
   type SessionFixture,
   sessionHeader,
@@ -13,11 +13,11 @@ import {
 } from "../core/session/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
-/** The diagnostics the panel shows on `V`, which is where `/workspace-status` went. */
+/** The diagnostics report `/workspace-status` prints. */
 async function diagnostics(extension: InstalledExtension): Promise<string> {
   const state = extension.state();
   if (state === null) throw new Error("the extension did not bootstrap");
-  return (await createManagerActions(state).diagnostics()).message;
+  return diagnosticsLines(state).join("\n");
 }
 
 let fixture: SessionFixture;

@@ -240,6 +240,11 @@ export interface PiHost {
   ): () => void;
   registerCommand(name: string, definition: PiCommandDefinition): void;
   registerTool(definition: PiToolDefinition): void;
+  /** Bind a key; optional because not every host or fake exposes shortcuts. */
+  registerShortcut?(
+    shortcut: string,
+    definition: { description: string; handler: (ctx: PiContext & { isIdle?(): boolean }) => void },
+  ): void;
   /**
    * Submit a user message. With `expandPromptTemplates` a `/command` text runs the extension
    * command, which is how an `input` handler (whose context has no `switchSession`) reaches one.
@@ -253,4 +258,14 @@ export interface PiHost {
     display: boolean;
     details?: unknown;
   }): void;
+  /**
+   * Append a custom session entry (real `pi.appendEntry`). Optional so existing fakes keep
+   * working; the ODD route uses it to register a worktree with Gentle Shell (`S10`).
+   */
+  appendEntry?(type: string, data: unknown): void;
+  /**
+   * Emit on the Pi event bus (real `pi.events.emit`). Optional for the same reason as
+   * `appendEntry`; the ODD route signals a session-worktree registration change through it.
+   */
+  emit?(name: string, data: unknown): void;
 }

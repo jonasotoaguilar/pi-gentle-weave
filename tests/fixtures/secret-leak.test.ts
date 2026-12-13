@@ -221,7 +221,7 @@ describe("diagnostics never leak file contents, journal payloads or environment 
     expect(JSON.stringify(report)).not.toContain(DUMMY);
     expect(JSON.stringify(report)).not.toContain("PI_TEST_API_TOKEN");
     expect(rendered).toContain(
-      "journal: #7 workspace:ws-child/workspace_create state=started recovery=confirm or clean up the interrupted provisional workspace",
+      "journal: #7 workspace:ws-child/workspace_create state=started recovery=confirm or clean up the interrupted workspace creation",
     );
   });
 });

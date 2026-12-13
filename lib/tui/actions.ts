@@ -16,11 +16,16 @@ import {
   resumeWorkspace,
   suspendWorkspace,
 } from "../lifecycle/index.ts";
-import { diagnosticsLines } from "../manager.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
+import {
+  getLease,
+  isOwnerAlive,
+  processStartMarker,
+  releaseLease,
+  takeLease,
+} from "../registry/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
-import { moveConversation } from "../session/index.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
 import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
@@ -133,8 +138,15 @@ export function createManagerActions(
     return null;
   }
 
-  return {
+  const actions: ManagerActions = {
     async createWorkspace(input) {
+      if (input.name == null || input.name.trim() === "") {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: a new workspace needs a name; type one, or write an ODD under odd/tasks/ to create its workspace.",
+        };
+      }
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) return missing ?? UNAVAILABLE;
@@ -148,11 +160,20 @@ export function createManagerActions(
           base: input.base,
           provenance: "manual",
         });
+        if (controls !== undefined) {
+          controls.startConversation(created.id, created.displayName);
+          return {
+            ok: true,
+            message: `created workspace ${created.displayName} (branch ${
+              created.branch ?? "detached"
+            }); switching into it once this panel closes.`,
+          };
+        }
         return {
           ok: true,
           message: `created workspace ${created.displayName} at ${created.path} (branch ${
             created.branch ?? "detached"
-          }). This Pi process keeps its current directory; start Pi in the new workspace to work there.`,
+          }).`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };
@@ -244,36 +265,100 @@ export function createManagerActions(
       return { ok: outcome.ok, message: outcome.message };
     },
 
-    async moveConversation(workspaceId) {
+    async openWorkspace(workspaceId) {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
-      const fromWorkspaceId =
-        state.binding.kind === "managed"
-          ? state.binding.workspace.id
-          : registry.associations.currentWorkspaceForSession(state.sessionId);
-      if (fromWorkspaceId === null) {
-        return {
-          ok: false,
-          message:
-            "pi-workspaces: this conversation is not associated with a managed workspace, so there is nothing to move.",
-        };
+      if (workspaceId === currentWorkspaceId) {
+        return { ok: false, message: "pi-workspaces: you are already in that workspace." };
       }
+      const workspace = registry.workspaces.get(workspaceId);
+      if (workspace === null) {
+        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+      }
+      const data = await load();
+      const latest = data.workspaces.find((row) => row.id === workspaceId)?.sessions[0];
+      if (latest !== undefined) return await actions.resumeSession(latest.id);
+      return await actions.newConversation(workspaceId);
+    },
+
+    /**
+     * Takeover: the panel offers it only for a row another session holds and that session's
+     * agent-status reports `idle`, and it never deletes a lease behind a live process. The
+     * takeover writes a new, higher fencing generation for this session (`takeLease`), so the
+     * displaced session keeps running but loses the right to write and is told so on its next
+     * renewal. A holder whose liveness cannot be verified is replaced the same way, since the
+     * generation, not the pid, is what fences a write.
+     */
+    async takeoverLease(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      const workspace = registry.workspaces.get(workspaceId);
+      if (workspace === null) {
+        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+      }
+      let lease: ReturnType<typeof getLease>;
       try {
-        const result = await moveConversation({
-          registry,
-          sessionId: state.sessionId,
-          fromWorkspaceId,
-          toWorkspaceId: workspaceId,
-        });
-        if (!result.moved) return { ok: false, message: `pi-workspaces: ${result.reason}` };
-        return {
-          ok: true,
-          message: `${result.contextEvent?.message ?? result.reason} This Pi process keeps its current directory; resume the conversation in the target workspace to continue there.`,
-        };
+        lease = getLease(workspaceId, { dbPath: registry.dbPath });
       } catch (error) {
         return { ok: false, message: message(error) };
       }
+      if (lease === null) {
+        return {
+          ok: false,
+          message: `pi-workspaces: no lease is held for ${workspace.displayName}; nothing to take over.`,
+        };
+      }
+      if (lease.ownerSessionId === state.sessionId) {
+        return {
+          ok: false,
+          message: `pi-workspaces: you already hold the writer lease for ${workspace.displayName}.`,
+        };
+      }
+      const alive = isOwnerAlive({
+        pid: lease.ownerPid,
+        startMarker: lease.ownerStartMarker,
+      });
+      // A dead owner leaves nothing to fence; releasing its lease keeps the generations low.
+      if (!alive) {
+        try {
+          releaseLease(workspaceId, lease.generation, { dbPath: registry.dbPath });
+        } catch (error) {
+          return { ok: false, message: message(error) };
+        }
+        return {
+          ok: true,
+          message:
+            `pi-workspaces: released the dead lease of ${workspace.displayName} ` +
+            `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}); ` +
+            "press Enter to open it.",
+        };
+      }
+      try {
+        takeLease(
+          workspaceId,
+          {
+            sessionId: state.sessionId,
+            pid: process.pid,
+            startMarker: processStartMarker(process.pid),
+          },
+          lease.ownerSessionId,
+          { dbPath: registry.dbPath },
+        );
+      } catch (error) {
+        return {
+          ok: false,
+          message: `pi-workspaces: could not take over ${workspace.displayName}: ${message(error)}`,
+        };
+      }
+      return {
+        ok: true,
+        message:
+          `pi-workspaces: took over the writer lease of ${workspace.displayName} from ` +
+          `session ${lease.ownerSessionId} (pid ${lease.ownerPid}). That session keeps its ` +
+          "conversation but can no longer write there.",
+      };
     },
 
     async resumeSession(sessionId) {
@@ -408,12 +493,9 @@ export function createManagerActions(
       return await decideIntegration(integrationId, "discard");
     },
 
-    async diagnostics() {
-      return { ok: true, message: diagnosticsLines(state).join("\n") };
-    },
-
     async reload() {
       return await load();
     },
   };
+  return actions;
 }

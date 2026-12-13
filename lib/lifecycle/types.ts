@@ -5,6 +5,7 @@ import type {
   Clock,
   DelegationId,
   Lifecycle,
+  Provenance,
   RepositoryId,
   SessionAssociation,
   WorkspaceId,
@@ -25,7 +26,10 @@ export interface LifecycleContext {
 
 export interface RootWorkspaceOptions extends LifecycleContext {
   repoPath: string;
-  /** Descriptive name; a named workspace uses the identified location. */
+  /**
+   * Manual display name, required for a root created here: nothing is named provisionally.
+   * ODD workspaces are created by `createOrReuseOddWorkspace`, named from the ODD at creation.
+   */
   name?: string | null;
   /** Explicit base branch/commit; defaults to the configured base, then `HEAD`. */
   base?: string | null;
@@ -53,6 +57,8 @@ export interface ReconcileOptions extends LifecycleContext {
 export interface AdoptOptions extends LifecycleContext {
   repoPath: string;
   path: string;
+  /** Why the worktree is being adopted; `external` for a delegation registration. */
+  provenance?: Extract<Provenance, "external" | "adopted">;
 }
 
 export interface ExternalWorktreeOptions {

@@ -216,7 +216,7 @@ async function newWorkspaceRoute(
     action: "new-workspace",
     reason:
       "the session has no workspace association; the primary checkout cannot host agent execution, " +
-      "so a provisional workspace must be created before the first prompt",
+      "so write an ODD under odd/tasks/ to create or reuse its workspace, or open /workspace to choose one",
     requiresConfirmation: false,
   };
 }

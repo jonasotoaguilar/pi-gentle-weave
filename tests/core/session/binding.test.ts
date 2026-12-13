@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bindOdd } from "../../../lib/session/index.ts";
+import { bindOdd, findOddOwner } from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 const PRIMARY_ODD = "odd/tasks/pi-workspaces.md";
@@ -30,6 +30,42 @@ describe("bindOdd", () => {
       expect(stored?.activeOdd).toBe(PRIMARY_ODD);
       expect(stored?.displayName).toBe("pi-workspaces");
       expect(stored?.namingSource).toBe("odd");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("reads a legacy provisional row and names it from its ODD exactly once", async () => {
+    const fixture = await setupSession();
+    try {
+      // A row written before provisional creation was removed: readable without error,
+      // named from the ODD on its first binding, and never renamed again.
+      const workspace = await fixture.addWorkspace({
+        displayName: "workspace-a82f",
+        namingSource: "provisional",
+        lifecycle: "provisional",
+      });
+      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("provisional");
+
+      bindOdd({
+        workspaceId: workspace.id,
+        oddPath: PRIMARY_ODD,
+        event: { kind: "created" },
+        registry: fixture.registry,
+        oddTitle: "Pi Workspaces",
+      });
+      const named = fixture.registry.workspaces.get(workspace.id);
+      expect(named?.displayName).toBe("pi-workspaces");
+      expect(named?.namingSource).toBe("odd");
+
+      bindOdd({
+        workspaceId: workspace.id,
+        oddPath: SECOND_ODD,
+        event: { kind: "confirmed_edit" },
+        registry: fixture.registry,
+      });
+      expect(fixture.registry.workspaces.get(workspace.id)?.displayName).toBe("pi-workspaces");
+      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("odd");
     } finally {
       await fixture.cleanup();
     }
@@ -217,5 +253,52 @@ describe("bindOdd", () => {
     } finally {
       await fixture.cleanup();
     }
+  });
+
+  describe("findOddOwner", () => {
+    it("finds the workspace owning an ODD by primary path, alias, active or associated ODD", async () => {
+      const fixture = await setupSession();
+      try {
+        const owner = await fixture.addWorkspace({ displayName: "owner-ws" });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: PRIMARY_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: SECOND_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+        const repositoryId = owner.repositoryId;
+
+        expect(findOddOwner(fixture.registry, repositoryId, PRIMARY_ODD)?.id).toBe(owner.id);
+        expect(findOddOwner(fixture.registry, repositoryId, SECOND_ODD)?.id).toBe(owner.id);
+        expect(findOddOwner(fixture.registry, repositoryId, "odd/tasks/none.md")).toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    });
+
+    it("can skip one workspace", async () => {
+      const fixture = await setupSession();
+      try {
+        const owner = await fixture.addWorkspace({ displayName: "owner-ws" });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: PRIMARY_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+
+        expect(
+          findOddOwner(fixture.registry, owner.repositoryId, PRIMARY_ODD, owner.id),
+        ).toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    });
   });
 });

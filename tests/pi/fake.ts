@@ -18,12 +18,7 @@ import type { WorkspaceConfig } from "../../lib/config.ts";
 import { defaultConfig } from "../../lib/config.ts";
 import type { ReconcileResult } from "../../lib/lifecycle/index.ts";
 import type { Registry } from "../../lib/registry/index.ts";
-import type {
-  LeaseBinding,
-  RuntimeRepository,
-  RuntimeState,
-  SessionBinding,
-} from "../../lib/runtime.ts";
+import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 
 export type Handler = (event: unknown, ctx: PiContext) => unknown;
@@ -32,12 +27,24 @@ export type Handler = (event: unknown, ctx: PiContext) => unknown;
 export interface FakePi extends PiHost {
   readonly events: Map<string, Handler[]>;
   readonly commands: Map<string, PiCommandDefinition>;
+  /** Shortcuts registered through `registerShortcut`, by key. */
+  // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+  readonly shortcuts: Map<string, { description: string; handler: (ctx: any) => void }>;
   /** Custom tools registered through `registerTool`, by name. */
   readonly tools: Map<string, PiToolDefinition>;
   readonly notifications: PiNotice[];
-  readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
+  readonly sentMessages: Array<{
+    customType: string;
+    content: string;
+    display: boolean;
+    options?: { triggerTurn?: boolean } | undefined;
+  }>;
   /** Messages submitted through `sendUserMessage`, in order. */
   readonly userMessages: Array<{ text: string; expandPromptTemplates: boolean }>;
+  /** Session entries appended through `appendEntry`, in order. */
+  readonly entries: Array<{ type: string; data: unknown }>;
+  /** Events emitted through `emit`, in order. */
+  readonly emitted: Array<{ name: string; data: unknown }>;
   /** Prompts that actually started an agent run, with the cwd the run executed in. */
   readonly agentRuns: Array<{ text: string; cwd: string }>;
   /** The context of the live session; replaced by every session switch. */
@@ -62,8 +69,10 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   const events = new Map<string, Handler[]>();
   const commands = new Map<string, PiCommandDefinition>();
   const tools = new Map<string, PiToolDefinition>();
+  // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+  const shortcuts = new Map<string, { description: string; handler: (ctx: any) => void }>();
   const notifications: PiNotice[] = [];
-  const sentMessages: Array<{ customType: string; content: string; display: boolean }> = [];
+  const sentMessages: FakePi["sentMessages"] = [];
 
   const on = ((event: string, handler: Handler) => {
     const list = events.get(event) ?? [];
@@ -79,6 +88,8 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   }) as PiHost["on"];
 
   const userMessages: FakePi["userMessages"] = [];
+  const entries: FakePi["entries"] = [];
+  const emitted: FakePi["emitted"] = [];
   const agentRuns: FakePi["agentRuns"] = [];
   const pending: Array<Promise<unknown>> = [];
   let live = createFakeContext();
@@ -137,10 +148,26 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     registerTool(definition: PiToolDefinition) {
       tools.set(definition.name, definition);
     },
+    registerShortcut(
+      key: string,
+      // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+      definition: { description: string; handler: (ctx: any) => void },
+    ) {
+      shortcuts.set(key, definition);
+    },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
-    sendMessage(message: { customType: string; content: string; display: boolean }) {
-      sentMessages.push(message);
+    sendMessage(
+      message: { customType: string; content: string; display: boolean },
+      options?: { triggerTurn?: boolean },
+    ) {
+      sentMessages.push({ ...message, options });
+    },
+    appendEntry(type: string, data: unknown) {
+      entries.push({ type, data });
+    },
+    emit(name: string, data: unknown) {
+      emitted.push({ name, data });
     },
   } satisfies PiHost;
 
@@ -149,9 +176,12 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     events,
     commands,
     tools,
+    shortcuts,
     notifications,
     sentMessages,
     userMessages,
+    entries,
+    emitted,
     agentRuns,
     get live() {
       return live;
@@ -205,6 +235,17 @@ export type FakeContext = PiCommandContext & {
   answers: { confirm?: boolean; select?: string; input?: string; switchCancelled?: boolean };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
   confirmCalls: number;
+  /** Custom messages sent through this context, with their options. */
+  readonly sentMessages: Array<{
+    customType: string;
+    content: string;
+    display: boolean;
+    options?: { triggerTurn?: boolean } | undefined;
+  }>;
+  sendMessage(
+    message: { customType: string; content: string; display: boolean },
+    options?: { triggerTurn?: boolean },
+  ): void;
 };
 
 export function createFakeContext(options: FakeContextOptions = {}): FakeContext {
@@ -212,6 +253,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const answers: FakeContext["answers"] = {};
   const counters = { confirmCalls: 0 };
   const cwd = options.cwd ?? "/tmp/pi-workspaces";
+  const optionsHost = options.host;
   const ui: PiUi & { notifications: PiNotice[]; answers: FakeContext["answers"] } = {
     notifications,
     answers,
@@ -230,6 +272,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     },
   };
   const switches: FakeContext["switches"] = [];
+  const contextSentMessages: FakeContext["sentMessages"] = [];
   const context: FakeContext = {
     cwd,
     hasUI: true,
@@ -252,6 +295,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     async newSession() {
       switches.push({ file: null, cancelled: false });
       return { cancelled: false };
+    },
+    sentMessages: contextSentMessages,
+    sendMessage(message, options) {
+      const record = { ...message, options };
+      contextSentMessages.push(record);
+      optionsHost?.sentMessages.push(record);
     },
   };
   return context;
@@ -446,7 +495,7 @@ export interface RuntimeStateInput {
   config?: WorkspaceConfig;
   repository?: RuntimeRepository | null;
   reconcile?: ReconcileResult | null;
-  lease?: LeaseBinding | null;
+  leases?: Map<string, number>;
   stateDir?: string;
   sessionId?: string;
   sessionDirectory?: RuntimeState["sessionDirectory"];
@@ -477,8 +526,14 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
       unavailable: "discovery did not run in this session",
     },
     binding: input.binding,
-    lease: input.lease ?? null,
+    leases: input.leases ?? new Map<string, number>(),
+    pendingMove: null,
+    toolNotes: new Map<string, string>(),
+    registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
+    knownWorktrees: new Set<string>(),
+    bashTouched: false,
+    toolTouched: false,
   };
 }

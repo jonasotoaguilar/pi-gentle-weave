@@ -1,5 +1,5 @@
 /**
- * Slugs, provisional names and branch sanitizing (PRD 4.3).
+ * Slugs and branch sanitizing (PRD 4.3).
  * Pure string work: no filesystem or Git access, and no LLM involvement.
  */
 
@@ -33,16 +33,6 @@ export function uniqueSlug(base: string, taken: Iterable<string>): string {
   let suffix = 2;
   while (takenSlugs.has(`${root}-${suffix}`)) suffix += 1;
   return `${root}-${suffix}`;
-}
-
-/** `workspace-<short-id>`. */
-export function provisionalName(shortId: string): string {
-  return `${DEFAULT_SLUG}-${requireSegment(shortId, "short id")}`;
-}
-
-/** `<prefix><short-id>`, sanitized as a Git branch name. */
-export function provisionalBranch(prefix: string, shortId: string): string {
-  return sanitizeBranchName(`${prefix}${requireSegment(shortId, "short id")}`);
 }
 
 /**

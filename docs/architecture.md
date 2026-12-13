@@ -18,7 +18,8 @@ that rule over the module directories instead of encoding it in the directory na
 Pi-facing file whose name would collide with a module folder takes the `-host` suffix
 (`lib/config-host.ts` next to `lib/config.ts`, `lib/cleanup-host.ts` next to `lib/cleanup/`).
 
-The package ships no launcher and no `bin`: first-prompt routing happens inside the extension.
+The package ships no launcher and no `bin`: routing happens inside the extension, when an ODD
+write creates or reuses its workspace and moves the session at `agent_settled`.
 
 | Module | Responsibility |
 |---|---|
@@ -33,7 +34,7 @@ The package ships no launcher and no `bin`: first-prompt routing happens inside 
 | `lib/provision/` | Provisioning allowlists, private dependency copies and reuse strategies |
 | `lib/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
 | `lib/indexadapter/` | Optional code-index adapter contract and preparation policy |
-| `lib/cleanup/` | Scoped provisional cleanup: preview, execute, archived sessions, size measurement |
+| `lib/cleanup/` | Scoped cleanup of legacy provisional roots and settled children: preview, execute, archived sessions, size measurement |
 | `lib/adapter/` | Delegation-adapter contract, Gentle Shell capabilities, interception, correlation, continuation |
 | `lib/roles/` | Role classification from declared metadata and role policy resolution |
 | `lib/prompt/` | Stable prompt blocks and additive composition |
@@ -109,8 +110,7 @@ Workspace directories (`<parent>` is the directory that contains the primary che
 
 | Kind | Path |
 |---|---|
-| Provisional root | `<parent>/.pi-worktrees/<project>-<short-id>` |
-| Identified root | `<parent>/<project>-worktrees/<slug>-<short-id>` |
+| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
 | Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
 
 ## Invariants
@@ -136,13 +136,13 @@ reclaimed (`tests/core/registry/locks.test.ts`), repository-provided hooks do no
 explicit trust (`tests/core/hooks/hooks.test.ts`) and an adoption of an unidentified checkout is
 refused (`tests/core/lifecycle/reconcile.test.ts`).
 
-**Sessions are never deleted.** Scoped cleanup removes provisional workspace directories and
+**Sessions are never deleted.** Scoped cleanup removes eligible workspace directories and
 reports a session deletion count that is always zero (`tests/core/cleanup/execute.test.ts`); the
 registry exposes no session deletion at all.
 
 **One active writer per workspace.** A writer lease is fenced by a monotonic generation: a second
-live owner is refused, a takeover only happens after the previous owner is verified dead, and a
-stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
+live owner is refused, an explicit panel takeover writes a higher generation that fences the
+previous holder (its next renewal or write is rejected), and a stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
 the session does not hold the lease (`tests/pi/guard.test.ts`).
 
 **Manual and external workspaces are never removed automatically.** Cleanup eligibility derives

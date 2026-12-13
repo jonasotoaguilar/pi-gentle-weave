@@ -8,7 +8,7 @@
  */
 
 export type { BindOddAction, BindOddInput, BindOddResult } from "./bind.ts";
-export { bindOdd } from "./bind.ts";
+export { bindOdd, findOddOwner } from "./bind.ts";
 export type {
   DiscoveredSession,
   DiscoverProjectSessionsInput,
@@ -29,10 +29,19 @@ export { deriveSessionTitle, sessionIdentity } from "./identity.ts";
 export type {
   MoveConversationInput,
   MoveConversationResult,
+  MovedWorkspaceSummary,
+  PendingMoveGateInput,
+  PendingMoveGateResult,
   StaleContextInput,
   StaleContextNotice,
 } from "./move.ts";
-export { moveConversation, staleContextNotice } from "./move.ts";
+export {
+  gatePendingMoveToolCall,
+  moveConversation,
+  movedModelMessage,
+  movedNotice,
+  staleContextNotice,
+} from "./move.ts";
 export type {
   ContinueElsewhere,
   RestoreArchivedWorkspaceInput,

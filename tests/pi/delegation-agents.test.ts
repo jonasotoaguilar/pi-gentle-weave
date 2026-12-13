@@ -52,7 +52,7 @@ function state(strict = true): RuntimeState {
     repository,
     config: { ...h.config, strict },
     stateDir: h.stateDir,
-    lease: { workspaceId: session.id, generation: 1 },
+    leases: new Map([[session.id, 1]]),
   });
 }
 

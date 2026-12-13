@@ -18,6 +18,7 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  advertiseIsolation,
   attachLaunchPlan,
   continuationPlan,
   type DelegationToolDescriptor,
@@ -25,15 +26,19 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   interceptToolCall,
   type LaunchArgs,
+  type PreparedLaunch,
   REPOSITORY_FIELD,
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
+import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
 import {
   adoptExternalWorktree,
   type ChildCapacity,
+  carriesOdd,
   childCapacity,
+  createSubWorkspace,
   directoryExists,
   directoryExistsSync,
   LifecycleError,
@@ -138,7 +143,7 @@ export interface DelegationCallInput {
 }
 
 export const NO_MANAGED_WORKSPACE_REASON =
-  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Send your first prompt in the primary checkout to create and route to a provisional workspace, or open /workspace and press N to create one.";
+  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Open /workspace and press N to create a named workspace, or write an ODD under odd/tasks/ so this session gets its workspace.";
 
 export const NO_WRITER_LEASE_REASON =
   "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Open /workspace and press V for the recorded state before delegating.";
@@ -829,6 +834,44 @@ function childCapacityRefusal(name: string, path: string, capacity: ChildCapacit
   return `pi-workspaces refused this delegation launch: its parent worktree ${subject} already holds ${capacity.active} active ${held} and ${more} would add more than the configured bound of ${capacity.limit} allows, so no child workspace was prepared for it.`;
 }
 
+/** Prepare one ODD-derived sub-workspace as an isolated launch. */
+async function prepareSubWorkspace(input: {
+  registry: Registry;
+  config: RuntimeState["config"];
+  lockDir: string;
+  parentWorkspaceId: WorkspaceId;
+  role: AgentRole;
+  policy: RolePolicy;
+  delegationId: DelegationId;
+}): Promise<PreparedLaunch> {
+  const child = await createSubWorkspace({
+    registry: input.registry,
+    config: input.config,
+    lockDir: input.lockDir,
+    parentWorkspaceId: input.parentWorkspaceId,
+    role: input.role,
+    delegationId: input.delegationId,
+  });
+  if (child === null) {
+    return {
+      role: input.role,
+      policy: input.policy,
+      decision: "blocked",
+      workspaceId: null,
+      workspaceRoot: null,
+      reason: "sub-workspace preparation returned no child workspace",
+    };
+  }
+  return {
+    role: input.role,
+    policy: input.policy,
+    decision: "isolated",
+    workspaceId: child.id,
+    workspaceRoot: child.path,
+    reason: null,
+  };
+}
+
 /**
  * Prepare and intercept one delegation tool call.
  *
@@ -858,7 +901,7 @@ export async function interceptDelegation(
 
   // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
   // worktree, like an explicit `workspace_root`, delegates without one.
-  if (state.binding.kind === "managed" && state.lease === null) {
+  if (state.binding.kind === "managed" && homeLease(state) === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
   let sessionParent: Promise<SessionParentDecision> | null = null;
@@ -969,15 +1012,36 @@ export async function interceptDelegation(
         role: decision.role,
         parentWorkspaceId: parent.id,
       });
-      const prepared = await adapter.prepare({
-        registry,
-        config: state.config,
-        lockDir: state.stateDir,
-        parentWorkspaceId: parent.id,
-        role: decision.role,
-        delegationId: delegation.id,
-        capabilities: decision.capabilities,
-      });
+      // A parent that carries an ODD (its own, or one an explicit
+      // `workspace_root` resolved to — the explicit root is the parent here,
+      // so it still wins over the session's workspace) delegates into a
+      // sub-workspace derived from that ODD. Only when the adapter advertises
+      // safe isolation: otherwise the adapter's own preparation refuses or
+      // downgrades exactly as it does for every other launch. A parent with
+      // no bound ODD keeps today's ordinary child through the adapter.
+      const deriveSubWorkspace =
+        carriesOdd(parent) &&
+        (decision.policy === "isolated_write" || decision.policy === "isolated_verify") &&
+        advertiseIsolation(adapter.discovery.capabilities);
+      const prepared = deriveSubWorkspace
+        ? await prepareSubWorkspace({
+            registry,
+            config: state.config,
+            lockDir: state.stateDir,
+            parentWorkspaceId: parent.id,
+            role: decision.role,
+            policy: decision.policy,
+            delegationId: delegation.id,
+          })
+        : await adapter.prepare({
+            registry,
+            config: state.config,
+            lockDir: state.stateDir,
+            parentWorkspaceId: parent.id,
+            role: decision.role,
+            delegationId: delegation.id,
+            capabilities: decision.capabilities,
+          });
       if (prepared.decision === "blocked") {
         prepareReasons.push(
           prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,

@@ -2,9 +2,10 @@
  * Workspace status shown by the manager (PRD 4.6).
  *
  * Active means an identified ongoing managed work item, including manually created workspaces.
- * Provisional means an automatically created root workspace that has no established identity yet.
- * A manually created unnamed workspace is protected by its provenance and is Active. Archived and
- * missing workspaces are recovery states and never enter the three-state filter.
+ * Provisional is legacy-only: a root recorded provisionally by an older build, with no established
+ * identity yet. Nothing creates one any more, but such rows stay readable and filterable until
+ * they are named from an ODD or cleaned up. Archived and missing workspaces are recovery states
+ * and never enter the three-state filter.
  */
 
 import type { WorkspaceRecord } from "../types.ts";
@@ -12,7 +13,7 @@ import { type ManagerStatus, STATUS_FILTERS, type StatusFilter } from "./types.t
 
 /**
  * Whether a workspace carries a work identity. Provenance `manual`/`external` is identity in
- * itself: manual creations are never provisional even before a name or ODD exists.
+ * itself; delegation children (lifecycle `provisional` by design) are Active here.
  */
 export function hasWorkIdentity(workspace: WorkspaceRecord): boolean {
   return (

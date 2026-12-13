@@ -26,7 +26,7 @@ its result comes back.
 | Area | What you get |
 |---|---|
 | Protection | Write-family tools are blocked in the primary checkout, and nothing is created while you only browse |
-| First prompt | The first prompt of a session started in the primary checkout is held, a provisional workspace is created and provisioned, the session is switched to it, and the prompt runs there exactly once |
+| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation, and moves the session there when the turn ends; a prompt in the primary checkout creates nothing |
 | Isolation | Each worker and verify agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files and the dependency strategy |
 | Roles | Only `worker` and `verify` are managed. `explore`, review agents and unknown agents are left exactly as the model wrote them |
 | Retained results | A finished worker's delta is captured on a private ref and reported to the parent with its files and path |
@@ -64,30 +64,15 @@ flowchart TB
   Host --> Pure
 ```
 
-## First prompt: from the primary checkout into a workspace
+## Starting in the primary checkout
 
-Pi lets an `input` handler hold the prompt, and an internal command can switch the session to a new
-working directory. The routing uses both, so no launcher is needed.
-
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant Pi
-  participant X as Extension
-  participant G as Git and registry
-
-  U->>Pi: first prompt in the primary checkout
-  Pi->>X: input event (session unbound)
-  X-->>Pi: handled, prompt held
-  X->>G: create the provisional workspace from a snapshot
-  X->>G: provision it and take its writer lease
-  X->>Pi: sendUserMessage("/workspace __route <nonce>")
-  Pi->>X: internal command with switchSession
-  X->>Pi: switchSession(file whose cwd is the workspace)
-  Pi->>X: session_start, reason resume
-  X->>Pi: deliver the held prompt, exactly once
-  Note over X: a failure before delivery tells the user to resend.<br/>An ambiguous failure never replays the prompt.
-```
+A session that starts in the primary checkout stays unbound: prompts run there, nothing is created
+and no switch happens, and the write guard refuses writes by naming the next step. Writing an ODD
+under `odd/tasks/` creates or reuses that ODD's workspace — named from the ODD at creation, with a
+worktree and branch from its slug — and the session moves there when the turn settles. Manual
+creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
+never renamed automatically afterwards; a pre-existing registry row recorded with a provisional
+name stays readable and is named from its ODD once, when next bound to it.
 
 A session that starts inside a managed worktree binds and leases it. A session that starts inside a
 foreign worktree of the same clone is not moved: that worktree becomes the delegation parent.
@@ -202,6 +187,35 @@ Known limits:
   tell Gentle Shell to resume anywhere else. What Gentle Shell does with the recorded directory in
   that case has not been verified.
 
+## The `/workspace` panel
+
+One bordered overlay, drawn the way the other Gentle panels are: the frame title carries the panel
+name and, muted, the filter and where the session is (`Workspaces · Provisional · workspace-a82f`),
+so no header line repeats it. Inside, a workspace list on the left grouped by project (S11) and
+the focused workspace on the right as aligned `label  value` facts, then its conversations. One
+group row per project in the registry, headed by the primary checkout's directory name with its
+workspace count: the current project comes first and starts expanded, the others start collapsed
+as a single row that shows the highest state of its members (`● ◐ ○ ×`), so a working workspace
+is never hidden. Inside a project, rows for workspaces that own an ODD come first, labelled with
+the ODD title (falling back to the ODD path's file stem) and showing the workspace name; then the
+project's other workspaces, `adopted` ones included. Delegated sub-workspaces are not rows: they
+are summarised under their parent row (`N delegations`), because the panel selects sessions, not
+children. Each row's state glyph comes from Gentle Shell's `agent-status` files, matched by the
+row's cwd realpath (`●` working, `◐` blocked, `○` idle; a row with no status file, or one older
+than the 10 s heartbeat, is `○`), never from color alone — the detail repeats the state as a word.
+`/` searches workspace labels and ODD titles across groups and auto-expands the groups with a
+match. On a row whose writer lease another session holds while reporting `idle`, `Enter` offers
+takeover instead of opening: confirming takes the lease with a new, higher fencing generation, so
+the displaced session keeps its conversation but can no longer write there and learns it on its
+next renewal. A dead owner's lease is released instead, so generations stay low. Nothing is
+deleted behind a live process's back. The selected row has a `selectedBg` band and a `▸` marker. A thin rule
+separates the body from the key legend, which lists only the keys the focus can use — a group row
+offers expand/collapse, not Enter-to-switch (key in the accent role, description muted), and the
+state is not repeated in the footer. Every line is padded to the overlay width, because Pi only
+repaints the cells a line covers. The body keeps one height while the selection moves. Keys are
+decoded with `matchesKey`, not the host's namespaced keybinding ids. The panel opens on the
+current workspace's own status filter.
+
 ## Cleanup cascade
 
 ```mermaid
@@ -218,9 +232,8 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
   [*] --> intent
-  intent --> provisional: created and provisioned
+  intent --> active: created, named manually or from its ODD
   intent --> failed: creation failed
-  provisional --> active: identified by name, branch or ODD
   active --> suspended: suspend
   suspended --> active: resume
   active --> archived: archive, recovery revision recorded
@@ -235,8 +248,9 @@ never receives a conversation.
 ## Writer lease
 
 One live writer per workspace. A lease carries a generation that grows on every acquisition (the
-fence). A second live owner is refused, a takeover happens only after the previous owner is verified
-dead, and an action carrying a stale generation is rejected. The write guard blocks writes when the
+fence). A second live owner is refused, an explicit takeover by the panel writes a higher
+generation that fences the previous holder, a dead owner's lease is released, and an action carrying
+a stale generation is rejected. The write guard blocks writes when the
 session does not hold its lease.
 
 ## Where the details live

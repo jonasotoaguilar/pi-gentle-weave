@@ -34,12 +34,19 @@ export type { DelegationParent, DelegationParentOptions, ParentRef } from "./ext
 export { resolveDelegationParent } from "./external.ts";
 export type { GitOps } from "./gitops.ts";
 export { defaultGitOps, gitOps } from "./gitops.ts";
+export type {
+  CreateOrReuseOddWorkspaceOptions,
+  CreateOrReuseOddWorkspaceResult,
+} from "./odd-workspace.ts";
+export { createOrReuseOddWorkspace } from "./odd-workspace.ts";
 export {
   adoptExternalWorktree,
   externalWorktrees,
   reconcileOnStartup,
 } from "./reconcile.ts";
 export { archiveWorkspace, removeWorkspace } from "./removal.ts";
+export type { SubWorkspaceOptions } from "./sub-workspace.ts";
+export { carriesOdd, createSubWorkspace, subWorkspaceName } from "./sub-workspace.ts";
 // Short transition names used by the specification.
 export {
   applyPendingMoves,

@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
+import { git } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -38,6 +40,25 @@ function installWith(settings: unknown = {}): Installed {
   return { extension: installed, pi };
 }
 
+const GENTLE_SHELL_WARNING =
+  "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so this session is read-only for writes in the primary checkout. Install Gentle Shell or run Pi through the Gentle Shell launcher.";
+
+/** Strip the Gentle Shell surfaces from an installed fake host, as a plain-Pi host would look. */
+function withoutGentleShell(pi: FakePi): void {
+  const host = pi as unknown as Record<string, unknown>;
+  host.appendEntry = undefined;
+  host.registerTool = undefined;
+  pi.getAllTools = () => {
+    throw new Error("no tool inventory");
+  };
+}
+
+function gentleShellWarnings(ctx: ReturnType<typeof createFakeContext>): string[] {
+  return ctx.notifications
+    .filter((notice) => notice.message.includes("Gentle Shell was not detected"))
+    .map((notice) => `${notice.kind}:${notice.message}`);
+}
+
 describe("session_start classification", () => {
   it("binds a session that starts inside a managed workspace and takes the writer lease", async () => {
     const record = await managedWorkspace();
@@ -56,20 +77,20 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
-  it("creates nothing and stays unbound in the protected primary checkout until the first prompt", async () => {
+  it("creates nothing and stays unbound in the protected primary checkout", async () => {
     const { extension, pi } = installWith();
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
 
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 
     expect(extension.state()?.binding.kind).toBe("primary");
-    expect(extension.state()?.lease).toBeNull();
+    expect(extension.state()?.leases.size).toBe(0);
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
     const notice = ctx.notifications.find((entry) => entry.message.includes("primary checkout"));
-    expect(notice?.kind).toBe("warning");
+    expect(notice?.kind).toBe("info");
     expect(notice?.message).toContain("pi-workspaces");
-    // Opening Pi here is a normal start: the first prompt is what creates the workspace.
-    expect(notice?.message).toContain("send your first prompt");
+    // Opening Pi here is a normal start: nothing is created; the first ODD write routes.
+    expect(notice?.message).toContain("odd/tasks");
     expect(notice?.message).not.toContain("launcher");
 
     const blocked = (await pi.fire(
@@ -175,10 +196,7 @@ describe("session_start classification", () => {
     const lease = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
     expect(lease?.generation).toBe(acquired.generation);
     expect(lease?.ownerSessionId).toBe("session-7");
-    expect(extension.state()?.lease).toEqual({
-      workspaceId: record.id,
-      generation: acquired.generation,
-    });
+    expect(extension.state()?.leases.get(record.id)).toBe(acquired.generation);
     expect(ctx.notifications.some((notice) => /already leased/.test(notice.message))).toBe(false);
   });
 
@@ -194,5 +212,130 @@ describe("session_start classification", () => {
 
     expect(getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` })).toBeNull();
     expect(extension.state()).toBeNull();
+  });
+
+  it("records passing requirements and notifies nothing when Gentle Shell is present", async () => {
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    expect(extension.state()?.requirements).toEqual({
+      available: true,
+      missing: [],
+      degraded: false,
+    });
+    expect(gentleShellWarnings(ctx)).toEqual([]);
+  });
+
+  it("warns once at session_start when Gentle Shell is missing, naming what is missing", async () => {
+    const { extension, pi } = installWith();
+    withoutGentleShell(pi);
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    expect(extension.state()?.requirements?.available).toBe(false);
+    expect(extension.state()?.requirements?.degraded).toBe(true);
+    const warnings = gentleShellWarnings(ctx);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`warning:${GENTLE_SHELL_WARNING}`);
+    expect(warnings[0]).toContain("appendEntry");
+    expect(warnings[0]).toContain("getAllTools");
+    expect(warnings[0]).toContain("registerTool");
+  });
+
+  it("re-probes at before_agent_start but notifies only once per session when Gentle Shell disappears", async () => {
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    expect(gentleShellWarnings(ctx)).toEqual([]);
+
+    withoutGentleShell(pi);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+    expect(extension.state()?.requirements?.degraded).toBe(true);
+    expect(gentleShellWarnings(ctx)).toHaveLength(1);
+
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+    expect(gentleShellWarnings(ctx)).toHaveLength(1);
+  });
+
+  it("does not re-notify at before_agent_start when session_start already warned", async () => {
+    const { pi } = installWith();
+    withoutGentleShell(pi);
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+
+    expect(gentleShellWarnings(ctx)).toHaveLength(1);
+  });
+
+  it("degraded skips the ODD route, adoption and the move while the guard still blocks primary writes", async () => {
+    const { extension, pi } = installWith();
+    withoutGentleShell(pi);
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    const state = extension.state();
+    expect(state?.binding.kind).toBe("primary");
+    expect(state?.requirements?.degraded).toBe(true);
+
+    // The ODD route is skipped: the path is not rewritten, nothing is created, no move is due.
+    const oddInput = { path: "odd/tasks/feature.md", content: "# feature" };
+    const blocked = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-odd", input: oddInput },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(oddInput.path).toBe("odd/tasks/feature.md");
+    expect(fixture.registry.workspaces.list()).toHaveLength(0);
+    expect(state?.pendingMove).toBeNull();
+    expect(pi.entries).toHaveLength(0);
+    // The write guard keeps blocking primary-checkout writes exactly as before.
+    expect(blocked?.block).toBe(true);
+
+    // Adoption by effect is skipped at agent_settled even after bash activity.
+    const external = join(fixture.root, "ext-wt");
+    await git(fixture.repo, ["worktree", "add", "-b", "ext-branch", external]);
+    await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "bash", toolCallId: "bash-1", input: { command: "true" } },
+      ctx,
+    );
+    await pi.fire("agent_settled", { type: "agent_settled" }, ctx);
+    await pi.settle();
+    expect(fixture.registry.workspaces.list()).toHaveLength(0);
+    expect(pi.entries).toHaveLength(0);
+  });
+
+  it("probes nothing and notifies nothing when disabled, even on a throwing host", async () => {
+    const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
+    installed = install(pi, { stateDir: fixture.stateDir });
+    let probes = 0;
+    pi.getAllTools = () => {
+      probes += 1;
+      throw new Error("must not be probed");
+    };
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    expect(probes).toBe(0);
+    expect(ctx.notifications).toHaveLength(0);
+    expect(installed.state()).toBeNull();
   });
 });

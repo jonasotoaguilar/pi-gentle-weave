@@ -22,8 +22,8 @@ workspace lifecycle.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
-- Provides a two-pane `/workspace` manager plus commands to create, resume, rename, suspend, archive,
-  remove and clean up workspaces.
+- Provides a two-pane `/workspace` manager, grouped by project and then by ODD, plus commands to
+  create, resume, rename, suspend, archive, remove and clean up workspaces (`alt+e` opens it).
 - Restores an archived workspace from its recorded recovery revision and preserved branch, keeping
   its identity, ODD metadata and conversation associations (`restoreArchivedWorkspace`).
 - Discovers the Pi sessions already recorded for the project and imports them non-destructively:
@@ -55,18 +55,23 @@ That registers the extension with Pi. There is no launcher and no `bin`: the pac
 ## Quick start
 
 Run `pi` in the repository you want to work in. If you start in the primary checkout, the session
-stays unbound and write-family tools are blocked until your first prompt: that prompt is held, a
-provisional workspace is created and provisioned, its writer lease is taken, the session is switched
-to it and the prompt runs there exactly once. Nothing is created while you browse.
+stays unbound: prompts run there, nothing is created and write-family tools are blocked. Writing an
+ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD, and moves the
+session there when the turn ends.
 
-`/workspace` is the single manager command; every workspace action is a key in its panel.
+`/workspace` is the single manager command, also bound to `alt+e`; every workspace action is a key
+in its panel. The panel lists every project of the registry, current first and expanded, and each
+project's workspaces by ODD title, each with its live agent state (`working`, `blocked`, `idle`).
+
+There is no worktree tool: nothing is created by asking for a worktree, and `git worktree add` is
+never needed. A worktree that appears some other way is adopted in place — registered, announced and
+readable — while the session's home stays where it is until it writes there.
 
 Workspaces are created next to the repository, never inside it:
 
 | Kind | Path |
 |---|---|
-| Provisional root | `<parent>/.pi-worktrees/<project>-<short-id>` |
-| Identified root | `<parent>/<project>-worktrees/<slug>-<short-id>` |
+| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
 | Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
 
 ## Command
@@ -75,7 +80,7 @@ There is exactly one command. Every workspace and conversation action is a key i
 
 | Command | What it does |
 |---|---|
-| `/workspace` | Opens the manager: status filter, workspace list, session rows, the pending-integrations group and the action bar. Keys: `N` new workspace · `F` status filter · `A` externals · `S` suspend/activate · `Enter` move conversation (or restore an archived row) · `R` rename · `D` archive · `C` cleanup · `V` diagnostics · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
+| `/workspace` (also `alt+e`) | Opens the manager: project groups with their ODD rows, session rows, the pending-integrations group and the action bar. Keys: `N` new conversation · `F` status filter · `A` externals · `S` suspend/activate · `Enter` open a row, collapse/expand a project, restore an archived row or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup · `V` diagnostics · `/` search · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was
@@ -84,10 +89,9 @@ actually imported or skipped. See [docs/architecture.md](docs/architecture.md) a
 
 ## Known limitations
 
-- **First-prompt routing is verified in RPC mode only.** The hold-and-route mechanism is exercised
-  against the fake host and verified against Pi 1.10 in RPC mode; the interactive TUI path of the
-  same mechanism is the open verification item in `docs/testing.md`. A session that starts in the
-  primary checkout stays unbound and read-only for write-family tools until its first prompt routes.
+- **No first-prompt routing.** A session that starts in the primary checkout stays unbound and
+  read-only for write-family tools until it writes an ODD, which creates or reuses that ODD's
+  workspace and moves the session there when the turn settles.
 - **Restore only revives archived workspaces.** A workspace whose directory is gone is refused by the
   core (`not-archived`) and the manager reports that reason instead of repairing the record. Session
   discovery never creates a workspace for a session whose recorded workspace is gone: that session is

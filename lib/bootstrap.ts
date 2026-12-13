@@ -12,7 +12,7 @@ import type { DelegationAdapter } from "./adapter/index.ts";
 import type { PiContext, PiNotice } from "./api.ts";
 import type { WorkspaceConfig } from "./config.ts";
 import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
-import { resolveRepository } from "./git/index.ts";
+import { listWorktrees, resolveRepository } from "./git/index.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
 import { reconcileOnStartup } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
@@ -23,6 +23,7 @@ import {
   openRegistry,
   processStartMarker,
 } from "./registry/index.ts";
+import { checkRequirements, type RequirementsHost } from "./requirements.ts";
 import { consumeRoutedSession } from "./routing.ts";
 import {
   boundNotice,
@@ -45,6 +46,11 @@ export interface BootstrapInput {
   settings?: unknown;
   /** Durable state directory; defaults to `PI_WORKSPACES_STATE_DIR` or the user state dir. */
   stateDir?: string;
+  /**
+   * Host probed for the Gentle Shell surfaces (I9). The extension passes its Pi host;
+   * without one no probe runs and the verdict is available/not-degraded.
+   */
+  host?: RequirementsHost;
 }
 
 export interface BootstrapResult {
@@ -65,6 +71,28 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Baseline of worktree realpaths seen at session start (I6): adoption later treats only
+ * worktrees absent from this set as new. A failed listing leaves an empty baseline rather
+ * than failing the session; the scan then relies on the registry to skip managed workspaces.
+ */
+async function captureKnownWorktrees(cwd: string): Promise<Set<string>> {
+  const known = new Set<string>();
+  try {
+    for (const entry of await listWorktrees(cwd)) {
+      if (entry.prunable) continue;
+      try {
+        known.add(realpathSync(entry.path));
+      } catch {
+        // Prunable or vanished paths join the baseline only once Git reports them again.
+      }
+    }
+  } catch {
+    // No baseline this session; see the doc comment above.
+  }
+  return known;
+}
+
 export async function bootstrapSession(input: BootstrapInput): Promise<BootstrapResult> {
   const stateDir = input.stateDir ?? defaultStateDir();
   const sessionId = input.ctx.sessionManager.getSessionId();
@@ -78,6 +106,12 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
   // A session this process just routed inherits its workspace from the route: the association and
   // the writer lease were recorded before the switch, so its start repeats neither.
   const routed = consumeRoutedSession(sessionId);
+  // Gentle Shell requirement (I9): probed once here and recorded on both state paths below;
+  // a disabled config short-circuits inside checkRequirements without touching the host.
+  const requirements =
+    input.host === undefined
+      ? { available: true, missing: [] as string[], degraded: false }
+      : checkRequirements({ host: input.host, config: input.config });
 
   let repository: RuntimeState["repository"] = null;
   let registry: Registry | null = null;
@@ -137,10 +171,17 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         skipped: 0,
         unavailable: "the repository could not be resolved for this session",
       },
+      requirements,
       binding: { kind: "unavailable", reason },
-      lease: null,
+      leases: new Map<string, number>(),
+      pendingMove: null,
+      toolNotes: new Map<string, string>(),
+      registeredRoots: new Set<string>(),
       notified: new Set<string>(),
       completed: new Set<string>(),
+      knownWorktrees: new Set<string>(),
+      bashTouched: false,
+      toolTouched: false,
     };
     notices.push(unavailableNotice(reason));
     return { state, notices };
@@ -196,11 +237,19 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     sessionId,
     sessionDirectory,
     discovery,
+    requirements,
     binding,
-    lease: null,
+    leases: new Map<string, number>(),
+    pendingMove: null,
+    toolNotes: new Map<string, string>(),
+    registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
+    knownWorktrees: new Set<string>(),
+    bashTouched: false,
+    toolTouched: false,
   };
+  state.knownWorktrees = await captureKnownWorktrees(input.ctx.cwd);
 
   if (binding.kind === "managed") {
     try {
@@ -213,7 +262,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         },
         { dbPath: registryPath },
       );
-      state.lease = { workspaceId: lease.workspaceId, generation: lease.generation };
+      state.leases.set(lease.workspaceId, lease.generation);
       registry.sessions.upsert({
         id: sessionId,
         repositoryId: binding.workspace.repositoryId,

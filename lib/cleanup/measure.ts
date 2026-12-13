@@ -2,7 +2,7 @@ import { lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
- * Estimated bytes a provisional workspace would release (PRD 4.5.1).
+ * Estimated bytes removing a workspace would release (PRD 4.5.1).
  *
  * The estimate is never a guess: Git administrative data lives in the shared common directory, so
  * `.git` is not counted, symbolic links (a shared `node_modules`, for example) are never followed,

@@ -3,10 +3,8 @@ import { newId, shortId } from "../ids.ts";
 import {
   childPath,
   identifiedPath,
-  provisionalBranch,
-  provisionalName,
-  provisionalPath,
   resolveWorkspaceName,
+  sanitizeBranchName,
   slugify,
 } from "../naming/index.ts";
 import { provisionWorkspace } from "../provision/index.ts";
@@ -75,8 +73,8 @@ export function childCapacity(
  *
  * The creation intent is persisted before any mutating Git operation, so an interrupted
  * creation is recoverable. The base is only read (`rev-parse`): no fetch, rebase or merge is
- * ever performed. Manual creation is durable immediately and keeps its provenance even when it
- * lives in the provisional directory.
+ * ever performed. Manual creation is durable immediately and requires a manual name; nothing is
+ * named provisionally.
  */
 export async function createRootWorkspace(options: RootWorkspaceOptions): Promise<WorkspaceRecord> {
   const env = lifecycleEnv(options);
@@ -101,23 +99,17 @@ async function createRootLocked(
   if (current !== null && current.creationState === "created") return current;
 
   const provenance: Provenance = options.provenance ?? "manual";
-  const manualName = options.name ?? null;
-  const manual = manualName !== null;
-  const displayName = manual ? resolveWorkspaceName({ manualName }).name : provisionalName(short);
-  const namingSource = manual ? "manual" : "provisional";
-  const lifecycle: Lifecycle = provenance === "manual" ? "active" : "provisional";
-  const path =
-    current?.path ??
-    (manual
-      ? identifiedPath(
-          repository.primaryPath,
-          slugify(displayName) || "workspace",
-          short,
-          env.config,
-        )
-      : provisionalPath(repository.primaryPath, short, env.config));
-  const branch =
-    current?.branch ?? provisionalBranch(env.config.naming.provisionalBranchPrefix, short);
+  if (options.name == null || options.name.trim() === "") {
+    throw new LifecycleError(
+      "createRootWorkspace requires a manual name; ODD workspaces are created by createOrReuseOddWorkspace",
+    );
+  }
+  const displayName = resolveWorkspaceName({ manualName: options.name }).name;
+  const namingSource = "manual" as const;
+  const lifecycle: Lifecycle = "active";
+  const slug = slugify(displayName) || "workspace";
+  const path = current?.path ?? identifiedPath(repository.primaryPath, slug, short, env.config);
+  const branch = current?.branch ?? sanitizeBranchName(`${slug}-${short}`);
 
   const destination = await destinationState(env, repository, current, path);
   if (destination === "occupied") throw new DestinationExistsError(path);
@@ -299,7 +291,7 @@ async function createChildLocked(
   if (capacity.exceeded) throw new ChildWorkspaceLimitError(capacity.limit, capacity.active);
 
   const path = current?.path ?? childPath(repository.primaryPath, short, env.config);
-  const displayName = provisionalName(short);
+  const displayName = `${parent.displayName}--${role}`;
 
   const journalId = env.registry.journal.start(
     workspaceScope(parent.id),
@@ -313,7 +305,7 @@ async function createChildLocked(
       kind: role,
       provenance: "delegated",
       displayName,
-      namingSource: "provisional",
+      namingSource: parent.primaryOdd !== null || parent.activeOdd !== null ? "odd" : "manual",
       path,
       branch: null,
       // The snapshot commit is only known after the capture below; it is recorded on completion.

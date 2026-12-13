@@ -29,15 +29,12 @@ export interface WorkspaceConfig {
   strict: boolean;
   adapter: "auto" | "off";
   layout: {
-    /** Parent of unnamed provisional workspaces, relative to the primary checkout's parent. */
-    provisionalDir: string;
     /** Template for identified root workspaces: <parent>/<project>-worktrees/<slug>-<short-id>. */
     identifiedDirSuffix: string;
     /** Absolute or primary-parent-relative root for temporary child worktrees. */
     childRoot: string;
   };
   naming: {
-    provisionalBranchPrefix: string;
     /** Base for new workspaces: explicit ref, or null for the repository's configured base. */
     baseRef: string | null;
   };
@@ -63,12 +60,10 @@ export const defaultConfig: WorkspaceConfig = {
   strict: true,
   adapter: "auto",
   layout: {
-    provisionalDir: ".pi-worktrees",
     identifiedDirSuffix: "-worktrees",
     childRoot: ".pi-worktrees/.children",
   },
   naming: {
-    provisionalBranchPrefix: "workspace/",
     baseRef: null,
   },
   relocation: { deferred: true },

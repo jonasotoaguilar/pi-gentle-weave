@@ -15,7 +15,7 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 ```
 
 Every surface resolves the same configuration, so a workspace created from the `/workspace` panel,
-one created by first-prompt routing and one created by delegation never disagree about it.
+one created by an ODD write and one created by delegation never disagree about it.
 
 ## Merge semantics
 
@@ -25,7 +25,7 @@ defaults and then each settings layer in precedence order, global before project
 
 | Rule | Effect |
 |---|---|
-| Per-field fallback | A field a layer omits keeps the value from the layer below; the defaults are the bottom layer, so a partial nested object never drops its sibling defaults — `{ "layout": { "provisionalDir": "x" } }` keeps the default `identifiedDirSuffix` and `childRoot` |
+| Per-field fallback | A field a layer omits keeps the value from the layer below; the defaults are the bottom layer, so a partial nested object never drops its sibling defaults — `{ "layout": { "identifiedDirSuffix": "-x" } }` keeps the default `childRoot` |
 | Wrong types are ignored | A boolean field given a string, a string field given a number, a non-array `provisioning.allowlist` or a non-numeric `retention.maxConcurrentChildren` is dropped and the lower value survives. Nothing throws and the session is never failed |
 | Unknown enum values are ignored | `adapter`, `provisioning.nodeModules` and every `rolePolicies` entry accept only their documented values; anything else keeps the lower value |
 | Unknown keys are ignored | At the top level and inside every section. A key this version does not know, including one a later layer adds, is skipped instead of resetting a sibling |
@@ -75,7 +75,6 @@ is downgraded and nothing is silently isolated. `untouched` is also accepted for
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `layout.provisionalDir` | string | `".pi-worktrees"` | Directory under the primary checkout's parent that holds unnamed provisional workspaces |
 | `layout.identifiedDirSuffix` | string | `"-worktrees"` | Suffix appended to the project name for identified workspaces: `<parent>/<project>-worktrees/<slug>-<short-id>` |
 | `layout.childRoot` | string | `".pi-worktrees/.children"` | Root for temporary worker and verify worktrees, relative to the primary checkout's parent unless absolute |
 
@@ -83,7 +82,6 @@ is downgraded and nothing is silently isolated. `untouched` is also accepted for
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `naming.provisionalBranchPrefix` | string | `"workspace/"` | Branch prefix of a new workspace |
 | `naming.baseRef` | string \| null | `null` | Base ref for new workspaces; `null` uses the repository's configured base and then `HEAD` |
 
 Branch renaming on ODD identification is deliberately not automated: renaming a branch the moment an
@@ -95,7 +93,10 @@ documented it as an opt-in to rename the branch when an ODD first identified a w
 code ever read it, so it promised a behaviour that did not exist. It is now an unknown key: if it is
 still present in a settings file it is ignored without error and cannot enable automatic branch
 renaming, which keeps the no-automatic-second-ODD-rename invariant intact
-(`tests/pi/config.test.ts`, `tests/core/naming/naming.test.ts`).
+(`tests/pi/config.test.ts`, `tests/core/naming/naming.test.ts`). The former
+`layout.provisionalDir` and `naming.provisionalBranchPrefix` keys are likewise removed and
+ignored as unknown keys: root workspaces are always placed by the identified layout and their
+branch derives from the workspace slug plus its short id.
 
 ### `relocation`
 

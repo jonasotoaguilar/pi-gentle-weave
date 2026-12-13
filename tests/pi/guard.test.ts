@@ -40,6 +40,110 @@ describe("evaluateWriteGuard", () => {
     expect(result?.reason).toContain("pi-workspaces");
   });
 
+  it("blocks both write and edit in the primary checkout with a message naming the next step", () => {
+    for (const toolName of ["write", "edit"]) {
+      const result = evaluateWriteGuard({
+        enabled: true,
+        toolName,
+        binding: { kind: "primary", primaryPath: "/repo" },
+        hasLease: false,
+      });
+      expect(result?.block).toBe(true);
+      expect(result?.reason).toContain("odd/tasks/<feature>.md");
+      expect(result?.reason).toContain("creates the workspace");
+      expect(result?.reason).toContain("moves this session there");
+      expect(result?.reason).not.toMatch(/warning/i);
+    }
+  });
+
+  it("keeps decisions unchanged for the existing blocked cases", () => {
+    // Managed without the home lease: blocked, now naming /workspace-status.
+    const noLease = evaluateWriteGuard({
+      enabled: true,
+      toolName: "edit",
+      binding: managed(),
+      hasLease: false,
+    });
+    expect(noLease?.block).toBe(true);
+    expect(noLease?.reason).toContain("/workspace-status");
+    // Missing workspace: blocked as before.
+    const missing = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "missing", workspace: workspaceRecord(), path: "/tmp/gone", reasons: [] },
+      hasLease: false,
+    });
+    expect(missing).toEqual({ block: true, reason: MISSING_WORKSPACE_REASON });
+    // Unavailable (no protected checkout resolved): allowed, as before.
+    expect(
+      evaluateWriteGuard({
+        enabled: true,
+        toolName: "write",
+        binding: { kind: "unavailable", reason: "not a git repository" },
+        hasLease: false,
+      }),
+    ).toBeNull();
+    // Unmanaged: allowed, as before.
+    expect(
+      evaluateWriteGuard({
+        enabled: true,
+        toolName: "write",
+        binding: { kind: "unmanaged", path: "/elsewhere" },
+        hasLease: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("allows read-only tools under every binding", () => {
+    const bindings: SessionBinding[] = [
+      { kind: "primary", primaryPath: "/repo" },
+      managed(),
+      { kind: "missing", workspace: workspaceRecord(), path: "/tmp/gone", reasons: [] },
+      { kind: "unmanaged", path: "/elsewhere" },
+      { kind: "unavailable", reason: "not a git repository" },
+    ];
+    for (const binding of bindings) {
+      for (const hasLease of [false, true]) {
+        expect(
+          evaluateWriteGuard({ enabled: true, toolName: "read", binding, hasLease }),
+        ).toBeNull();
+      }
+    }
+  });
+
+  // bash is deliberately not a write-capable tool for this guard: the parent
+  // plugin's bash protection (ODD route / adoption by effect) belongs to the
+  // route, not to this argument-free backstop, so the guard must not block it.
+  it("does not block bash in any binding", () => {
+    expect(isWriteCapableTool("bash")).toBe(false);
+    const bindings: SessionBinding[] = [
+      { kind: "primary", primaryPath: "/repo" },
+      managed(),
+      { kind: "missing", workspace: workspaceRecord(), path: "/tmp/gone", reasons: [] },
+      { kind: "unmanaged", path: "/elsewhere" },
+      { kind: "unavailable", reason: "not a git repository" },
+    ];
+    for (const binding of bindings) {
+      expect(
+        evaluateWriteGuard({ enabled: true, toolName: "bash", binding, hasLease: false }),
+      ).toBeNull();
+    }
+  });
+
+  it("does not block an unknown tool name that the existing list does not cover", () => {
+    // The guard receives no tool input, so a hypothetical path field on an
+    // unknown tool cannot make it write-capable; only the name list decides.
+    expect(isWriteCapableTool("frobnicate")).toBe(false);
+    expect(
+      evaluateWriteGuard({
+        enabled: true,
+        toolName: "frobnicate",
+        binding: { kind: "primary", primaryPath: "/repo" },
+        hasLease: false,
+      }),
+    ).toBeNull();
+  });
+
   it("allows read-only tools in the primary checkout", () => {
     expect(
       evaluateWriteGuard({
@@ -112,10 +216,14 @@ describe("evaluateWriteGuard", () => {
     expect(MISSING_WORKSPACE_REASON).toContain("press V");
   });
 
-  it("tells the user to resend the prompt or open /workspace, not to use the launcher", () => {
+  it("names the next step instead of only refusing, in one or two lines and without warning wording", () => {
     expect(PRIMARY_CHECKOUT_REASON).toContain("primary checkout");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("send your prompt again");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("/workspace");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("create the ODD first");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("odd/tasks/<feature>.md");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("writing it creates the workspace");
+    expect(PRIMARY_CHECKOUT_REASON).toContain("moves this session there");
+    expect(PRIMARY_CHECKOUT_REASON.split("\n").length).toBeLessThanOrEqual(2);
+    expect(PRIMARY_CHECKOUT_REASON).not.toMatch(/warning/i);
     expect(PRIMARY_CHECKOUT_REASON).not.toContain("launcher");
   });
 });

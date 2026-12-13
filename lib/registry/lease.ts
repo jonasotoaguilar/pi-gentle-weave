@@ -131,33 +131,68 @@ export function acquireLease(
 
     const generation =
       Math.max(existing?.generation ?? 0, readFenceGeneration(db, workspaceId)) + 1;
-    const at = now(options);
-    db.prepare(
-      `INSERT INTO leases (workspace_id, owner_session_id, owner_pid, owner_start_marker,
-         generation, acquired_at, heartbeat_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id) DO UPDATE SET
-         owner_session_id = excluded.owner_session_id,
-         owner_pid = excluded.owner_pid,
-         owner_start_marker = excluded.owner_start_marker,
-         generation = excluded.generation,
-         acquired_at = excluded.acquired_at,
-         heartbeat_at = excluded.heartbeat_at`,
-    ).run(workspaceId, owner.sessionId, owner.pid, owner.startMarker, generation, at, at);
-    db.prepare(
-      `INSERT INTO lease_fences (workspace_id, generation) VALUES (?, ?)
-       ON CONFLICT(workspace_id) DO UPDATE SET generation = excluded.generation`,
-    ).run(workspaceId, generation);
+    return writeLease(db, workspaceId, owner, generation, now(options));
+  });
+}
 
-    return {
-      workspaceId,
-      ownerSessionId: owner.sessionId,
-      ownerPid: owner.pid,
-      ownerStartMarker: owner.startMarker,
-      generation,
-      acquiredAt: at,
-      heartbeatAt: at,
-    };
+/** Write the lease row and bump the fence so any earlier generation stops being valid. */
+function writeLease(
+  db: DatabaseSync,
+  workspaceId: WorkspaceId,
+  owner: LeaseOwner,
+  generation: number,
+  at: number,
+): LeaseRecord {
+  db.prepare(
+    `INSERT INTO leases (workspace_id, owner_session_id, owner_pid, owner_start_marker,
+       generation, acquired_at, heartbeat_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(workspace_id) DO UPDATE SET
+       owner_session_id = excluded.owner_session_id,
+       owner_pid = excluded.owner_pid,
+       owner_start_marker = excluded.owner_start_marker,
+       generation = excluded.generation,
+       acquired_at = excluded.acquired_at,
+       heartbeat_at = excluded.heartbeat_at`,
+  ).run(workspaceId, owner.sessionId, owner.pid, owner.startMarker, generation, at, at);
+  db.prepare(
+    `INSERT INTO lease_fences (workspace_id, generation) VALUES (?, ?)
+     ON CONFLICT(workspace_id) DO UPDATE SET generation = excluded.generation`,
+  ).run(workspaceId, generation);
+  return {
+    workspaceId,
+    ownerSessionId: owner.sessionId,
+    ownerPid: owner.pid,
+    ownerStartMarker: owner.startMarker,
+    generation,
+    acquiredAt: at,
+    heartbeatAt: at,
+  };
+}
+
+/**
+ * Take the lease away from its current owner, whatever its liveness: the explicit human
+ * takeover the panel offers when the holder reports itself idle. The recorded owner must be the
+ * one the caller means to displace, so two takeovers cannot both win, and the new generation is
+ * above the previous one, so the displaced session's next heartbeat or write hits
+ * `StaleFenceError` instead of writing behind the new holder. Nothing is deleted behind a live
+ * process's back: it keeps its own state and simply loses the right to write.
+ */
+export function takeLease(
+  workspaceId: WorkspaceId,
+  owner: LeaseOwner,
+  expectedOwnerSessionId: SessionId,
+  options: LeaseOptions = {},
+): LeaseRecord {
+  const db = resolveDb(options);
+  return withTransaction(db, () => {
+    const existing = readLease(db, workspaceId);
+    if (existing === null) throw new StaleFenceError(workspaceId, 0, null);
+    if (existing.ownerSessionId !== expectedOwnerSessionId) {
+      throw new StaleFenceError(workspaceId, existing.generation, existing.generation);
+    }
+    const generation = Math.max(existing.generation, readFenceGeneration(db, workspaceId)) + 1;
+    return writeLease(db, workspaceId, owner, generation, now(options));
   });
 }
 

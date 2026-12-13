@@ -124,17 +124,31 @@ function bindPrimary(
   };
 }
 
-/** Workspace that already owns the ODD, or null. Ownership is never inferred from a path alone. */
+/**
+ * The root workspace that owns an ODD (primary path, alias, active or associated ODD), or null.
+ * Ownership is never inferred from a path alone, and a delegation child never owns an ODD. The
+ * owner may be archived or missing: that is a reason to offer a restore, not to create a duplicate.
+ */
+export function findOddOwner(
+  registry: Registry,
+  repositoryId: string,
+  oddPath: string,
+  excludeWorkspaceId?: WorkspaceId,
+): WorkspaceRecord | null {
+  for (const candidate of registry.workspaces.list({ repositoryId, kind: "root" })) {
+    if (candidate.id === excludeWorkspaceId) continue;
+    if (ownsOdd(candidate, oddPath)) return candidate;
+  }
+  return null;
+}
+
+/** Workspace that already owns the ODD, or null. */
 function oddOwner(
   registry: Registry,
   workspace: WorkspaceRecord,
   oddPath: string,
 ): WorkspaceRecord | null {
-  for (const candidate of registry.workspaces.list({ repositoryId: workspace.repositoryId })) {
-    if (candidate.id === workspace.id) continue;
-    if (ownsOdd(candidate, oddPath)) return candidate;
-  }
-  return null;
+  return findOddOwner(registry, workspace.repositoryId, oddPath, workspace.id);
 }
 
 function ownsOdd(workspace: WorkspaceRecord, oddPath: string): boolean {

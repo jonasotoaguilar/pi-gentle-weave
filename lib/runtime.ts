@@ -14,6 +14,7 @@ import type { SessionDirectory } from "./discovery.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
 import { livenessReasons } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
+import type { RequirementsResult } from "./requirements.ts";
 import type { DelegationId, WorkspaceRecord } from "./types.ts";
 
 export interface RuntimeRepository {
@@ -39,6 +40,24 @@ export type SessionBinding =
 export interface LeaseBinding {
   workspaceId: string;
   generation: number;
+}
+
+/** Why a session is due to move (or enter) a workspace after the current tool call. */
+export type PendingMoveKind = "created" | "resume" | "enter";
+
+/**
+ * Plain-data intent recorded by the ODD write route (I3) and consumed by the move (I4):
+ * which workspace, which ODD, and the tool call that caused it. Nothing switches the
+ * session while this is only recorded.
+ */
+export interface PendingMove {
+  workspaceId: string;
+  /** Repository-relative ODD path, or null for a plain enter into a workspace. */
+  oddPath: string | null;
+  kind: PendingMoveKind;
+  toolCallId: string;
+  /** Epoch milliseconds when the move was recorded. */
+  at: number;
 }
 
 /** Where the session directory Pi uses was derived from (PRD 4.2). */
@@ -71,12 +90,31 @@ export interface RuntimeState {
   readonly sessionDirectory: SessionDirectory | null;
   /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
   readonly discovery: DiscoveryState;
+  /**
+   * Gentle Shell requirement verdict (I9), recorded by bootstrap on both state paths and
+   * refreshed at `before_agent_start`. Optional only because test-constructed states never
+   * probe; absent means "not probed", which consumers treat as available.
+   */
+  requirements?: RequirementsResult;
   binding: SessionBinding;
-  lease: LeaseBinding | null;
+  /** Writer leases held by this session, by workspace id (home plus extras; see `lease-set.ts`). */
+  leases: Map<string, number>;
+  /** Pending session move recorded by the ODD write route; null when no move is due. */
+  pendingMove: PendingMove | null;
+  /** Model-facing notes kept per tool call id until its `tool_result` is patched. */
+  toolNotes: Map<string, string>;
+  /** Canonical worktree roots already registered with Gentle Shell for this session. */
+  registeredRoots: Set<string>;
   /** One-shot notices already emitted to the user or model. */
   readonly notified: Set<string>;
   /** Delegation results already reported; notification coalescing (PRD section 8). */
   readonly completed: Set<string>;
+  /** Realpaths of the worktrees seen at session start and after each adoption scan (I6 baseline). */
+  knownWorktrees?: Set<string>;
+  /** A `bash` tool call ran since the last settled turn; gates the adoption scan (I6). */
+  bashTouched?: boolean;
+  /** Any tool call ran since the last settled turn; gates the adoption scan for primary sessions (I6). */
+  toolTouched?: boolean;
   /**
    * Completion events already handled, by their own identity (the tool call id of a result, or the
    * identity of a background message). A replay is decided before the native status is observed,
@@ -148,8 +186,8 @@ export function primaryNotice(associated: WorkspaceRecord | null): PiNotice {
       ? ""
       : ` This conversation was last associated with workspace ${associated.displayName} (${associated.path}).`;
   return {
-    kind: "warning",
-    message: `pi-workspaces: this session started in the protected primary checkout, so no workspace exists yet and write-capable tools stay blocked until it is bound.${association} Opening Pi here is a normal start: send your first prompt and pi-workspaces creates and provisions a provisional workspace, takes its writer lease and routes the conversation there before the prompt runs once. Run /workspace to browse existing workspaces and conversations first. Read-only tools remain available.`,
+    kind: "info",
+    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Write an ODD under odd/tasks/ and pi-workspaces creates or reuses its workspace and moves this conversation there, or run /workspace to browse existing workspaces and conversations.`,
   };
 }
 

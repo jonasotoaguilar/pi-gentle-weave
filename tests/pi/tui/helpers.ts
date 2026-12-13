@@ -5,6 +5,7 @@ import type {
   ManagerComponent,
   ManagerData,
   ManagerTheme,
+  ManagerViewState,
   SessionRow,
   WorkspaceRow,
 } from "../../../lib/tui/index.ts";
@@ -123,9 +124,9 @@ export function fakeActions(
       calls.push(`restoreWorkspace:${id}`);
       return pick("restoreWorkspace");
     },
-    async moveConversation(id) {
-      calls.push(`moveConversation:${id}`);
-      return pick("moveConversation");
+    async openWorkspace(id) {
+      calls.push(`openWorkspace:${id}`);
+      return pick("openWorkspace");
     },
     async resumeSession(id) {
       calls.push(`resumeSession:${id}`);
@@ -147,10 +148,6 @@ export function fakeActions(
       calls.push(`executeCleanup:${scope}:${token === undefined ? "none" : "token"}`);
       return pick("executeCleanup");
     },
-    async diagnostics() {
-      calls.push("diagnostics");
-      return pick("diagnostics");
-    },
     async reload() {
       calls.push("reload");
       return options.reloadData ?? managerData();
@@ -165,6 +162,7 @@ export interface HarnessOptions {
   reloadData?: ManagerData;
   now?: number;
   viewport?: number;
+  initial?: Partial<ManagerViewState>;
 }
 
 export interface Harness {
@@ -192,6 +190,7 @@ export function harness(options: HarnessOptions = {}): Harness {
     match: realKeys.matches,
     now: () => options.now ?? 0,
     viewport: options.viewport ?? 6,
+    ...(options.initial === undefined ? {} : { initial: options.initial }),
     requestRender: () => {},
     done: () => {
       closed = true;

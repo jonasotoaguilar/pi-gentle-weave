@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createWorktree, resolveRepository } from "../../../lib/git/index.ts";
-import { newId } from "../../../lib/ids.ts";
+import { newId, shortId } from "../../../lib/ids.ts";
 import {
   adoptExternalWorktree,
   archiveWorkspace,
@@ -13,7 +13,7 @@ import {
 } from "../../../lib/lifecycle/index.ts";
 import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../../lib/types.ts";
-import { commitAll, writeFileAt } from "../git/helpers.ts";
+import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -26,8 +26,41 @@ afterEach(async () => {
   await h.cleanup();
 });
 
-async function seedAutomatic(extra: { provenance?: "automatic" | "manual" } = {}) {
-  return createRootWorkspace(h.context({ provenance: extra.provenance ?? "automatic" }));
+/**
+ * A pre-existing provisional root, seeded as a registry row the way older builds wrote it:
+ * no root is created provisionally any more, but such rows must stay readable and cleanable.
+ */
+async function seedLegacyProvisional(extra: { provenance?: "automatic" | "manual" } = {}) {
+  const info = await resolveRepository(h.repo);
+  const repository = h.registry.repositories.upsert({
+    commonDir: info.commonDir,
+    primaryPath: info.primaryPath,
+  });
+  const id = newId();
+  const short = shortId(id);
+  const path = join(h.root, `legacy-${short}`);
+  const branch = `workspace/${short}`;
+  const baseRevision = (await git(h.repo, ["rev-parse", "HEAD"])).trim();
+  await createWorktree({ repoPath: h.repo, path, branch, startPoint: "HEAD" });
+  const gitAdminDir = (await git(path, ["rev-parse", "--absolute-git-dir"])).trim();
+  h.registry.workspaces.createIntent({
+    id,
+    repositoryId: repository.id,
+    kind: "root",
+    provenance: extra.provenance ?? "automatic",
+    displayName: `workspace-${short}`,
+    namingSource: "provisional",
+    path,
+    branch,
+    baseRevision,
+    lifecycle: "provisional",
+  });
+  return h.registry.workspaces.markCreated(id, {
+    gitAdminDir,
+    branch,
+    baseRevision,
+    lifecycle: "provisional",
+  });
 }
 
 async function reasonsFor(
@@ -39,8 +72,8 @@ async function reasonsFor(
 }
 
 describe("eligibilityForProvisionalCleanup", () => {
-  it("accepts an unused automatic provisional workspace", async () => {
-    const workspace = await seedAutomatic();
+  it("accepts an unused legacy provisional workspace", async () => {
+    const workspace = await seedLegacyProvisional();
 
     const eligibility = await eligibilityForProvisionalCleanup(workspace, h.context());
 
@@ -48,7 +81,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes manual and external workspaces", async () => {
-    const manual = await seedAutomatic({ provenance: "manual" });
+    const manual = await seedLegacyProvisional({ provenance: "manual" });
 
     expect(await reasonsFor(manual)).toContain("provenance:manual");
 
@@ -64,7 +97,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes identified workspaces", async () => {
-    const workspace = await seedAutomatic();
+    const workspace = await seedLegacyProvisional();
     h.registry.workspaces.setOdd(workspace.id, {
       primaryOdd: { path: "odd/tasks/work.md", aliases: [] },
     });
@@ -112,7 +145,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes the currently bound workspace", async () => {
-    const workspace = await seedAutomatic();
+    const workspace = await seedLegacyProvisional();
 
     const codes = await reasonsFor(workspace, { currentWorkspaceId: workspace.id });
 
@@ -120,7 +153,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes a workspace with an active lease or unknown process state", async () => {
-    const leased = await seedAutomatic();
+    const leased = await seedLegacyProvisional();
     acquireLease(
       leased.id,
       { sessionId: "session-1", pid: process.pid, startMarker: processStartMarker(process.pid) },
@@ -129,7 +162,7 @@ describe("eligibilityForProvisionalCleanup", () => {
 
     expect(await reasonsFor(leased)).toContain("active-lease");
 
-    const unknown = await seedAutomatic();
+    const unknown = await seedLegacyProvisional();
     acquireLease(
       unknown.id,
       { sessionId: "session-2", pid: process.pid, startMarker: null },
@@ -140,7 +173,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes a workspace with active children", async () => {
-    const parent = await seedAutomatic();
+    const parent = await seedLegacyProvisional();
     const delegation = h.registry.delegations.create({
       role: "verify",
       parentWorkspaceId: parent.id,
@@ -153,7 +186,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes pending moves and unresolved reconciliations", async () => {
-    const moving = await seedAutomatic();
+    const moving = await seedLegacyProvisional();
     h.registry.workspaces.setPendingMove(moving.id, {
       toPath: join(h.root, "elsewhere"),
       toBranch: null,
@@ -161,7 +194,7 @@ describe("eligibilityForProvisionalCleanup", () => {
 
     expect(await reasonsFor(moving)).toContain("pending-move");
 
-    const moved = await seedAutomatic();
+    const moved = await seedLegacyProvisional();
     h.registry.journal.start(`repo:${moved.repositoryId}`, "workspace_external_move", {
       workspaceId: moved.id,
       fromPath: moved.path,
@@ -172,12 +205,12 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes uncommitted work and unique commits", async () => {
-    const dirty = await seedAutomatic();
+    const dirty = await seedLegacyProvisional();
     await writeFileAt(dirty.path, "scratch.txt", "draft");
 
     expect(await reasonsFor(dirty)).toContain("uncommitted-work");
 
-    const ahead = await seedAutomatic();
+    const ahead = await seedLegacyProvisional();
     await commitAll(ahead.path, "unique");
 
     expect(await reasonsFor(ahead)).toContain("unique-commits");
@@ -186,7 +219,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   it("excludes non-regenerable local artifacts but tolerates regenerable ones", async () => {
     await writeFileAt(h.repo, ".gitignore", "secrets/\nnode_modules/\n");
     await commitAll(h.repo, "ignore rules");
-    const workspace = await seedAutomatic();
+    const workspace = await seedLegacyProvisional();
     await writeFileAt(workspace.path, "node_modules/dep/index.js", "module.exports = {};\n");
 
     expect(await reasonsFor(workspace)).not.toContain("local-artifacts");
@@ -197,7 +230,7 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("fails closed when the work state cannot be observed", async () => {
-    const workspace = await seedAutomatic();
+    const workspace = await seedLegacyProvisional();
 
     const codes = await reasonsFor(workspace, {
       git: {
@@ -211,14 +244,14 @@ describe("eligibilityForProvisionalCleanup", () => {
   });
 
   it("excludes archived and missing workspaces", async () => {
-    const archived = await seedAutomatic();
+    const archived = await seedLegacyProvisional();
     await archiveWorkspace(h.context({ workspaceId: archived.id }));
 
     expect(await reasonsFor(h.registry.workspaces.get(archived.id) as WorkspaceRecord)).toContain(
       "lifecycle:archived",
     );
 
-    const missing = await seedAutomatic();
+    const missing = await seedLegacyProvisional();
     await rm(missing.path, { recursive: true, force: true });
 
     expect(await reasonsFor(h.registry.workspaces.get(missing.id) as WorkspaceRecord)).toContain(
@@ -228,10 +261,10 @@ describe("eligibilityForProvisionalCleanup", () => {
 });
 
 describe("emptyWorkspaceCleanupCandidates", () => {
-  it("returns only unused automatic provisionals", async () => {
-    const unused = await seedAutomatic();
-    const used = await seedAutomatic();
-    const manual = await seedAutomatic({ provenance: "manual" });
+  it("returns only unused legacy provisionals", async () => {
+    const unused = await seedLegacyProvisional();
+    const used = await seedLegacyProvisional();
+    const manual = await seedLegacyProvisional({ provenance: "manual" });
     const session = h.registry.sessions.upsert({
       id: "session-meaningful",
       repositoryId: used.repositoryId,
@@ -252,8 +285,8 @@ describe("emptyWorkspaceCleanupCandidates", () => {
     expect(ids).not.toContain(manual.id);
   });
 
-  it("never offers external or dirty automatic workspaces", async () => {
-    const dirty = await seedAutomatic();
+  it("never offers external or dirty legacy workspaces", async () => {
+    const dirty = await seedLegacyProvisional();
     await writeFileAt(dirty.path, "work-in-progress.txt", "draft");
     await createWorktree({
       repoPath: h.repo,

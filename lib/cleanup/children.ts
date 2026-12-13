@@ -1,7 +1,7 @@
 /**
  * Subagent worktree cascade and orphan detection (S14, S14b; amends PRD 4.5.1).
  *
- * Worker and verify worktrees are not provisional root workspaces, so the ordinary cleanup never
+ * Worker and verify worktrees are not root workspaces, so the ordinary cleanup never
  * looked at them and they piled up until someone removed them by hand. This module answers one
  * question per child worktree: may it go, and if not, why. The answer fails closed.
  *
