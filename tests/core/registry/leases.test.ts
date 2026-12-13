@@ -13,6 +13,7 @@ import {
   releaseLease,
   StaleFenceError,
   takeLease,
+  transferLease,
 } from "../../../lib/registry/index.ts";
 import type { Clock } from "../../../lib/types.ts";
 import {
@@ -280,6 +281,82 @@ describe("writer leases", () => {
           "ws-take-free",
           { sessionId: "taker-session", pid: process.pid, startMarker: null },
           "held-session",
+          { dbPath },
+        ),
+      ).toThrow(StaleFenceError);
+    });
+  });
+
+  describe("transferLease", () => {
+    it("hands the lease to the successor without leaving the workspace unowned", () => {
+      const workspaceId = "ws-transfer";
+      seedWorkspace(workspaceId);
+      const holder = acquireLease(
+        workspaceId,
+        {
+          sessionId: "leaving-session",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath },
+      );
+
+      const successor = transferLease(
+        workspaceId,
+        "leaving-session",
+        {
+          sessionId: "arriving-session",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath },
+      );
+
+      expect(successor.ownerSessionId).toBe("arriving-session");
+      expect(successor.generation).toBeGreaterThan(holder.generation);
+      // One row throughout: nothing observed the workspace without an owner.
+      expect(getLease(workspaceId, { dbPath })?.ownerSessionId).toBe("arriving-session");
+      // The leaving session cannot renew or release what it handed over.
+      expect(() => heartbeatLease(workspaceId, holder.generation, { dbPath })).toThrow(
+        StaleFenceError,
+      );
+      expect(() => releaseLease(workspaceId, holder.generation, { dbPath })).toThrow(
+        StaleFenceError,
+      );
+    });
+
+    it("refuses a transfer the current owner did not start, and keeps the lease", () => {
+      const workspaceId = "ws-transfer-mismatch";
+      seedWorkspace(workspaceId);
+      const holder = acquireLease(
+        workspaceId,
+        {
+          sessionId: "holder-session",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath },
+      );
+
+      expect(() =>
+        transferLease(
+          workspaceId,
+          "someone-else",
+          { sessionId: "arriving-session", pid: process.pid, startMarker: null },
+          { dbPath },
+        ),
+      ).toThrow(StaleFenceError);
+      expect(getLease(workspaceId, { dbPath })?.generation).toBe(holder.generation);
+      expect(getLease(workspaceId, { dbPath })?.ownerSessionId).toBe("holder-session");
+    });
+
+    it("refuses to hand over a lease nobody holds", () => {
+      seedWorkspace("ws-transfer-free");
+      expect(() =>
+        transferLease(
+          "ws-transfer-free",
+          "holder-session",
+          { sessionId: "arriving-session", pid: process.pid, startMarker: null },
           { dbPath },
         ),
       ).toThrow(StaleFenceError);

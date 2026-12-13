@@ -171,6 +171,34 @@ function writeLease(
 }
 
 /**
+ * Hand a held lease to another owner in one transaction (specs S1, S3): the owner swap and the new
+ * fencing generation land together, so the workspace is never unowned between them and no writer
+ * can slip into the gap. The caller names the owner it expects to displace, so a takeover that
+ * already happened is refused with `StaleFenceError` instead of being overwritten. Liveness is
+ * deliberately not consulted: the point is to hand a workspace from a session to its successor.
+ */
+export function transferLease(
+  workspaceId: WorkspaceId,
+  expectedOwnerSessionId: SessionId,
+  owner: LeaseOwner,
+  options: LeaseOptions = {},
+): LeaseRecord {
+  const db = resolveDb(options);
+  return withTransaction(db, () => {
+    const existing = readLease(db, workspaceId);
+    if (existing === null || existing.ownerSessionId !== expectedOwnerSessionId) {
+      throw new StaleFenceError(
+        workspaceId,
+        existing?.generation ?? 0,
+        existing?.generation ?? null,
+      );
+    }
+    const generation = Math.max(existing.generation, readFenceGeneration(db, workspaceId)) + 1;
+    return writeLease(db, workspaceId, owner, generation, now(options));
+  });
+}
+
+/**
  * Take the lease away from its current owner, whatever its liveness: the explicit human
  * takeover the panel offers when the holder reports itself idle. The recorded owner must be the
  * one the caller means to displace, so two takeovers cannot both win, and the new generation is
