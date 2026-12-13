@@ -17,14 +17,8 @@ import { stat, unlink } from "node:fs/promises";
 import type { PiCommandContext, PiContext, PiNotice, PiReplacedContext } from "./api.ts";
 import { routedSessionDirectory } from "./discovery.ts";
 import { newId } from "./ids.ts";
-import { acquireExtraLease, holdsLease, homeLease } from "./lease-set.ts";
-import {
-  acquireLease,
-  type LeaseOwner,
-  processStartMarker,
-  releaseLease,
-  transferLease,
-} from "./registry/index.ts";
+import { acquireExtraLease, homeLease } from "./lease-set.ts";
+import { getLease, isOwnerAlive, releaseLease } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 import { movedModelMessage, movedNotice, writeRoutedSessionFile } from "./session/index.ts";
 
@@ -33,13 +27,6 @@ import { movedModelMessage, movedNotice, writeRoutedSessionFile } from "./sessio
  * the route recorded the association and took the lease, so it must not re-announce either.
  */
 const routedSessions = new Set<string>();
-
-/**
- * Session ids whose bootstrap already ran in this process. A switch that throws after Pi tore the
- * old session down can only release the reservation its replacement never used when the
- * replacement is known not to have booted.
- */
-const startedSessions = new Set<string>();
 
 function markRoutedSession(sessionId: string): void {
   routedSessions.add(sessionId);
@@ -51,7 +38,6 @@ function forgetRoutedSession(sessionId: string): void {
 
 /** Consume the route marker of a session that is starting; true only for a routed session. */
 export function consumeRoutedSession(sessionId: string): boolean {
-  startedSessions.add(sessionId);
   return routedSessions.delete(sessionId);
 }
 
@@ -87,13 +73,16 @@ export interface StartConversationOutcome {
 /**
  * Start a new conversation in a managed workspace (PRD 4.6, S5; switch defects S1-S5).
  *
- * The routed session id owns the target's writer lease before Pi is asked to switch: a replacement
- * that boots without the lease runs in a workspace it cannot write in, and a lease left behind by a
- * switch that never happened blocks the workspace for as long as this process lives. When this
- * session already holds the target (a conversation started in the workspace it lives in), the lease
- * is handed over with `transferLease`, so it is never unowned in between and a takeover that already
- * happened is refused instead of overwritten. Every failure path gives the workspace back to the
- * session that keeps running.
+ * Two rules decide this function. Before Pi is asked, a workspace leased by another live session is
+ * refused, so no conversation is created somewhere it cannot write. After Pi switched, the routed
+ * session must own the workspace's writer lease, and the switch reports success only when it does.
+ *
+ * No lease is taken here on the routed session's behalf. Pi can throw after it tore the old session
+ * down and after the replacement already booted, and it loads extensions without a module cache and
+ * across a cwd change, so this function cannot tell a replacement that never started from one that
+ * is running: any cleanup would risk deleting a live session's lease and its session file. The
+ * replacement acquires its own lease in `bootstrapSession`, and a replacement that boots without one
+ * is reported instead of being announced as a success.
  */
 export async function startConversationInWorkspace(
   input: StartConversationInput,
@@ -130,87 +119,43 @@ export async function startConversationInWorkspace(
 
   const dbPath = registry.dbPath;
   const sessionId = newId();
-  const startMarker = processStartMarker(process.pid);
-  const replacement: LeaseOwner = { sessionId, pid: process.pid, startMarker };
-  const self: LeaseOwner = { sessionId: state.sessionId, pid: process.pid, startMarker };
 
-  // The lease the routed session owns once this call took it, and whether it came from this
-  // session's own set, so a failure hands it back instead of only releasing it.
-  let generation: number | null = null;
-  let handedOver = false;
-  let leaseFailure = "";
-  let cleanupFailure = "";
-
-  if (holdsLease(state, workspace.id)) {
-    try {
-      const lease = transferLease(workspace.id, state.sessionId, replacement, { dbPath });
-      generation = lease.generation;
-      handedOver = true;
-      // The transfer bumped the generation: the old one is stale, and shutdown must not release
-      // the new one behind the replacement's back.
-      state.leases.delete(workspace.id);
-    } catch (error) {
-      return {
-        ok: false,
-        message: `pi-workspaces: the writer lease for ${workspace.displayName} could not be handed to the new conversation (${errorMessage(error)}), so nothing was switched.`,
-      };
-    }
-  } else {
-    try {
-      const lease = acquireLease(workspace.id, replacement, { dbPath });
-      generation = lease.generation;
-    } catch (error) {
-      return {
-        ok: false,
-        message: `pi-workspaces: the writer lease for ${workspace.displayName} could not be acquired (${errorMessage(error)}), so nothing was switched.`,
-      };
-    }
+  // Preflight: another session that is still alive owns this workspace, and a conversation started
+  // there could only be announced as a success it cannot honour.
+  const holder = getLease(workspace.id, { dbPath });
+  if (
+    holder !== null &&
+    holder.ownerSessionId !== state.sessionId &&
+    isOwnerAlive({ pid: holder.ownerPid, startMarker: holder.ownerStartMarker })
+  ) {
+    return {
+      ok: false,
+      message: `pi-workspaces: ${workspace.displayName} is leased by session ${holder.ownerSessionId} (pid ${holder.ownerPid}), so nothing was switched.`,
+    };
   }
 
-  /** Detail for a message whose main outcome already failed; empty when nothing else failed. */
-  const failureDetail = (): string => {
-    const lease =
-      leaseFailure === "" ? "" : ` The writer lease could not be handed back (${leaseFailure}).`;
-    const cleanup =
-      cleanupFailure === ""
-        ? ""
-        : ` The abandoned conversation could not be cleaned up (${cleanupFailure}).`;
-    return `${lease}${cleanup}`;
-  };
-
-  /**
-   * Give the workspace back when nothing started: hand it to this session again when it came from
-   * this session, or release the reservation. The lease is never left to a session that never ran.
-   */
-  const giveBack = (): void => {
-    const held = generation;
-    if (held === null) return;
-    generation = null;
+  let cleanupFailure = "";
+  const discard = async (file: string): Promise<void> => {
     try {
-      if (handedOver) {
-        const back = transferLease(workspace.id, sessionId, self, { dbPath });
-        state.leases.set(workspace.id, back.generation);
-      } else {
-        releaseLease(workspace.id, held, { dbPath });
-      }
+      await unlink(file);
     } catch (error) {
-      leaseFailure = errorMessage(error);
-      // The workspace belongs to someone else now; refuse writes here instead of promising them.
-      state.leases.delete(workspace.id);
+      // A file that is already gone is removed, not a failure.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") cleanupFailure = errorMessage(error);
     }
-  };
-
-  const discard = async (file: string | null): Promise<void> => {
-    forgetRoutedSession(sessionId);
-    if (file !== null) await unlink(file).catch(() => undefined);
     try {
-      // The association goes with the session row (ON DELETE CASCADE): the cancelled conversation
+      // The association goes with the session row (ON DELETE CASCADE): a cancelled conversation
       // leaves nothing behind to pick in the panel.
       registry.sessions.removeMany([sessionId]);
     } catch (error) {
-      cleanupFailure = errorMessage(error);
+      cleanupFailure =
+        cleanupFailure === "" ? errorMessage(error) : `${cleanupFailure}; ${errorMessage(error)}`;
     }
   };
+  /** Detail for a message whose main outcome already failed; empty when the cleanup was clean. */
+  const cleanupDetail = (): string =>
+    cleanupFailure === ""
+      ? ""
+      : ` The abandoned conversation could not be cleaned up (${cleanupFailure}).`;
 
   let routedFile: string;
   try {
@@ -225,10 +170,9 @@ export async function startConversationInWorkspace(
     });
     routedFile = written.file;
   } catch (error) {
-    giveBack();
     return {
       ok: false,
-      message: `pi-workspaces: the routed session file could not be written (${errorMessage(error)}), so nothing was switched.${failureDetail()}`,
+      message: `pi-workspaces: the routed session file could not be written (${errorMessage(error)}), so nothing was switched.`,
     };
   }
 
@@ -247,45 +191,41 @@ export async function startConversationInWorkspace(
     });
   } catch (error) {
     await discard(routedFile);
-    giveBack();
     return {
       ok: false,
-      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.${failureDetail()}`,
+      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.${cleanupDetail()}`,
     };
   }
 
-  // A routed session's bootstrap already owns its workspace, association and lease: it must not
-  // announce the binding again or record a second association for the same conversation.
-  markRoutedSession(sessionId);
   try {
     const outcome = await ctx.switchSession(routedFile);
     if (outcome.cancelled) {
       await discard(routedFile);
-      giveBack();
       return {
         ok: false,
-        message: `pi-workspaces: the switch to ${workspace.displayName} was cancelled, so nothing was started.${failureDetail()}`,
+        message: `pi-workspaces: the switch to ${workspace.displayName} was cancelled, so nothing was started.${cleanupDetail()}`,
       };
     }
   } catch (error) {
-    // Pi may throw after tearing the old session down. Unless the replacement already booted in
-    // this process, the lease is a reservation for a session that never ran and must not outlive
-    // this process: a live pid would otherwise hold the workspace against every other session.
-    if (!startedSessions.has(sessionId)) {
-      const held = generation;
-      generation = null;
-      if (held !== null) {
-        try {
-          releaseLease(workspace.id, held, { dbPath });
-        } catch {
-          // A newer owner took it: releasing would delete a lease that is no longer ours.
-        }
-      }
-      await discard(routedFile);
-    }
+    // Pi may have thrown before or after tearing the old session down, and before or after the
+    // replacement booted. Nothing here can tell those apart, so the world is left exactly as it is.
     return {
       ok: false,
       message: `pi-workspaces: the switch to ${workspace.displayName} failed (${errorMessage(error)}).`,
+    };
+  }
+
+  // The switch reported success, so the replacement is running: it owns the lease or writes are
+  // blocked, and either way the truth has to reach the user instead of another "started".
+  const lease = getLease(workspace.id, { dbPath });
+  if (lease === null || lease.ownerSessionId !== sessionId) {
+    const owner =
+      lease === null
+        ? "no session holds the writer lease"
+        : `session ${lease.ownerSessionId} (pid ${lease.ownerPid}) holds the writer lease`;
+    return {
+      ok: false,
+      message: `pi-workspaces: the conversation started in ${workspace.displayName}, but ${owner}, so writes are blocked there. Take the workspace over from /workspace before writing.`,
     };
   }
   return {
@@ -293,7 +233,6 @@ export async function startConversationInWorkspace(
     message: `pi-workspaces: new conversation started in ${workspace.displayName} (${workspace.path}).`,
   };
 }
-
 /**
  * Resume an existing conversation by switching to the session file Pi recorded for it.
  *

@@ -13,7 +13,6 @@ export {
   releaseLease,
   StaleFenceError,
   takeLease,
-  transferLease,
 } from "./lease.ts";
 export type { LockHandle, LockInfo, LockOptions } from "./lock.ts";
 export {
