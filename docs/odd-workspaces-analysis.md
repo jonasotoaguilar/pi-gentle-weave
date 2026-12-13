@@ -173,10 +173,12 @@ depends on something to verify against real Pi.
     session shut down. **OK.**
 
 ### I. Worktrees the agent creates itself
-`odd-worktree` is installed next to this plugin (the sidebar shows both) and its prompt tells the model to
-`worktree_create` before the first write; any model can also run `git worktree add` through `bash`.
-39. **One worktree created before anything is written.** Detect by effect: after every `bash` result and
-    after a `worktree_create` result, compare `git worktree list --porcelain` with the known set. A new
+`odd-worktree`'s `worktree_create` and `worktree_list` are being removed: this plugin replaces them, so the
+model has no worktree tool and must not be told to call one. A model can still run `git worktree add`
+through `bash` (habit, or a request that names a worktree), and `odd-worktree`'s remaining pieces
+(`/warp`, its prompt section) must stop pointing at the removed tools.
+39. **One worktree created before anything is written.** Detect by effect: after every `bash` result,
+    compare `git worktree list --porcelain` with the known set. A new
     entry is **adopted in place**: registered in our registry (provenance `adopted`, no ODD yet) and in
     Gentle Shell's session registry. It is never renamed or moved: the model already holds that path, and
     `git worktree move` would break its next command. The next tool result gets one appended line saying
@@ -194,9 +196,10 @@ depends on something to verify against real Pi.
     existing one. **OK.**
 44. **A worktree made by hand outside any session** (not by an agent): stays an external row, adopted only
     on request (exists today).
-45. **Coexistence with `odd-worktree`**: both would try to move the session (`/warp` versus our settle
-    move). Rule: a session already inside a registered worktree is never moved by us, and a worktree that
-    package created is adopted in place. **Decision**, see section 6.
+45. **The model needs to know how this works.** With `worktree_create` gone, the prompt section that
+    `odd-worktree` injected is replaced by ours (`lib/prompt-host.ts`): worktrees are automatic, write the
+    ODD first, the session moves by itself, do not create worktrees by hand, delegate parallel work with
+    `workspace_root`. **OK**, see task I12.
 
 ### J. A session that already has a home
 46. **In worktree A the agent creates worktree B for different work.** Adopt B (scenario 39). The session
@@ -288,8 +291,8 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
    the feature-document format. Or remove `N` and let the agent create ODDs. Recommended: keep it.
 6. **New ODD while in a worktree.** Fork from the base ref (default branch), keeping A with its session.
    Recommended. Alternative: base on A's branch when A is unmerged.
-7. **`odd-worktree` installed.** Adopt the worktrees it creates and never move a session that is already in a
-   registered worktree. Alternative: make this plugin refuse to load next to it.
+7. **`odd-worktree`**: resolved by the owner. Its `worktree_create` and `worktree_list` are removed and this
+   plugin replaces them; no coexistence rule is needed.
 5. **Windows.** Gentle Shell supports it; the pid-reuse marker here is Linux-only. Keep Linux-only for now
    and say so, or take `updatedAt` freshness from `agent-status` as the liveness proof on every platform.
 
