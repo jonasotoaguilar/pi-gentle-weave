@@ -29,6 +29,7 @@ import {
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
+import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
 import {
   adoptExternalWorktree,
@@ -858,7 +859,7 @@ export async function interceptDelegation(
 
   // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
   // worktree, like an explicit `workspace_root`, delegates without one.
-  if (state.binding.kind === "managed" && state.lease === null) {
+  if (state.binding.kind === "managed" && homeLease(state) === null) {
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
   let sessionParent: Promise<SessionParentDecision> | null = null;

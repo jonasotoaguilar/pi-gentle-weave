@@ -32,8 +32,8 @@ import {
   interceptDelegation,
 } from "../lib/delegation.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
+import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
-import { heartbeatLease, releaseLease } from "../lib/registry/index.ts";
 import { createPromptSlot, holdFirstPrompt } from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
@@ -69,33 +69,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     ctx.ui.notify(notice.message, notice.kind);
   }
 
-  /** Renew the writer lease; a fenced lease disables writes instead of writing behind it. */
+  /** Renew every held writer lease; a lost lease drops only its entry and disables writes behind it. */
   function renewLease(ctx: PiContext): void {
-    if (state === null || state.lease === null || state.registry === null) return;
-    try {
-      heartbeatLease(state.lease.workspaceId, state.lease.generation, {
-        dbPath: state.registry.dbPath,
-      });
-    } catch (error) {
-      state.lease = null;
-      notifyOnce(ctx, "lease-lost", {
+    if (state === null || state.registry === null || state.leases.size === 0) return;
+    const result = renewAllLeases(state);
+    for (const lost of result.lost) {
+      notifyOnce(ctx, `lease-lost:${lost.lease.workspaceId}`, {
         kind: "error",
-        message: `pi-workspaces: the writer lease was lost or fenced (${errorMessage(error)}). Write-capable tools are blocked; run /workspace-status before continuing.`,
+        message: `pi-workspaces: the writer lease was lost or fenced (${lost.reason}). Write-capable tools are blocked; run /workspace-status before continuing.`,
       });
     }
   }
 
   function closeState(): void {
     if (state === null) return;
-    if (state.lease !== null && state.registry !== null) {
-      try {
-        releaseLease(state.lease.workspaceId, state.lease.generation, {
-          dbPath: state.registry.dbPath,
-        });
-      } catch {
-        // A fenced or already released lease must not throw during shutdown.
-      }
-    }
+    // releaseAllLeases reports failures instead of throwing: a fenced or already released
+    // lease must not throw during shutdown.
+    releaseAllLeases(state);
     state.registry?.close();
     state = null;
   }
@@ -148,7 +138,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       config: state.config,
       adapter: state.adapter,
       binding: state.binding,
-      hasLease: state.lease !== null,
+      hasLease: homeLease(state) !== null,
       systemPrompt: event.systemPrompt,
     });
     return injected === null ? undefined : { systemPrompt: injected };
@@ -161,7 +151,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       enabled: true,
       toolName: event.toolName,
       binding: state.binding,
-      hasLease: state.lease !== null,
+      hasLease: homeLease(state) !== null,
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({

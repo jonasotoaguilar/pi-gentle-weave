@@ -81,7 +81,7 @@ function state(
     repository: options.repository ?? repository,
     config: runtimeConfig(options),
     stateDir: h.stateDir,
-    lease: { workspaceId: session.id, generation: 1 },
+    leases: new Map([[session.id, 1]]),
   });
 }
 

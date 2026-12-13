@@ -88,7 +88,7 @@ function state(
     registry,
     stateDir,
     config: testConfig({ strict: true }),
-    lease: binding.kind === "managed" ? { workspaceId: binding.workspace.id, generation: 1 } : null,
+    leases: binding.kind === "managed" ? new Map([[binding.workspace.id, 1]]) : new Map(),
   });
 }
 
@@ -171,7 +171,7 @@ describe("interceptDelegation", () => {
         registry,
         stateDir,
         config: testConfig({ strict: false }),
-        lease: { workspaceId: parent.id, generation: 1 },
+        leases: new Map([[parent.id, 1]]),
       }),
       toolName: RUN_TOOL,
       toolInput: { agent: "worker" },

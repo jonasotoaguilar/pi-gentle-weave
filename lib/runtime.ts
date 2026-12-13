@@ -72,7 +72,8 @@ export interface RuntimeState {
   /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
   readonly discovery: DiscoveryState;
   binding: SessionBinding;
-  lease: LeaseBinding | null;
+  /** Writer leases held by this session, by workspace id (home plus extras; see `lease-set.ts`). */
+  leases: Map<string, number>;
   /** One-shot notices already emitted to the user or model. */
   readonly notified: Set<string>;
   /** Delegation results already reported; notification coalescing (PRD section 8). */

@@ -63,7 +63,7 @@ describe("session_start classification", () => {
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 
     expect(extension.state()?.binding.kind).toBe("primary");
-    expect(extension.state()?.lease).toBeNull();
+    expect(extension.state()?.leases.size).toBe(0);
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
     const notice = ctx.notifications.find((entry) => entry.message.includes("primary checkout"));
     expect(notice?.kind).toBe("info");
@@ -175,10 +175,7 @@ describe("session_start classification", () => {
     const lease = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
     expect(lease?.generation).toBe(acquired.generation);
     expect(lease?.ownerSessionId).toBe("session-7");
-    expect(extension.state()?.lease).toEqual({
-      workspaceId: record.id,
-      generation: acquired.generation,
-    });
+    expect(extension.state()?.leases.get(record.id)).toBe(acquired.generation);
     expect(ctx.notifications.some((notice) => /already leased/.test(notice.message))).toBe(false);
   });
 

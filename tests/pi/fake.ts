@@ -18,12 +18,7 @@ import type { WorkspaceConfig } from "../../lib/config.ts";
 import { defaultConfig } from "../../lib/config.ts";
 import type { ReconcileResult } from "../../lib/lifecycle/index.ts";
 import type { Registry } from "../../lib/registry/index.ts";
-import type {
-  LeaseBinding,
-  RuntimeRepository,
-  RuntimeState,
-  SessionBinding,
-} from "../../lib/runtime.ts";
+import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 
 export type Handler = (event: unknown, ctx: PiContext) => unknown;
@@ -459,7 +454,7 @@ export interface RuntimeStateInput {
   config?: WorkspaceConfig;
   repository?: RuntimeRepository | null;
   reconcile?: ReconcileResult | null;
-  lease?: LeaseBinding | null;
+  leases?: Map<string, number>;
   stateDir?: string;
   sessionId?: string;
   sessionDirectory?: RuntimeState["sessionDirectory"];
@@ -490,7 +485,7 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
       unavailable: "discovery did not run in this session",
     },
     binding: input.binding,
-    lease: input.lease ?? null,
+    leases: input.leases ?? new Map<string, number>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
   };

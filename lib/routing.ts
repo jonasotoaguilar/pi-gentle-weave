@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import type { PiCommandContext, PiContext, PiInputEvent, PiInputResult, PiNotice } from "./api.ts";
 import { routedSessionDirectory } from "./discovery.ts";
 import { newId } from "./ids.ts";
+import { holdsLease } from "./lease-set.ts";
 import { createRootWorkspace } from "./lifecycle/index.ts";
 import { provisionWorkspace } from "./provision/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "./registry/index.ts";
@@ -228,7 +229,7 @@ export async function startConversationInWorkspace(
   // A session already holding this workspace's lease (a conversation started in the workspace it is
   // bound to) needs no second acquisition: the replacement lifecycle releases that lease on
   // shutdown and the routed session takes it again on its own `session_start`.
-  const alreadyHeld = state.lease !== null && state.lease.workspaceId === workspace.id;
+  const alreadyHeld = holdsLease(state, workspace.id);
   let generation: number | null = null;
   if (!alreadyHeld) {
     try {

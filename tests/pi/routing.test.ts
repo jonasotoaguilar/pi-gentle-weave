@@ -127,10 +127,7 @@ describe("first-prompt routing", () => {
     const lease = getLease(workspace.id, { dbPath: registryDb() });
     expect(lease?.ownerSessionId).toBe(header.id);
     expect(lease?.ownerPid).toBe(process.pid);
-    expect(extension.state()?.lease).toEqual({
-      workspaceId: workspace.id,
-      generation: lease?.generation,
-    });
+    expect(extension.state()?.leases.get(workspace.id)).toBe(lease?.generation);
     expect(fixture.registry.associations.currentWorkspaceForSession(header.id)).toBe(workspace.id);
 
     // The prompt is submitted exactly once, and the startup notice is not repeated.

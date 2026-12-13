@@ -138,7 +138,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         unavailable: "the repository could not be resolved for this session",
       },
       binding: { kind: "unavailable", reason },
-      lease: null,
+      leases: new Map<string, number>(),
       notified: new Set<string>(),
       completed: new Set<string>(),
     };
@@ -197,7 +197,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     sessionDirectory,
     discovery,
     binding,
-    lease: null,
+    leases: new Map<string, number>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
   };
@@ -213,7 +213,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         },
         { dbPath: registryPath },
       );
-      state.lease = { workspaceId: lease.workspaceId, generation: lease.generation };
+      state.leases.set(lease.workspaceId, lease.generation);
       registry.sessions.upsert({
         id: sessionId,
         repositoryId: binding.workspace.repositoryId,
