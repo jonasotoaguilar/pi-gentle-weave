@@ -1,8 +1,8 @@
 # ODD-first workspaces: analysis
 
-Status: analysis only, nothing implemented. Inputs: the owner's idea, `gentle-shell`, `odd-worktree`, Pi
+Status: analysis only, nothing implemented. Inputs: the owner's idea, `gentle-shell`, Pi
 1.10 docs and this repository. Evidence is cited as `path:line`; `GS` is
-`/home/jona/dev/upstream/gentle-shell`, `OW` is `/home/jona/dev/projects/odd-worktree`.
+`/home/jona/dev/upstream/gentle-shell`.
 
 ## 1. The idea
 
@@ -48,13 +48,7 @@ the sessions that worked or are working on them (running or idle).
   parent session writes the feature document.
 - The orchestrator's own workflow: large tasks create `odd/tasks/<feature>.md` before the first source
   write; **small tasks have no ODD and no feature document** (Task Size). A request may bundle several
-  tasks, each assigned to the ODD it relates to (`OW/assets/prompts/worktree/odd-worktrees.md`).
-- `odd-worktree` is model-driven, not interception-driven: the system prompt says "Every ODD is always
-  worked in its own worktree... Never write in the primary checkout", the model calls `worktree_list`,
-  `session_worktree_register`, `worktree_create`, and `/warp` moves the session, waiting for the busy
-  state and asking about pending changes. It observes ODD writes on `tool_result` because a failed write
-  must not count (`OW/extensions/odd.ts:175`) and names the session after the ODD once
-  (`OW/lib/odd/odd-auto-identity.ts`).
+  tasks, each assigned to the ODD it relates to .
 
 **This plugin today**
 - `bindOdd` has no production caller (`lib/session/bind.ts:41`); no ODD ever becomes a workspace.
@@ -69,7 +63,7 @@ the sessions that worked or are working on them (running or idle).
 |---|---|---|---|---|---|
 | A. Redirect before the tool | `tool_call` | Plugin creates the worktree, rewrites `input.path` to it | `agent_settled` | Yes | Outside-root policy; relies on `event.input` mutation (documented, unspiked); `edit` `oldText` must match the worktree copy |
 | B. Write, then carry (the owner's second idea) | `tool_result` | Lands in main (the one allowed path), then copied to the worktree and removed from main | `agent_settled` | After the move | Main is dirty in between; a crash leaves the file there (recoverable by a baseline scan) |
-| C. Model-driven (odd-worktree style) | Model calls `workspace_open(odd)` before writing | Written in the worktree after the move | Tool returns `terminate:true`, switch at `agent_settled` | Yes | Needs model compliance; the guard is the backstop and tells the model what to call |
+| C. Model-driven (a tool the model calls) | Model calls `workspace_open(odd)` before writing | Written in the worktree after the move | Tool returns `terminate:true`, switch at `agent_settled` | Yes | Needs model compliance; the guard is the backstop and tells the model what to call |
 | D. Block and write it ourselves | `tool_call` | Plugin writes `input.content` into the worktree, blocks the call with `terminate:true` and a reason | `agent_settled` | Yes | Only for `write`; the model never sees its own tool succeed |
 
 Recommendation: **A with B as the fallback**, and C's tool as an explicit entry point. A gives the most
@@ -112,7 +106,7 @@ depends on something to verify against real Pi.
 13. ODD renamed or deleted mid-work: identity must not change with the slug; the path is an alias list
     (`ownsOdd` already covers aliases, `lib/session/bind.ts:139`). **OK.**
 14. A request bundles several ODDs: the session binds to the first. Others are worked by delegation to
-    sibling workspaces (`workspace_root`), exactly as `odd-worktree` does. **OK.**
+    sibling workspaces (`workspace_root`), the way Gentle Shell delegates parallel work. **OK.**
 15. Slug rules: unsafe characters, very long names, non-ASCII, case-insensitive filesystems. Reuse
     `slugify`; cap length; branch name derived the same way. **OK.**
 
@@ -173,10 +167,8 @@ depends on something to verify against real Pi.
     session shut down. **OK.**
 
 ### I. Worktrees the agent creates itself
-`odd-worktree`'s `worktree_create` and `worktree_list` are being removed: this plugin replaces them, so the
-model has no worktree tool and must not be told to call one. A model can still run `git worktree add`
-through `bash` (habit, or a request that names a worktree), and `odd-worktree`'s remaining pieces
-(`/warp`, its prompt section) must stop pointing at the removed tools.
+The model has no worktree tool: this plugin creates worktrees automatically and must not tell the model to
+call one. A model can still run `git worktree add` through `bash` (habit, or a request that names a worktree).
 39. **One worktree created before anything is written.** Detect by effect: after every `bash` result,
     compare `git worktree list --porcelain` with the known set. A new
     entry is **adopted in place**: registered in our registry (provenance `adopted`, no ODD yet) and in
@@ -188,7 +180,7 @@ through `bash` (habit, or a request that names a worktree), and `odd-worktree`'s
     identity. So "the agent made the worktree first" and "we made it" converge on the same flow.
 41. **Several worktrees before the first write.** All are adopted. The home is the first one written into.
     The others stay adopted-without-ODD and are normally worked by subagents (`workspace_root`), which is
-    how `odd-worktree` structures parallel work; a session still has one home.
+    how Gentle Shell structures parallel work; a session still has one home.
 42. **The agent creates one with `workspace_root` delegation in mind.** The delegation interceptor already
     registers an explicit `workspace_root` as a workspace; that stays, now as a sibling ODD workspace, not a
     child, when it names an existing ODD worktree.
@@ -196,8 +188,7 @@ through `bash` (habit, or a request that names a worktree), and `odd-worktree`'s
     existing one. **OK.**
 44. **A worktree made by hand outside any session** (not by an agent): stays an external row, adopted only
     on request (exists today).
-45. **The model needs to know how this works.** With `worktree_create` gone, the prompt section that
-    `odd-worktree` injected is replaced by ours (`lib/prompt-host.ts`): worktrees are automatic, write the
+45. **The model needs to know how this works.** There is no worktree tool, so the prompt section is ours (`lib/prompt-host.ts`): worktrees are automatic, write the
     ODD first, the session moves by itself, do not create worktrees by hand, delegate parallel work with
     `workspace_root`. **OK**, see task I12.
 
@@ -232,7 +223,7 @@ through `bash` (habit, or a request that names a worktree), and `odd-worktree`'s
 | ODD **edited**, owned by C | worktree A | associate; lease C only when writing there; no move |
 | ODD **edited**, no owner | worktree A | associate only |
 | Write by absolute path into an adopted/owned worktree | primary | pending move to it |
-| `git worktree add` or `worktree_create` result | any | adopt in place, notify, no move |
+| `git worktree add` result | any | adopt in place, notify, no move |
 | Write without an ODD | primary | block, tell the model to write the ODD first |
 | Write without an ODD | worktree (home) | allowed: it is that ODD's work |
 | Any tool call while a move is pending | primary | block with `terminate:true` |
@@ -291,8 +282,6 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
    the feature-document format. Or remove `N` and let the agent create ODDs. Recommended: keep it.
 6. **New ODD while in a worktree.** Fork from the base ref (default branch), keeping A with its session.
    Recommended. Alternative: base on A's branch when A is unmerged.
-7. **`odd-worktree`**: resolved by the owner. Its `worktree_create` and `worktree_list` are removed and this
-   plugin replaces them; no coexistence rule is needed.
 5. **Windows.** Gentle Shell supports it; the pid-reuse marker here is Linux-only. Keep Linux-only for now
    and say so, or take `updatedAt` freshness from `agent-status` as the liveness proof on every platform.
 
