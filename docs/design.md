@@ -206,14 +206,29 @@ Known limits:
 
 One bordered overlay, drawn the way the other Gentle panels are: the frame title carries the panel
 name and, muted, the filter and where the session is (`Workspaces · Provisional · workspace-a82f`),
-so no header line repeats it. Inside, a workspace list on the left (state glyph `● ◐ ○ ×`, name,
-age) and the focused workspace on the right as aligned `label  value` facts, then its
-conversations. The selected row has a `selectedBg` band and a `▸` marker; state is a glyph plus a
-word in the detail, never color alone. A thin rule separates the body from the key legend, which
-lists only the keys the focus can use (key in the accent role, description muted). Every line is
-padded to the overlay width, because Pi only repaints the cells a line covers. The body keeps one
-height while the selection moves. Keys are decoded with `matchesKey`, not the host's namespaced
-keybinding ids. The panel opens on the current workspace's own status filter.
+so no header line repeats it. Inside, a workspace list on the left grouped by project (S11) and
+the focused workspace on the right as aligned `label  value` facts, then its conversations. One
+group row per project in the registry, headed by the primary checkout's directory name with its
+workspace count: the current project comes first and starts expanded, the others start collapsed
+as a single row that shows the highest state of its members (`● ◐ ○ ×`), so a working workspace
+is never hidden. Inside a project, rows for workspaces that own an ODD come first, labelled with
+the ODD title (falling back to the ODD path's file stem) and showing the workspace name; then the
+project's other workspaces, `adopted` ones included. Delegated sub-workspaces are not rows: they
+are summarised under their parent row (`N delegations`), because the panel selects sessions, not
+children. Each row's state glyph comes from Gentle Shell's `agent-status` files, matched by the
+row's cwd realpath (`●` working, `◐` blocked, `○` idle; a row with no status file, or one older
+than the 10 s heartbeat, is `○`), never from color alone — the detail repeats the state as a word.
+`/` searches workspace labels and ODD titles across groups and auto-expands the groups with a
+match. On a row whose writer lease another session holds while reporting `idle`, `Enter` offers
+takeover instead of opening: confirming releases a dead owner's lease through the registry lease
+API, while a live owner is refused with the exact command a human must run — a live lease is
+never taken silently. The selected row has a `selectedBg` band and a `▸` marker. A thin rule
+separates the body from the key legend, which lists only the keys the focus can use — a group row
+offers expand/collapse, not Enter-to-switch (key in the accent role, description muted), and the
+state is not repeated in the footer. Every line is padded to the overlay width, because Pi only
+repaints the cells a line covers. The body keeps one height while the selection moves. Keys are
+decoded with `matchesKey`, not the host's namespaced keybinding ids. The panel opens on the
+current workspace's own status filter.
 
 ## Cleanup cascade
 

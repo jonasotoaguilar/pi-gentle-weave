@@ -17,6 +17,7 @@ import {
   suspendWorkspace,
 } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
+import { getLease, isOwnerAlive, releaseLease } from "../registry/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
@@ -266,6 +267,68 @@ export function createManagerActions(
       const latest = data.workspaces.find((row) => row.id === workspaceId)?.sessions[0];
       if (latest !== undefined) return await actions.resumeSession(latest.id);
       return await actions.newConversation(workspaceId);
+    },
+
+    /**
+     * Takeover boundary: a dead owner's lease is released through the registry lease API
+     * (`releaseLease`), but only after `isOwnerAlive` — the registry's own OS liveness check,
+     * pid plus start marker — verifies the recorded owner is gone. A live owner is never
+     * fenced silently from here, however idle agent-status reports it: takeover refuses and
+     * names the exact command a human must run to release that lease by hand. The human
+     * decision stays theirs; the panel never steals a live lease.
+     */
+    async takeoverLease(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      const workspace = registry.workspaces.get(workspaceId);
+      if (workspace === null) {
+        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
+      }
+      let lease: ReturnType<typeof getLease>;
+      try {
+        lease = getLease(workspaceId, { dbPath: registry.dbPath });
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+      if (lease === null) {
+        return {
+          ok: false,
+          message: `pi-workspaces: no lease is held for ${workspace.displayName}; nothing to take over.`,
+        };
+      }
+      if (lease.ownerSessionId === state.sessionId) {
+        return {
+          ok: false,
+          message: `pi-workspaces: you already hold the writer lease for ${workspace.displayName}.`,
+        };
+      }
+      const alive = isOwnerAlive({
+        pid: lease.ownerPid,
+        startMarker: lease.ownerStartMarker,
+      });
+      if (alive) {
+        const command = `sqlite3 ${registry.dbPath} "DELETE FROM leases WHERE workspace_id = '${workspaceId}' AND generation = ${lease.generation};"`;
+        return {
+          ok: false,
+          message:
+            `pi-workspaces: refusing to take over ${workspace.displayName}: session ${lease.ownerSessionId} ` +
+            `(pid ${lease.ownerPid}) is alive but idle, and a live lease is never taken silently. ` +
+            `To release it yourself, run exactly: ${command}`,
+        };
+      }
+      try {
+        releaseLease(workspaceId, lease.generation, { dbPath: registry.dbPath });
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+      return {
+        ok: true,
+        message:
+          `pi-workspaces: released the dead lease of ${workspace.displayName} ` +
+          `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}, generation ${lease.generation}); ` +
+          "press Enter to open it.",
+      };
     },
 
     async resumeSession(sessionId) {

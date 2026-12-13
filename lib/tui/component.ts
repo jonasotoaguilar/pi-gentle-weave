@@ -23,6 +23,7 @@ import type {
 } from "./types.ts";
 import {
   DEFAULT_VIEWPORT,
+  defaultCollapsedProjectIds,
   frameLines,
   frameTitle,
   initialFilter,
@@ -32,6 +33,7 @@ import {
   selectedEntry,
   sessionWindow,
   visibleEntries,
+  workspaceLabel,
   workspaceWindow,
 } from "./view.ts";
 
@@ -50,6 +52,7 @@ export interface ManagerComponentOptions {
 
 type PromptState =
   | { kind: "new-name"; label: string; value: string }
+  | { kind: "search"; label: string; value: string }
   | { kind: "rename"; label: string; value: string; workspaceId: string }
   | { kind: "rename-session"; label: string; value: string; sessionId: string };
 
@@ -88,8 +91,19 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     workspaceIndex: 0,
     sessionIndex: 0,
     showExternals: false,
+    collapsedProjectIds: defaultCollapsedProjectIds(options.data),
+    search: "",
     ...options.initial,
   };
+  if (options.initial?.workspaceIndex === undefined) {
+    // Start on the first workspace row, not on the current project's group row (S11).
+    const initial = visibleEntries(data, view.filter, view.showExternals, now(), {
+      collapsedProjectIds: view.collapsedProjectIds,
+      search: view.search,
+    });
+    const firstWorkspace = initial.entries.findIndex((entry) => entry.kind !== "project");
+    if (firstWorkspace > 0) view.workspaceIndex = firstWorkspace;
+  }
   const offsets = { workspaces: 0, sessions: 0 };
   let prompt: PromptState | null = null;
   let choice: ChoiceState | null = null;
@@ -101,13 +115,23 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let revision = 0;
 
   const entries = (): ReturnType<typeof visibleEntries> =>
-    visibleEntries(data, view.filter, view.showExternals, now());
+    visibleEntries(data, view.filter, view.showExternals, now(), {
+      collapsedProjectIds: view.collapsedProjectIds,
+      search: view.search,
+    });
 
   const focusedEntry = (): ManagerEntry | null => selectedEntry(entries(), view.workspaceIndex);
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "external" || entry.kind === "integration") return null;
+    if (
+      entry === null ||
+      entry.kind === "external" ||
+      entry.kind === "integration" ||
+      entry.kind === "project"
+    ) {
+      return null;
+    }
     return entry.workspace;
   };
 
@@ -268,6 +292,11 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (current === null) return;
     prompt = null;
     switch (current.kind) {
+      case "search": {
+        view.search = current.value;
+        changed();
+        return;
+      }
       case "new-name": {
         const name = current.value.trim() === "" ? null : current.value.trim();
         startSwitch(() => actions.createWorkspace({ name, base: null }));
@@ -301,7 +330,11 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (current === null) return;
     if (matchKey(input, "escape")) {
       prompt = null;
-      notice = { ok: false, message: "cancelled; nothing was modified." };
+      if (current.kind === "search") {
+        view.search = "";
+      } else {
+        notice = { ok: false, message: "cancelled; nothing was modified." };
+      }
       changed();
       return;
     }
@@ -311,11 +344,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "backspace")) {
       prompt = { ...current, value: current.value.slice(0, -1) };
+      if (prompt.kind === "search") view.search = prompt.value;
       changed();
       return;
     }
     if (isPrintable(input)) {
       prompt = { ...current, value: current.value + input };
+      if (prompt.kind === "search") view.search = prompt.value;
       changed();
     }
   }
@@ -360,6 +395,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         false,
         "unmanaged external worktree: explicit adoption is required before managed operations (adoption is not available in this view).",
       );
+      return;
+    }
+    if (entry.kind === "project") {
+      say(false, "project group: press Enter to expand or collapse it; nothing was modified.");
       return;
     }
     if (entry.kind === "recovery") {
@@ -429,12 +468,37 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
+  function toggleProject(projectId: string): void {
+    const collapsed = new Set(view.collapsedProjectIds ?? defaultCollapsedProjectIds(data));
+    if (collapsed.has(projectId)) collapsed.delete(projectId);
+    else collapsed.add(projectId);
+    view.collapsedProjectIds = [...collapsed];
+    view.search = "";
+    clampSelection();
+    changed();
+  }
+
   function openAction(entry: ManagerEntry): void {
     if (entry.kind !== "managed" && entry.kind !== "pinned") {
       say(false, "only a managed workspace can be opened; nothing was modified.");
       return;
     }
-    startSwitch(() => actions.openWorkspace(entry.workspace.id));
+    const workspace = entry.workspace;
+    if (workspace.takeoverIdle === true) {
+      const takeover = actions.takeoverLease;
+      startConfirm(
+        `Take over ${workspaceLabel(workspace)}? Session ${workspace.leaseOwnerSessionId ?? "another session"} holds its writer lease and reports idle.`,
+        () =>
+          takeover === undefined
+            ? Promise.resolve({
+                ok: false,
+                message: "pi-workspaces: lease takeover is unavailable in this host.",
+              })
+            : takeover(workspace.id),
+      );
+      return;
+    }
+    startSwitch(() => actions.openWorkspace(workspace.id));
   }
 
   function cleanupAction(): void {
@@ -518,9 +582,21 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       cleanupAction();
       return;
     }
+    if (input === "/") {
+      openPrompt({
+        kind: "search",
+        label: "Search workspaces and ODD titles (Esc clears)",
+        value: view.search ?? "",
+      });
+      return;
+    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      if (entry.kind === "project") {
+        toggleProject(entry.project.id);
         return;
       }
       if (entry.kind === "recovery") {
@@ -664,6 +740,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
 
     if (matchKey(input, "escape")) {
+      if ((view.search ?? "") !== "" && view.pane === "workspaces") {
+        view.search = "";
+        view.workspaceIndex = 0;
+        clampSelection();
+        changed();
+        return;
+      }
       options.done();
       return;
     }

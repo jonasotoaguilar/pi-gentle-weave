@@ -6,20 +6,24 @@
  * "unknown" instead of inventing a value, and no load path throws into the TUI.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
 import { statusFacts } from "../git/status.ts";
 import type { ExternalWorktree } from "../lifecycle/index.ts";
+import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import { errorMessage } from "./errors.ts";
-import { loadOddRows, sessionOddView } from "./odd.ts";
+import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
   ExternalRow,
   ManagerData,
   PendingIntegrationRow,
+  ProjectRow,
   SessionRow,
   WorkspaceRow,
 } from "./types.ts";
@@ -34,6 +38,13 @@ export interface LoadManagerInput {
   probeGit?: boolean;
   /** Enumerate unmanaged external worktrees. Omitted when the host cannot run Git. */
   externalWorktrees?: () => Promise<ExternalWorktree[]>;
+  /**
+   * Gentle Shell agent-status entries keyed by cwd realpath. Injected by tests; otherwise read
+   * from the resolved config home at load time.
+   */
+  agentStatus?: ReadonlyMap<string, AgentStatusEntry>;
+  /** Config home of the agent-status files; defaults to the environment precedence. */
+  configHome?: string;
 }
 
 function unavailable(reason: string, input: LoadManagerInput): ManagerData {
@@ -62,14 +73,37 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     );
   }
 
-  const roots = registry.workspaces
-    .list({ repositoryId, kind: "root" })
-    .filter((workspace) => workspace.creationState === "created")
-    .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-
+  // The panel is grouped by project (S11): every repository in the registry contributes its
+  // root workspaces, the current project first. Delegated sub-workspaces are not rows; the
+  // loader counts them under their parent instead (S6).
+  const statuses =
+    input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
+  const repositories = registry.repositories.list();
+  const ordered = [
+    ...repositories.filter((repository) => repository.id === repositoryId),
+    ...repositories.filter((repository) => repository.id !== repositoryId),
+  ];
   const workspaces: WorkspaceRow[] = [];
-  for (const workspace of roots) {
-    workspaces.push(await loadWorkspace(input, registry, workspace));
+  const projects: ProjectRow[] = [];
+  for (const repository of ordered) {
+    const roots = registry.workspaces
+      .list({ repositoryId: repository.id, kind: "root" })
+      .filter((workspace) => workspace.creationState === "created")
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    const rows: WorkspaceRow[] = [];
+    for (const workspace of roots) {
+      rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses));
+    }
+    projects.push({
+      id: repository.id,
+      name: projectName(repository.primaryPath),
+      isCurrent: repository.id === repositoryId,
+      workspaceCount: rows.length,
+    });
+    // Inside a project, ODD rows come first; the rest keep activity order.
+    const oddRows = rows.filter((row) => (row.oddTitle ?? null) !== null);
+    const plainRows = rows.filter((row) => (row.oddTitle ?? null) === null);
+    workspaces.push(...oddRows, ...plainRows);
   }
 
   const { externals, externalStatus } = await loadExternals(input);
@@ -79,6 +113,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     currentWorkspaceId: input.currentWorkspaceId,
     sessionId: input.sessionId,
     loadedAt: input.now(),
+    projects,
     workspaces,
     externals,
     integrations: loadIntegrations(registry, repositoryId),
@@ -114,24 +149,34 @@ async function loadWorkspace(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
+  repositoryId: string,
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
 ): Promise<WorkspaceRow> {
   const status = workspaceStatus(workspace);
   const isCurrent = workspace.id === input.currentWorkspaceId;
   const odds = await loadOddRows(workspace);
   const sessions = loadSessions(input, registry, workspace, isCurrent, odds);
   const dirty = await readDirty(input, workspace);
-  const lease = readLease(registry, workspace);
+  const lease = readLeaseRecord(registry, workspace);
+  const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
 
   return {
     id: workspace.id,
     displayName: workspace.displayName,
+    repositoryId,
+    oddTitle: oddTitle(workspace),
+    delegationCount: delegationCount(registry, workspace),
+    agentState,
+    leaseOwnerSessionId: lease?.ownerSessionId ?? null,
+    takeoverIdle:
+      lease !== null && lease.ownerSessionId !== input.sessionId && agentState === "idle",
     status,
     provenance: workspace.provenance,
     branch: workspace.branch,
     path: workspace.path,
     directoryExists: existsSync(workspace.path),
     dirty,
-    lease,
+    lease: lease === null ? null : `held by ${lease.ownerSessionId}`,
     lastActivityAt: workspace.lastActivityAt,
     sessionCount: sessions.length,
     pendingMove: workspace.pendingMove?.toPath ?? null,
@@ -139,6 +184,50 @@ async function loadWorkspace(
     sessions,
     isCurrent,
   };
+}
+
+function projectName(primaryPath: string): string {
+  const name = basename(primaryPath);
+  return name === "" ? primaryPath : name;
+}
+
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** Delegated children (`--<role>` sub-workspaces) summarised under the parent row, never rows. */
+function delegationCount(registry: Registry, workspace: WorkspaceRecord): number {
+  return registry.workspaces
+    .list({ repositoryId: workspace.repositoryId, parentWorkspaceId: workspace.id })
+    .filter(
+      (child) =>
+        child.creationState === "created" &&
+        (child.provenance === "delegated" ||
+          child.kind !== "root" ||
+          child.displayName.includes("--")),
+    ).length;
+}
+
+/**
+ * The ODD title the row is labelled with: the first `# Title` of the primary ODD document,
+ * falling back to the ODD path's file stem when the document cannot be read or has no title.
+ * Workspaces without an ODD keep today's label (null here).
+ */
+function oddTitle(workspace: WorkspaceRecord): string | null {
+  const [oddPath] = workspaceOddPaths(workspace);
+  if (oddPath === undefined) return null;
+  try {
+    const parsed = parseOddTaskFile(readFileSync(join(workspace.path, oddPath), "utf8"), oddPath);
+    if (parsed.title !== "") return parsed.title;
+  } catch {
+    // Fall through to the stem.
+  }
+  const stem = basename(oddPath).replace(/\.md$/i, "");
+  return stem === "" ? null : stem;
 }
 
 function loadSessions(
@@ -188,10 +277,9 @@ async function readDirty(
   }
 }
 
-function readLease(registry: Registry, workspace: WorkspaceRecord): string | null {
+function readLeaseRecord(registry: Registry, workspace: WorkspaceRecord) {
   try {
-    const lease = getLease(workspace.id, { dbPath: registry.dbPath });
-    return lease === null ? null : `held by ${lease.ownerSessionId}`;
+    return getLease(workspace.id, { dbPath: registry.dbPath });
   } catch {
     return null;
   }

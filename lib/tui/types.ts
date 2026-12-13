@@ -6,7 +6,10 @@
  * component be driven by a fake in tests without a terminal and avoids importing Pi internals.
  */
 
+import type { AgentState } from "../agent-status.ts";
 import type { OddProgressSource } from "../odd/index.ts";
+
+export type { AgentState };
 
 /** Status shown for a workspace in the manager. Archived/missing lives outside the filter cycle. */
 export type ManagerStatus = "active" | "provisional" | "suspended" | "archived" | "missing";
@@ -46,6 +49,18 @@ export interface SessionRow {
 export interface WorkspaceRow {
   id: string;
   displayName: string;
+  /** Repository (project) the workspace belongs to; grouped by the panel (S11). */
+  repositoryId?: string;
+  /** ODD title the row is labelled with, or null when the workspace owns no ODD. */
+  oddTitle?: string | null;
+  /** Delegated sub-workspaces summarised under this row instead of listed (S6). */
+  delegationCount?: number;
+  /** Gentle Shell agent state for the row's cwd, matched by realpath; idle without a status file. */
+  agentState?: AgentState;
+  /** Session holding the writer lease, or null when no lease is held. */
+  leaseOwnerSessionId?: string | null;
+  /** True when another session holds the lease and its agent state is idle: Enter offers takeover. */
+  takeoverIdle?: boolean;
   status: ManagerStatus;
   provenance: string;
   branch: string | null;
@@ -85,8 +100,18 @@ export interface PendingIntegrationRow {
   childPath: string | null;
 }
 
+/** One project (repository) group of the panel (S11): name is the primary checkout's directory name. */
+export interface ProjectRow {
+  id: string;
+  name: string;
+  isCurrent: boolean;
+  workspaceCount: number;
+}
+
 export interface ManagerData {
   repositoryId: string | null;
+  /** Every project in the registry, current first. Absent in rows built by older callers. */
+  projects?: readonly ProjectRow[];
   currentWorkspaceId: string | null;
   sessionId: string;
   loadedAt: number;
@@ -106,6 +131,10 @@ export interface ManagerViewState {
   workspaceIndex: number;
   sessionIndex: number;
   showExternals: boolean;
+  /** Project groups the user collapsed; absent means every non-current project starts collapsed. */
+  collapsedProjectIds?: readonly string[];
+  /** Live search text (S11); groups with a match auto-expand while it is non-empty. */
+  search?: string;
 }
 
 /** Result of one manager action. Errors are values so the UI can show them instead of throwing. */
@@ -140,6 +169,12 @@ export interface ManagerActions {
   integrateIntegration(integrationId: string): Promise<ActionResult>;
   /** Drop the retained change. */
   discardIntegration(integrationId: string): Promise<ActionResult>;
+  /**
+   * Take over a workspace whose writer lease another session holds idle: releases a dead owner's
+   * lease through the registry, and refuses — naming the exact command a human must run — when
+   * the owner is still alive. Optional so partial hosts keep compiling.
+   */
+  takeoverLease?(workspaceId: string): Promise<ActionResult>;
   reload(): Promise<ManagerData>;
 }
 
