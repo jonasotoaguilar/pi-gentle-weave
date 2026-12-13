@@ -24,12 +24,15 @@ import type {
 import {
   DEFAULT_VIEWPORT,
   frameLines,
+  frameTitle,
   initialFilter,
   type ManagerEntry,
   renderManager,
   scrollOffset,
   selectedEntry,
+  sessionWindow,
   visibleEntries,
+  workspaceWindow,
 } from "./view.ts";
 
 export interface ManagerComponentOptions {
@@ -147,7 +150,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     offsets.workspaces = scrollOffset(
       offsets.workspaces,
       Math.max(0, line),
-      viewport,
+      workspaceWindow(viewport),
       list.lines.length,
     );
   }
@@ -156,7 +159,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     offsets.sessions = scrollOffset(
       offsets.sessions,
       view.sessionIndex,
-      viewport,
+      sessionWindow(viewport),
       sessions().length,
     );
   }
@@ -726,7 +729,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         details,
         busy,
       });
-      const lines = width < 8 ? content : frameLines(content, width, "pi-workspaces", theme);
+      const lines = width < 8 ? content : frameLines(content, width, frameTitle(data, view), theme);
       cache = { width, revision, lines };
       return lines;
     },

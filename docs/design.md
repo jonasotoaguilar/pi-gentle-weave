@@ -202,6 +202,19 @@ Known limits:
   tell Gentle Shell to resume anywhere else. What Gentle Shell does with the recorded directory in
   that case has not been verified.
 
+## The `/workspace` panel
+
+One bordered overlay, drawn the way the other Gentle panels are: the frame title carries the panel
+name and, muted, the filter and where the session is (`Workspaces · Provisional · workspace-a82f`),
+so no header line repeats it. Inside, a workspace list on the left (state glyph `● ◐ ○ ×`, name,
+age) and the focused workspace on the right as aligned `label  value` facts, then its
+conversations. The selected row has a `selectedBg` band and a `▸` marker; state is a glyph plus a
+word in the detail, never color alone. A thin rule separates the body from the key legend, which
+lists only the keys the focus can use (key in the accent role, description muted). Every line is
+padded to the overlay width, because Pi only repaints the cells a line covers. The body keeps one
+height while the selection moves. Keys are decoded with `matchesKey`, not the host's namespaced
+keybinding ids. The panel opens on the current workspace's own status filter.
+
 ## Cleanup cascade
 
 ```mermaid

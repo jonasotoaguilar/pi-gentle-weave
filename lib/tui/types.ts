@@ -150,6 +150,7 @@ export type ManagerTheme = {
     color:
       | "accent"
       | "border"
+      | "customMessageLabel"
       | "muted"
       | "dim"
       | "success"
@@ -160,6 +161,8 @@ export type ManagerTheme = {
     text: string,
   ): string;
   bold(text: string): string;
+  /** Background band for the selected row; a host without it falls back to the marker alone. */
+  bg?(color: "selectedBg", text: string): string;
 };
 
 export interface ManagerTui {

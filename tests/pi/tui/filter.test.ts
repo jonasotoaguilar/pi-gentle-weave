@@ -103,10 +103,12 @@ describe("/workspace manager status filter", () => {
     expect(rendered).toContain(ACTIVE.displayName);
     expect(rendered).toContain(PROVISIONAL.displayName);
     // The pinned row keeps its real status instead of being shown as provisional.
-    const pinnedLine = rendered.split("\n").find((line) => line.includes("★"));
-    expect(pinnedLine).toBeDefined();
+    const rows = rendered.split("\n");
+    const header = rows.findIndex((line) => line.includes("pinned current workspace"));
+    const pinnedLine = rows[header + 1];
     expect(pinnedLine).toContain(ACTIVE.displayName);
-    expect(pinnedLine).toContain("[active]");
+    expect(pinnedLine).toContain("●");
+    expect(pinnedLine).not.toContain("◐");
   });
 
   it("does not pin the current workspace when the filter already matches it", () => {
@@ -230,7 +232,7 @@ describe("/workspace manager layout and empty states", () => {
     const sessions = Array.from({ length: 12 }, (_, index) =>
       sessionRow({ id: `s-${index}`, name: `conversation ${index}` }),
     );
-    const others = Array.from({ length: 7 }, (_, index) =>
+    const others = Array.from({ length: 20 }, (_, index) =>
       workspaceRow({
         id: `w-${index + 1}`,
         displayName: `workspace ${index + 1}`,
@@ -251,7 +253,7 @@ describe("/workspace manager layout and empty states", () => {
     // Narrow rendering shows only the focused pane, so each offset is observable on its own.
     expect(view.render(50)).toContain("more below");
     expect(view.render(50)).not.toContain("more above");
-    for (let press = 0; press < 6; press += 1) view.input("\u001b[B");
+    for (let press = 0; press < 18; press += 1) view.input("\u001b[B");
     expect(view.render(50)).toContain("more above");
 
     // The session pane keeps a fresh offset after switching panes.
@@ -295,8 +297,9 @@ describe("/workspace manager focus and action bar", () => {
     });
 
     const rendered = view.render();
-    expect(rendered).toContain("▸ Workspaces");
-    expect(rendered).toContain("> ");
+    expect(rendered).toContain("Workspaces");
+    expect(rendered).toContain(`▸ ● ${ACTIVE.displayName}`);
+    expect(rendered).not.toContain("▸ ● second");
   });
 
   it("never mutates state on selection alone and leaves the manager open", async () => {

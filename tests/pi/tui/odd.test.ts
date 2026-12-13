@@ -146,7 +146,7 @@ describe("manager data loading", () => {
     const rendered = harness({
       data: managerData({ ...data, currentWorkspaceId: identified.id }),
     }).render();
-    expect(rendered).toContain("ODD progress");
+    expect(rendered).toMatch(/ODD\s+odd\/tasks\/feature\.md/);
     expect(rendered).toContain("odd/tasks/feature.md 2/3 tasks (current)");
   });
 

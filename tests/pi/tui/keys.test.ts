@@ -271,11 +271,11 @@ describe("/workspace manager key bindings", () => {
     });
 
     const rendered = view.render();
-    expect(rendered).toContain("branch: workspace/detailed");
-    expect(rendered).toContain("dirty: yes");
-    expect(rendered).toContain("lease: held by session-other");
-    expect(rendered).toContain("sessions: 2");
+    expect(rendered).toMatch(/branch\s+workspace\/detailed/);
+    expect(rendered).toContain("dirty");
+    expect(rendered).toMatch(/lease\s+held by session-other/);
+    expect(rendered).toMatch(/Sessions\s+2/);
     expect(rendered).toContain("pending move: /tmp/next");
-    expect(rendered).toContain("last activity:");
+    expect(rendered).toMatch(/activity\s+/);
   });
 });
