@@ -222,10 +222,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("before_agent_start", (event, ctx) => {
     if (state === null) return undefined;
-    if (refreshRequirements(ctx)?.degraded === true) return undefined;
-    renewLease(ctx);
+    // A degraded session still gets a prompt section (the shortened one saying writes
+    // are unavailable); prompt-host owns that choice, so only lease renewal is skipped.
+    const degradedNow = refreshRequirements(ctx)?.degraded === true;
+    if (!degradedNow) renewLease(ctx);
     const injected = orchestratorInjection({
       enabled: true,
+      degraded: degradedNow,
       config: state.config,
       adapter: state.adapter,
       binding: state.binding,
