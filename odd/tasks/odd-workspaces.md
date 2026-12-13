@@ -25,8 +25,8 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 | SP4 | S5 | spike: `pi.sendMessage` with `customType` and `display:true` renders and reaches the model | done (L7, TUI render unverified) |
 | SP5 | S8 | spike: `agent-status` config-home path and freshness, readable from an extension | done (L6) |
 | I1 | S1, S3 | registry: ODD key and aliases to workspace lookup (`findOddOwner`), `adopted` provenance | done |
-| I1b | S1, S3, S10 | a writer-lease set per session instead of the single `state.lease` | |
-| I2 | S2, S3 | create-or-reuse an ODD workspace under the repo lock (worktree and branch from the slug, base ref) | |
+| I1b | S1, S3, S10 | a writer-lease set per session instead of the single `state.lease` | done |
+| I2 | S2, S3 | create-or-reuse an ODD workspace under the repo lock (worktree and branch from the slug, base ref) | done |
 | I3 | S2, S3, S4, S10 | `tool_call` on write/edit of an ODD path or of a path inside an owned/adopted worktree: resolve, register with Gentle Shell, rewrite the path, record the pending move | |
 | I4 | S2 | pending move: block every tool call with `terminate:true`; `agent_settled` dispatches the move; fork with history, switch, message once | |
 | I5 | S5 | the moved message: `ui.notify` plus a custom message, continue prompt not awaited | |
