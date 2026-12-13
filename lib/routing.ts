@@ -25,7 +25,7 @@ import { routedSessionDirectory } from "./discovery.ts";
 import { newId } from "./ids.ts";
 import { acquireExtraLease, homeLease } from "./lease-set.ts";
 import { getLease, isOwnerAlive, releaseLease } from "./registry/index.ts";
-import type { RuntimeState } from "./runtime.ts";
+import { blockedWritesMessage, type RuntimeState } from "./runtime.ts";
 import { movedModelMessage, movedNotice, writeRoutedSessionFile } from "./session/index.ts";
 
 /**
@@ -207,20 +207,14 @@ export async function startConversationInWorkspace(
   let outcome: PiSessionReplacement;
   try {
     outcome = await ctx.switchSession(routedFile, {
-      // The switch reported success, so the replacement is running: it owns the lease or writes are
-      // blocked, and the context captured above is stale, so the replacement is the only one that
-      // can carry the holder to the user.
-      withSession: async (replaced) => {
+      // The switch reported success, so the replacement is running: it owns the lease or writes
+      // are blocked. The lease is read here, in the replacement own turn, because the context
+      // captured above is stale. The notice comes from the replacement bootstrap conflict, so the
+      // user reads one wording and not two; this call only decides what the command reports.
+      withSession: async () => {
         const lease = getLease(workspace.id, { dbPath });
-        if (lease !== null && lease.ownerSessionId === sessionId) return;
-        blockedHolder =
-          lease === null
-            ? "no session holds the writer lease"
-            : `session ${lease.ownerSessionId} (pid ${lease.ownerPid}) holds the writer lease`;
-        try {
-          replaced.ui.notify(blockedMessage(workspace.displayName, blockedHolder), "error");
-        } catch {
-          // The replacement UI is a best-effort port; the command still reports the outcome.
+        if (lease === null || lease.ownerSessionId !== sessionId) {
+          blockedHolder = blockedWritesMessage(workspace.displayName, lease);
         }
       },
     });
@@ -241,17 +235,12 @@ export async function startConversationInWorkspace(
   }
 
   if (blockedHolder !== "") {
-    return { ok: false, message: blockedMessage(workspace.displayName, blockedHolder) };
+    return { ok: false, message: blockedHolder };
   }
   return {
     ok: true,
     message: `pi-workspaces: new conversation started in ${workspace.displayName} (${workspace.path}).`,
   };
-}
-
-/** The one wording for a conversation that started in a workspace it cannot write in. */
-function blockedMessage(displayName: string, holder: string): string {
-  return `pi-workspaces: the conversation started in ${displayName}, but ${holder}, so writes are blocked there. Take the workspace over from /workspace before writing.`;
 }
 /**
  * Resume an existing conversation by switching to the session file Pi recorded for it.

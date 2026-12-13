@@ -417,11 +417,18 @@ describe("/workspace end to end", () => {
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 
-    expect(pi.live.notifications.map(({ message }) => message)).toContainEqual(
-      expect.stringContaining(
-        `session contender (pid ${process.pid}) holds the writer lease, so writes are blocked`,
+    // One error, not two: the holder is named by the replacement bootstrap conflict, and the
+    // command adds no second wording for the same fact.
+    expect(
+      pi.live.notifications.filter(
+        ({ kind, message }) => kind === "error" && /writes are blocked/i.test(message),
       ),
-    );
+    ).toEqual([
+      {
+        kind: "error",
+        message: `pi-workspaces: target-work has no writer lease for this conversation: session contender (pid ${process.pid}) holds the writer lease, so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`,
+      },
+    ]);
     const file = pi.live.sessionManager.getSessionFile();
     expect(existsSync(file ?? "")).toBe(true);
     expect(fixture.registry.sessions.list().some((row) => row.file === file)).toBe(true);

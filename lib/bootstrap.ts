@@ -281,7 +281,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       if (!routed) notices.push(boundNotice(binding.workspace, lease.generation));
     } catch (error) {
       if (error instanceof LeaseHeldError) {
-        notices.push(leaseConflictNotice(binding.workspace));
+        notices.push(leaseConflictNotice(binding.workspace, error.holder));
       } else {
         notices.push({
           kind: "error",
