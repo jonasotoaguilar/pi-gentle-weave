@@ -96,12 +96,12 @@ function associate(sessionId: string, workspaceId: string, cwd: string): void {
 const noExternals = async (): Promise<ExternalWorktree[]> => [];
 
 describe("workspace status classification", () => {
-  it("treats a manual unnamed workspace as active and an automatic unnamed one as provisional", async () => {
+  it("shows a live workspace as active however it was created", async () => {
     const manual = await workspace({ name: "manual-empty", provenance: "manual" });
     const automatic = await workspace({ name: "workspace-a82f", provenance: "automatic" });
 
     expect(workspaceStatus(manual)).toBe("active");
-    expect(workspaceStatus(automatic)).toBe("provisional");
+    expect(workspaceStatus(automatic)).toBe("active");
   });
 
   it("keeps suspended and archived workspaces in their own status", async () => {
@@ -230,9 +230,9 @@ describe("manager data loading", () => {
     const row = data.workspaces.find((entry) => entry.id === archived.id);
     expect(row?.odds[0]?.source).toBe("historical_snapshot");
 
-    const rendered = harness({ data }).render();
+    const rendered = harness({ data, initial: { tab: "archived" } }).render();
     expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("Archived / missing (1)");
+    expect(rendered).toContain("Archived 1");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {
@@ -295,10 +295,9 @@ describe("manager data loading", () => {
     expect(data.externals.map((entry) => entry.path)).toContain(external.path);
 
     const view = harness({ data: managerData(data) });
-    view.input("A");
-    const rendered = view.render();
-    expect(rendered).toContain(empty.displayName);
-    expect(rendered).toContain(external.path);
+    expect(view.render()).toContain(empty.displayName);
+    view.input("\x1b[C"); // the External tab
+    expect(view.render()).toContain(external.path);
   });
 
   it("never includes worker or verify child worktrees", async () => {

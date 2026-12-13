@@ -10,12 +10,6 @@ const ACTIVE = workspaceRow({
   sessions: [sessionRow()],
   sessionCount: 1,
 });
-const PROVISIONAL = workspaceRow({
-  id: "ws-provisional",
-  displayName: "workspace-a82f",
-  status: "provisional",
-  provenance: "automatic",
-});
 const SUSPENDED = workspaceRow({
   id: "ws-suspended",
   displayName: "paused-work",
@@ -31,55 +25,13 @@ const MANUAL_UNNAMED = workspaceRow({
   sessions: [],
 });
 
-const THREE_STATE_DATA = managerData({
-  workspaces: [ACTIVE, PROVISIONAL, SUSPENDED, MANUAL_UNNAMED],
-});
-
-describe("/workspace manager status filter", () => {
-  it("opens on the Active filter with external worktrees hidden", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [ACTIVE, PROVISIONAL, SUSPENDED],
-        externals: [{ path: "/tmp/external", branch: "feature", detached: false }],
-      }),
-    });
-
-    expect(view.state().filter).toBe("active");
-    expect(view.state().showExternals).toBe(false);
-
-    const rendered = view.render();
-    expect(rendered).toContain("Workspaces · Active 1");
-    expect(rendered).not.toContain("filter Active");
-    expect(rendered).toContain(ACTIVE.displayName);
-    expect(rendered).not.toContain(PROVISIONAL.displayName);
-    expect(rendered).not.toContain(SUSPENDED.displayName);
-    expect(rendered).not.toContain("/tmp/external");
-  });
-
-  it("cycles exactly Active -> Provisional -> Suspended -> Active, without All", () => {
-    const view = harness({ data: THREE_STATE_DATA });
-    const seen: string[] = [view.state().filter];
-
-    for (let press = 0; press < 4; press += 1) {
-      view.input("F");
-      seen.push(view.state().filter);
-    }
-
-    expect(seen).toEqual(["active", "provisional", "suspended", "active", "provisional"]);
-    const rendered = view.render();
-    expect(rendered).not.toMatch(/\bAll\b/);
-    expect(rendered).toContain("Workspaces · Provisional 1");
-    expect(rendered).toContain(PROVISIONAL.displayName);
-    expect(rendered).not.toContain(ACTIVE.displayName);
-  });
-
+describe("/workspace manager list", () => {
   it("shows a manually created unnamed workspace as Active", () => {
-    const view = harness({ data: managerData({ workspaces: [MANUAL_UNNAMED, PROVISIONAL] }) });
+    const view = harness({ data: managerData({ workspaces: [MANUAL_UNNAMED] }) });
 
     const rendered = view.render();
-    expect(rendered).toContain("Workspaces · Active 1");
+    expect(rendered).toContain("Active 1");
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
-    expect(rendered).not.toContain(PROVISIONAL.displayName);
   });
 
   it("lists managed workspaces without sessions", () => {
@@ -87,72 +39,38 @@ describe("/workspace manager status filter", () => {
     const rendered = view.render();
 
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
-    expect(rendered).toContain("(no conversations recorded for this workspace)");
+    expect(rendered).toContain("none yet");
   });
 
-  it("pins the current workspace when the filter excludes it, without reclassifying it", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [ACTIVE, PROVISIONAL],
-        currentWorkspaceId: ACTIVE.id,
-      }),
-    });
-    view.input("F"); // provisional
-
-    const rendered = view.render();
-    expect(rendered).toContain("pinned current workspace (outside the selected filter)");
+  it("keeps suspended workspaces out of the Active tab", () => {
+    const rendered = harness({ data: managerData({ workspaces: [ACTIVE, SUSPENDED] }) }).render();
     expect(rendered).toContain(ACTIVE.displayName);
-    expect(rendered).toContain(PROVISIONAL.displayName);
-    // The pinned row keeps its real status instead of being shown as provisional.
-    const rows = rendered.split("\n");
-    const header = rows.findIndex((line) => line.includes("pinned current workspace"));
-    const pinnedLine = rows[header + 1];
-    expect(pinnedLine).toContain(ACTIVE.displayName);
-    expect(pinnedLine).toContain("●");
-    expect(pinnedLine).not.toContain("◐");
-  });
-
-  it("does not pin the current workspace when the filter already matches it", () => {
-    const view = harness({
-      data: managerData({ workspaces: [ACTIVE, PROVISIONAL], currentWorkspaceId: ACTIVE.id }),
-    });
-
-    const rendered = view.render();
-    expect(rendered).not.toContain("pinned current workspace");
-    expect(rendered).toContain(ACTIVE.displayName);
+    expect(rendered).not.toContain(SUSPENDED.displayName);
   });
 });
 
 describe("/workspace manager external worktrees", () => {
   const EXTERNAL = { path: "/tmp/external-sessionless", branch: "spike", detached: false };
+  const RIGHT = "\x1b[C";
 
-  it("toggles unmanaged external worktrees independently of the status filter", () => {
+  it("keeps unmanaged external worktrees on their own tab, read-only", () => {
     const view = harness({
-      data: managerData({ workspaces: [ACTIVE, PROVISIONAL], externals: [EXTERNAL] }),
+      data: managerData({ workspaces: [ACTIVE], externals: [EXTERNAL] }),
     });
-
-    view.input("A");
-    let rendered = view.render();
-    expect(view.state().showExternals).toBe(true);
-    expect(view.state().filter).toBe("active");
-    expect(rendered).toContain("Unmanaged external worktrees (1)");
-    expect(rendered).toContain(EXTERNAL.path);
-    expect(rendered).toContain("adoption required");
-
-    // The external group survives a filter change and an independent toggle hides it again.
-    view.input("F");
-    rendered = view.render();
-    expect(rendered).toContain(EXTERNAL.path);
-    view.input("A");
-    expect(view.state().showExternals).toBe(false);
     expect(view.render()).not.toContain(EXTERNAL.path);
+
+    view.input(RIGHT);
+    expect(view.state().tab).toBe("external");
+    const rendered = view.render();
+    expect(rendered).toContain(EXTERNAL.path);
+    expect(rendered).toContain("not tracked");
   });
 
   it("never shows worker or verify child worktrees", () => {
     const view = harness({
       data: managerData({ workspaces: [ACTIVE], externals: [EXTERNAL] }),
     });
-    view.input("A");
+    view.input(RIGHT);
 
     const rendered = view.render();
     expect(rendered).not.toContain("[worker]");
@@ -166,40 +84,39 @@ describe("/workspace manager external worktrees", () => {
         externalStatus: "external worktrees are unavailable: git worktree list failed",
       }),
     });
-    view.input("A");
+    view.input(RIGHT);
 
     expect(view.render()).toContain("external worktrees are unavailable");
   });
 });
 
 describe("/workspace manager layout and empty states", () => {
-  it("opens on the first status that has workspaces", () => {
-    const view = harness({ data: managerData({ workspaces: [PROVISIONAL] }) });
+  it("opens on the first tab that has workspaces", () => {
+    const view = harness({ data: managerData({ workspaces: [SUSPENDED] }) });
 
-    expect(view.state().filter).toBe("provisional");
+    expect(view.state().tab).toBe("suspended");
   });
 
-  it("shows an empty state when no workspace matches the filter", () => {
+  it("shows an empty state when the open tab has nothing", () => {
     const view = harness({
-      data: managerData({ workspaces: [PROVISIONAL] }),
-      initial: { filter: "active" },
+      data: managerData({ workspaces: [SUSPENDED] }),
+      initial: { tab: "active" },
     });
-    const rendered = view.render();
 
-    expect(rendered).toContain("no active workspaces");
-    expect(rendered).toContain("F cycles the status filter");
+    expect(view.render()).toContain("no active workspaces");
   });
 
   it("shows an empty state when the registry has no workspaces at all", () => {
     const view = harness({ data: managerData() });
-    expect(view.render()).toContain("no managed workspaces in this repository");
+    const rendered = view.render();
+    expect(rendered).toContain("no active workspaces");
+    expect(rendered).toContain("N creates one");
   });
 
   it("renders a single pane at narrow widths instead of overflowing", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
     const narrow = view.component.render(40);
 
-    expect(narrow.join("\n")).toContain("narrow view");
     expect(narrow.join("\n")).toContain(ACTIVE.displayName);
     for (const line of narrow) {
       expect(visibleWidth(line)).toBeLessThanOrEqual(40);
@@ -207,7 +124,6 @@ describe("/workspace manager layout and empty states", () => {
 
     view.input("\t");
     const sessionsNarrow = view.component.render(40).join("\n");
-    expect(sessionsNarrow).toContain("narrow view");
     expect(sessionsNarrow).toContain("Sessions");
   });
 
@@ -267,27 +183,22 @@ describe("/workspace manager layout and empty states", () => {
 });
 
 describe("/workspace manager focus and action bar", () => {
-  it("changes the action bar with focus", () => {
+  it("changes the legend with focus", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 
     const workspacesBar = view.render();
-    expect(workspacesBar).toContain("N new");
-    expect(workspacesBar).toContain("F filter");
-    expect(workspacesBar).toContain("A externals");
-    expect(workspacesBar).toContain("S suspend");
-    expect(workspacesBar).toContain("Enter open");
-    expect(workspacesBar).toContain("R rename");
-    expect(workspacesBar).toContain("D archive");
-    expect(workspacesBar).toContain("C cleanup");
+    for (const hint of ["Enter open", "R rename", "S suspend", "D archive", "N new", "C cleanup"]) {
+      expect(workspacesBar).toContain(hint);
+    }
 
     view.input("\t");
     expect(view.state().pane).toBe("sessions");
     const sessionsBar = view.render();
-    expect(sessionsBar).toContain("N new conversation");
+    expect(sessionsBar).toContain("N new");
     expect(sessionsBar).toContain("Enter resume");
-    expect(sessionsBar).toContain("R rename conversation");
-    expect(sessionsBar).not.toContain("F filter");
+    expect(sessionsBar).toContain("R rename");
     expect(sessionsBar).not.toContain("C cleanup");
+    expect(sessionsBar).not.toContain("D archive");
   });
 
   it("marks the focused pane and the selected row", () => {

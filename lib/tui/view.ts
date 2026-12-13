@@ -1,25 +1,29 @@
 /**
  * Pure rendering for the `/workspace` manager (PRD 4.6).
  *
- * `renderManager` turns loaded data plus view state into terminal lines: two columns with an
- * independent scroll window each, a responsive single-column layout below `NARROW_WIDTH`, theme
- * colors from the active Pi theme, explicit empty states and a focus-dependent action bar. It reads
- * no files and mutates nothing, so a render can never change workspace state.
+ * `renderManager` turns loaded data plus view state into terminal lines: a tab strip, then two
+ * columns with an independent scroll window each (a single column below `NARROW_WIDTH`), theme
+ * colors from the active Pi theme, explicit empty states and a legend that only offers what the
+ * focused row can do. It reads no files and mutates nothing, so a render can never change
+ * workspace state.
+ *
+ * The list is the session's project, on the tab the user picked. `allProjects` widens it to every
+ * project, each drawn as its own bordered section.
  */
 
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { matchesStatusFilter } from "./status.ts";
-import type {
-  ExternalRow,
-  ManagerData,
-  ManagerStatus,
-  ManagerTheme,
-  ManagerViewState,
-  PendingIntegrationRow,
-  ProjectRow,
-  SessionRow,
-  StatusFilter,
-  WorkspaceRow,
+import { tabOf } from "./status.ts";
+import {
+  type ExternalRow,
+  type ManagerData,
+  type ManagerStatus,
+  type ManagerTheme,
+  type ManagerViewState,
+  type PendingIntegrationRow,
+  type SessionRow,
+  TABS,
+  type Tab,
+  type WorkspaceRow,
 } from "./types.ts";
 
 export const NARROW_WIDTH = 60;
@@ -27,9 +31,7 @@ export const DEFAULT_VIEWPORT = 8;
 const COLUMN_GAP = " │ ";
 
 export type ManagerEntry =
-  | { kind: "project"; project: ProjectRow }
   | { kind: "managed"; workspace: WorkspaceRow }
-  | { kind: "pinned"; workspace: WorkspaceRow }
   | { kind: "recovery"; workspace: WorkspaceRow }
   | { kind: "external"; external: ExternalRow }
   | { kind: "integration"; integration: PendingIntegrationRow };
@@ -45,8 +47,12 @@ export interface EntryRow {
 export interface EntryLine {
   text: string;
   row?: EntryRow;
-  /** Index into the entry list, or null for a group header/hint line. */
+  /** Index into the entry list, or null for a heading/hint line. */
   index: number | null;
+  /** Part of a project section drawn as a card (all-projects scope). */
+  box?: "top" | "row" | "bottom";
+  /** Section title, on the top line of a card. */
+  title?: { name: string; count: number };
 }
 
 export interface EntryList {
@@ -54,10 +60,11 @@ export interface EntryList {
   lines: EntryLine[];
 }
 
-const FILTER_LABELS: Record<StatusFilter, string> = {
+const TAB_LABELS: Record<Tab, string> = {
   active: "Active",
-  provisional: "Provisional",
   suspended: "Suspended",
+  archived: "Archived",
+  external: "External",
 };
 
 /** Relative age for last-activity columns; deterministic for a given clock. */
@@ -84,7 +91,6 @@ function workspaceSummary(workspace: WorkspaceRow, now: number): string {
 
 const ROW_GLYPH: Record<ManagerStatus, { glyph: string; role: EntryRow["role"] }> = {
   active: { glyph: "●", role: "success" },
-  provisional: { glyph: "◐", role: "warning" },
   suspended: { glyph: "○", role: "muted" },
   archived: { glyph: "×", role: "dim" },
   missing: { glyph: "×", role: "error" },
@@ -97,10 +103,10 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
     : `${workspace.oddTitle} · ${workspace.displayName}`;
 }
 
-const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"]; rank: number }> = {
-  working: { glyph: "●", role: "success", rank: 4 },
-  blocked: { glyph: "◐", role: "warning", rank: 3 },
-  idle: { glyph: "○", role: "muted", rank: 2 },
+const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"] }> = {
+  working: { glyph: "●", role: "success" },
+  blocked: { glyph: "◐", role: "warning" },
+  idle: { glyph: "○", role: "muted" },
 };
 
 /**
@@ -117,21 +123,6 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   return ROW_GLYPH[workspace.status];
 }
 
-/** Highest member state of a project, so a collapsed group never hides a working workspace (S11). */
-export function projectGlyph(workspaces: readonly WorkspaceRow[]): {
-  glyph: string;
-  role: EntryRow["role"];
-} {
-  const rankOf = (glyph: string): number =>
-    glyph === "●" ? 4 : glyph === "◐" ? 3 : glyph === "○" ? 2 : 1;
-  let best: { glyph: string; role: EntryRow["role"] } = { glyph: "×", role: "dim" };
-  for (const workspace of workspaces) {
-    const candidate = workspaceGlyph(workspace);
-    if (rankOf(candidate.glyph) > rankOf(best.glyph)) best = candidate;
-  }
-  return best;
-}
-
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
   const { glyph, role } = workspaceGlyph(workspace);
   const label = workspaceLabel(workspace);
@@ -143,62 +134,7 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
   };
 }
 
-/**
- * Selectable rows in render order: pinned current workspace, the filtered status group, unmanaged
- * externals when toggled, then the independent archived/missing recovery group.
- */
-export interface ProjectGroup {
-  project: ProjectRow;
-  workspaces: WorkspaceRow[];
-}
-
-/**
- * Workspaces grouped by project (S11), current project first. Data without a projects list
- * (built by older callers and test fixtures) synthesises the session's single project.
- */
-export function projectGroups(data: ManagerData): ProjectGroup[] {
-  if (data.projects !== undefined && data.projects.length > 0) {
-    const fallbackId =
-      data.repositoryId ??
-      data.projects.find((project) => project.isCurrent)?.id ??
-      data.projects[0]?.id ??
-      "project";
-    return data.projects.map((project) => ({
-      project,
-      workspaces: data.workspaces.filter(
-        (workspace) => (workspace.repositoryId ?? fallbackId) === project.id,
-      ),
-    }));
-  }
-  const current =
-    data.workspaces.find(
-      (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
-    ) ?? null;
-  const id = current?.repositoryId ?? data.repositoryId ?? "project";
-  return [
-    {
-      project: {
-        id,
-        name:
-          data.repositoryId !== null && current === null
-            ? "project"
-            : (current?.displayName ?? "project"),
-        isCurrent: true,
-        workspaceCount: data.workspaces.length,
-      },
-      workspaces: [...data.workspaces],
-    },
-  ];
-}
-
-/** Projects that start collapsed: every non-current project (S11). */
-export function defaultCollapsedProjectIds(data: ManagerData): string[] {
-  return projectGroups(data)
-    .filter((group) => !group.project.isCurrent && group.project.id !== data.repositoryId)
-    .map((group) => group.project.id);
-}
-
-/** Search matches a workspace label, its display name, or its ODD title (S11). */
+/** Search matches a workspace label, its display name, or its ODD title. */
 export function matchesSearch(workspace: WorkspaceRow, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (needle === "") return true;
@@ -210,154 +146,183 @@ export function matchesSearch(workspace: WorkspaceRow, query: string): boolean {
   );
 }
 
-export interface VisibleEntriesOptions {
-  collapsedProjectIds?: readonly string[] | undefined;
-  search?: string | undefined;
+type ScopeView = Pick<ManagerViewState, "allProjects">;
+
+const projectIdOf = (data: ManagerData, workspace: WorkspaceRow): string =>
+  workspace.repositoryId ?? data.repositoryId ?? "project";
+
+/** Workspaces in the chosen scope: the session's project, or every project. */
+function inScope(data: ManagerData, view: ScopeView): WorkspaceRow[] {
+  if (view.allProjects || data.repositoryId === null) return [...data.workspaces];
+  return data.workspaces.filter((workspace) => projectIdOf(data, workspace) === data.repositoryId);
 }
 
+/** Projects in display order: the data's own order (current first), or the single implicit one. */
+function projectsOf(data: ManagerData): Array<{ id: string; name: string }> {
+  if (data.projects !== undefined && data.projects.length > 0) return [...data.projects];
+  return [{ id: data.repositoryId ?? "project", name: "project" }];
+}
+
+/** Name of the session's project, or null when the data does not say. */
+export function currentProjectName(data: ManagerData): string | null {
+  const projects = data.projects ?? [];
+  return (
+    projects.find((project) => project.isCurrent || project.id === data.repositoryId)?.name ?? null
+  );
+}
+
+export interface TabInfo {
+  tab: Tab;
+  count: number;
+}
+
+/**
+ * The tabs worth showing, with their counts in the chosen scope. Active is always there; every
+ * other tab appears only when it has something, or while it is the open one.
+ */
+export function visibleTabs(
+  data: ManagerData,
+  view: Pick<ManagerViewState, "tab" | "allProjects">,
+): TabInfo[] {
+  const scoped = inScope(data, view);
+  const count = (tab: Tab): number =>
+    tab === "external"
+      ? data.externals.length
+      : scoped.filter((workspace) => tabOf(workspace.status) === tab).length;
+  const present = (tab: Tab): boolean =>
+    tab === "external" ? data.externals.length > 0 || data.externalStatus !== null : count(tab) > 0;
+  return TABS.filter((tab) => tab === "active" || tab === view.tab || present(tab)).map((tab) => ({
+    tab,
+    count: count(tab),
+  }));
+}
+
+/** The neighbouring tab in `direction`, or the same tab at either end (no wrap). */
+export function adjacentTab(
+  data: ManagerData,
+  view: Pick<ManagerViewState, "tab" | "allProjects">,
+  direction: -1 | 1,
+): Tab {
+  const tabs = visibleTabs(data, view).map((info) => info.tab);
+  const index = tabs.indexOf(view.tab);
+  return tabs[Math.min(Math.max(index + direction, 0), tabs.length - 1)] ?? view.tab;
+}
+
+/** The tab the panel opens on: the current workspace's own, else the first that has rows. */
+export function initialTab(data: ManagerData): Tab {
+  const current = data.workspaces.find(
+    (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
+  );
+  if (current !== undefined) return tabOf(current.status);
+  const scoped = inScope(data, { allProjects: false });
+  return (
+    (["active", "suspended", "archived"] as const).find((tab) =>
+      scoped.some((workspace) => tabOf(workspace.status) === tab),
+    ) ?? "active"
+  );
+}
+
+/**
+ * Selectable rows in render order for the open tab: the tab's workspaces (as cards per project
+ * when every project is shown), then, on Active, the retained results waiting for a decision.
+ */
 export function visibleEntries(
   data: ManagerData,
-  filter: StatusFilter,
-  showExternals: boolean,
+  view: Pick<ManagerViewState, "tab" | "allProjects" | "search">,
   now: number,
-  options: VisibleEntriesOptions = {},
 ): EntryList {
   const entries: ManagerEntry[] = [];
   const lines: EntryLine[] = [];
-  const group = (text: string): void => {
+  const heading = (text: string): void => {
     lines.push({ text, index: null });
   };
-  const push = (entry: ManagerEntry, text: string, row?: EntryRow): void => {
-    lines.push({ text, index: entries.length, ...(row === undefined ? {} : { row }) });
+  const push = (
+    entry: ManagerEntry,
+    text: string,
+    row?: EntryRow,
+    box?: EntryLine["box"],
+  ): void => {
+    lines.push({
+      text,
+      index: entries.length,
+      ...(row === undefined ? {} : { row }),
+      ...(box === undefined ? {} : { box }),
+    });
     entries.push(entry);
   };
 
-  const search = (options.search ?? "").trim();
-  const searching = search !== "";
-  const recovery = data.workspaces.filter(
-    (workspace) => workspace.status === "archived" || workspace.status === "missing",
-  );
-  const matched = data.workspaces.filter(
-    (workspace) =>
-      workspace.status !== "archived" &&
-      workspace.status !== "missing" &&
-      matchesStatusFilter(workspace.status, filter),
-  );
-  const current =
-    data.workspaces.find(
-      (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
-    ) ?? null;
-  const pinCurrent =
-    !searching &&
-    current !== null &&
-    (current.status === "active" ||
-      current.status === "provisional" ||
-      current.status === "suspended") &&
-    !matched.includes(current);
+  const search = (view.search ?? "").trim();
 
-  if (pinCurrent && current !== null) {
-    group("pinned current workspace (outside the selected filter)");
-    push(
-      { kind: "pinned", workspace: current },
-      workspaceSummary(current, now),
-      workspaceRow(current, now),
+  if (view.tab === "external") {
+    if (data.externalStatus !== null) heading(data.externalStatus);
+    for (const external of data.externals) {
+      push({ kind: "external", external }, `~ ${external.path}`, {
+        glyph: "~",
+        role: "muted",
+        name: external.path,
+        tail: external.detached ? "detached" : (external.branch ?? "detached"),
+      });
+    }
+    return { entries, lines };
+  }
+
+  const members = inScope(data, view).filter(
+    (workspace) => tabOf(workspace.status) === view.tab && matchesSearch(workspace, search),
+  );
+  const entryFor = (workspace: WorkspaceRow): ManagerEntry =>
+    view.tab === "archived" ? { kind: "recovery", workspace } : { kind: "managed", workspace };
+  const row = (workspace: WorkspaceRow): EntryRow => ({
+    ...workspaceRow(workspace, now),
+    ...(view.tab === "archived" ? { tail: workspace.status } : {}),
+  });
+  // ODD rows first, then the rest (loader order within each part).
+  const ordered = (list: WorkspaceRow[]): WorkspaceRow[] => [
+    ...list.filter((w) => (w.oddTitle ?? null) !== null || w.odds.length > 0),
+    ...list.filter((w) => (w.oddTitle ?? null) === null && w.odds.length === 0),
+  ];
+
+  if (members.length === 0) {
+    heading(
+      search !== ""
+        ? `no workspace matches "${search}"`
+        : view.tab === "active"
+          ? "no active workspaces · N creates one"
+          : `no ${view.tab} workspaces`,
     );
-  }
-
-  if (data.workspaces.length === 0) {
-    group("no managed workspaces in this repository · press N to create one");
-  } else {
-    // Grouped by project (S11): current project first and expanded, the others one row
-    // until expanded. While searching, groups with a match auto-expand instead.
-    const collapsed = new Set(options.collapsedProjectIds ?? defaultCollapsedProjectIds(data));
-    let shown = 0;
-    for (const { project, workspaces } of projectGroups(data)) {
-      const members = searching
-        ? workspaces.filter((workspace) => matchesSearch(workspace, search))
-        : workspaces.filter(
-            (workspace) =>
-              workspace.status !== "archived" &&
-              workspace.status !== "missing" &&
-              matchesStatusFilter(workspace.status, filter),
-          );
-      const expanded = searching ? members.length > 0 : !collapsed.has(project.id);
-      if (!searching && members.length === 0 && workspaces.length === 0) continue;
-      if (searching && members.length === 0) continue;
-      const count = searching ? members.length : project.workspaceCount || workspaces.length;
-      const glyph = projectGlyph(searching ? members : workspaces);
-      push(
-        { kind: "project", project },
-        `${expanded ? "▾" : "▸"} ${project.name} · ${count} ${count === 1 ? "workspace" : "workspaces"}`,
-        {
-          glyph: glyph.glyph,
-          role: glyph.role,
-          name: `${expanded ? "▾" : "▸"} ${project.name}`,
-          tail: `${count} ${count === 1 ? "workspace" : "workspaces"}`,
-        },
-      );
-      if (!expanded) continue;
-      // Inside a project, ODD rows come first, then the rest (loader order within each part).
-      const oddMembers = members.filter(
-        (workspace) => (workspace.oddTitle ?? null) !== null || workspace.odds.length > 0,
-      );
-      const plainMembers = members.filter(
-        (workspace) => (workspace.oddTitle ?? null) === null && workspace.odds.length === 0,
-      );
-      for (const workspace of [...oddMembers, ...plainMembers]) {
-        push(
-          { kind: "managed", workspace },
-          workspaceSummary(workspace, now),
-          workspaceRow(workspace, now),
-        );
-        shown += 1;
+  } else if (view.allProjects) {
+    for (const project of projectsOf(data)) {
+      const own = ordered(members.filter((w) => projectIdOf(data, w) === project.id));
+      if (own.length === 0) continue;
+      lines.push({
+        text: project.name,
+        index: null,
+        box: "top",
+        title: { name: project.name, count: own.length },
+      });
+      for (const workspace of own) {
+        push(entryFor(workspace), workspaceSummary(workspace, now), row(workspace), "row");
       }
+      lines.push({ text: "", index: null, box: "bottom" });
     }
-    if (!searching && shown === 0 && !pinCurrent) {
-      group(`no ${filter} workspaces · F cycles the status filter`);
-    }
-    if (searching && shown === 0) {
-      group(`no workspace matches "${search}"`);
+  } else {
+    for (const workspace of ordered(members)) {
+      push(entryFor(workspace), workspaceSummary(workspace, now), row(workspace));
     }
   }
 
-  if (data.integrations.length > 0) {
-    group(`Pending integrations (${data.integrations.length})`);
+  if (view.tab === "active" && data.integrations.length > 0) {
+    heading(`Pending integrations (${data.integrations.length})`);
     for (const integration of data.integrations) {
       push(
         { kind: "integration", integration },
-        `⟳ ${integration.workspaceName} · ${integration.role} · ${integration.status} · I integrate · X discard`,
+        `⟳ ${integration.workspaceName} · ${integration.role} · ${integration.status}`,
+        {
+          glyph: "⟳",
+          role: "warning",
+          name: `${integration.workspaceName} · ${integration.role}`,
+          tail: integration.status,
+        },
       );
-    }
-  }
-
-  if (showExternals) {
-    group(`Unmanaged external worktrees (${data.externals.length})`);
-    if (data.externalStatus !== null) {
-      group(data.externalStatus);
-    } else if (data.externals.length === 0) {
-      group("no unmanaged external worktrees in this repository");
-    }
-    for (const external of data.externals) {
-      push(
-        { kind: "external", external },
-        `~ ${external.path} ${
-          external.detached ? "[detached]" : `[${external.branch ?? "detached"}]`
-        } · adoption required`,
-      );
-    }
-  }
-
-  if (!searching && recovery.length > 0) {
-    group(`Archived / missing (${recovery.length})`);
-    for (const workspace of recovery) {
-      const action =
-        workspace.status === "archived"
-          ? "Enter restores it from its recorded branch and revision"
-          : "Enter reports why it cannot be restored";
-      push({ kind: "recovery", workspace }, `${workspaceSummary(workspace, now)} · ${action}`, {
-        ...workspaceRow(workspace, now),
-        tail: workspace.status,
-      });
     }
   }
 
@@ -422,8 +387,8 @@ type Role = Parameters<ManagerTheme["fg"]>[0];
 
 /** Rows the body adds around the list viewport (detail block of the right column). */
 export const BODY_EXTRA_ROWS = 10;
-const DETAIL_ROWS = 10;
-const MIN_BODY_ROWS = 18;
+const DETAIL_ROWS = 7;
+const MIN_BODY_ROWS = 7;
 
 /** Rows the workspace list shows: the whole body minus one scroll hint. */
 export const workspaceWindow = (viewport: number): number => viewport + BODY_EXTRA_ROWS - 1;
@@ -434,24 +399,13 @@ export const sessionWindow = (viewport: number): number => Math.max(1, viewport 
 const paint = (theme: ManagerTheme, role: Role, text: string): string => theme.fg(role, text);
 const keyCap = (theme: ManagerTheme, text: string): string => theme.bold(theme.fg("accent", text));
 
-/** Frame title: the panel name and, muted, where the user is and what the list shows. */
+/** Frame title: the panel name and, muted, the scope of the list. */
 export function frameTitle(
   data: ManagerData,
   view: ManagerViewState,
 ): { title: string; subtitle: string } {
-  const current =
-    data.workspaces.find(
-      (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
-    )?.displayName ?? null;
-  const shown = data.workspaces
-    .filter((workspace) => workspace.status !== "archived" && workspace.status !== "missing")
-    .filter((workspace) => matchesStatusFilter(workspace.status, view.filter)).length;
-  const parts = [
-    `${FILTER_LABELS[view.filter]} ${shown}`,
-    ...(view.showExternals ? ["externals"] : []),
-    current === null ? "primary checkout" : current,
-  ];
-  return { title: "Workspaces", subtitle: parts.join(" · ") };
+  const project = view.allProjects ? "all projects" : (currentProjectName(data) ?? "");
+  return { title: "Workspaces", subtitle: project };
 }
 
 /**
@@ -470,7 +424,7 @@ export function frameLines(
   const title = truncateToWidth(` ${heading.title}`, Math.max(0, width - 5));
   const room = Math.max(0, width - 5 - visibleWidth(title));
   const subtitle =
-    heading.subtitle === undefined || room < 4
+    heading.subtitle === undefined || heading.subtitle === "" || room < 4
       ? ""
       : truncateToWidth(` · ${heading.subtitle}`, room, "…");
   const used = visibleWidth(title) + visibleWidth(subtitle);
@@ -485,22 +439,6 @@ export function frameLines(
   return [top, ...body, border(`╰${"─".repeat(Math.max(0, width - 2))}╯`)];
 }
 
-/** The filter the panel opens on: the current workspace's own status, else the first with rows. */
-export function initialFilter(data: ManagerData): StatusFilter {
-  const current = data.workspaces.find(
-    (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
-  );
-  if (current !== undefined) {
-    const own = (["active", "provisional", "suspended"] as const).find((filter) =>
-      matchesStatusFilter(current.status, filter),
-    );
-    if (own !== undefined) return own;
-  }
-  const has = (filter: StatusFilter): boolean =>
-    data.workspaces.some((workspace) => matchesStatusFilter(workspace.status, filter));
-  return (["active", "provisional", "suspended"] as const).find(has) ?? "active";
-}
-
 /** Fit a body to exactly `rows` lines so the panel keeps one height while the lists change. */
 function fitRows(lines: string[], rows: number): string[] {
   const fitted = lines.slice(0, rows);
@@ -509,25 +447,49 @@ function fitRows(lines: string[], rows: number): string[] {
 }
 
 /**
- * Body height: what the longest list needs, between a floor and the room the host gave, computed
- * from the data alone so the panel does not change height as the selection moves.
+ * Body height: what the open tab needs, between a floor and the room the host gave, computed from
+ * the data alone so the panel does not change height as the selection moves.
  */
 function bodyHeight(input: RenderInput, list: EntryList): number {
   const ceiling = (input.viewport ?? DEFAULT_VIEWPORT) + BODY_EXTRA_ROWS;
   const sessions = Math.max(
     0,
-    ...input.data.workspaces.map((workspace) => workspace.sessions.length),
+    ...list.entries.map((entry) =>
+      entry.kind === "managed" || entry.kind === "recovery" ? entry.workspace.sessions.length : 0,
+    ),
   );
-  const needed = Math.max(list.lines.length + 1, DETAIL_ROWS + sessions + 1);
+  const needed = Math.max(list.lines.length, DETAIL_ROWS + sessions + 1);
   return Math.min(ceiling, Math.max(MIN_BODY_ROWS, needed));
+}
+
+/**
+ * The tab strip: the open tab bold, the others muted, each with its count. A `‹` or `›` at an end
+ * says another tab lies that way, so the arrow keys need no legend entry.
+ */
+function tabStrip(input: RenderInput): string {
+  const { theme, data, view } = input;
+  const tabs = visibleTabs(data, view);
+  const index = tabs.findIndex((info) => info.tab === view.tab);
+  const parts = tabs.map((info) => {
+    const label = `${TAB_LABELS[info.tab]} ${info.count}`;
+    return info.tab === view.tab
+      ? theme.bold(paint(theme, "accent", label))
+      : paint(theme, "muted", label);
+  });
+  const before = index > 0 ? `${paint(theme, "dim", "‹")} ` : "  ";
+  const after = index < tabs.length - 1 ? ` ${paint(theme, "dim", "›")}` : "";
+  const strip = `${before}${parts.join("   ")}${after}`;
+  // How to leave sits at the right edge of this row, where there is room, not in the legend.
+  const leave = "esc close";
+  const room = input.width - visibleWidth(strip);
+  return room > leave.length + 2
+    ? `${strip}${" ".repeat(room - leave.length)}${paint(theme, "dim", leave)}`
+    : strip;
 }
 
 export function renderManager(input: RenderInput): string[] {
   const { data, view, width, theme } = input;
-  const list = visibleEntries(data, view.filter, view.showExternals, input.now, {
-    collapsedProjectIds: input.view.collapsedProjectIds,
-    search: input.view.search,
-  });
+  const list = visibleEntries(data, view, input.now);
   const focused = selectedEntry(list, view.workspaceIndex);
   const lines: string[] = [];
 
@@ -538,10 +500,8 @@ export function renderManager(input: RenderInput): string[] {
   }
 
   const bodyRows = bodyHeight(input, list);
+  lines.push(tabStrip(input));
   if (width < NARROW_WIDTH) {
-    lines.push(
-      paint(theme, "dim", `narrow view: showing the ${view.pane} pane · Tab switches panes`),
-    );
     lines.push(
       ...fitRows(
         view.pane === "workspaces"
@@ -573,10 +533,10 @@ function finish(lines: string[], width: number): string[] {
   return lines.map((line) => truncateToWidth(line, width, "…"));
 }
 
-/** A section header in the IDE vocabulary: `▾ NAME  count`. */
+/** A plain section header in the detail column: `NAME  count`. */
 function sectionHeader(theme: ManagerTheme, name: string, count: number | null): string {
   const suffix = count === null ? "" : `  ${count}`;
-  return paint(theme, "muted", `▾ ${name}${suffix}`);
+  return paint(theme, "muted", `${name}${suffix}`);
 }
 
 /**
@@ -608,6 +568,20 @@ function listRow(
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
 }
 
+/** Top edge of a project card: its name on the left, the count on the right. */
+function cardTop(theme: ManagerTheme, width: number, title: { name: string; count: number }) {
+  const count = String(title.count);
+  const name = clip(title.name, Math.max(1, width - visibleWidth(count) - 8));
+  const dashes = "─".repeat(Math.max(1, width - visibleWidth(name) - visibleWidth(count) - 8));
+  return (
+    paint(theme, "border", "╭─ ") +
+    theme.bold(paint(theme, "text", name)) +
+    paint(theme, "border", ` ${dashes} `) +
+    paint(theme, "dim", count) +
+    paint(theme, "border", " ─╮")
+  );
+}
+
 function workspaceColumn(
   input: RenderInput,
   list: EntryList,
@@ -617,16 +591,24 @@ function workspaceColumn(
   const { theme, view } = input;
   // The list owns the whole height of the body: the right column spends its extra rows on details.
   const viewport = workspaceWindow(input.viewport ?? DEFAULT_VIEWPORT);
+  // A card sits one column in from each edge, so sections read as separate blocks.
+  const card = Math.max(12, width - 2);
+  const edge = paint(theme, "border", "│");
   const content = list.lines.map((line) => {
+    if (line.box === "top" && line.title !== undefined) {
+      return ` ${cardTop(theme, card, line.title)}`;
+    }
+    if (line.box === "bottom") {
+      return ` ${paint(theme, "border", `╰${"─".repeat(card - 2)}╯`)}`;
+    }
     if (line.index === null) return paint(theme, "muted", line.text);
     const entry = list.entries[line.index];
     const selected = entry === focused && view.pane === "workspaces";
-    return listRow(
-      theme,
-      width,
-      line.row ?? { glyph: "·", role: "dim", name: line.text, tail: "" },
-      selected,
-    );
+    const row = line.row ?? { glyph: "·", role: "dim" as const, name: line.text, tail: "" };
+    if (line.box === "row") {
+      return ` ${edge} ${listRow(theme, card - 4, row, selected)} ${edge}`;
+    }
+    return listRow(theme, width, row, selected);
   });
 
   const selectedLine = Math.max(
@@ -663,7 +645,10 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const viewport = input.viewport ?? DEFAULT_VIEWPORT;
   const lines: string[] = [];
   if (focused?.kind === "external") {
-    lines.push(paint(theme, "muted", "unmanaged external worktree; sessions are not tracked here"));
+    lines.push(theme.bold(paint(theme, "customMessageLabel", "Unmanaged worktree")));
+    lines.push(fact(theme, "branch", focused.external.branch ?? "detached", width));
+    lines.push(fact(theme, "path", tailPath(focused.external.path, Math.max(1, width - 9)), width));
+    lines.push(paint(theme, "dim", "not tracked: no sessions, nothing to manage from here"));
     return lines;
   }
   if (focused?.kind === "integration") {
@@ -675,23 +660,7 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
       ),
     );
     lines.push(
-      paint(
-        theme,
-        "dim",
-        "I integrates it into the parent worktree and never commits · X discards it",
-      ),
-    );
-    return lines;
-  }
-  if (focused?.kind === "project") {
-    lines.push(theme.bold(paint(theme, "customMessageLabel", focused.project.name)));
-    lines.push(fact(theme, "workspaces", String(focused.project.workspaceCount), width));
-    lines.push(
-      paint(
-        theme,
-        "dim",
-        "Enter expands or collapses this project; sessions belong to a workspace inside it",
-      ),
+      paint(theme, "dim", "integrating never commits; both choices remove the child worktree"),
     );
     return lines;
   }
@@ -715,15 +684,13 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
-  lines.push(fact(theme, "lease", workspace.lease ?? "none", width));
+  if (workspace.lease !== null) lines.push(fact(theme, "lease", workspace.lease, width));
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.pendingMove !== null) {
     lines.push(paint(theme, "warning", `pending move: ${workspace.pendingMove}`));
   }
-  if (workspace.odds.length === 0) {
-    lines.push(fact(theme, "ODD", "none bound", width));
-  } else {
+  if (workspace.odds.length > 0) {
     const shown = workspace.odds.slice(0, 2);
     for (const [index, odd] of shown.entries()) {
       const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
@@ -739,13 +706,13 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;
   lines.push(
     view.pane === "sessions"
-      ? `${keyCap(theme, "▾ Sessions")}  ${paint(theme, "muted", String(workspace.sessions.length))}`
+      ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(workspace.sessions.length))}`
       : sectionHeader(theme, "Sessions", workspace.sessions.length),
   );
 
   const sessionLines =
     workspace.sessions.length === 0
-      ? [paint(theme, "dim", "  (no conversations recorded for this workspace)")]
+      ? [paint(theme, "dim", "  none yet")]
       : workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width));
   const window = windowLines(
     sessionLines,
@@ -793,93 +760,42 @@ function sessionLine(
 }
 
 /**
- * The key legend follows focus; a session row never advertises workspace-only actions, a group
- * row offers expand/collapse instead of Enter-to-switch, and an external row only the keys the
- * panel actually honours there.
+ * The legend follows focus and stays short: first what the selected row can do, then the few
+ * keys that always work. Arrows and Esc are not listed; the tab strip shows its own arrows.
  */
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
     const selected =
-      focused === null ||
-      focused.kind === "external" ||
-      focused.kind === "integration" ||
-      focused.kind === "project"
+      focused === null || focused.kind === "external" || focused.kind === "integration"
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
     const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
-    return [
-      [
-        "N new conversation",
-        ...resume,
-        "R rename conversation",
-        "Tab workspaces",
-        "Esc close",
-      ].join(" · "),
-    ];
+    return [[...resume, "N new", "R rename", "Tab back"].join(" · ")];
   }
-  if (focused?.kind === "project") {
-    return ["Enter expand/collapse · / search · Tab sessions · Esc close"];
-  }
-  if (focused?.kind === "integration") {
-    return ["I integrate (never commits) · X discard · F filter · Tab sessions · Esc close"];
-  }
-  if (focused?.kind === "external") {
-    return ["F filter · A externals · / search · Esc close"];
-  }
-  if (focused?.kind === "recovery") {
-    return ["N new · F filter · A externals · Enter restore · C cleanup · / search · Esc close"];
-  }
-  if (focused === null) {
-    return ["N new · F filter · A externals · C cleanup · / search · Esc close"];
-  }
-  const lifecycle = [
+  const general = [
     "N new",
-    "F filter",
-    "A externals",
-    `S ${focused.workspace.status === "suspended" ? "activate" : "suspend"}`,
+    view.allProjects ? "A this project" : "A all projects",
     "/ search",
-  ].join(" · ");
-  const enter =
-    focused.kind === "managed" && focused.workspace.takeoverIdle === true
-      ? "Enter take over"
-      : "Enter open";
-  const operations = [
-    enter,
-    "R rename",
-    "D archive",
     "C cleanup",
-    "Tab sessions",
-    "Esc close",
   ].join(" · ");
-  return [lifecycle, operations];
+  const own = ((): string[] => {
+    if (focused === null || focused.kind === "external") return [];
+    if (focused.kind === "integration") return ["I integrate", "X discard"];
+    if (focused.kind === "recovery") return ["Enter restore"];
+    const { workspace } = focused;
+    return [
+      workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
+      "R rename",
+      `S ${workspace.status === "suspended" ? "activate" : "suspend"}`,
+      "D archive",
+    ];
+  })();
+  return own.length === 0 ? [general] : [own.join(" · "), general];
 }
 
-/** Plain explanatory lines under the legend; never painted as keys. */
-export function actionHints(view: ManagerViewState, focused: ManagerEntry | null): string[] {
-  if (view.pane === "sessions") return [];
-  if (focused?.kind === "integration") {
-    return [
-      `${focused.integration.workspaceName} · ${focused.integration.role} · ${focused.integration.status}`,
-      "both decisions remove the child worktree once the retained change is settled",
-    ];
-  }
-  if (focused?.kind === "project") {
-    return [
-      "project group · Enter expands or collapses it; a collapsed group still shows its busiest member's state",
-    ];
-  }
-  if (focused?.kind === "external") {
-    return ["external worktree · adoption required before managed operations"];
-  }
-  if (focused?.kind === "recovery") {
-    return ["recovery item · Enter restores an archived workspace; nothing is deleted"];
-  }
-  return [];
-}
-
-/** Legend plus hints as plain lines. */
+/** Legend as plain lines. */
 export function actionBar(view: ManagerViewState, focused: ManagerEntry | null): string[] {
-  return [...actionLegend(view, focused), ...actionHints(view, focused)];
+  return actionLegend(view, focused);
 }
 
 /** Break a ` · ` separated hint line at a separator so no key hint is cut off at the edge. */
@@ -942,9 +858,6 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     }
     lines.push(legendRow(theme, "y/Enter confirm · n/Esc cancel"));
     return lines;
-  }
-  for (const hint of actionHints(view, focused)) {
-    for (const line of wrapHints(hint, input.width)) lines.push(paint(theme, "dim", line));
   }
   for (const bar of actionLegend(view, focused)) {
     for (const line of wrapHints(bar, input.width)) lines.push(legendRow(theme, line));

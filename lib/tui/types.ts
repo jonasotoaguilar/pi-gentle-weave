@@ -11,16 +11,19 @@ import type { OddProgressSource } from "../odd/index.ts";
 
 export type { AgentState };
 
-/** Status shown for a workspace in the manager. Archived/missing lives outside the filter cycle. */
-export type ManagerStatus = "active" | "provisional" | "suspended" | "archived" | "missing";
+/** Status shown for a workspace in the manager. */
+export type ManagerStatus = "active" | "suspended" | "archived" | "missing";
 
 /** Cleanup scope: the current project or every project in the durable registry. */
 export type CleanupScope = "project" | "global";
 
-/** The three-state status filter. There is deliberately no "All". */
-export type StatusFilter = "active" | "provisional" | "suspended";
+/**
+ * The list the panel shows. Live work is the default; everything that is paused, retired or not
+ * ours sits behind its own tab so it never competes with it. Archived covers missing too.
+ */
+export type Tab = "active" | "suspended" | "archived" | "external";
 
-export const STATUS_FILTERS: readonly StatusFilter[] = ["active", "provisional", "suspended"];
+export const TABS: readonly Tab[] = ["active", "suspended", "archived", "external"];
 
 export type Pane = "workspaces" | "sessions";
 
@@ -100,7 +103,7 @@ export interface PendingIntegrationRow {
   childPath: string | null;
 }
 
-/** One project (repository) group of the panel (S11): name is the primary checkout's directory name. */
+/** One project (repository): its name is the primary checkout's directory name. */
 export interface ProjectRow {
   id: string;
   name: string;
@@ -110,14 +113,14 @@ export interface ProjectRow {
 
 export interface ManagerData {
   repositoryId: string | null;
-  /** Every project in the registry, current first. Absent in rows built by older callers. */
+  /** Every project in the registry, current first. */
   projects?: readonly ProjectRow[];
   currentWorkspaceId: string | null;
   sessionId: string;
   loadedAt: number;
   workspaces: readonly WorkspaceRow[];
   externals: readonly ExternalRow[];
-  /** Retained results awaiting a decision, independent of the status filter. */
+  /** Retained results awaiting a decision, shown on the Active tab whatever the scope. */
   integrations: readonly PendingIntegrationRow[];
   /** Why the external list could not be produced, if it could not. */
   externalStatus: string | null;
@@ -126,14 +129,13 @@ export interface ManagerData {
 }
 
 export interface ManagerViewState {
-  filter: StatusFilter;
+  tab: Tab;
   pane: Pane;
   workspaceIndex: number;
   sessionIndex: number;
-  showExternals: boolean;
-  /** Project groups the user collapsed; absent means every non-current project starts collapsed. */
-  collapsedProjectIds?: readonly string[];
-  /** Live search text (S11); groups with a match auto-expand while it is non-empty. */
+  /** False lists the session's project only; true lists every project as its own section. */
+  allProjects: boolean;
+  /** Live search text; while it is non-empty it matches across every tab of the chosen scope. */
   search?: string;
 }
 

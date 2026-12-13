@@ -191,15 +191,15 @@ describe("/workspace manager key bindings", () => {
       data: managerData({ workspaces: [WORKSPACE, archived], externals: [external] }),
     });
 
-    view.input("A");
-    view.input(KEY.down); // external row
+    view.input("\x1b[C"); // Archived tab
+    view.input("\x1b[C"); // External tab; its first row is selected
     view.input("S");
     await view.settle();
     expect(view.calls.filter((call) => call.startsWith("suspendOrResume"))).toEqual([]);
-    expect(view.render()).toContain("adoption required");
+    expect(view.render()).toContain("not tracked");
 
-    view.input(KEY.down); // archived recovery row
-    expect(view.render()).toContain("Enter restores");
+    view.input("\x1b[D"); // back to the Archived tab: its first row is the recovery row
+    expect(view.render()).toContain("Enter restore");
     view.input("D");
     expect(view.calls.filter((call) => call.startsWith("archive"))).toEqual([]);
 
