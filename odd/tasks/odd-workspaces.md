@@ -16,6 +16,15 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 - S11: "otro punto es la agrupacion, deberia esta por proyecto y dentro de cada proyecto el worktree, para mejor division, lectura y busqueda". The panel is grouped by project (one group per repository), and inside each project its workspaces: ODD rows by ODD title, then the project's other workspaces. The current project comes first and starts expanded, the others collapsed with their count. A collapsed group is one row, so search and reading stay short.
 - S9: Decisions (L2): writes in the primary checkout without an ODD are blocked until an ODD exists; a second session on a leased ODD is blocked while the holder is working and offered takeover when idle; the primary mechanism redirects the write before the tool runs, with carry of the ODD file as fallback.
 
+## Delivery
+
+Branch `fix/panel-keys-session-fork`, one pull request holding every commit below: the self-contained
+`/workspace` panel fixes and redesign that were already on the branch, then I1-I12. The branch carries
+more than one ~400-line slice, so the slice boundary is recorded here instead of in separate PRs: the
+panel work ends at the commit that adds the project grouping; everything from `feat(session)` onward
+is the ODD-first redesign. `npm run lint`, `npm run typecheck` and `npm test` (109 files, 1043 tests)
+are green at the tip.
+
 ## Tasks
 
 | ID | Specs | Route | Commit |
@@ -53,3 +62,18 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 - L10: user, verbatim: "me parece bien, ahi para la asociacion gentle-shell tiene un tool de workspace_register creo, en esa asociacion ahbria que invocarla igual y avisar que se asocio o mas bien registro para que entienda mejor". Decisions confirmed: a new ODD created from a worktree is based on the default branch; an ODD owned by another workspace and edited from the current home is associated without moving the session, and the other workspace's writer lease is taken only when the session writes there. Added S10: registration with Gentle Shell plus a notice to the agent. The registry side is `pi.appendEntry("gentle-pi.session-worktree/v1", {sessionId, root, evidence})` and the `gentle-pi:session-worktree-changed` event (L5); the notice is appended to the tool result so the model learns it was registered.
 - L11: user, verbatim: "claro que si se muieve no, no va a registrarse a si mismo claramente". Clarified S10: registration plus notice is for associate and adopt (the session stays); a move needs only the moved message; the single transient registration happens on the old session before the redirected write.
 - L12: user, verbatim: "otro punto es la agrupacion, deberia esta por proyecto y dentro de cada proyecto el worktree, para mejor division, lectura y busqueda" (with a screenshot of a flat worktree listing). Added S11: group the panel by project, then its workspaces. Implementation choice left to the parent: the panel lists every project in the registry, current first and expanded, so a group is never a header over a single project.
+
+Evidence at the tip (commit per task):
+- I1 `feat(session): find the workspace that owns an ODD and add the adopted provenance`
+- I1b `refactor(lease): hold a set of writer leases per session with the home lease as the write gate`
+- I2 `feat(lifecycle): create or reuse the workspace of an ODD from the default branch`
+- I3 `feat(odd-route): redirect an ODD write into its worktree before the tool runs`
+- I4+I5 `feat(session): move the session into the ODD workspace when the turn settles`
+- I6 `feat(adoption): adopt worktrees created outside the plugin, in place`
+- I7 `feat(guard): name the next step the write needs instead of only refusing`
+- I8 `feat(delegation): derive a sub-workspace of the parent's ODD for a delegated child`
+- I9 `feat(requirements): require Gentle Shell and degrade to read-only without it`
+- I10+S11 `feat(panel): group the workspaces by project with their ODDs and live agent state`
+- I11 `refactor: drop first-prompt routing and provisional workspace creation`
+- I12 `feat(prompt): teach the ODD-first workflow instead of a worktree tool`
+- takeover `feat(lease): take over an idle holder by fencing it with a higher generation`
