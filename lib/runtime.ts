@@ -102,6 +102,12 @@ export interface RuntimeState {
   readonly notified: Set<string>;
   /** Delegation results already reported; notification coalescing (PRD section 8). */
   readonly completed: Set<string>;
+  /** Realpaths of the worktrees seen at session start and after each adoption scan (I6 baseline). */
+  knownWorktrees?: Set<string>;
+  /** A `bash` tool call ran since the last settled turn; gates the adoption scan (I6). */
+  bashTouched?: boolean;
+  /** Any tool call ran since the last settled turn; gates the adoption scan for primary sessions (I6). */
+  toolTouched?: boolean;
   /**
    * Completion events already handled, by their own identity (the tool call id of a result, or the
    * identity of a background message). A replay is decided before the native status is observed,

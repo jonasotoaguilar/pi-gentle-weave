@@ -12,7 +12,7 @@ import type { DelegationAdapter } from "./adapter/index.ts";
 import type { PiContext, PiNotice } from "./api.ts";
 import type { WorkspaceConfig } from "./config.ts";
 import { discoverSessions, resolveSessionDirectory } from "./discovery.ts";
-import { resolveRepository } from "./git/index.ts";
+import { listWorktrees, resolveRepository } from "./git/index.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
 import { reconcileOnStartup } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
@@ -63,6 +63,28 @@ function canonical(path: string): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Baseline of worktree realpaths seen at session start (I6): adoption later treats only
+ * worktrees absent from this set as new. A failed listing leaves an empty baseline rather
+ * than failing the session; the scan then relies on the registry to skip managed workspaces.
+ */
+async function captureKnownWorktrees(cwd: string): Promise<Set<string>> {
+  const known = new Set<string>();
+  try {
+    for (const entry of await listWorktrees(cwd)) {
+      if (entry.prunable) continue;
+      try {
+        known.add(realpathSync(entry.path));
+      } catch {
+        // Prunable or vanished paths join the baseline only once Git reports them again.
+      }
+    }
+  } catch {
+    // No baseline this session; see the doc comment above.
+  }
+  return known;
 }
 
 export async function bootstrapSession(input: BootstrapInput): Promise<BootstrapResult> {
@@ -144,6 +166,9 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       registeredRoots: new Set<string>(),
       notified: new Set<string>(),
       completed: new Set<string>(),
+      knownWorktrees: new Set<string>(),
+      bashTouched: false,
+      toolTouched: false,
     };
     notices.push(unavailableNotice(reason));
     return { state, notices };
@@ -206,7 +231,11 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
+    knownWorktrees: new Set<string>(),
+    bashTouched: false,
+    toolTouched: false,
   };
+  state.knownWorktrees = await captureKnownWorktrees(input.ctx.cwd);
 
   if (binding.kind === "managed") {
     try {

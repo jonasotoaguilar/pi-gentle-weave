@@ -22,6 +22,11 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter } from "../lib/adapter/index.ts";
+import {
+  type AdoptionHostPort,
+  adoptionScanDue,
+  scanForAdoptedWorktrees,
+} from "../lib/adoption.ts";
 import type { PiContext, PiHost, PiNotice } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
@@ -134,8 +139,20 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     event: string,
     handler: (event: unknown, ctx: PiContext) => unknown,
   ) => void;
-  onSettled("agent_settled", async () => {
+  onSettled("agent_settled", async (_event, ctx) => {
     if (state === null) return;
+    // Adoption by effect (I6) runs first, behind the cheap gate, and never touches a pending
+    // move: when both happen in one turn the move still wins and adoption only registers.
+    const scanDue = adoptionScanDue(state);
+    state.bashTouched = false;
+    state.toolTouched = false;
+    if (scanDue) {
+      try {
+        await scanForAdoptedWorktrees({ state, host: adoptionHost(host, ctx), cwd: ctx.cwd });
+      } catch {
+        // The scan swallows its own failures; a host failure here changes nothing either.
+      }
+    }
     dispatchPendingMove({
       state,
       slot: moveSlot,
@@ -169,6 +186,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
+    // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
+    // call counts anywhere, because either could have run `git worktree add` this turn.
+    state.toolTouched = true;
+    if (event.toolName === "bash") state.bashTouched = true;
     renewLease(ctx);
     // While a move is pending every call except the originating one is blocked with
     // `terminate: true` (I4), so nothing else runs in the old workspace before the move.
@@ -281,6 +302,14 @@ function oddWriteHost(host: PiHost): OddWriteHostPort {
       }
       bus.events?.emit?.(name, data);
     },
+  };
+}
+
+/** Host port for adoption (I6): Gentle Shell registration plus the UI notice port. */
+function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
+  return {
+    ...oddWriteHost(host),
+    notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
 }
 

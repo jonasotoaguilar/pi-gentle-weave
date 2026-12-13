@@ -532,5 +532,8 @@ export function runtimeState(input: RuntimeStateInput): RuntimeState {
     registeredRoots: new Set<string>(),
     notified: new Set<string>(),
     completed: new Set<string>(),
+    knownWorktrees: new Set<string>(),
+    bashTouched: false,
+    toolTouched: false,
   };
 }

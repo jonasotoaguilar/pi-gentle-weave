@@ -30,7 +30,7 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 | I3 | S2, S3, S4, S10 | `tool_call` on write/edit of an ODD path or of a path inside an owned/adopted worktree: resolve, register with Gentle Shell, rewrite the path, record the pending move | done |
 | I4 | S2 | pending move: block every tool call with `terminate:true`; `agent_settled` dispatches the move; fork with history, switch, message once | done |
 | I5 | S5 | the moved message: `ui.notify` plus a custom message, continue prompt not awaited | done |
-| I6 | S4, S10 | adoption by effect: worktree list diff after bash, baseline scan fallback that carries only a new ODD file | |
+| I6 | S4, S10 | adoption by effect: worktree list diff after bash, baseline scan fallback that carries only a new ODD file | done |
 | I7 | S9 | guard rework: primary writes without an ODD are blocked with a message naming the next step | |
 | I8 | S6 | delegation: sub-workspaces carry the parent's ODD; explicit `workspace_root` of an ODD worktree is a sibling | |
 | I9 | S7 | `gentle-pi` requirement: probe at `session_start` and `before_agent_start`, warn once | |

@@ -236,7 +236,7 @@ export async function adoptExternalWorktree(options: AdoptOptions): Promise<Work
   const repository = await resolveRecordRepository(env, options.repoPath);
   const locks = acquireLocks(env, null, repository.id);
   try {
-    return await adoptLocked(env, repository, options.path);
+    return await adoptLocked(env, repository, options.path, options.provenance ?? "external");
   } finally {
     releaseAll(locks);
   }
@@ -246,6 +246,7 @@ async function adoptLocked(
   env: LifecycleEnv,
   repository: RepositoryRecord,
   path: string,
+  provenance: AdoptOptions["provenance"] & string,
 ): Promise<WorkspaceRecord> {
   const target = await canonicalPath(path);
   const worktrees = await env.git.listWorktrees(repository.primaryPath);
@@ -297,7 +298,7 @@ async function adoptLocked(
       id,
       repositoryId: repository.id,
       kind: "root",
-      provenance: "external",
+      provenance,
       displayName,
       namingSource,
       path: entry.path,
