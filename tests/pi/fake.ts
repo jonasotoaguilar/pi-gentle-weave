@@ -32,6 +32,9 @@ export type Handler = (event: unknown, ctx: PiContext) => unknown;
 export interface FakePi extends PiHost {
   readonly events: Map<string, Handler[]>;
   readonly commands: Map<string, PiCommandDefinition>;
+  /** Shortcuts registered through `registerShortcut`, by key. */
+  // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+  readonly shortcuts: Map<string, { description: string; handler: (ctx: any) => void }>;
   /** Custom tools registered through `registerTool`, by name. */
   readonly tools: Map<string, PiToolDefinition>;
   readonly notifications: PiNotice[];
@@ -62,6 +65,8 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   const events = new Map<string, Handler[]>();
   const commands = new Map<string, PiCommandDefinition>();
   const tools = new Map<string, PiToolDefinition>();
+  // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+  const shortcuts = new Map<string, { description: string; handler: (ctx: any) => void }>();
   const notifications: PiNotice[] = [];
   const sentMessages: Array<{ customType: string; content: string; display: boolean }> = [];
 
@@ -137,6 +142,13 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     registerTool(definition: PiToolDefinition) {
       tools.set(definition.name, definition);
     },
+    registerShortcut(
+      key: string,
+      // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
+      definition: { description: string; handler: (ctx: any) => void },
+    ) {
+      shortcuts.set(key, definition);
+    },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
     sendMessage(message: { customType: string; content: string; display: boolean }) {
@@ -149,6 +161,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     events,
     commands,
     tools,
+    shortcuts,
     notifications,
     sentMessages,
     userMessages,

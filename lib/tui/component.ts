@@ -50,7 +50,6 @@ export interface ManagerComponentOptions {
 
 type PromptState =
   | { kind: "new-name"; label: string; value: string }
-  | { kind: "new-base"; label: string; value: string; name: string | null }
   | { kind: "rename"; label: string; value: string; workspaceId: string }
   | { kind: "rename-session"; label: string; value: string; sessionId: string };
 
@@ -96,8 +95,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let choice: ChoiceState | null = null;
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
-  /** The diagnostics report, shown in the detail column while it is open. */
-  let details: readonly string[] | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
   let cache: { width: number; revision: number; lines: string[] } | null = null;
@@ -271,17 +268,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (current === null) return;
     prompt = null;
     switch (current.kind) {
-      case "new-name":
-        openPrompt({
-          kind: "new-base",
-          label: "New workspace base branch or commit (empty for the configured base)",
-          value: "",
-          name: current.value.trim() === "" ? null : current.value.trim(),
-        });
-        return;
-      case "new-base": {
-        const base = current.value.trim() === "" ? null : current.value.trim();
-        void runAction(() => actions.createWorkspace({ name: current.name, base }));
+      case "new-name": {
+        const name = current.value.trim() === "" ? null : current.value.trim();
+        startSwitch(() => actions.createWorkspace({ name, base: null }));
         return;
       }
       case "rename": {
@@ -440,15 +429,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
-  function moveAction(entry: ManagerEntry): void {
+  function openAction(entry: ManagerEntry): void {
     if (entry.kind !== "managed" && entry.kind !== "pinned") {
-      say(
-        false,
-        "the current conversation can only move to a managed workspace; nothing was modified.",
-      );
+      say(false, "only a managed workspace can be opened; nothing was modified.");
       return;
     }
-    void runAction(() => actions.moveConversation(entry.workspace.id));
+    startSwitch(() => actions.openWorkspace(entry.workspace.id));
   }
 
   function cleanupAction(): void {
@@ -532,20 +518,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       cleanupAction();
       return;
     }
-    if (pressedLetter(input, "V")) {
-      void track(async () => {
-        const report = await actions.diagnostics();
-        details = report.ok ? report.message.split("\n") : null;
-        notice = {
-          ok: report.ok,
-          message: report.ok
-            ? "diagnostics in the right column · V again to close"
-            : report.message,
-        };
-        changed();
-      });
-      return;
-    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
@@ -555,7 +527,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         restoreAction(entry);
         return;
       }
-      moveAction(entry);
+      openAction(entry);
     }
   }
 
@@ -648,6 +620,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "no conversation is selected; nothing was modified.");
         return;
       }
+      if (session.isCurrent) {
+        say(false, "this is the conversation you are in; nothing to resume.");
+        return;
+      }
       startSwitch(() => actions.resumeSession(session.id));
     }
   }
@@ -726,7 +702,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         choice,
         confirm: confirm === null ? null : { message: confirm.message },
         notice,
-        details,
         busy,
       });
       const lines = width < 8 ? content : frameLines(content, width, frameTitle(data, view), theme);

@@ -11,6 +11,7 @@ import { statusFacts } from "../git/status.ts";
 import type { ExternalWorktree } from "../lifecycle/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease } from "../registry/index.ts";
+import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import { errorMessage } from "./errors.ts";
 import { loadOddRows, sessionOddView } from "./odd.ts";
@@ -158,7 +159,7 @@ function loadSessions(
     if (session === null) continue;
     rows.push({
       id: session.id,
-      name: session.name ?? "(unnamed conversation)",
+      name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
       lastActivityAt: session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,

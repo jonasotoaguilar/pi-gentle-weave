@@ -127,7 +127,8 @@ export interface ManagerActions {
   archive(workspaceId: string): Promise<ActionResult>;
   /** Restore an archived workspace from its recorded branch and revision. */
   restoreWorkspace(workspaceId: string): Promise<ActionResult>;
-  moveConversation(workspaceId: string): Promise<ActionResult>;
+  /** Switch into a workspace: its latest conversation, or a new one when it has none. */
+  openWorkspace(workspaceId: string): Promise<ActionResult>;
   resumeSession(sessionId: string): Promise<ActionResult>;
   newConversation(workspaceId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
@@ -139,8 +140,6 @@ export interface ManagerActions {
   integrateIntegration(integrationId: string): Promise<ActionResult>;
   /** Drop the retained change. */
   discardIntegration(integrationId: string): Promise<ActionResult>;
-  /** The diagnostics report, as stable `key: value` lines. */
-  diagnostics(): Promise<ActionResult>;
   reload(): Promise<ManagerData>;
 }
 

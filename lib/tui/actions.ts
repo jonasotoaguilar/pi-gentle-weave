@@ -16,11 +16,9 @@ import {
   resumeWorkspace,
   suspendWorkspace,
 } from "../lifecycle/index.ts";
-import { diagnosticsLines } from "../manager.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
-import { moveConversation } from "../session/index.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
 import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
@@ -133,7 +131,7 @@ export function createManagerActions(
     return null;
   }
 
-  return {
+  const actions: ManagerActions = {
     async createWorkspace(input) {
       const missing = unavailable();
       if (missing !== null) return missing;
@@ -148,11 +146,20 @@ export function createManagerActions(
           base: input.base,
           provenance: "manual",
         });
+        if (controls !== undefined) {
+          controls.startConversation(created.id, created.displayName);
+          return {
+            ok: true,
+            message: `created workspace ${created.displayName} (branch ${
+              created.branch ?? "detached"
+            }); switching into it once this panel closes.`,
+          };
+        }
         return {
           ok: true,
           message: `created workspace ${created.displayName} at ${created.path} (branch ${
             created.branch ?? "detached"
-          }). This Pi process keeps its current directory; start Pi in the new workspace to work there.`,
+          }).`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };
@@ -244,36 +251,21 @@ export function createManagerActions(
       return { ok: outcome.ok, message: outcome.message };
     },
 
-    async moveConversation(workspaceId) {
+    async openWorkspace(workspaceId) {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
-      const fromWorkspaceId =
-        state.binding.kind === "managed"
-          ? state.binding.workspace.id
-          : registry.associations.currentWorkspaceForSession(state.sessionId);
-      if (fromWorkspaceId === null) {
-        return {
-          ok: false,
-          message:
-            "pi-workspaces: this conversation is not associated with a managed workspace, so there is nothing to move.",
-        };
+      if (workspaceId === currentWorkspaceId) {
+        return { ok: false, message: "pi-workspaces: you are already in that workspace." };
       }
-      try {
-        const result = await moveConversation({
-          registry,
-          sessionId: state.sessionId,
-          fromWorkspaceId,
-          toWorkspaceId: workspaceId,
-        });
-        if (!result.moved) return { ok: false, message: `pi-workspaces: ${result.reason}` };
-        return {
-          ok: true,
-          message: `${result.contextEvent?.message ?? result.reason} This Pi process keeps its current directory; resume the conversation in the target workspace to continue there.`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
+      const workspace = registry.workspaces.get(workspaceId);
+      if (workspace === null) {
+        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
       }
+      const data = await load();
+      const latest = data.workspaces.find((row) => row.id === workspaceId)?.sessions[0];
+      if (latest !== undefined) return await actions.resumeSession(latest.id);
+      return await actions.newConversation(workspaceId);
     },
 
     async resumeSession(sessionId) {
@@ -408,12 +400,9 @@ export function createManagerActions(
       return await decideIntegration(integrationId, "discard");
     },
 
-    async diagnostics() {
-      return { ok: true, message: diagnosticsLines(state).join("\n") };
-    },
-
     async reload() {
       return await load();
     },
   };
+  return actions;
 }

@@ -7,10 +7,15 @@ import { archiveWorkspace, createRootWorkspace } from "../../lib/lifecycle/index
 import { getLease } from "../../lib/registry/index.ts";
 import { resumeConversation, startConversationInWorkspace } from "../../lib/routing.ts";
 import type { RuntimeState } from "../../lib/runtime.ts";
-import { createManagerActions } from "../../lib/tui/index.ts";
+import {
+  createManagerActions,
+  type ManagerComponent,
+  type ManagerComponentFactory,
+} from "../../lib/tui/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
+import { plainTheme } from "./tui/helpers.ts";
 
 const SESSION_DIR_ENV = "PI_CODING_AGENT_SESSION_DIR";
 
@@ -179,5 +184,59 @@ describe("panel actions hand the switch to the command", () => {
       `resume:${join(sessionRoot, "old.jsonl")}:old work`,
       `new:${target.id}:target-work`,
     ]);
+  });
+});
+
+/**
+ * `/workspace` end to end: the real component, real keys, the real registry and a real git repo.
+ * Only the terminal is replaced, by a `ctx.ui.custom` that types the keys and waits for the panel.
+ */
+function typeIntoPanel(ctx: FakeContext, keys: readonly string[]): void {
+  (ctx.ui as unknown as { custom: unknown }).custom = async (factory: ManagerComponentFactory) => {
+    const panel = (await factory(
+      { requestRender: () => {}, terminal: { rows: 40, columns: 120 } },
+      plainTheme(),
+      { matches: () => false },
+      () => {},
+    )) as ManagerComponent;
+    for (const key of keys) panel.handleInput(key);
+    await panel.settled();
+    return undefined;
+  };
+}
+
+describe("/workspace end to end", () => {
+  it("N creates a real worktree and the session ends up running inside it", async () => {
+    const { pi, ctx } = await startSession();
+    const known = new Set(fixture.registry.workspaces.list().map((workspace) => workspace.id));
+    typeIntoPanel(ctx, ["N", "a", "l", "p", "h", "a", "\r"]);
+
+    await pi.submit("/workspace", ctx);
+
+    const created = fixture.registry.workspaces
+      .list()
+      .find((workspace) => !known.has(workspace.id));
+    expect(created?.displayName).toContain("alpha");
+    expect(existsSync(created?.path ?? "")).toBe(true);
+    const switched = ctx.switches.at(-1);
+    expect(switched?.cancelled).toBe(false);
+    const header = JSON.parse(
+      readFileSync(switched?.file ?? "", "utf8").split("\n")[0] ?? "{}",
+    ) as {
+      cwd: string;
+    };
+    expect(header.cwd).toBe(created?.path);
+    expect(pi.live.cwd).toBe(created?.path);
+  });
+
+  it("Enter on a workspace without conversations starts one there and switches", async () => {
+    const { pi, ctx } = await startSession();
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await pi.submit("/workspace", ctx);
+
+    const switched = ctx.switches.at(-1);
+    expect(switched?.cancelled).toBe(false);
+    expect(pi.live.cwd).toBe(target.path);
   });
 });

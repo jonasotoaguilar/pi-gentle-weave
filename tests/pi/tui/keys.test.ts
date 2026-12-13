@@ -22,7 +22,7 @@ const UNAVAILABLE_PI =
   "resuming a conversation needs Pi's native session switch, which this build does not provide";
 
 describe("/workspace manager key bindings", () => {
-  it("N opens a name prompt and creates a workspace with an optional name and base", async () => {
+  it("N opens one name prompt, creates the workspace and closes the panel to switch into it", async () => {
     const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
 
     view.input("N");
@@ -30,14 +30,10 @@ describe("/workspace manager key bindings", () => {
 
     for (const char of "spike") view.input(char);
     view.input(KEY.enter);
-    expect(view.render()).toContain("New workspace base");
-
-    view.input(KEY.enter);
     await view.settle();
 
-    expect(view.calls[0]).toBe("createWorkspace:spike:");
-    expect(view.render()).toContain("done");
-    expect(view.calls).toContain("reload");
+    expect(view.calls).toEqual(["createWorkspace:spike:"]);
+    expect(view.closed()).toBe(true);
   });
 
   it("N with an empty name creates an unnamed workspace and Escape cancels", async () => {
@@ -49,14 +45,13 @@ describe("/workspace manager key bindings", () => {
     expect(view.closed()).toBe(false);
 
     view.input("N");
-    view.input(KEY.enter);
     for (const char of "aim") view.input(char);
     view.input(KEY.backspace);
     view.input("n");
     view.input(KEY.enter);
     await view.settle();
 
-    expect(view.calls[0]).toBe("createWorkspace::ain");
+    expect(view.calls[0]).toBe("createWorkspace:ain:");
   });
 
   it("S confirms before suspending or reactivating", async () => {
@@ -99,7 +94,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("archive:ws-1");
   });
 
-  it("Enter moves the current conversation to the selected workspace", async () => {
+  it("Enter opens the selected workspace and closes the panel to switch into it", async () => {
     const target = workspaceRow({ id: "ws-2", displayName: "target", status: "active" });
     const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
 
@@ -107,7 +102,8 @@ describe("/workspace manager key bindings", () => {
     view.input(KEY.enter);
     await view.settle();
 
-    expect(view.calls).toContain("moveConversation:ws-2");
+    expect(view.calls).toContain("openWorkspace:ws-2");
+    expect(view.closed()).toBe(true);
   });
 
   it("C asks for a cleanup scope, previews, then confirms before executing", async () => {
@@ -277,5 +273,34 @@ describe("/workspace manager key bindings", () => {
     expect(rendered).toMatch(/Sessions\s+2/);
     expect(rendered).toContain("pending move: /tmp/next");
     expect(rendered).toMatch(/activity\s+/);
+  });
+
+  it("Enter on the conversation you are in does not reload it, and the legend does not offer it", async () => {
+    const here = workspaceRow({
+      id: "ws-here",
+      displayName: "here",
+      isCurrent: true,
+      sessions: [
+        sessionRow({ id: "s-now", name: "now", isCurrent: true }),
+        sessionRow({ id: "s-old", name: "older" }),
+      ],
+    });
+    const view = harness({
+      data: managerData({ workspaces: [here], currentWorkspaceId: "ws-here" }),
+    });
+
+    view.input(KEY.tab);
+    expect(view.render()).not.toContain("Enter resume");
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toEqual([]);
+    expect(view.closed()).toBe(false);
+    expect(view.render()).toContain("nothing to resume");
+
+    view.input(KEY.down);
+    expect(view.render()).toContain("Enter resume");
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("resumeSession:s-old");
   });
 });

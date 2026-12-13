@@ -48,7 +48,8 @@ describe("/workspace manager status filter", () => {
     expect(view.state().showExternals).toBe(false);
 
     const rendered = view.render();
-    expect(rendered).toContain("filter Active");
+    expect(rendered).toContain("Workspaces · Active 1");
+    expect(rendered).not.toContain("filter Active");
     expect(rendered).toContain(ACTIVE.displayName);
     expect(rendered).not.toContain(PROVISIONAL.displayName);
     expect(rendered).not.toContain(SUSPENDED.displayName);
@@ -67,7 +68,7 @@ describe("/workspace manager status filter", () => {
     expect(seen).toEqual(["active", "provisional", "suspended", "active", "provisional"]);
     const rendered = view.render();
     expect(rendered).not.toMatch(/\bAll\b/);
-    expect(rendered).toContain("filter Provisional");
+    expect(rendered).toContain("Workspaces · Provisional 1");
     expect(rendered).toContain(PROVISIONAL.displayName);
     expect(rendered).not.toContain(ACTIVE.displayName);
   });
@@ -76,7 +77,7 @@ describe("/workspace manager status filter", () => {
     const view = harness({ data: managerData({ workspaces: [MANUAL_UNNAMED, PROVISIONAL] }) });
 
     const rendered = view.render();
-    expect(rendered).toContain("Active (1)");
+    expect(rendered).toContain("Workspaces · Active 1");
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
     expect(rendered).not.toContain(PROVISIONAL.displayName);
   });
@@ -274,7 +275,7 @@ describe("/workspace manager focus and action bar", () => {
     expect(workspacesBar).toContain("F filter");
     expect(workspacesBar).toContain("A externals");
     expect(workspacesBar).toContain("S suspend");
-    expect(workspacesBar).toContain("Enter move conversation");
+    expect(workspacesBar).toContain("Enter open");
     expect(workspacesBar).toContain("R rename");
     expect(workspacesBar).toContain("D archive");
     expect(workspacesBar).toContain("C cleanup");

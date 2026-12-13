@@ -240,6 +240,11 @@ export interface PiHost {
   ): () => void;
   registerCommand(name: string, definition: PiCommandDefinition): void;
   registerTool(definition: PiToolDefinition): void;
+  /** Bind a key; optional because not every host or fake exposes shortcuts. */
+  registerShortcut?(
+    shortcut: string,
+    definition: { description: string; handler: (ctx: PiContext & { isIdle?(): boolean }) => void },
+  ): void;
   /**
    * Submit a user message. With `expandPromptTemplates` a `/command` text runs the extension
    * command, which is how an `input` handler (whose context has no `switchSession`) reaches one.

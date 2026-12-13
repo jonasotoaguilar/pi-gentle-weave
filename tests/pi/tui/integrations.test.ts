@@ -75,20 +75,4 @@ describe("/workspace pending integrations group", () => {
     expect(view.calls).toEqual([]);
     expect(view.render()).toContain("press I to integrate it or X to discard it");
   });
-
-  it("V shows the diagnostics report in the detail column and changes nothing", async () => {
-    const view = harness({
-      data: withPending(),
-      actionResults: {
-        diagnostics: { ok: true, message: "pi-workspaces status\nbinding: primary(unbound)" },
-      },
-    });
-
-    view.input("V");
-    await view.settle();
-
-    expect(view.calls).toContain("diagnostics");
-    expect(view.render()).toContain("Diagnostics");
-    expect(view.render()).toContain("binding: primary(unbound)");
-  });
 });

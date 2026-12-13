@@ -150,7 +150,6 @@ export function visibleEntries(
   if (data.workspaces.length === 0) {
     group("no managed workspaces in this repository · press N to create one");
   } else {
-    group(`${FILTER_LABELS[filter]} (${matched.length})`);
     for (const workspace of matched) {
       push(
         { kind: "managed", workspace },
@@ -196,7 +195,7 @@ export function visibleEntries(
       const action =
         workspace.status === "archived"
           ? "Enter restores it from its recorded branch and revision"
-          : "Enter reports why it cannot be restored · recovery actions: V shows diagnostics";
+          : "Enter reports why it cannot be restored";
       push({ kind: "recovery", workspace }, `${workspaceSummary(workspace, now)} · ${action}`, {
         ...workspaceRow(workspace, now),
         tail: workspace.status,
@@ -258,8 +257,6 @@ export interface RenderInput {
   choice?: { title: string; options: readonly string[]; index: number } | null;
   confirm?: { message: string } | null;
   notice?: { ok: boolean; message: string } | null;
-  /** Diagnostics report lines shown in the detail column. */
-  details?: readonly string[] | null;
   busy?: boolean;
 }
 
@@ -268,7 +265,7 @@ type Role = Parameters<ManagerTheme["fg"]>[0];
 /** Rows the body adds around the list viewport (detail block of the right column). */
 export const BODY_EXTRA_ROWS = 10;
 const DETAIL_ROWS = 10;
-const MIN_BODY_ROWS = 12;
+const MIN_BODY_ROWS = 18;
 
 /** Rows the workspace list shows: the whole body minus one scroll hint. */
 export const workspaceWindow = (viewport: number): number => viewport + BODY_EXTRA_ROWS - 1;
@@ -288,8 +285,11 @@ export function frameTitle(
     data.workspaces.find(
       (workspace) => workspace.id === data.currentWorkspaceId || workspace.isCurrent,
     )?.displayName ?? null;
+  const shown = data.workspaces
+    .filter((workspace) => workspace.status !== "archived" && workspace.status !== "missing")
+    .filter((workspace) => matchesStatusFilter(workspace.status, view.filter)).length;
   const parts = [
-    FILTER_LABELS[view.filter],
+    `${FILTER_LABELS[view.filter]} ${shown}`,
     ...(view.showExternals ? ["externals"] : []),
     current === null ? "primary checkout" : current,
   ];
@@ -412,11 +412,6 @@ function finish(lines: string[], width: number): string[] {
   return lines.map((line) => truncateToWidth(line, width, "…"));
 }
 
-/** A pane title: the focused pane is bright, the other recedes. */
-function paneTitle(text: string, focused: boolean, theme: ManagerTheme): string {
-  return focused ? theme.bold(paint(theme, "text", text)) : paint(theme, "dim", text);
-}
-
 /** A section header in the IDE vocabulary: `▾ NAME  count`. */
 function sectionHeader(theme: ManagerTheme, name: string, count: number | null): string {
   const suffix = count === null ? "" : `  ${count}`;
@@ -506,17 +501,6 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const { theme, view, now } = input;
   const viewport = input.viewport ?? DEFAULT_VIEWPORT;
   const lines: string[] = [];
-  const details = input.details;
-  if (details !== null && details !== undefined) {
-    const room = viewport + BODY_EXTRA_ROWS - 3;
-    lines.push(paneTitle("Diagnostics", false, theme));
-    for (const line of details.slice(0, room)) lines.push(line);
-    if (details.length > room) {
-      lines.push(paint(theme, "dim", `(${details.length - room} more lines)`));
-    }
-    return lines;
-  }
-
   if (focused?.kind === "external") {
     lines.push(paint(theme, "muted", "unmanaged external worktree; sessions are not tracked here"));
     return lines;
@@ -619,7 +603,10 @@ function sessionLine(
       glyph: session.isCurrent ? "●" : "·",
       role: session.isCurrent ? "success" : "dim",
       name,
-      tail: `${formatAge(now, session.lastActivityAt)} · ODD ${session.odd.text}`,
+      tail:
+        session.odd.kind === "current"
+          ? `${formatAge(now, session.lastActivityAt)} · ODD ${session.odd.text}`
+          : formatAge(now, session.lastActivityAt),
     },
     selected,
   );
@@ -628,8 +615,19 @@ function sessionLine(
 /** The key legend follows focus; a session row never advertises workspace-only actions. */
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
+    const selected =
+      focused === null || focused.kind === "external" || focused.kind === "integration"
+        ? null
+        : (focused.workspace.sessions[view.sessionIndex] ?? null);
+    const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
     return [
-      "N new conversation · Enter resume · R rename conversation · Tab workspaces · Esc close",
+      [
+        "N new conversation",
+        ...resume,
+        "R rename conversation",
+        "Tab workspaces",
+        "Esc close",
+      ].join(" · "),
     ];
   }
   if (focused?.kind === "integration") {
@@ -637,8 +635,8 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
   }
   const lifecycle = [
     "N new",
-    `F filter ${FILTER_LABELS[view.filter]}`,
-    `A externals ${view.showExternals ? "on" : "off"}`,
+    "F filter",
+    "A externals",
     `S ${
       focused !== null && focused.kind !== "external" && focused.workspace.status === "suspended"
         ? "activate"
@@ -646,11 +644,10 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     }`,
   ].join(" · ");
   const operations = [
-    focused?.kind === "recovery" ? "Enter restore" : "Enter move conversation",
+    focused?.kind === "recovery" ? "Enter restore" : "Enter open",
     "R rename",
     "D archive",
     "C cleanup",
-    "V diagnostics",
     "Tab sessions",
     "Esc close",
   ].join(" · ");
@@ -722,14 +719,14 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
   }
   const choice = input.choice;
   if (choice !== null && choice !== undefined) {
-    const options = choice.options
-      .map((option, index) =>
+    lines.push(paint(theme, "accent", `${choice.title}:`));
+    for (const [index, option] of choice.options.entries()) {
+      lines.push(
         index === choice.index
-          ? keyCap(theme, `▸ ${option}`)
-          : paint(theme, "muted", `  ${option}`),
-      )
-      .join("   ");
-    lines.push(`${paint(theme, "accent", `${choice.title}:`)} ${options}`);
+          ? `${keyCap(theme, "▸")} ${theme.bold(paint(theme, "text", option))}`
+          : `  ${paint(theme, "muted", option)}`,
+      );
+    }
     lines.push(legendRow(theme, "↑/↓ select · Enter continue · Esc cancel"));
     return lines;
   }

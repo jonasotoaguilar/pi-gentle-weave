@@ -57,7 +57,7 @@ function customUi(ctx: PiContext): CustomUi | null {
  * so the header, the detail block, the footer and the frame must fit inside what is left.
  */
 function viewportFor(rows: number): number {
-  return Math.max(3, Math.min(12, Math.floor(rows * 0.85) - 17));
+  return Math.max(3, Math.min(20, Math.floor(rows * 0.9) - 17));
 }
 
 export function createWorkspaceManager(context: WorkspaceManagerContext): WorkspaceManager {
@@ -119,7 +119,7 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           {
             overlay: true,
             blocked: { kind: "question", message: "workspace manager" },
-            overlayOptions: { anchor: "center", width: "90%", minWidth: 60, maxHeight: "85%" },
+            overlayOptions: { anchor: "center", width: "92%", minWidth: 60, maxHeight: "92%" },
           },
         );
       } catch (error) {
@@ -202,7 +202,7 @@ function describeDiscovery(discovery: DiscoveryState): string {
 }
 
 /**
- * The diagnostics report the `/workspace` panel shows on `V`: the structured report from
+ * The diagnostics report `/workspace-status` prints: the structured report from
  * `lib/diagnostics/`, rendered as stable `key: value` lines.
  */
 export function diagnosticsLines(state: RuntimeState): string[] {
@@ -258,6 +258,6 @@ export function diagnosticsLines(state: RuntimeState): string[] {
     }`,
     `discovery: ${describeDiscovery(state.discovery)}`,
     ...renderDiagnostics(report),
-    "recovery actions: send a prompt to create and route a provisional workspace automatically; /workspace opens the manager, where N creates a workspace, Enter on a recovery row restores one, C previews the scoped cleanup and V shows this report.",
+    "recovery actions: send a prompt to create and route a provisional workspace automatically; /workspace (alt+w) opens the manager, where N creates a workspace and switches into it, Enter opens one, Enter on a recovery row restores it and C previews the scoped cleanup.",
   ];
 }
