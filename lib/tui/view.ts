@@ -273,7 +273,7 @@ export function visibleEntries(
     view.tab === "archived" ? { kind: "recovery", workspace } : { kind: "managed", workspace };
   const row = (workspace: WorkspaceRow): EntryRow => ({
     ...workspaceRow(workspace, now),
-    ...(view.tab === "archived" ? { tail: workspace.status } : {}),
+    ...(workspace.status === "missing" ? { tail: "missing" } : {}),
   });
   // ODD rows first, then the rest (loader order within each part).
   const ordered = (list: WorkspaceRow[]): WorkspaceRow[] => [
@@ -511,7 +511,7 @@ export function renderManager(input: RenderInput): string[] {
       ),
     );
   } else {
-    const leftWidth = Math.max(24, Math.floor((width - COLUMN_GAP.length) * 0.42));
+    const leftWidth = Math.max(24, Math.floor((width - COLUMN_GAP.length) * 0.46));
     const rightWidth = Math.max(10, width - leftWidth - COLUMN_GAP.length);
     const left = fitRows(workspaceColumn(input, list, focused, leftWidth), bodyRows);
     const right = fitRows(sessionColumn(input, focused, rightWidth), bodyRows);
@@ -674,9 +674,14 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const dirty = workspace.dirty === null ? "state unknown" : workspace.dirty ? "dirty" : "clean";
   const stateWord = workspace.agentState ?? workspace.status;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
-  lines.push(
-    `${paint(theme, state.role, state.glyph)} ${stateWord} ${paint(theme, "dim", `· ${dirty}`)}`,
-  );
+  if (workspace.status === "missing") {
+    lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
+  } else if (workspace.status !== "archived") {
+    // An archived workspace has no live directory: its tab already says what it is.
+    lines.push(
+      `${paint(theme, state.role, state.glyph)} ${stateWord} ${paint(theme, "dim", `· ${dirty}`)}`,
+    );
+  }
   if ((workspace.delegationCount ?? 0) > 0) {
     const count = workspace.delegationCount ?? 0;
     lines.push(
@@ -704,10 +709,11 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   }
 
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;
+  const sessionCount = workspace.sessions.length === 0 ? null : workspace.sessions.length;
   lines.push(
     view.pane === "sessions"
-      ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(workspace.sessions.length))}`
-      : sectionHeader(theme, "Sessions", workspace.sessions.length),
+      ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(sessionCount ?? ""))}`
+      : sectionHeader(theme, "Sessions", sessionCount),
   );
 
   const sessionLines =

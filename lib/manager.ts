@@ -56,6 +56,9 @@ function customUi(ctx: PiContext): CustomUi | null {
  * Rows the lists may use: the overlay is capped at 85% of the terminal and Pi clips from the end,
  * so the header, the detail block, the footer and the frame must fit inside what is left.
  */
+/** Columns the panel asks for; the host clamps it to a narrower terminal. */
+const PANEL_WIDTH = 112;
+
 function viewportFor(rows: number): number {
   return Math.max(3, Math.min(20, Math.floor(rows * 0.9) - 17));
 }
@@ -119,7 +122,14 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           {
             overlay: true,
             blocked: { kind: "question", message: "workspace manager" },
-            overlayOptions: { anchor: "center", width: "92%", minWidth: 60, maxHeight: "92%" },
+            // As wide as the list and the detail column need, not the terminal; the height follows the
+            // content up to what the terminal leaves.
+            overlayOptions: {
+              anchor: "center",
+              width: PANEL_WIDTH,
+              minWidth: 60,
+              maxHeight: "92%",
+            },
           },
         );
       } catch (error) {
