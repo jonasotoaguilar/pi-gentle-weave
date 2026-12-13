@@ -172,6 +172,72 @@ depends on something to verify against real Pi.
 38. The pending move is plain data (workspace id, session file) because `withSession` runs after the old
     session shut down. **OK.**
 
+### I. Worktrees the agent creates itself
+`odd-worktree` is installed next to this plugin (the sidebar shows both) and its prompt tells the model to
+`worktree_create` before the first write; any model can also run `git worktree add` through `bash`.
+39. **One worktree created before anything is written.** Detect by effect: after every `bash` result and
+    after a `worktree_create` result, compare `git worktree list --porcelain` with the known set. A new
+    entry is **adopted in place**: registered in our registry (provenance `adopted`, no ODD yet) and in
+    Gentle Shell's session registry. It is never renamed or moved: the model already holds that path, and
+    `git worktree move` would break its next command. The next tool result gets one appended line saying
+    so (we already patch results, `extensions/pi-workspaces.ts:166`). The session does not move yet.
+40. **The first write into an adopted worktree decides the home.** A write by absolute path into it from a
+    primary-cwd session starts a pending move to that worktree; an ODD written there gives it its
+    identity. So "the agent made the worktree first" and "we made it" converge on the same flow.
+41. **Several worktrees before the first write.** All are adopted. The home is the first one written into.
+    The others stay adopted-without-ODD and are normally worked by subagents (`workspace_root`), which is
+    how `odd-worktree` structures parallel work; a session still has one home.
+42. **The agent creates one with `workspace_root` delegation in mind.** The delegation interceptor already
+    registers an explicit `workspace_root` as a workspace; that stays, now as a sibling ODD workspace, not a
+    child, when it names an existing ODD worktree.
+43. **Name collision with a worktree it just created** (same slug, different path): refuse ours, adopt the
+    existing one. **OK.**
+44. **A worktree made by hand outside any session** (not by an agent): stays an external row, adopted only
+    on request (exists today).
+45. **Coexistence with `odd-worktree`**: both would try to move the session (`/warp` versus our settle
+    move). Rule: a session already inside a registered worktree is never moved by us, and a worktree that
+    package created is adopted in place. **Decision**, see section 6.
+
+### J. A session that already has a home
+46. **In worktree A the agent creates worktree B for different work.** Adopt B (scenario 39). The session
+    stays in A: its cwd cannot change without a fork, and nothing in B has an ODD yet. B becomes the home
+    only through rule 2 below.
+47. **In worktree A, after finishing, a different request makes the agent write a NEW ODD.** The new ODD is
+    created in a new worktree and the session is forked into it. The fork copies the history; the original
+    session stays associated with A and can be resumed there. **Base: the configured base ref (the default
+    branch), never A's branch.** An ODD ships as its own PR. Basing on A is the exception, and today
+    nothing can say "this depends on A"; the move message states the base and how to base on another ref.
+48. **In worktree A the agent edits an ODD that belongs to C.** No move: the session already has a home.
+    Associate the ODD (`associatedOdds`, as `bindOdd` does) and take C's writer lease only if it writes
+    there. **Decision.**
+49. **In A the agent edits a finished ODD that has no worktree** (a stale status line). Associate, do not
+    spawn a worktree: only an ODD **created** (new file) or an ODD edited from the primary checkout creates
+    one. **OK.**
+50. **Two new ODDs created in one turn.** The first creates the home; the second is adopted as a sibling and
+    reported. The next created ODD in a later turn forks again. **OK.**
+51. **A leaves its cwd**: the ODD is merged and the worktree removed by the agent while the session is
+    in it (`git worktree remove`). The cwd vanishes under Pi. Reconcile marks the workspace `missing`; the
+    next `session_start` warns and the panel offers recovery. **OK, needs a test.**
+
+### K. Home transitions (the rule table)
+
+| Event | Session in | Action |
+|---|---|---|
+| ODD **created** | primary | create workspace from the base ref, redirect the write, fork into it |
+| ODD **created** | worktree A (other ODD) | same, from the base ref; A and its session stay |
+| ODD **edited**, owned by W | primary | redirect to W, fork into W (resume) |
+| ODD **edited**, owned by C | worktree A | associate; lease C only when writing there; no move |
+| ODD **edited**, no owner | worktree A | associate only |
+| Write by absolute path into an adopted/owned worktree | primary | pending move to it |
+| `git worktree add` or `worktree_create` result | any | adopt in place, notify, no move |
+| Write without an ODD | primary | block, tell the model to write the ODD first |
+| Write without an ODD | worktree (home) | allowed: it is that ODD's work |
+| Any tool call while a move is pending | primary | block with `terminate:true` |
+
+A session has one **home** (its cwd and writer lease). Other workspaces it touches are **adopted** or
+**associated**: Gentle Shell already supports several registered worktrees per session, so the registry
+side exists; our writer lease today is a single slot (`state.lease`) and has to become a set.
+
 ## 5. Proposed design
 
 **Unit.** One workspace per ODD. Identity is a stable id; the ODD path (with aliases), slug, branch and
@@ -220,10 +286,14 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
    as fallback, after the spikes.
 4. **`N` in the panel.** New ODD: asks for a title, creates worktree, branch and a document skeleton from
    the feature-document format. Or remove `N` and let the agent create ODDs. Recommended: keep it.
+6. **New ODD while in a worktree.** Fork from the base ref (default branch), keeping A with its session.
+   Recommended. Alternative: base on A's branch when A is unmerged.
+7. **`odd-worktree` installed.** Adopt the worktrees it creates and never move a session that is already in a
+   registered worktree. Alternative: make this plugin refuse to load next to it.
 5. **Windows.** Gentle Shell supports it; the pid-reuse marker here is Linux-only. Keep Linux-only for now
    and say so, or take `updatedAt` freshness from `agent-status` as the liveness proof on every platform.
 
-## 7. Spikes before building
+## 7. Spikes (done, results in `odd/tasks/odd-workspaces.md` L5-L7)
 
 1. A `write` whose `event.input.path` is rewritten in a `tool_call` handler lands in the new path, and
    an `edit` behaves the same.
@@ -233,3 +303,18 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
    writes outside the project root are allowed.
 4. `pi.sendMessage` with `customType` and `display:true` renders for the user and reaches the model.
 5. The config-home path for `agent-status` and that an extension can read it.
+
+### Spike results that change the design
+- Rewriting `event.input.path` works for `write` and `edit` on a real Pi process; the model sees the
+  rewritten absolute path in the result. `edit` matches `oldText` against the rewritten file.
+- `terminate:true` ends the turn **only when every result in the batch terminates**. If a sibling call
+  succeeded, the model gets one more request and sees the block reason. While a move is pending, block
+  **every** tool call (reads too) with `terminate:true`, not only writes.
+- The move dispatched at `agent_settled` runs exactly once, `switchSession` works and `withSession` runs
+  once; the next tool call runs in the new cwd. Verified in RPC mode only; print mode cannot host it.
+- `sendMessage` custom messages persist (`custom_message`, `display:true`) but reach the model as plain
+  `user` messages (type stripped). `triggerTurn:true` starts a turn when idle and the call does not return
+  until that turn settles: never `await` it inside `withSession`; use `triggerTurn:false` plus the
+  continue prompt, or fire it without awaiting.
+- Not verified: TUI rendering of `display:true`; a switch into a file written by `forkFrom`; behavior with
+  a slow real model.

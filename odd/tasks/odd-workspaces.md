@@ -18,12 +18,22 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 
 | ID | Specs | Route | Commit |
 |----|-------|-------|--------|
-| SP1 | S2 | spike: a `write`/`edit` whose `event.input.path` is rewritten in `tool_call` lands in the new path (real Pi process, scripted provider) | |
-| SP2 | S2, S5 | spike: guard block with `terminate:true` ends the turn; a move command dispatched at `agent_settled` switches session once and delivers the message | |
+| SP1 | S2 | spike: a `write`/`edit` whose `event.input.path` is rewritten in `tool_call` lands in the new path (real Pi process, scripted provider) | done (L7) |
+| SP2 | S2, S5 | spike: guard block with `terminate:true` ends the turn; a move command dispatched at `agent_settled` switches session once and delivers the message | done (L7) |
 | SP3 | S2 | spike: how an extension registers a worktree with Gentle Shell's session registry (`session_worktree_register`) | done (L5) |
-| SP4 | S5 | spike: `pi.sendMessage` with `customType` and `display:true` renders and reaches the model | |
+| SP4 | S5 | spike: `pi.sendMessage` with `customType` and `display:true` renders and reaches the model | done (L7, TUI render unverified) |
 | SP5 | S8 | spike: `agent-status` config-home path and freshness, readable from an extension | done (L6) |
-| T1 | S1-S9 | implementation spec, after the spikes | |
+| I1 | S1, S3 | registry: ODD key and aliases to workspace lookup, `adopted` provenance, a writer-lease set per session | |
+| I2 | S2, S3 | create-or-reuse an ODD workspace under the repo lock (worktree and branch from the slug, base ref) | |
+| I3 | S2, S3, S4 | `tool_call` on write/edit of an ODD path or of a path inside an owned/adopted worktree: resolve, register with Gentle Shell, rewrite the path, record the pending move | |
+| I4 | S2 | pending move: block every tool call with `terminate:true`; `agent_settled` dispatches the move; fork with history, switch, message once | |
+| I5 | S5 | the moved message: `ui.notify` plus a custom message, continue prompt not awaited | |
+| I6 | S4 | adoption by effect: worktree list diff after bash and `worktree_create`, baseline scan fallback that carries only a new ODD file | |
+| I7 | S9 | guard rework: primary writes without an ODD are blocked with a message naming the next step | |
+| I8 | S6 | delegation: sub-workspaces carry the parent's ODD; explicit `workspace_root` of an ODD worktree is a sibling | |
+| I9 | S7 | `gentle-pi` requirement: probe at `session_start` and `before_agent_start`, warn once | |
+| I10 | S8, S1 | panel: ODD rows, sessions with working/idle from `agent-status`, open ODD, N new ODD | |
+| I11 | S6 | remove first-prompt routing and the provisional lifecycle; migrate tests, docs and PRD | |
 
 ## Log
 
@@ -33,3 +43,5 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 - L4: user, verbatim: "ese es un escenario pero te dije que pienses y analisis los posibles mas, entiendas como trabaja gentle shell y el agente pi"
 - L5: SP3 result (read from gentle-shell, verified in code). The session worktree registry is session data, not a global store: an extension registers a worktree by `pi.appendEntry("gentle-pi.session-worktree/v1", {sessionId, root, evidence})` and `pi.events.emit("gentle-pi:session-worktree-changed", {sessionId})`; the root must be a canonical absolute path in the same clone (same git common dir as the session cwd). The outside-root safety guard in `extensions/gentle-ai.ts` (`confirmOutsidePath`) allows any path inside a registered root, so registering the worktree before the redirected write avoids the consent prompt. New sessions and forks do not inherit registrations, but a session whose cwd is the worktree registers it itself. Evidence: `lib/session-worktree-registry.ts:124-215`, `extensions/gentle-ai.ts:13520-13560`.
 - L6: SP5 result (verified on this machine). Sessions publish `<config home>/agent-status/<sha256(session id)>.json` with `state` working|blocked|idle, `pid`, `cwd`, `task.title`, `updatedAt` (UTC, refreshed within 10 s). Config home resolves as `GENTLE_PI_CONFIG_HOME`, else `GENTLE_SHELL_CONFIG_HOME` (set by the launcher, here `~/.gentle-shell/gentle-ai`), else `~/.pi/gentle-ai`. Two homes exist on this machine because plain `pi` and the launcher differ, so the panel must read the home the current process resolves. Observed: this session `working` with the in-progress todo as title; another `idle`. Evidence: `lib/agent-home.ts`, `lib/gentle-shell-bundled.ts:231`, `docs/agent-status.md`.
+- L7: SP1, SP2, SP4 results (worker `mxl6fd2v-4-6hrt`, harness `scripts/spikes/run-spikes.sh`, re-run by the parent: 14 checks PASS). Path rewrite works for write and edit; `terminate:true` ends the loop only when every result in the batch terminates; the move at `agent_settled` runs once and the next tool runs in the new cwd (RPC mode); custom messages persist with `display:true` but reach the model as plain user messages, and `await sendMessage(..., {triggerTurn:true})` blocks until that turn settles. Unverified: TUI rendering, switch into a `forkFrom` file, slow models.
+- L8: user, verbatim: "otra escenario a considera es que el agente cree el worktree, por ejemplo se le pasa una tarea muy grande y decide trabajarla en uno o mas worktrees, como lo manejamos ahi? detectamos los worktrees? porque con este mecanismo es un worktree por sesion no se podria worktree en paralelo en una sesion. Si fuera que crea primero con tool bash un solo worktree habria que ver si lo detectamos y reclamamos o lo movemos/modfiicamos a nuestro formatos/rutas y le avisamos en el output de la tool y movemos la sesion altiro ahi? hay que ver eso que pasa si crea un worktree primero o si crea mas de uno antes de comenzar a escribir. Otro escenario es si ya esta en un worktree, pero crea otro porque piensa que corresponde a trabajo disitnto que va en un worktree nuevo, que hacemos? la movemos denuevo, bloqueamos? O si durantes la sesion worktree asocidiada a su odd tras terminar el paso otro pedido, y detecta que es algo diferente y redacta un nuevo odd, que hacemos? la movemos al nuevo? nace de main o de esa. faltan escenario que contemplar todabia". Handled in analysis scenarios 39-51 and the rule table; two open decisions (base for a new ODD, coexistence with odd-worktree).
