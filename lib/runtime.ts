@@ -14,6 +14,7 @@ import type { SessionDirectory } from "./discovery.ts";
 import type { ReconcileResult } from "./lifecycle/index.ts";
 import { livenessReasons } from "./lifecycle/index.ts";
 import type { Registry } from "./registry/index.ts";
+import type { RequirementsResult } from "./requirements.ts";
 import type { DelegationId, WorkspaceRecord } from "./types.ts";
 
 export interface RuntimeRepository {
@@ -89,6 +90,12 @@ export interface RuntimeState {
   readonly sessionDirectory: SessionDirectory | null;
   /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
   readonly discovery: DiscoveryState;
+  /**
+   * Gentle Shell requirement verdict (I9), recorded by bootstrap on both state paths and
+   * refreshed at `before_agent_start`. Optional only because test-constructed states never
+   * probe; absent means "not probed", which consumers treat as available.
+   */
+  requirements?: RequirementsResult;
   binding: SessionBinding;
   /** Writer leases held by this session, by workspace id (home plus extras; see `lease-set.ts`). */
   leases: Map<string, number>;

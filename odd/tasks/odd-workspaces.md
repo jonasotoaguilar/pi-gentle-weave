@@ -33,7 +33,7 @@ Refocus pi-workspaces so a workspace is an ODD (`odd/tasks/<feature>.md`), for G
 | I6 | S4, S10 | adoption by effect: worktree list diff after bash, baseline scan fallback that carries only a new ODD file | done |
 | I7 | S9 | guard rework: primary writes without an ODD are blocked with a message naming the next step | done |
 | I8 | S6 | delegation: sub-workspaces carry the parent's ODD; explicit `workspace_root` of an ODD worktree is a sibling | |
-| I9 | S7 | `gentle-pi` requirement: probe at `session_start` and `before_agent_start`, warn once | |
+| I9 | S7 | `gentle-pi` requirement: probe at `session_start` and `before_agent_start`, warn once | done |
 | I10 | S8, S1 | panel: ODD rows, sessions with working/idle from `agent-status`, open ODD, N new ODD | |
 | I11 | S6 | remove first-prompt routing and the provisional lifecycle; migrate tests, docs and PRD | |
 | I12 | S2, S7 | prompt: the model-facing section (automatic worktrees, ODD first, no manual `git worktree add`, delegate with `workspace_root`) | |

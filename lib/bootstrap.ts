@@ -23,6 +23,7 @@ import {
   openRegistry,
   processStartMarker,
 } from "./registry/index.ts";
+import { checkRequirements, type RequirementsHost } from "./requirements.ts";
 import { consumeRoutedSession } from "./routing.ts";
 import {
   boundNotice,
@@ -45,6 +46,11 @@ export interface BootstrapInput {
   settings?: unknown;
   /** Durable state directory; defaults to `PI_WORKSPACES_STATE_DIR` or the user state dir. */
   stateDir?: string;
+  /**
+   * Host probed for the Gentle Shell surfaces (I9). The extension passes its Pi host;
+   * without one no probe runs and the verdict is available/not-degraded.
+   */
+  host?: RequirementsHost;
 }
 
 export interface BootstrapResult {
@@ -100,6 +106,12 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
   // A session this process just routed inherits its workspace from the route: the association and
   // the writer lease were recorded before the switch, so its start repeats neither.
   const routed = consumeRoutedSession(sessionId);
+  // Gentle Shell requirement (I9): probed once here and recorded on both state paths below;
+  // a disabled config short-circuits inside checkRequirements without touching the host.
+  const requirements =
+    input.host === undefined
+      ? { available: true, missing: [] as string[], degraded: false }
+      : checkRequirements({ host: input.host, config: input.config });
 
   let repository: RuntimeState["repository"] = null;
   let registry: Registry | null = null;
@@ -159,6 +171,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         skipped: 0,
         unavailable: "the repository could not be resolved for this session",
       },
+      requirements,
       binding: { kind: "unavailable", reason },
       leases: new Map<string, number>(),
       pendingMove: null,
@@ -224,6 +237,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     sessionId,
     sessionDirectory,
     discovery,
+    requirements,
     binding,
     leases: new Map<string, number>(),
     pendingMove: null,

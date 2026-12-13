@@ -27,7 +27,7 @@ import {
   adoptionScanDue,
   scanForAdoptedWorktrees,
 } from "../lib/adoption.ts";
-import type { PiContext, PiHost, PiNotice } from "../lib/api.ts";
+import type { PiContext, PiHost, PiNotice, PiToolInfo } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
@@ -40,6 +40,7 @@ import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
+import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import {
   createMoveSlot,
   createPromptSlot,
@@ -82,6 +83,45 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     ctx.ui.notify(notice.message, notice.kind);
   }
 
+  /** Tool inventory, read tolerantly: a throwing host inventory is an empty one, never a crash. */
+  function safeTools(): readonly PiToolInfo[] {
+    try {
+      const tools = host.getAllTools();
+      return Array.isArray(tools) ? tools : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Whether the recorded verdict (I9) puts this session in degraded mode. */
+  function degraded(): boolean {
+    return state?.requirements?.degraded === true;
+  }
+
+  /**
+   * Re-probe Gentle Shell (I9): the adapter's tool inventory can change between turns as
+   * extensions load or unload, so the verdict is refreshed here and at session_start.
+   * A missing Gentle Shell warns exactly once per session through the notice port.
+   */
+  function warnGentleShellMissing(ctx: PiContext, result: RequirementsResult): void {
+    const missing = result.missing.length === 0 ? "" : ` Missing: ${result.missing.join(", ")}.`;
+    notifyOnce(ctx, "gentle-shell-missing", {
+      kind: "warning",
+      message:
+        "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so this session is read-only for writes in the primary checkout. Install Gentle Shell or run Pi through the Gentle Shell launcher." +
+        missing,
+    });
+  }
+
+  function refreshRequirements(ctx: PiContext): RequirementsResult | null {
+    if (state === null) return null;
+    const result = checkRequirements({ host, config: state.config });
+    state.requirements = result;
+    state.adapter.discover(delegationToolDescriptors(safeTools()));
+    if (result.degraded) warnGentleShellMissing(ctx, result);
+    return result;
+  }
+
   /** Renew every held writer lease; a lost lease drops only its entry and disables writes behind it. */
   function renewLease(ctx: PiContext): void {
     if (state === null || state.registry === null || state.leases.size === 0) return;
@@ -109,17 +149,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (!config.enabled) return;
 
     const adapter = createGentleShellAdapter();
-    adapter.discover(delegationToolDescriptors(host.getAllTools()));
+    adapter.discover(delegationToolDescriptors(safeTools()));
     try {
       const boot = await bootstrapSession({
         ctx,
         config,
         adapter,
         settings: host.getSettings(),
+        host,
         ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
       });
       state = boot.state;
       emit(ctx, boot.notices);
+      // Bootstrap already probed (I9) and recorded the verdict on state; warn once here,
+      // through the same once-per-session notice port as the before_agent_start re-probe.
+      if (state.requirements?.degraded === true) {
+        warnGentleShellMissing(ctx, state.requirements);
+      }
     } catch (error) {
       closeState();
       ctx.ui.notify(
@@ -143,7 +189,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (state === null) return;
     // Adoption by effect (I6) runs first, behind the cheap gate, and never touches a pending
     // move: when both happen in one turn the move still wins and adoption only registers.
-    const scanDue = adoptionScanDue(state);
+    const scanDue = !degraded() && adoptionScanDue(state);
     state.bashTouched = false;
     state.toolTouched = false;
     if (scanDue) {
@@ -153,14 +199,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         // The scan swallows its own failures; a host failure here changes nothing either.
       }
     }
-    dispatchPendingMove({
-      state,
-      slot: moveSlot,
-      send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
-    });
+    if (!degraded()) {
+      dispatchPendingMove({
+        state,
+        slot: moveSlot,
+        send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
+      });
+    }
   });
 
   host.on("input", (event, ctx) => {
+    // Degraded (I9): no routing either; the prompt continues in place with no workspace created.
+    if (degraded()) return undefined;
     return holdFirstPrompt({
       event,
       state,
@@ -172,6 +222,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("before_agent_start", (event, ctx) => {
     if (state === null) return undefined;
+    if (refreshRequirements(ctx)?.degraded === true) return undefined;
     renewLease(ctx);
     const injected = orchestratorInjection({
       enabled: true,
@@ -206,14 +257,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
     // The ODD route runs next: a handled call redirects the write before the tool runs and
     // skips the guard for that call (I3); the resulting move switches at `agent_settled` (I4).
-    const routed = await routeOddWrite({
-      state,
-      toolName: event.toolName,
-      toolInput: event.input,
-      toolCallId: event.toolCallId,
-      cwd: ctx.cwd,
-      host: oddWriteHost(host),
-    });
+    const routed = degraded()
+      ? undefined
+      : await routeOddWrite({
+          state,
+          toolName: event.toolName,
+          toolInput: event.input,
+          toolCallId: event.toolCallId,
+          cwd: ctx.cwd,
+          host: oddWriteHost(host),
+        });
     if (routed !== undefined) {
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
