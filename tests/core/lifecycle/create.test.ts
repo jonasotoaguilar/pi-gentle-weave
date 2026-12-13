@@ -65,14 +65,14 @@ describe("createRootWorkspace", () => {
     expect(failed).toHaveLength(1);
     const record = failed[0];
     expect(record?.path).toBe(
-      join(h.root, "repo-worktrees", `workspace-${shortId(record?.id ?? "")}`),
+      join(h.root, ".pi-worktrees", "repo", `workspace-${shortId(record?.id ?? "")}`),
     );
     expect(h.registry.journal.list({ operation: "workspace_create" }).at(-1)?.state).toBe("failed");
   });
 
   it("refuses to overwrite an existing destination", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
-    const path = join(h.root, "repo-worktrees", `workspace-${shortId(id)}`);
+    const path = join(h.root, ".pi-worktrees", "repo", `workspace-${shortId(id)}`);
     await mkdir(path, { recursive: true });
 
     const promise = createRootWorkspace({ ...h.context(), id });
@@ -120,7 +120,9 @@ describe("createRootWorkspace", () => {
     expect(named.namingSource).toBe("manual");
     expect(named.lifecycle).toBe("active");
     expect(named.creationState).toBe("created");
-    expect(named.path).toBe(join(h.root, "repo-worktrees", `feature-work-${shortId(named.id)}`));
+    expect(named.path).toBe(
+      join(h.root, ".pi-worktrees", "repo", `feature-work-${shortId(named.id)}`),
+    );
     expect(existsSync(named.path)).toBe(true);
     expect(h.registry.sessions.list()).toHaveLength(0);
 
@@ -161,7 +163,7 @@ describe("createChildWorkspace", () => {
     expect(record.provenance).toBe("delegated");
     expect(record.parentWorkspaceId).toBe(parent.id);
     expect(record.path).toBe(
-      join(h.root, ".pi-worktrees", ".children", `repo-${shortId(record.id)}`),
+      join(h.root, ".pi-worktrees", "repo", ".children", shortId(record.id)),
     );
     expect(record.branch).toBeNull();
     expect(record.displayName).toBe("workspace--worker");

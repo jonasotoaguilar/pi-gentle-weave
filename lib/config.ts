@@ -29,10 +29,11 @@ export interface WorkspaceConfig {
   strict: boolean;
   adapter: "auto" | "off";
   layout: {
-    /** Template for identified root workspaces: <parent>/<project>-worktrees/<slug>-<short-id>. */
-    identifiedDirSuffix: string;
-    /** Absolute or primary-parent-relative root for temporary child worktrees. */
-    childRoot: string;
+    /**
+     * Directory that holds every project's worktrees, as `<root>/<project>/<slug>-<short-id>` and
+     * `<root>/<project>/.children/<id>`. Absolute, or relative to the primary checkout's parent.
+     */
+    root: string;
   };
   naming: {
     /** Base for new workspaces: explicit ref, or null for the repository's configured base. */
@@ -60,8 +61,7 @@ export const defaultConfig: WorkspaceConfig = {
   strict: true,
   adapter: "auto",
   layout: {
-    identifiedDirSuffix: "-worktrees",
-    childRoot: ".pi-worktrees/.children",
+    root: ".pi-worktrees",
   },
   naming: {
     baseRef: null,

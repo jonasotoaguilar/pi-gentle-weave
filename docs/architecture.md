@@ -110,8 +110,8 @@ Workspace directories (`<parent>` is the directory that contains the primary che
 
 | Kind | Path |
 |---|---|
-| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
+| Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
+| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
 
 ## Invariants
 

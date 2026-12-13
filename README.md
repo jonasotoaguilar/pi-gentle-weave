@@ -67,12 +67,12 @@ There is no worktree tool: nothing is created by asking for a worktree, and `git
 never needed. A worktree that appears some other way is adopted in place — registered, announced and
 readable — while the session's home stays where it is until it writes there.
 
-Workspaces are created next to the repository, never inside it:
+Workspaces live under one hidden directory per project, apart from the checkout itself:
 
 | Kind | Path |
 |---|---|
-| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
+| Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
+| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
 
 ## Command
 

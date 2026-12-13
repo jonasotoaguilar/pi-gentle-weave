@@ -54,27 +54,50 @@ describe("uniqueSlug", () => {
 });
 
 describe("layout calculators", () => {
-  it("places identified workspaces under <parent>/<project>-worktrees/<slug>-<id>", () => {
+  it("places identified workspaces under <parent>/.pi-worktrees/<project>/<slug>-<id>", () => {
     expect(identifiedPath("/repos/acme/app", "odd-binding", "a82f", cfg)).toBe(
-      "/repos/acme/app-worktrees/odd-binding-a82f",
+      "/repos/acme/.pi-worktrees/app/odd-binding-a82f",
     );
   });
 
-  it("places child worktrees under the configured child root", () => {
+  it("places child worktrees under the project's own .children directory", () => {
     expect(childPath("/repos/acme/app", "7b21", cfg)).toBe(
-      "/repos/acme/.pi-worktrees/.children/app-7b21",
+      "/repos/acme/.pi-worktrees/app/.children/7b21",
     );
   });
 
-  it("honours configured layout roots", () => {
-    const custom: WorkspaceConfig = {
-      ...cfg,
-      layout: { identifiedDirSuffix: "-ws", childRoot: "tmp/children" },
-    };
-    expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
-      "/repos/acme/app-ws/slug-a82f",
+  it("keeps the projects of one parent apart", () => {
+    expect(identifiedPath("/repos/acme/app", "x", "a82f", cfg)).not.toBe(
+      identifiedPath("/repos/acme/api", "x", "a82f", cfg),
     );
-    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/repos/acme/tmp/children/app-id1");
+    expect(childPath("/repos/acme/app", "7b21", cfg)).not.toBe(
+      childPath("/repos/acme/api", "7b21", cfg),
+    );
+  });
+
+  it("never creates anything beside the project checkout", () => {
+    const placed = [
+      identifiedPath("/repos/acme/app", "slug", "a82f", cfg),
+      childPath("/repos/acme/app", "id1", cfg),
+    ];
+    for (const path of placed) expect(path.startsWith("/repos/acme/app/")).toBe(false);
+    for (const path of placed) expect(path).not.toMatch(/^\/repos\/acme\/app[^/]/);
+  });
+
+  it("honours a root relative to the primary checkout's parent", () => {
+    const custom: WorkspaceConfig = { ...cfg, layout: { root: "trees" } };
+    expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
+      "/repos/acme/trees/app/slug-a82f",
+    );
+    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/repos/acme/trees/app/.children/id1");
+  });
+
+  it("honours an absolute root", () => {
+    const custom: WorkspaceConfig = { ...cfg, layout: { root: "/var/trees" } };
+    expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
+      "/var/trees/app/slug-a82f",
+    );
+    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/var/trees/app/.children/id1");
   });
 
   it("rejects traversal in slugs, ids and short ids", () => {

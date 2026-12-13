@@ -31,7 +31,7 @@ describe("resolveConfig defaults", () => {
     const config = resolveConfig(
       layer({
         surprise: true,
-        layout: { surprise: "x", identifiedDirSuffix: "-custom" },
+        layout: { surprise: "x", root: "custom-root" },
         naming: { surprise: 1 },
         provisioning: { surprise: [] },
         hooks: { not_a_hook: [{ command: "echo nope" }] },
@@ -39,7 +39,7 @@ describe("resolveConfig defaults", () => {
     );
     expect(config).toEqual(
       expected((value) => {
-        value.layout.identifiedDirSuffix = "-custom";
+        value.layout.root = "custom-root";
       }),
     );
   });
@@ -72,8 +72,7 @@ describe("resolveConfig layer merging", () => {
           unknown: "isolated_write",
         },
         layout: {
-          identifiedDirSuffix: "-managed",
-          childRoot: "tmp/children",
+          root: "managed-trees",
         },
         naming: {
           baseRef: "origin/main",
@@ -100,8 +99,7 @@ describe("resolveConfig layer merging", () => {
           unknown: "isolated_write",
         };
         value.layout = {
-          identifiedDirSuffix: "-managed",
-          childRoot: "tmp/children",
+          root: "managed-trees",
         };
         value.naming = {
           baseRef: "origin/main",
@@ -120,12 +118,12 @@ describe("resolveConfig layer merging", () => {
     const config = resolveConfig(
       layer({
         strict: false,
-        layout: { childRoot: "global/children" },
+        layout: { root: "global-trees" },
         naming: { baseRef: "origin/main" },
       }),
       layer({
         adapter: "off",
-        layout: { identifiedDirSuffix: "-project" },
+        layout: { root: "project-trees" },
       }),
     );
 
@@ -133,8 +131,7 @@ describe("resolveConfig layer merging", () => {
       expected((value) => {
         value.strict = false;
         value.adapter = "off";
-        value.layout.childRoot = "global/children";
-        value.layout.identifiedDirSuffix = "-project";
+        value.layout.root = "project-trees";
         value.naming.baseRef = "origin/main";
       }),
     );
@@ -184,7 +181,7 @@ describe("resolveConfig invalid input", () => {
           explore: 3,
           unknown: "parent_readonly",
         },
-        layout: { identifiedDirSuffix: "-ok", childRoot: [] },
+        layout: { root: [] },
         naming: { baseRef: 42 },
         relocation: { deferred: "no" },
         provisioning: { allowlist: "dist/**", nodeModules: "symlink" },
@@ -193,7 +190,6 @@ describe("resolveConfig invalid input", () => {
     );
     expect(config).toEqual(
       expected((value) => {
-        value.layout.identifiedDirSuffix = "-ok";
         value.provisioning.nodeModules = "symlink";
       }),
     );
@@ -203,14 +199,14 @@ describe("resolveConfig invalid input", () => {
     const config = resolveConfig(
       layer({
         naming: { baseRef: "origin/main" },
-        layout: { childRoot: "global/children" },
+        layout: { root: "global-trees" },
         provisioning: { allowlist: ["dist/**"], nodeModules: "clone" },
         rolePolicies: { worker: "blocked" },
         hooks: { before_reconcile: [{ command: "npm run lint" }] },
       }),
       layer({
         naming: { baseRef: 42 },
-        layout: { childRoot: [] },
+        layout: { root: [] },
         provisioning: { allowlist: 9, nodeModules: true },
         rolePolicies: { worker: "anything" },
         hooks: { before_reconcile: "npm run test" },
@@ -218,7 +214,7 @@ describe("resolveConfig invalid input", () => {
     );
 
     expect(config.naming.baseRef).toBe("origin/main");
-    expect(config.layout.childRoot).toBe("global/children");
+    expect(config.layout.root).toBe("global-trees");
     expect(config.provisioning).toEqual({ allowlist: ["dist/**"], nodeModules: "clone" });
     expect(config.rolePolicies.worker).toBe("blocked");
     expect(config.hooks).toEqual({ before_reconcile: [{ command: "npm run lint" }] });
@@ -233,7 +229,6 @@ describe("resolveConfig invalid input", () => {
   it("merges a partial nested object field by field, keeping sibling defaults", () => {
     const config = resolveConfig(
       layer({
-        layout: { identifiedDirSuffix: "-custom" },
         naming: { baseRef: "origin/main" },
         retention: { maxConcurrentChildren: 1 },
         rolePolicies: { verify: "blocked" },
@@ -242,13 +237,11 @@ describe("resolveConfig invalid input", () => {
 
     expect(config).toEqual(
       expected((value) => {
-        value.layout.identifiedDirSuffix = "-custom";
         value.naming.baseRef = "origin/main";
         value.retention.maxConcurrentChildren = 1;
         value.rolePolicies.verify = "blocked";
       }),
     );
-    expect(config.layout.childRoot).toBe(defaultConfig.layout.childRoot);
     expect(config.retention.keepChangesets).toBe(defaultConfig.retention.keepChangesets);
   });
 });

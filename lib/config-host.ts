@@ -145,8 +145,7 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
     strict: bool(layer.strict, base.strict),
     adapter: enumValue(layer.adapter, ["auto", "off"] as const, base.adapter),
     layout: {
-      identifiedDirSuffix: text(layout.identifiedDirSuffix, base.layout.identifiedDirSuffix),
-      childRoot: text(layout.childRoot, base.layout.childRoot),
+      root: text(layout.root, base.layout.root),
     },
     naming: {
       baseRef: baseRef(naming.baseRef, base.naming.baseRef),

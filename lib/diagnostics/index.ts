@@ -502,8 +502,7 @@ export function renderDiagnostics(report: DiagnosticsReport): string[] {
     `config.rolePolicy.unknown: ${config.rolePolicies.unknown}`,
     `config.strict: ${flag(config.strict)}`,
     `config.adapter: ${config.adapter}`,
-    `config.layout.identifiedDirSuffix: ${config.layout.identifiedDirSuffix}`,
-    `config.layout.childRoot: ${config.layout.childRoot}`,
+    `config.layout.root: ${config.layout.root}`,
     `config.naming.baseRef: ${config.naming.baseRef ?? NONE}`,
     `config.relocation.deferred: ${flag(config.relocation.deferred)}`,
   );
