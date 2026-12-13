@@ -1,0 +1,180 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { listWorktrees } from "../../../lib/git/index.ts";
+import { newId, shortId } from "../../../lib/ids.ts";
+import {
+  createOrReuseOddWorkspace,
+  DestinationExistsError,
+  LifecycleError,
+} from "../../../lib/lifecycle/index.ts";
+import { OddPathError } from "../../../lib/odd/index.ts";
+import { commitAll, git } from "../git/helpers.ts";
+import { type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
+
+let h: LifecycleFixture;
+
+beforeEach(async () => {
+  h = await setupLifecycle();
+});
+
+afterEach(async () => {
+  await h.cleanup();
+});
+
+const oddPath = "odd/tasks/my-feature.md";
+
+describe("createOrReuseOddWorkspace", () => {
+  it("creates a root workspace named after the ODD title, on the default branch, active and owning the ODD", async () => {
+    const mainHead = (await git(h.repo, ["rev-parse", "HEAD"])).trim();
+    // The primary checkout moves to a feature branch with its own commit and a dirty file:
+    // the ODD workspace must still be born from the default branch (main), clean.
+    await git(h.repo, ["checkout", "-q", "-b", "feature-current"]);
+    await commitAll(h.repo, "feature commit");
+    await writeFile(join(h.repo, "dirty.txt"), "uncommitted\n");
+
+    const result = await createOrReuseOddWorkspace(
+      h.context({ oddPath, oddTitle: "My Cool Feature!" }),
+    );
+
+    expect(result.created).toBe(true);
+    expect(result.needsRestore).toBe(false);
+    const ws = result.workspace;
+    expect(ws.displayName).toBe("my-cool-feature");
+    expect(ws.namingSource).toBe("odd");
+    expect(ws.provenance).toBe("manual");
+    expect(ws.lifecycle).toBe("active");
+    expect(ws.creationState).toBe("created");
+    expect(ws.branch).toBe("my-cool-feature");
+    expect(ws.path).toBe(join(h.root, "repo-worktrees", `my-cool-feature-${shortId(ws.id)}`));
+    expect(existsSync(ws.path)).toBe(true);
+    expect(ws.primaryOdd).toEqual({ path: oddPath, aliases: [] });
+    expect(ws.activeOdd).toBe(oddPath);
+    expect(ws.baseRevision).toBe(mainHead);
+    expect((await git(ws.path, ["rev-parse", "HEAD"])).trim()).toBe(mainHead);
+    expect((await git(ws.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
+      "my-cool-feature",
+    );
+    expect(existsSync(join(ws.path, "dirty.txt"))).toBe(false);
+    expect(h.registry.workspaces.get(ws.id)).toEqual(ws);
+  });
+
+  it("derives the slug from the file stem when there is no title", async () => {
+    const result = await createOrReuseOddWorkspace(
+      h.context({ oddPath: "odd/tasks/plain-thing.md" }),
+    );
+
+    expect(result.created).toBe(true);
+    expect(result.workspace.displayName).toBe("plain-thing");
+    expect(result.workspace.branch).toBe("plain-thing");
+    expect(result.workspace.path).toBe(
+      join(h.root, "repo-worktrees", `plain-thing-${shortId(result.workspace.id)}`),
+    );
+  });
+
+  it("honours the configured baseRef as the base revision", async () => {
+    const first = (await git(h.repo, ["rev-parse", "HEAD"])).trim();
+    await commitAll(h.repo, "later on main");
+    const config = testConfig({ naming: { baseRef: first } });
+
+    const result = await createOrReuseOddWorkspace(h.context({ config, oddPath }));
+
+    expect(result.workspace.baseRevision).toBe(first);
+    expect((await git(result.workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(first);
+  });
+
+  it("returns the existing owner with created:false and never duplicates it", async () => {
+    const first = await createOrReuseOddWorkspace(h.context({ oddPath }));
+    const second = await createOrReuseOddWorkspace(h.context({ oddPath }));
+
+    expect(second.created).toBe(false);
+    expect(second.needsRestore).toBe(false);
+    expect(second.workspace.id).toBe(first.workspace.id);
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(await listWorktrees(h.repo)).toHaveLength(2);
+  });
+
+  it("reports needsRestore when the owner is archived or missing, without creating a duplicate", async () => {
+    const first = await createOrReuseOddWorkspace(h.context({ oddPath }));
+
+    h.registry.workspaces.setLifecycle(first.workspace.id, "archived");
+    const archived = await createOrReuseOddWorkspace(h.context({ oddPath }));
+    expect(archived.created).toBe(false);
+    expect(archived.needsRestore).toBe(true);
+    expect(archived.workspace.id).toBe(first.workspace.id);
+
+    h.registry.workspaces.setLifecycle(first.workspace.id, "missing");
+    const missing = await createOrReuseOddWorkspace(h.context({ oddPath }));
+    expect(missing.created).toBe(false);
+    expect(missing.needsRestore).toBe(true);
+    expect(missing.workspace.id).toBe(first.workspace.id);
+
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(await listWorktrees(h.repo)).toHaveLength(2);
+  });
+
+  it("creates exactly one workspace for two simultaneous calls for the same ODD", async () => {
+    const [a, b] = await Promise.all([
+      createOrReuseOddWorkspace(h.context({ oddPath })),
+      createOrReuseOddWorkspace(h.context({ oddPath })),
+    ]);
+
+    expect(a.workspace.id).toBe(b.workspace.id);
+    expect([a.created, b.created].filter(Boolean)).toHaveLength(1);
+    expect(a.needsRestore).toBe(false);
+    expect(b.needsRestore).toBe(false);
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(await listWorktrees(h.repo)).toHaveLength(2);
+  });
+
+  it("fails closed with a LifecycleError and leaves no row when the slug branch already exists", async () => {
+    await git(h.repo, ["branch", "my-feature"]);
+
+    const promise = createOrReuseOddWorkspace(h.context({ oddPath }));
+
+    await expect(promise).rejects.toBeInstanceOf(LifecycleError);
+    await expect(createOrReuseOddWorkspace(h.context({ oddPath }))).rejects.toThrow(
+      /branch already exists: my-feature/,
+    );
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+    expect(await listWorktrees(h.repo)).toHaveLength(1);
+  });
+
+  it("fails closed and leaves no row when the workspace path already exists", async () => {
+    const id = newId();
+    const path = join(h.root, "repo-worktrees", `my-feature-${shortId(id)}`);
+    await mkdir(path, { recursive: true });
+
+    const promise = createOrReuseOddWorkspace(h.context({ id, oddPath }));
+
+    await expect(promise).rejects.toBeInstanceOf(DestinationExistsError);
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+    expect(existsSync(path)).toBe(true);
+    expect(await listWorktrees(h.repo)).toHaveLength(1);
+  });
+
+  it("rejects a non-canonical ODD path before any git call", async () => {
+    const gitCalls: string[] = [];
+    const spy = (name: string) => async () => {
+      gitCalls.push(name);
+      throw new Error(`git must not be called: ${name}`);
+    };
+    const context = h.context({
+      oddPath: "../odd/tasks/my-feature.md",
+      git: {
+        resolveRepository: spy("resolveRepository") as never,
+        runGit: spy("runGit") as never,
+        createWorktree: spy("createWorktree") as never,
+      },
+    });
+
+    await expect(createOrReuseOddWorkspace(context)).rejects.toBeInstanceOf(OddPathError);
+    await expect(
+      createOrReuseOddWorkspace(h.context({ oddPath: "/abs/odd/tasks/my-feature.md" })),
+    ).rejects.toBeInstanceOf(OddPathError);
+    expect(gitCalls).toEqual([]);
+    expect(h.registry.workspaces.list()).toHaveLength(0);
+    expect(h.registry.repositories.list()).toHaveLength(0);
+  });
+});

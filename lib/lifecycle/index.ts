@@ -34,6 +34,11 @@ export type { DelegationParent, DelegationParentOptions, ParentRef } from "./ext
 export { resolveDelegationParent } from "./external.ts";
 export type { GitOps } from "./gitops.ts";
 export { defaultGitOps, gitOps } from "./gitops.ts";
+export type {
+  CreateOrReuseOddWorkspaceOptions,
+  CreateOrReuseOddWorkspaceResult,
+} from "./odd-workspace.ts";
+export { createOrReuseOddWorkspace } from "./odd-workspace.ts";
 export {
   adoptExternalWorktree,
   externalWorktrees,
