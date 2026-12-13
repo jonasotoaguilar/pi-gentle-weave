@@ -205,9 +205,10 @@ row's cwd realpath (`●` working, `◐` blocked, `○` idle; a row with no stat
 than the 10 s heartbeat, is `○`), never from color alone — the detail repeats the state as a word.
 `/` searches workspace labels and ODD titles across groups and auto-expands the groups with a
 match. On a row whose writer lease another session holds while reporting `idle`, `Enter` offers
-takeover instead of opening: confirming releases a dead owner's lease through the registry lease
-API, while a live owner is refused with the exact command a human must run — a live lease is
-never taken silently. The selected row has a `selectedBg` band and a `▸` marker. A thin rule
+takeover instead of opening: confirming takes the lease with a new, higher fencing generation, so
+the displaced session keeps its conversation but can no longer write there and learns it on its
+next renewal. A dead owner's lease is released instead, so generations stay low. Nothing is
+deleted behind a live process's back. The selected row has a `selectedBg` band and a `▸` marker. A thin rule
 separates the body from the key legend, which lists only the keys the focus can use — a group row
 offers expand/collapse, not Enter-to-switch (key in the accent role, description muted), and the
 state is not repeated in the footer. Every line is padded to the overlay width, because Pi only
@@ -247,8 +248,9 @@ never receives a conversation.
 ## Writer lease
 
 One live writer per workspace. A lease carries a generation that grows on every acquisition (the
-fence). A second live owner is refused, a takeover happens only after the previous owner is verified
-dead, and an action carrying a stale generation is rejected. The write guard blocks writes when the
+fence). A second live owner is refused, an explicit takeover by the panel writes a higher
+generation that fences the previous holder, a dead owner's lease is released, and an action carrying
+a stale generation is rejected. The write guard blocks writes when the
 session does not hold its lease.
 
 ## Where the details live

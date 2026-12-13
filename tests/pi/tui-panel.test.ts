@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   acquireLease,
   getLease,
+  heartbeatLease,
   openRegistry,
   processStartMarker,
   type Registry,
+  StaleFenceError,
 } from "../../lib/registry/index.ts";
 import { createManagerActions } from "../../lib/tui/index.ts";
 import { actionBar } from "../../lib/tui/view.ts";
@@ -279,7 +281,7 @@ describe("takeover lease action", () => {
     );
   }
 
-  it("refuses a live owner and names the exact command a human must run", async () => {
+  it("takes over an idle live owner by fencing it, never by deleting its row", async () => {
     const ws = makeWorkspace("held-live");
     const lease = acquireLease(
       ws.id,
@@ -292,13 +294,16 @@ describe("takeover lease action", () => {
     );
 
     const result = await actions().takeoverLease?.(ws.id);
-    expect(result?.ok).toBe(false);
-    expect(result?.message).toContain("sqlite3");
-    expect(result?.message).toContain(registry.dbPath);
-    expect(result?.message).toContain(ws.id);
-    expect(result?.message).toContain(String(lease.generation));
-    // The live lease is untouched.
-    expect(getLease(ws.id, { dbPath: registry.dbPath })?.generation).toBe(lease.generation);
+    expect(result?.ok, result?.message).toBe(true);
+    expect(result?.message).toContain("took over");
+
+    const taken = getLease(ws.id, { dbPath: registry.dbPath });
+    expect(taken?.ownerSessionId).toBe("session-current");
+    expect(taken?.generation).toBeGreaterThan(lease.generation);
+    // The displaced session loses the lease on its next renewal instead of writing behind us.
+    expect(() => heartbeatLease(ws.id, lease.generation, { dbPath: registry.dbPath })).toThrow(
+      StaleFenceError,
+    );
   });
 
   it("releases a dead owner's lease through the registry lease API", async () => {

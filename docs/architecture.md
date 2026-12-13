@@ -141,8 +141,8 @@ reports a session deletion count that is always zero (`tests/core/cleanup/execut
 registry exposes no session deletion at all.
 
 **One active writer per workspace.** A writer lease is fenced by a monotonic generation: a second
-live owner is refused, a takeover only happens after the previous owner is verified dead, and a
-stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
+live owner is refused, an explicit panel takeover writes a higher generation that fences the
+previous holder (its next renewal or write is rejected), and a stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
 the session does not hold the lease (`tests/pi/guard.test.ts`).
 
 **Manual and external workspaces are never removed automatically.** Cleanup eligibility derives

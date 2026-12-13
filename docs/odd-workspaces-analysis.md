@@ -274,7 +274,8 @@ once, degrade to read-only for moves. The plugin stops claiming other hosts.
 1. **Small tasks without an ODD.** Options: (a) allow edits in the primary checkout when no ODD exists
    (matches the orchestrator's small path; isolation only for ODD work), (b) block and ask the model to
    write a minimal ODD first, (c) a switch (`unscoped: allow|block`) with (a) as the default. Recommended: (c).
-2. **Second session on a leased ODD.** Block while the holder is `working`; offer takeover only when it is
+2. **Second session on a leased ODD.** Block while the holder is `working`; offer takeover only
+   (implemented: the takeover fences the holder with a higher generation). when it is
    `idle` and the user confirms. Or always block. Recommended: the first.
 3. **Redirect before the tool (A) or write then carry (B) as the primary mechanism.** Recommended: A with B
    as fallback, after the spikes.

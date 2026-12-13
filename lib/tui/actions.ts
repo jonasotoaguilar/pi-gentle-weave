@@ -17,7 +17,13 @@ import {
   suspendWorkspace,
 } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
-import { getLease, isOwnerAlive, releaseLease } from "../registry/index.ts";
+import {
+  getLease,
+  isOwnerAlive,
+  processStartMarker,
+  releaseLease,
+  takeLease,
+} from "../registry/index.ts";
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
@@ -277,12 +283,12 @@ export function createManagerActions(
     },
 
     /**
-     * Takeover boundary: a dead owner's lease is released through the registry lease API
-     * (`releaseLease`), but only after `isOwnerAlive` — the registry's own OS liveness check,
-     * pid plus start marker — verifies the recorded owner is gone. A live owner is never
-     * fenced silently from here, however idle agent-status reports it: takeover refuses and
-     * names the exact command a human must run to release that lease by hand. The human
-     * decision stays theirs; the panel never steals a live lease.
+     * Takeover: the panel offers it only for a row another session holds and that session's
+     * agent-status reports `idle`, and it never deletes a lease behind a live process. The
+     * takeover writes a new, higher fencing generation for this session (`takeLease`), so the
+     * displaced session keeps running but loses the right to write and is told so on its next
+     * renewal. A holder whose liveness cannot be verified is replaced the same way, since the
+     * generation, not the pid, is what fences a write.
      */
     async takeoverLease(workspaceId) {
       const missing = unavailable();
@@ -314,27 +320,44 @@ export function createManagerActions(
         pid: lease.ownerPid,
         startMarker: lease.ownerStartMarker,
       });
-      if (alive) {
-        const command = `sqlite3 ${registry.dbPath} "DELETE FROM leases WHERE workspace_id = '${workspaceId}' AND generation = ${lease.generation};"`;
+      // A dead owner leaves nothing to fence; releasing its lease keeps the generations low.
+      if (!alive) {
+        try {
+          releaseLease(workspaceId, lease.generation, { dbPath: registry.dbPath });
+        } catch (error) {
+          return { ok: false, message: message(error) };
+        }
         return {
-          ok: false,
+          ok: true,
           message:
-            `pi-workspaces: refusing to take over ${workspace.displayName}: session ${lease.ownerSessionId} ` +
-            `(pid ${lease.ownerPid}) is alive but idle, and a live lease is never taken silently. ` +
-            `To release it yourself, run exactly: ${command}`,
+            `pi-workspaces: released the dead lease of ${workspace.displayName} ` +
+            `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}); ` +
+            "press Enter to open it.",
         };
       }
       try {
-        releaseLease(workspaceId, lease.generation, { dbPath: registry.dbPath });
+        takeLease(
+          workspaceId,
+          {
+            sessionId: state.sessionId,
+            pid: process.pid,
+            startMarker: processStartMarker(process.pid),
+          },
+          lease.ownerSessionId,
+          { dbPath: registry.dbPath },
+        );
       } catch (error) {
-        return { ok: false, message: message(error) };
+        return {
+          ok: false,
+          message: `pi-workspaces: could not take over ${workspace.displayName}: ${message(error)}`,
+        };
       }
       return {
         ok: true,
         message:
-          `pi-workspaces: released the dead lease of ${workspace.displayName} ` +
-          `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}, generation ${lease.generation}); ` +
-          "press Enter to open it.",
+          `pi-workspaces: took over the writer lease of ${workspace.displayName} from ` +
+          `session ${lease.ownerSessionId} (pid ${lease.ownerPid}). That session keeps its ` +
+          "conversation but can no longer write there.",
       };
     },
 
