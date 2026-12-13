@@ -22,13 +22,14 @@ Feature: close the three high-severity defects that the independent W9 verificat
 | F4 | S2 | inline: `resumeConversation` refuses a session file that is missing or is not a file | c5542b7 |
 | F5 | S5 | inline: `/workspace` reports a switch failure through a notify that cannot throw on a stale context | c5542b7 |
 | F6 | S4 | inline: RED then GREEN tests for the ordering in S3/S4, the throw in S1, the missing file in S2 and the cancellation cleanup in S5 | c5542b7 |
-| F7 | S6 | verify: independent verification of the branch; the interactive TUI check stays the user's | two rounds, both negative — see L7 |
+| F7 | S6 | verify: independent verification of the branch; the interactive TUI check stays the user's | five scoped rounds, one item each closed — see L7, L11, L14, L16 |
 | F8 | S6 | inline: `npm test`, `npm run typecheck`, `npm run lint` and the W9 row updated with the verdict | todo |
 | F9 | S1, S3 | inline: dc345f6 — drop the reservation, the transfer and the boot marker; refuse a live foreign lease before creating anything; verify the lease after the switch and report failure when the replacement cannot write | dc345f6 |
 | F10 | S5 | inline: a cancelled switch reports a cleanup it could not perform instead of claiming the conversation was discarded | dc345f6 |
 | F11 | S3, S4 | inline: carry the holder warning through `switchSession`'s `withSession`, so the replacement is the context that shows it, and pin it with the end-to-end panel test | c7d3ee8 |
 | F12 | S6 | inline: make the panel test independent of the machine's temp path length, so the suite is green wherever it runs | c7d3ee8 |
-| F13 | S3, S5 | inline: one wording for a workspace someone else holds, emitted once by the replacement's bootstrap conflict and reused by the switch result; S5 reconciled with the no-reservation design | todo |
+| F13 | S3, S4, S5 | inline: one wording for a workspace someone else holds, emitted once by the replacement's bootstrap conflict and reused by the switch result and the preflight refusal; S5 reconciled with the no-reservation design | 996d7a8 |
+| F14 | S4, S5 | inline: report a replaced context as `stale` so the command never touches it, and route the preflight refusal through the same wording | 7b6024f |
 
 ## Log
 
@@ -47,3 +48,4 @@ Feature: close the three high-severity defects that the independent W9 verificat
 - L13: slice boundary — 414 authored changed lines over seven commits since `5b64a16`, past the ~400-line review slice. Delivered as one branch because the units read each other: the switch path, the tests that pin it and the ODD record of three verification rounds.
 - L14: fourth independent verification, verbatim: "**Do not merge `51d4dc8` yet.** The holder-specific warning now reaches the replacement context, but `/workspace` shows it alongside the generic warning." The lease and data-preservation behavior passed, and the isolated suite, typecheck and lint were green. Two defects: the same fact told twice (the bootstrap conflict notice did not name the holder, so a second notice was added) and S5 in this document still claimed a cancelled switch releases a lease it no longer takes.
 - L15: the fix is one wording in `lib/runtime.ts` (`blockedWritesMessage`) used by the replacement's bootstrap conflict — which now receives the `LeaseHeldError` holder — and by the switch result, which no longer notifies anything. One error reaches the user, naming the holder, and the document no longer contradicts itself (F13).
+- L16: fifth independent verification, verbatim: "**Do not merge `5ed68af` yet.** The duplicate live notice is fixed, but `/workspace` still attempts to use the stale command context." Exactly one error reached the replacement UI and none reached the old one, but the command still read `ctx.ui` on the replaced context inside its catch (Pi rejected the access), the preflight refusal still spoke its own wording for a taken workspace, and two rows in this document under-report their specs and rounds.
