@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bindOdd } from "../../../lib/session/index.ts";
+import { bindOdd, findOddOwner } from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 const PRIMARY_ODD = "odd/tasks/pi-workspaces.md";
@@ -217,5 +217,52 @@ describe("bindOdd", () => {
     } finally {
       await fixture.cleanup();
     }
+  });
+
+  describe("findOddOwner", () => {
+    it("finds the workspace owning an ODD by primary path, alias, active or associated ODD", async () => {
+      const fixture = await setupSession();
+      try {
+        const owner = await fixture.addWorkspace({ displayName: "owner-ws" });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: PRIMARY_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: SECOND_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+        const repositoryId = owner.repositoryId;
+
+        expect(findOddOwner(fixture.registry, repositoryId, PRIMARY_ODD)?.id).toBe(owner.id);
+        expect(findOddOwner(fixture.registry, repositoryId, SECOND_ODD)?.id).toBe(owner.id);
+        expect(findOddOwner(fixture.registry, repositoryId, "odd/tasks/none.md")).toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    });
+
+    it("can skip one workspace", async () => {
+      const fixture = await setupSession();
+      try {
+        const owner = await fixture.addWorkspace({ displayName: "owner-ws" });
+        bindOdd({
+          workspaceId: owner.id,
+          oddPath: PRIMARY_ODD,
+          event: { kind: "created" },
+          registry: fixture.registry,
+        });
+
+        expect(
+          findOddOwner(fixture.registry, owner.repositoryId, PRIMARY_ODD, owner.id),
+        ).toBeNull();
+      } finally {
+        await fixture.cleanup();
+      }
+    });
   });
 });

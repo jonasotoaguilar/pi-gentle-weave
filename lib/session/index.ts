@@ -8,7 +8,7 @@
  */
 
 export type { BindOddAction, BindOddInput, BindOddResult } from "./bind.ts";
-export { bindOdd } from "./bind.ts";
+export { bindOdd, findOddOwner } from "./bind.ts";
 export type {
   DiscoveredSession,
   DiscoverProjectSessionsInput,

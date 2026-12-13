@@ -15,7 +15,7 @@ export type IntegrationId = string;
 export type WorkspaceKind = "root" | "worker" | "verify";
 
 /** How a workspace came to exist, independent of its name and path. */
-export type Provenance = "automatic" | "manual" | "external" | "delegated";
+export type Provenance = "automatic" | "manual" | "external" | "delegated" | "adopted";
 
 /** Runtime lifecycle. Dirty, conflicted, unpublished and merged are independent facts, not states. */
 export type Lifecycle = "provisional" | "active" | "suspended" | "archived" | "missing";
