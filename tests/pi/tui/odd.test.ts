@@ -270,8 +270,10 @@ describe("manager data loading", () => {
     const external: ExternalWorktree = {
       repositoryId,
       provenance: "external",
-      path: join(stateDir, "external-sessionless"),
-      adminDir: join(stateDir, "external-admin"),
+      // Short and fixed: this is rendering data, and the panel truncates a path that does not fit,
+      // which would make the assertion below depend on how long the machine's temp directory is.
+      path: "/piw/external-sessionless",
+      adminDir: "/piw/external-admin",
       branch: "spike",
       head: "0123456",
       detached: false,

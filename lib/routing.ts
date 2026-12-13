@@ -14,7 +14,13 @@
 
 import { randomUUID } from "node:crypto";
 import { stat, unlink } from "node:fs/promises";
-import type { PiCommandContext, PiContext, PiNotice, PiReplacedContext } from "./api.ts";
+import type {
+  PiCommandContext,
+  PiContext,
+  PiNotice,
+  PiReplacedContext,
+  PiSessionReplacement,
+} from "./api.ts";
 import { routedSessionDirectory } from "./discovery.ts";
 import { newId } from "./ids.ts";
 import { acquireExtraLease, homeLease } from "./lease-set.ts";
@@ -197,8 +203,27 @@ export async function startConversationInWorkspace(
     };
   }
 
+  let blockedHolder = "";
+  let outcome: PiSessionReplacement;
   try {
-    const outcome = await ctx.switchSession(routedFile);
+    outcome = await ctx.switchSession(routedFile, {
+      // The switch reported success, so the replacement is running: it owns the lease or writes are
+      // blocked, and the context captured above is stale, so the replacement is the only one that
+      // can carry the holder to the user.
+      withSession: async (replaced) => {
+        const lease = getLease(workspace.id, { dbPath });
+        if (lease !== null && lease.ownerSessionId === sessionId) return;
+        blockedHolder =
+          lease === null
+            ? "no session holds the writer lease"
+            : `session ${lease.ownerSessionId} (pid ${lease.ownerPid}) holds the writer lease`;
+        try {
+          replaced.ui.notify(blockedMessage(workspace.displayName, blockedHolder), "error");
+        } catch {
+          // The replacement UI is a best-effort port; the command still reports the outcome.
+        }
+      },
+    });
     if (outcome.cancelled) {
       await discard(routedFile);
       return {
@@ -215,23 +240,18 @@ export async function startConversationInWorkspace(
     };
   }
 
-  // The switch reported success, so the replacement is running: it owns the lease or writes are
-  // blocked, and either way the truth has to reach the user instead of another "started".
-  const lease = getLease(workspace.id, { dbPath });
-  if (lease === null || lease.ownerSessionId !== sessionId) {
-    const owner =
-      lease === null
-        ? "no session holds the writer lease"
-        : `session ${lease.ownerSessionId} (pid ${lease.ownerPid}) holds the writer lease`;
-    return {
-      ok: false,
-      message: `pi-workspaces: the conversation started in ${workspace.displayName}, but ${owner}, so writes are blocked there. Take the workspace over from /workspace before writing.`,
-    };
+  if (blockedHolder !== "") {
+    return { ok: false, message: blockedMessage(workspace.displayName, blockedHolder) };
   }
   return {
     ok: true,
     message: `pi-workspaces: new conversation started in ${workspace.displayName} (${workspace.path}).`,
   };
+}
+
+/** The one wording for a conversation that started in a workspace it cannot write in. */
+function blockedMessage(displayName: string, holder: string): string {
+  return `pi-workspaces: the conversation started in ${displayName}, but ${holder}, so writes are blocked there. Take the workspace over from /workspace before writing.`;
 }
 /**
  * Resume an existing conversation by switching to the session file Pi recorded for it.

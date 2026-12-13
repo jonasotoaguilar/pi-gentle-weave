@@ -391,4 +391,39 @@ describe("/workspace end to end", () => {
     expect(switched?.cancelled).toBe(false);
     expect(pi.live.cwd).toBe(target.path);
   });
+
+  it("names the competing writer in the replacement UI after the old context is stale", async () => {
+    const { pi, ctx } = await startSession();
+    const dbPath = fixture.registry.dbPath;
+    const realSwitch = ctx.switchSession.bind(ctx);
+    ctx.switchSession = async (file, options) => {
+      acquireLease(
+        target.id,
+        {
+          sessionId: "contender",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath },
+      );
+      const outcome = await realSwitch(file, options);
+      // By now the captured context is the stale one, exactly as Pi leaves it.
+      ctx.ui.notify = () => {
+        throw new Error("the context is stale");
+      };
+      return outcome;
+    };
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
+
+    expect(pi.live.notifications.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining(
+        `session contender (pid ${process.pid}) holds the writer lease, so writes are blocked`,
+      ),
+    );
+    const file = pi.live.sessionManager.getSessionFile();
+    expect(existsSync(file ?? "")).toBe(true);
+    expect(fixture.registry.sessions.list().some((row) => row.file === file)).toBe(true);
+  });
 });
