@@ -74,9 +74,9 @@ async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDe
             workspaceId: request.workspaceId,
           });
     // After a successful switch this ctx is stale and must not be used again; the replacement
-    // session is its own feedback. A failure left the session untouched, or was thrown after Pi
-    // tore it down, so the report must never throw on a context that no longer exists.
-    if (!result.ok) notifySafely(ctx, result.message, "error");
+    // session is its own feedback, and the switch reports those outcomes as `stale` so this path
+    // never touches a context Pi has already replaced.
+    if (!result.ok && result.stale !== true) notifySafely(ctx, result.message, "error");
     return;
   }
   if (outcome.kind !== "unavailable") return;

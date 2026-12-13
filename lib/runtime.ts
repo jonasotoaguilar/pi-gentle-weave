@@ -235,9 +235,9 @@ export function blockedWritesMessage(
 ): string {
   const who =
     holder === null
-      ? "no session holds the writer lease"
-      : `session ${holder.ownerSessionId} (pid ${holder.ownerPid}) holds the writer lease`;
-  return `pi-workspaces: ${displayName} has no writer lease for this conversation: ${who}, so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`;
+      ? `${displayName} has no writer lease`
+      : `${displayName} is held by session ${holder.ownerSessionId} (pid ${holder.ownerPid})`;
+  return `pi-workspaces: ${who}, so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`;
 }
 
 export function leaseConflictNotice(

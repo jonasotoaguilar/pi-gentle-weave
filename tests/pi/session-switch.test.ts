@@ -191,7 +191,8 @@ describe("the switch and the writer lease", () => {
     const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
 
     expect(result.ok).toBe(false);
-    expect(result.message).toContain("is leased by session other-session");
+    expect(result.message).toContain("is held by session other-session");
+    expect(result.message).toContain("Nothing was switched.");
     expect(ctx.switches).toEqual([]);
   });
 
@@ -395,6 +396,7 @@ describe("/workspace end to end", () => {
   it("names the competing writer in the replacement UI after the old context is stale", async () => {
     const { pi, ctx } = await startSession();
     const dbPath = fixture.registry.dbPath;
+    let staleNotifyCalls = 0;
     const realSwitch = ctx.switchSession.bind(ctx);
     ctx.switchSession = async (file, options) => {
       acquireLease(
@@ -409,6 +411,7 @@ describe("/workspace end to end", () => {
       const outcome = await realSwitch(file, options);
       // By now the captured context is the stale one, exactly as Pi leaves it.
       ctx.ui.notify = () => {
+        staleNotifyCalls++;
         throw new Error("the context is stale");
       };
       return outcome;
@@ -417,6 +420,8 @@ describe("/workspace end to end", () => {
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 
+    // The command must not reach for the context Pi replaced, not even inside a catch.
+    expect(staleNotifyCalls).toBe(0);
     // One error, not two: the holder is named by the replacement bootstrap conflict, and the
     // command adds no second wording for the same fact.
     expect(
@@ -426,7 +431,7 @@ describe("/workspace end to end", () => {
     ).toEqual([
       {
         kind: "error",
-        message: `pi-workspaces: target-work has no writer lease for this conversation: session contender (pid ${process.pid}) holds the writer lease, so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`,
+        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`,
       },
     ]);
     const file = pi.live.sessionManager.getSessionFile();

@@ -74,6 +74,11 @@ export interface StartConversationInput {
 export interface StartConversationOutcome {
   ok: boolean;
   message: string;
+  /**
+   * Pi replaced the session and the context that asked is gone: the caller must not touch it, and
+   * the replacement has already been told what it needs.
+   */
+  stale?: boolean;
 }
 
 /**
@@ -136,7 +141,7 @@ export async function startConversationInWorkspace(
   ) {
     return {
       ok: false,
-      message: `pi-workspaces: ${workspace.displayName} is leased by session ${holder.ownerSessionId} (pid ${holder.ownerPid}), so nothing was switched.`,
+      message: `${blockedWritesMessage(workspace.displayName, holder)} Nothing was switched.`,
     };
   }
 
@@ -235,7 +240,7 @@ export async function startConversationInWorkspace(
   }
 
   if (blockedHolder !== "") {
-    return { ok: false, message: blockedHolder };
+    return { ok: false, message: blockedHolder, stale: true };
   }
   return {
     ok: true,
