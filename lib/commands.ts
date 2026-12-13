@@ -1,7 +1,7 @@
 /**
  * The user-facing commands wired into Pi (PRD 4.6, S6).
  *
- * `/workspace` (also `alt+w`) opens the manager seam: every workspace and conversation action is a
+ * `/workspace` (also `alt+e`) opens the manager seam: every workspace and conversation action is a
  * key in that panel, and the internal `/workspace __route <nonce>` argument is the first-prompt
  * route a held prompt uses. `/workspace-status` prints the read-only diagnostics report; it is the
  * only sibling command and never changes state.
@@ -125,7 +125,7 @@ export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void
     host.registerCommand(name, command);
   }
   // The shortcut handler has no `switchSession`, so it runs the command, which does.
-  host.registerShortcut?.("alt+w", {
+  host.registerShortcut?.("alt+e", {
     description: "Open the pi-workspaces manager",
     handler: (ctx) => {
       if (ctx.isIdle?.() === false) {

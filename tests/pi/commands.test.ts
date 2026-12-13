@@ -54,9 +54,9 @@ describe("workspace command surface", () => {
     expect([...pi.commands.keys()]).toEqual(["workspace", "workspace-status"]);
   });
 
-  it("alt+w runs /workspace, and waits while a turn is running", async () => {
+  it("alt+e runs /workspace, and waits while a turn is running", async () => {
     const { pi, ctx } = await startInPrimary();
-    const shortcut = pi.shortcuts.get("alt+w");
+    const shortcut = pi.shortcuts.get("alt+e");
     expect(shortcut).toBeDefined();
 
     shortcut?.handler({ ...ctx, isIdle: () => false });
