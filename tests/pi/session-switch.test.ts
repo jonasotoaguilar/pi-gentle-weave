@@ -382,6 +382,33 @@ describe("/workspace end to end", () => {
     expect(pi.live.cwd).toBe(created?.path);
   });
 
+  it("does not read the replaced command context after a late switch throw", async () => {
+    const { pi, ctx } = await startSession();
+    const realSwitch = ctx.switchSession.bind(ctx);
+    let staleReads = 0;
+    ctx.switchSession = async (file, options) => {
+      await realSwitch(file, options);
+      // Pi has replaced the session by now: reading the old context is exactly what must not happen.
+      Object.defineProperty(ctx, "ui", {
+        get() {
+          staleReads++;
+          throw new Error("the command context is stale");
+        },
+      });
+      throw new Error("late switch failure");
+    };
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
+
+    expect(staleReads).toBe(0);
+    expect(pi.live.cwd).toBe(target.path);
+    expect(existsSync(pi.live.sessionManager.getSessionFile() ?? "")).toBe(true);
+    expect(getLease(target.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
+      pi.live.sessionManager.getSessionId(),
+    );
+  });
+
   it("Enter on a workspace without conversations starts one there and switches", async () => {
     const { pi, ctx } = await startSession();
     typeIntoPanel(ctx, ["\u001b[B", "\r"]);

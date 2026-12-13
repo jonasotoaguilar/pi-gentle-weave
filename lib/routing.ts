@@ -209,6 +209,9 @@ export async function startConversationInWorkspace(
   }
 
   let blockedHolder = "";
+  // Whether Pi reached the replacement: `withSession` only runs after the new session booted, so it
+  // is the one honest signal that the context captured above can no longer be used.
+  let replacementBooted = false;
   let outcome: PiSessionReplacement;
   try {
     outcome = await ctx.switchSession(routedFile, {
@@ -217,6 +220,7 @@ export async function startConversationInWorkspace(
       // captured above is stale. The notice comes from the replacement bootstrap conflict, so the
       // user reads one wording and not two; this call only decides what the command reports.
       withSession: async () => {
+        replacementBooted = true;
         const lease = getLease(workspace.id, { dbPath });
         if (lease === null || lease.ownerSessionId !== sessionId) {
           blockedHolder = blockedWritesMessage(workspace.displayName, lease);
@@ -232,10 +236,13 @@ export async function startConversationInWorkspace(
     }
   } catch (error) {
     // Pi may have thrown before or after tearing the old session down, and before or after the
-    // replacement booted. Nothing here can tell those apart, so the world is left exactly as it is.
+    // replacement booted. Nothing here can tell those apart, so the world is left exactly as it is;
+    // the replacement is the only context left to report to when it got that far, and the caller
+    // is told so instead of reaching for a context Pi already invalidated.
     return {
       ok: false,
       message: `pi-workspaces: the switch to ${workspace.displayName} failed (${errorMessage(error)}).`,
+      ...(replacementBooted ? { stale: true } : {}),
     };
   }
 
