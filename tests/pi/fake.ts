@@ -33,7 +33,12 @@ export interface FakePi extends PiHost {
   /** Custom tools registered through `registerTool`, by name. */
   readonly tools: Map<string, PiToolDefinition>;
   readonly notifications: PiNotice[];
-  readonly sentMessages: Array<{ customType: string; content: string; display: boolean }>;
+  readonly sentMessages: Array<{
+    customType: string;
+    content: string;
+    display: boolean;
+    options?: { triggerTurn?: boolean } | undefined;
+  }>;
   /** Messages submitted through `sendUserMessage`, in order. */
   readonly userMessages: Array<{ text: string; expandPromptTemplates: boolean }>;
   /** Session entries appended through `appendEntry`, in order. */
@@ -67,7 +72,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
   const shortcuts = new Map<string, { description: string; handler: (ctx: any) => void }>();
   const notifications: PiNotice[] = [];
-  const sentMessages: Array<{ customType: string; content: string; display: boolean }> = [];
+  const sentMessages: FakePi["sentMessages"] = [];
 
   const on = ((event: string, handler: Handler) => {
     const list = events.get(event) ?? [];
@@ -152,8 +157,11 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
-    sendMessage(message: { customType: string; content: string; display: boolean }) {
-      sentMessages.push(message);
+    sendMessage(
+      message: { customType: string; content: string; display: boolean },
+      options?: { triggerTurn?: boolean },
+    ) {
+      sentMessages.push({ ...message, options });
     },
     appendEntry(type: string, data: unknown) {
       entries.push({ type, data });
@@ -227,6 +235,17 @@ export type FakeContext = PiCommandContext & {
   answers: { confirm?: boolean; select?: string; input?: string; switchCancelled?: boolean };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
   confirmCalls: number;
+  /** Custom messages sent through this context, with their options. */
+  readonly sentMessages: Array<{
+    customType: string;
+    content: string;
+    display: boolean;
+    options?: { triggerTurn?: boolean } | undefined;
+  }>;
+  sendMessage(
+    message: { customType: string; content: string; display: boolean },
+    options?: { triggerTurn?: boolean },
+  ): void;
 };
 
 export function createFakeContext(options: FakeContextOptions = {}): FakeContext {
@@ -234,6 +253,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const answers: FakeContext["answers"] = {};
   const counters = { confirmCalls: 0 };
   const cwd = options.cwd ?? "/tmp/pi-workspaces";
+  const optionsHost = options.host;
   const ui: PiUi & { notifications: PiNotice[]; answers: FakeContext["answers"] } = {
     notifications,
     answers,
@@ -252,6 +272,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     },
   };
   const switches: FakeContext["switches"] = [];
+  const contextSentMessages: FakeContext["sentMessages"] = [];
   const context: FakeContext = {
     cwd,
     hasUI: true,
@@ -274,6 +295,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     async newSession() {
       switches.push({ file: null, cancelled: false });
       return { cancelled: false };
+    },
+    sentMessages: contextSentMessages,
+    sendMessage(message, options) {
+      const record = { ...message, options };
+      contextSentMessages.push(record);
+      optionsHost?.sentMessages.push(record);
     },
   };
   return context;

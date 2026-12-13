@@ -35,8 +35,14 @@ import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
-import { createPromptSlot, holdFirstPrompt } from "../lib/routing.ts";
+import {
+  createMoveSlot,
+  createPromptSlot,
+  dispatchPendingMove,
+  holdFirstPrompt,
+} from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
+import { gatePendingMoveToolCall } from "../lib/session/move.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -59,6 +65,7 @@ function errorMessage(error: unknown): string {
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
   const slot = createPromptSlot();
+  const moveSlot = createMoveSlot();
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -121,6 +128,21 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     closeState();
   });
 
+  // The extension port does not declare `agent_settled`; the real host fires it when a turn
+  // fully settles, which is the documented point to dispatch the move command (I4).
+  const onSettled = host.on as unknown as (
+    event: string,
+    handler: (event: unknown, ctx: PiContext) => unknown,
+  ) => void;
+  onSettled("agent_settled", async () => {
+    if (state === null) return;
+    dispatchPendingMove({
+      state,
+      slot: moveSlot,
+      send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
+    });
+  });
+
   host.on("input", (event, ctx) => {
     return holdFirstPrompt({
       event,
@@ -148,8 +170,21 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
     renewLease(ctx);
-    // The ODD route runs first: a handled call redirects the write before the tool runs and
-    // skips the guard for that call (I3). Nothing switches the session in this task.
+    // While a move is pending every call except the originating one is blocked with
+    // `terminate: true` (I4), so nothing else runs in the old workspace before the move.
+    if (state.pendingMove !== null) {
+      const targetPath =
+        state.registry?.workspaces.get(state.pendingMove.workspaceId)?.path ??
+        state.pendingMove.workspaceId;
+      const gate = gatePendingMoveToolCall({
+        pendingMove: state.pendingMove,
+        toolCallId: event.toolCallId,
+        targetPath,
+      });
+      if (gate !== null) return gate;
+    }
+    // The ODD route runs next: a handled call redirects the write before the tool runs and
+    // skips the guard for that call (I3); the resulting move switches at `agent_settled` (I4).
     const routed = await routeOddWrite({
       state,
       toolName: event.toolName,
@@ -216,7 +251,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     };
   });
 
-  registerWorkspaceCommands(host, { state: () => state, slot });
+  registerWorkspaceCommands(host, { state: () => state, slot, moveSlot });
   host.registerTool(reconcileToolDefinition({ state: () => state }));
 
   return {

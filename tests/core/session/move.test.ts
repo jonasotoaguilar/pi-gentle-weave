@@ -2,7 +2,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
-import { moveConversation, staleContextNotice } from "../../../lib/session/index.ts";
+import {
+  gatePendingMoveToolCall,
+  moveConversation,
+  movedModelMessage,
+  movedNotice,
+  staleContextNotice,
+} from "../../../lib/session/index.ts";
 import { setupSession } from "./helpers.ts";
 
 describe("moveConversation", () => {
@@ -221,5 +227,71 @@ describe("staleContextNotice", () => {
         "commits, uncommitted changes in the source workspace, the conversation association " +
         "history.",
     });
+  });
+});
+
+describe("pending move gate (I4)", () => {
+  const pending = {
+    workspaceId: "ws-target",
+    oddPath: "odd/tasks/feature.md",
+    kind: "created" as const,
+    toolCallId: "originating-call",
+    at: 1,
+  };
+
+  it("does not block when no move is pending", () => {
+    expect(
+      gatePendingMoveToolCall({ pendingMove: null, toolCallId: "any", targetPath: "/tmp/ws" }),
+    ).toBeNull();
+  });
+
+  it("does not block the originating call", () => {
+    expect(
+      gatePendingMoveToolCall({
+        pendingMove: pending,
+        toolCallId: "originating-call",
+        targetPath: "/tmp/ws-target",
+      }),
+    ).toBeNull();
+  });
+
+  it("blocks every other call with terminate and a one-line reason naming the target", () => {
+    const result = gatePendingMoveToolCall({
+      pendingMove: pending,
+      toolCallId: "later-call",
+      targetPath: "/tmp/ws-target",
+    });
+    expect(result).toMatchObject({ block: true, terminate: true });
+    expect(result?.reason).toContain("/tmp/ws-target");
+    expect(result?.reason).not.toContain("\n");
+  });
+});
+
+describe("moved messages (I5)", () => {
+  const workspace = {
+    displayName: "feature-ws",
+    path: "/tmp/ws-feature",
+    branch: "feature",
+  };
+
+  it("the user notice is info and names name, path, branch and ODD", () => {
+    const notice = movedNotice({ workspace, oddPath: "odd/tasks/feature.md" });
+    expect(notice.kind).toBe("info");
+    expect(notice.message).toContain(
+      "moved to feature-ws (/tmp/ws-feature) on branch feature for odd/tasks/feature.md",
+    );
+  });
+
+  it("the model message states cwd, branch, ODD location and staleness", () => {
+    const text = movedModelMessage({
+      workspace,
+      oddPath: "odd/tasks/feature.md",
+      fromPath: "/tmp/repo",
+    });
+    expect(text).toContain("/tmp/ws-feature");
+    expect(text).toContain("feature");
+    expect(text).toContain("odd/tasks/feature.md");
+    expect(text).toContain("stale");
+    expect(text).toContain("re-read");
   });
 });
