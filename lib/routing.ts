@@ -13,12 +13,19 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { PiCommandContext, PiContext, PiNotice, PiReplacedContext } from "./api.ts";
+import { stat, unlink } from "node:fs/promises";
+import type {
+  PiCommandContext,
+  PiContext,
+  PiNotice,
+  PiReplacedContext,
+  PiSessionReplacement,
+} from "./api.ts";
 import { routedSessionDirectory } from "./discovery.ts";
 import { newId } from "./ids.ts";
-import { acquireExtraLease, holdsLease, homeLease } from "./lease-set.ts";
-import { acquireLease, processStartMarker, releaseLease } from "./registry/index.ts";
-import type { RuntimeState } from "./runtime.ts";
+import { acquireExtraLease, homeLease } from "./lease-set.ts";
+import { getLease, isOwnerAlive, releaseLease } from "./registry/index.ts";
+import { blockedWritesMessage, type RuntimeState } from "./runtime.ts";
 import { movedModelMessage, movedNotice, writeRoutedSessionFile } from "./session/index.ts";
 
 /**
@@ -67,15 +74,26 @@ export interface StartConversationInput {
 export interface StartConversationOutcome {
   ok: boolean;
   message: string;
+  /**
+   * Pi replaced the session and the context that asked is gone: the caller must not touch it, and
+   * the replacement has already been told what it needs.
+   */
+  stale?: boolean;
 }
 
 /**
- * Start a new conversation in a managed workspace (PRD 4.6, S5).
+ * Start a new conversation in a managed workspace (PRD 4.6, S5; switch defects S1-S5).
  *
- * Take the target's writer lease for
- * the session id the routed file will carry, write that file into the Pi session directory, record
- * the association and switch into it. The switch runs the documented replacement lifecycle, so the
- * old session's shutdown releases its lease before the replacement binds and takes the target's.
+ * Two rules decide this function. Before Pi is asked, a workspace leased by another live session is
+ * refused, so no conversation is created somewhere it cannot write. After Pi switched, the routed
+ * session must own the workspace's writer lease, and the switch reports success only when it does.
+ *
+ * No lease is taken here on the routed session's behalf. Pi can throw after it tore the old session
+ * down and after the replacement already booted, and it loads extensions without a module cache and
+ * across a cwd change, so this function cannot tell a replacement that never started from one that
+ * is running: any cleanup would risk deleting a live session's lease and its session file. The
+ * replacement acquires its own lease in `bootstrapSession`, and a replacement that boots without one
+ * is reported instead of being announced as a success.
  */
 export async function startConversationInWorkspace(
   input: StartConversationInput,
@@ -110,30 +128,45 @@ export async function startConversationInWorkspace(
     };
   }
 
+  const dbPath = registry.dbPath;
   const sessionId = newId();
-  // A session already holding this workspace's lease (a conversation started in the workspace it is
-  // bound to) needs no second acquisition: the replacement lifecycle releases that lease on
-  // shutdown and the routed session takes it again on its own `session_start`.
-  const alreadyHeld = holdsLease(state, workspace.id);
-  let generation: number | null = null;
-  if (!alreadyHeld) {
-    try {
-      const acquired = acquireLease(
-        workspace.id,
-        { sessionId, pid: process.pid, startMarker: processStartMarker(process.pid) },
-        { dbPath: registry.dbPath },
-      );
-      generation = acquired.generation;
-    } catch (error) {
-      return {
-        ok: false,
-        message: `pi-workspaces: the writer lease for ${workspace.displayName} could not be acquired (${errorMessage(error)}), so nothing was switched.`,
-      };
-    }
+
+  // Preflight: another session that is still alive owns this workspace, and a conversation started
+  // there could only be announced as a success it cannot honour.
+  const holder = getLease(workspace.id, { dbPath });
+  if (
+    holder !== null &&
+    holder.ownerSessionId !== state.sessionId &&
+    isOwnerAlive({ pid: holder.ownerPid, startMarker: holder.ownerStartMarker })
+  ) {
+    return {
+      ok: false,
+      message: `${blockedWritesMessage(workspace.displayName, holder)} Nothing was switched.`,
+    };
   }
-  const release = (): void => {
-    if (generation !== null) releaseLease(workspace.id, generation, { dbPath: registry.dbPath });
+
+  let cleanupFailure = "";
+  const discard = async (file: string): Promise<void> => {
+    try {
+      await unlink(file);
+    } catch (error) {
+      // A file that is already gone is removed, not a failure.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") cleanupFailure = errorMessage(error);
+    }
+    try {
+      // The association goes with the session row (ON DELETE CASCADE): a cancelled conversation
+      // leaves nothing behind to pick in the panel.
+      registry.sessions.removeMany([sessionId]);
+    } catch (error) {
+      cleanupFailure =
+        cleanupFailure === "" ? errorMessage(error) : `${cleanupFailure}; ${errorMessage(error)}`;
+    }
   };
+  /** Detail for a message whose main outcome already failed; empty when the cleanup was clean. */
+  const cleanupDetail = (): string =>
+    cleanupFailure === ""
+      ? ""
+      : ` The abandoned conversation could not be cleaned up (${cleanupFailure}).`;
 
   let routedFile: string;
   try {
@@ -148,7 +181,6 @@ export async function startConversationInWorkspace(
     });
     routedFile = written.file;
   } catch (error) {
-    release();
     return {
       ok: false,
       message: `pi-workspaces: the routed session file could not be written (${errorMessage(error)}), so nothing was switched.`,
@@ -169,40 +201,77 @@ export async function startConversationInWorkspace(
       cwd: workspace.path,
     });
   } catch (error) {
-    release();
+    await discard(routedFile);
     return {
       ok: false,
-      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.`,
+      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.${cleanupDetail()}`,
     };
   }
 
+  let blockedHolder = "";
+  // Whether Pi reached the replacement: `withSession` only runs after the new session booted, so it
+  // is the one honest signal that the context captured above can no longer be used.
+  let replacementBooted = false;
+  let outcome: PiSessionReplacement;
   try {
-    const outcome = await ctx.switchSession(routedFile);
+    outcome = await ctx.switchSession(routedFile, {
+      // The switch reported success, so the replacement is running: it owns the lease or writes
+      // are blocked. The lease is read here, in the replacement own turn, because the context
+      // captured above is stale. The notice comes from the replacement bootstrap conflict, so the
+      // user reads one wording and not two; this call only decides what the command reports.
+      withSession: async () => {
+        replacementBooted = true;
+        const lease = getLease(workspace.id, { dbPath });
+        if (lease === null || lease.ownerSessionId !== sessionId) {
+          blockedHolder = blockedWritesMessage(workspace.displayName, lease);
+        }
+      },
+    });
     if (outcome.cancelled) {
-      release();
+      await discard(routedFile);
       return {
         ok: false,
-        message: `pi-workspaces: the switch to ${workspace.displayName} was cancelled; nothing changed.`,
+        message: `pi-workspaces: the switch to ${workspace.displayName} was cancelled, so nothing was started.${cleanupDetail()}`,
       };
     }
   } catch (error) {
+    // Pi may have thrown before or after tearing the old session down, and before or after the
+    // replacement booted. Nothing here can tell those apart, so the world is left exactly as it is;
+    // the replacement is the only context left to report to when it got that far, and the caller
+    // is told so instead of reaching for a context Pi already invalidated.
     return {
       ok: false,
       message: `pi-workspaces: the switch to ${workspace.displayName} failed (${errorMessage(error)}).`,
+      ...(replacementBooted ? { stale: true } : {}),
     };
+  }
+
+  if (blockedHolder !== "") {
+    return { ok: false, message: blockedHolder, stale: true };
   }
   return {
     ok: true,
     message: `pi-workspaces: new conversation started in ${workspace.displayName} (${workspace.path}).`,
   };
 }
-
-/** Resume an existing conversation by switching to the session file Pi recorded for it. */
+/**
+ * Resume an existing conversation by switching to the session file Pi recorded for it.
+ *
+ * Pi opens a session file that does not exist as a fresh session in `process.cwd()`, so a deleted
+ * conversation would silently start somewhere else. The file is checked before Pi is asked: a
+ * missing one is a refusal that switches nothing (S2).
+ */
 export async function resumeConversation(input: {
   ctx: PiCommandContext;
   sessionFile: string;
   label: string;
 }): Promise<StartConversationOutcome> {
+  if (!(await isRegularFile(input.sessionFile))) {
+    return {
+      ok: false,
+      message: `pi-workspaces: the session file of ${input.label} is gone, so nothing was switched.`,
+    };
+  }
   try {
     const outcome = await input.ctx.switchSession(input.sessionFile);
     if (outcome.cancelled) {
@@ -217,6 +286,16 @@ export async function resumeConversation(input: {
       ok: false,
       message: `pi-workspaces: the conversation could not be resumed (${errorMessage(error)}).`,
     };
+  }
+}
+
+/** Whether `path` is an existing regular file; any stat failure is a no. */
+async function isRegularFile(path: string): Promise<boolean> {
+  try {
+    const info = await stat(path);
+    return info.isFile();
+  } catch {
+    return false;
   }
 }
 

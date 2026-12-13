@@ -1,10 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { archiveWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
-import { getLease } from "../../lib/registry/index.ts";
+import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import { resumeConversation, startConversationInWorkspace } from "../../lib/routing.ts";
 import type { RuntimeState } from "../../lib/runtime.ts";
 import {
@@ -53,12 +53,12 @@ interface Started {
   state: RuntimeState;
 }
 
-async function startSession(): Promise<Started> {
+async function startSession(cwd: string = origin.path): Promise<Started> {
   const pi = createFakePi({ settings: {} });
   installed = install(pi, { stateDir: fixture.stateDir });
   const ctx = createFakeContext({
-    cwd: origin.path,
-    recordedCwd: origin.path,
+    cwd,
+    recordedCwd: cwd,
     host: pi,
     sessionFile: join(sessionRoot, "parent-session.jsonl"),
   });
@@ -155,6 +155,159 @@ describe("resuming a conversation from the panel", () => {
   });
 });
 
+describe("the switch and the writer lease", () => {
+  function routedIdOf(file: string): string {
+    return (JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as { id: string }).id;
+  }
+
+  it("records the association before asking Pi to switch", async () => {
+    const { ctx, state } = await startSession();
+    let routedId: string | null = null;
+    ctx.switchSession = async (file) => {
+      routedId = routedIdOf(file);
+      expect(fixture.registry.associations.currentWorkspaceForSession(routedId)).toBe(target.id);
+      return { cancelled: true };
+    };
+
+    const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+
+    expect(routedId).not.toBeNull();
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("cancelled");
+  });
+
+  it("refuses to start a conversation in a workspace leased by another live session", async () => {
+    const { ctx, state } = await startSession();
+    acquireLease(
+      target.id,
+      {
+        sessionId: "other-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+
+    const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("is held by session other-session");
+    expect(result.message).toContain("Nothing was switched.");
+    expect(ctx.switches).toEqual([]);
+  });
+
+  it("reports the missing writer lease when a contender takes it during the switch", async () => {
+    const { ctx, state } = await startSession();
+    const realSwitch = ctx.switchSession.bind(ctx);
+    ctx.switchSession = async (file, options) => {
+      acquireLease(
+        target.id,
+        {
+          sessionId: "contender",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath: fixture.registry.dbPath },
+      );
+      return realSwitch(file, options);
+    };
+
+    const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("writes are blocked");
+    expect(getLease(target.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
+      "contender",
+    );
+  });
+
+  it("keeps the surviving session's lease when the switch throws before shutdown", async () => {
+    const { ctx, state } = await startSession(target.path);
+    expect(state.binding.kind).toBe("managed");
+    const dbPath = fixture.registry.dbPath;
+    const before = getLease(target.id, { dbPath });
+    expect(before?.ownerSessionId).toBe(state.sessionId);
+    ctx.switchSession = async () => {
+      throw new Error("switch rejected before startup");
+    };
+
+    const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+
+    expect(result.ok).toBe(false);
+    const after = getLease(target.id, { dbPath });
+    expect(after?.ownerSessionId).toBe(state.sessionId);
+    expect(after?.generation).toBe(before?.generation);
+    expect(state.leases.get(target.id)).toBe(after?.generation);
+  });
+
+  it("leaves no routed file, session row, association or lease when the switch is cancelled", async () => {
+    const { ctx, state } = await startSession();
+    ctx.answers.switchCancelled = true;
+
+    const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+
+    expect(result.ok).toBe(false);
+    const cancelledFile = ctx.switches.at(-1)?.file ?? "";
+    expect(cancelledFile).not.toBe("");
+    expect(existsSync(cancelledFile)).toBe(false);
+    expect(fixture.registry.sessions.list().some((row) => row.file === cancelledFile)).toBe(false);
+    expect(fixture.registry.associations.listForWorkspace(target.id)).toEqual([]);
+    expect(getLease(target.id, { dbPath: fixture.registry.dbPath })).toBeNull();
+  });
+
+  it("says the abandoned conversation could not be cleaned up instead of claiming it did", async () => {
+    const { ctx, state } = await startSession();
+    let directory = "";
+    ctx.switchSession = async () => {
+      // The routed file lives in its own directory; without write permission the unlink fails.
+      directory = join(sessionRoot, "target-work");
+      chmodSync(dirname(directory), 0o500);
+      return { cancelled: true };
+    };
+
+    try {
+      const result = await startConversationInWorkspace({ state, ctx, workspaceId: target.id });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("could not be cleaned up");
+    } finally {
+      chmodSync(dirname(directory), 0o700);
+    }
+  });
+
+  it("refuses to resume a conversation whose session file is gone", async () => {
+    const { ctx } = await startSession();
+    let asked = 0;
+    ctx.switchSession = async () => {
+      asked++;
+      return { cancelled: false };
+    };
+
+    const result = await resumeConversation({
+      ctx,
+      sessionFile: join(sessionRoot, "deleted.jsonl"),
+      label: "deleted conversation",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("is gone, so nothing was switched");
+    expect(asked).toBe(0);
+  });
+
+  it("reports a failed switch without throwing when Pi already replaced the context", async () => {
+    const { pi, ctx } = await startSession();
+    ctx.answers.switchCancelled = true;
+    const shown: string[] = [];
+    ctx.ui.notify = (message, kind) => {
+      if (kind === "error") throw new Error("the context is stale");
+      shown.push(message);
+    };
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
+    expect(ctx.switches.at(-1)?.cancelled).toBe(true);
+  });
+});
+
 describe("panel actions hand the switch to the command", () => {
   it("resumeSession and newConversation only record the request while the overlay is open", async () => {
     const { state } = await startSession();
@@ -229,6 +382,33 @@ describe("/workspace end to end", () => {
     expect(pi.live.cwd).toBe(created?.path);
   });
 
+  it("does not read the replaced command context after a late switch throw", async () => {
+    const { pi, ctx } = await startSession();
+    const realSwitch = ctx.switchSession.bind(ctx);
+    let staleReads = 0;
+    ctx.switchSession = async (file, options) => {
+      await realSwitch(file, options);
+      // Pi has replaced the session by now: reading the old context is exactly what must not happen.
+      Object.defineProperty(ctx, "ui", {
+        get() {
+          staleReads++;
+          throw new Error("the command context is stale");
+        },
+      });
+      throw new Error("late switch failure");
+    };
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
+
+    expect(staleReads).toBe(0);
+    expect(pi.live.cwd).toBe(target.path);
+    expect(existsSync(pi.live.sessionManager.getSessionFile() ?? "")).toBe(true);
+    expect(getLease(target.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
+      pi.live.sessionManager.getSessionId(),
+    );
+  });
+
   it("Enter on a workspace without conversations starts one there and switches", async () => {
     const { pi, ctx } = await startSession();
     typeIntoPanel(ctx, ["\u001b[B", "\r"]);
@@ -238,5 +418,51 @@ describe("/workspace end to end", () => {
     const switched = ctx.switches.at(-1);
     expect(switched?.cancelled).toBe(false);
     expect(pi.live.cwd).toBe(target.path);
+  });
+
+  it("names the competing writer in the replacement UI after the old context is stale", async () => {
+    const { pi, ctx } = await startSession();
+    const dbPath = fixture.registry.dbPath;
+    let staleNotifyCalls = 0;
+    const realSwitch = ctx.switchSession.bind(ctx);
+    ctx.switchSession = async (file, options) => {
+      acquireLease(
+        target.id,
+        {
+          sessionId: "contender",
+          pid: process.pid,
+          startMarker: processStartMarker(process.pid),
+        },
+        { dbPath },
+      );
+      const outcome = await realSwitch(file, options);
+      // By now the captured context is the stale one, exactly as Pi leaves it.
+      ctx.ui.notify = () => {
+        staleNotifyCalls++;
+        throw new Error("the context is stale");
+      };
+      return outcome;
+    };
+    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+
+    await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
+
+    // The command must not reach for the context Pi replaced, not even inside a catch.
+    expect(staleNotifyCalls).toBe(0);
+    // One error, not two: the holder is named by the replacement bootstrap conflict, and the
+    // command adds no second wording for the same fact.
+    expect(
+      pi.live.notifications.filter(
+        ({ kind, message }) => kind === "error" && /writes are blocked/i.test(message),
+      ),
+    ).toEqual([
+      {
+        kind: "error",
+        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`,
+      },
+    ]);
+    const file = pi.live.sessionManager.getSessionFile();
+    expect(existsSync(file ?? "")).toBe(true);
+    expect(fixture.registry.sessions.list().some((row) => row.file === file)).toBe(true);
   });
 });

@@ -218,9 +218,31 @@ export function unavailableNotice(reason: string): PiNotice {
   };
 }
 
-export function leaseConflictNotice(workspace: WorkspaceRecord): PiNotice {
-  return {
-    kind: "error",
-    message: `pi-workspaces: workspace ${workspace.displayName} (${workspace.path}) is already leased by another live session. Writes are blocked to keep one active writer per workspace. Create a separate workspace with N in /workspace.`,
-  };
+/** Identity of the session that holds a workspace a caller wanted to write in. */
+export interface LeaseHolderSummary {
+  ownerSessionId: string;
+  ownerPid: number;
+}
+
+/**
+ * The one wording for a workspace someone else is writing in. The bootstrap conflict notice and the
+ * switch that lands on a taken workspace say the same thing, so a user never reads two versions of
+ * the same fact.
+ */
+export function blockedWritesMessage(
+  displayName: string,
+  holder: LeaseHolderSummary | null,
+): string {
+  const who =
+    holder === null
+      ? `${displayName} has no writer lease`
+      : `${displayName} is held by session ${holder.ownerSessionId} (pid ${holder.ownerPid})`;
+  return `pi-workspaces: ${who}, so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`;
+}
+
+export function leaseConflictNotice(
+  workspace: WorkspaceRecord,
+  holder: LeaseHolderSummary | null = null,
+): PiNotice {
+  return { kind: "error", message: blockedWritesMessage(workspace.displayName, holder) };
 }

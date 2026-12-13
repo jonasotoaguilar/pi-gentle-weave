@@ -27,6 +27,18 @@ export interface CommandDeps {
 const DISABLED_MESSAGE =
   "pi-workspaces: workspace isolation is disabled by configuration (piWorkspaces.enabled=false); nothing was created or changed.";
 
+/**
+ * Show a notice, discarding the failure of a stale context: Pi invalidates the last error after a
+ * replacement, so the failure of a switch that already tore the session down has no UI to reach.
+ */
+function notifySafely(ctx: PiCommandContext, message: string, kind: "info" | "error"): void {
+  try {
+    ctx.ui.notify(message, kind);
+  } catch {
+    // A stale context cannot show UI; the outcome is already recorded in the registry.
+  }
+}
+
 async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
   const state = deps.state();
   if (state === null) {
@@ -62,8 +74,9 @@ async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDe
             workspaceId: request.workspaceId,
           });
     // After a successful switch this ctx is stale and must not be used again; the replacement
-    // session is its own feedback. A failure left the session untouched, so it is safe to report.
-    if (!result.ok) ctx.ui.notify(result.message, "error");
+    // session is its own feedback, and the switch reports those outcomes as `stale` so this path
+    // never touches a context Pi has already replaced.
+    if (!result.ok && result.stale !== true) notifySafely(ctx, result.message, "error");
     return;
   }
   if (outcome.kind !== "unavailable") return;
