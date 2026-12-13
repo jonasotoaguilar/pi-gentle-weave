@@ -4,15 +4,20 @@
  * The guard is argument-free by design: it never inspects or rewrites tool arguments, because a
  * path inside a workspace can still be a symlink or an absolute reference to the primary
  * checkout. Instead it refuses the whole write-capable call while the session is not a bound
- * workspace writer, and tells the user how to get the pending work into a workspace: resend the
- * prompt (the lazy router then routes it) or open `/workspace`. It is the backstop for a route that
+ * workspace writer, and names the next step: in the primary checkout, create the ODD first
+ * (`odd/tasks/<feature>.md`); writing it creates the workspace and moves the session there.
+ * It is the backstop for a route that
  * failed before the session was bound, and it stays in force in every routing failure path.
  */
 
 import type { PiToolCallResult } from "./api.ts";
 import type { SessionBinding } from "./runtime.ts";
 
-/** Built-in write-family tool names (Pi `edit`, `write`, plus patch-like tools). */
+/**
+ * Built-in write-family tool names (Pi `edit`, `write`, plus patch-like tools).
+ * `bash` is deliberately absent: the parent plugin's bash protection belongs to the ODD
+ * route / adoption by effect, not to this argument-free guard, so the guard never blocks it.
+ */
 export const BUILTIN_WRITE_TOOLS: readonly string[] = [
   "edit",
   "write",
@@ -27,7 +32,7 @@ export const BUILTIN_WRITE_TOOLS: readonly string[] = [
 const WRITE_FAMILY_PREFIXES: readonly string[] = ["write", "edit", "patch"];
 
 export const PRIMARY_CHECKOUT_REASON =
-  "pi-workspaces blocked this write: this session is unbound in the protected primary checkout, so no agent-side write may run here. Opening Pi in the primary checkout is a normal start: send your prompt again so it can be routed to a new workspace, or open /workspace to select a workspace first. Read-only tools remain available.";
+  "pi-workspaces blocked this write in the primary checkout: create the ODD first at odd/tasks/<feature>.md: writing it creates the workspace and moves this session there. Read-only tools remain available.";
 
 export const MISSING_WORKSPACE_REASON =
   "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Open /workspace and press V for the recovery actions.";
@@ -68,7 +73,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
         : {
             block: true,
             reason:
-              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Open /workspace and press V, or create a separate workspace with N.",
+              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status to see who holds it, then open /workspace and press V, or create a separate workspace with N.",
           };
     case "unmanaged":
     case "unavailable":
