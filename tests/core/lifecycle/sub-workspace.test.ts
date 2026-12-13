@@ -129,6 +129,8 @@ describe("createSubWorkspace", () => {
     );
 
     expect(child.displayName).toBe("session--verify");
+    expect(child.namingSource).toBe("manual");
+    expect(child.lifecycle).toBe("provisional");
     expect(child.kind).toBe("verify");
     expect(child.provenance).toBe("delegated");
     expect(child.primaryOdd).toBeNull();

@@ -77,7 +77,7 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
-  it("creates nothing and stays unbound in the protected primary checkout until the first prompt", async () => {
+  it("creates nothing and stays unbound in the protected primary checkout", async () => {
     const { extension, pi } = installWith();
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
 
@@ -89,8 +89,8 @@ describe("session_start classification", () => {
     const notice = ctx.notifications.find((entry) => entry.message.includes("primary checkout"));
     expect(notice?.kind).toBe("info");
     expect(notice?.message).toContain("pi-workspaces");
-    // Opening Pi here is a normal start: the first prompt is what creates the workspace.
-    expect(notice?.message).toContain("first prompt");
+    // Opening Pi here is a normal start: nothing is created; the first ODD write routes.
+    expect(notice?.message).toContain("odd/tasks");
     expect(notice?.message).not.toContain("launcher");
 
     const blocked = (await pi.fire(

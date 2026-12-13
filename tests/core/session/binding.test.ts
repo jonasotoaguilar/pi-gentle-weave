@@ -35,6 +35,42 @@ describe("bindOdd", () => {
     }
   });
 
+  it("reads a legacy provisional row and names it from its ODD exactly once", async () => {
+    const fixture = await setupSession();
+    try {
+      // A row written before provisional creation was removed: readable without error,
+      // named from the ODD on its first binding, and never renamed again.
+      const workspace = await fixture.addWorkspace({
+        displayName: "workspace-a82f",
+        namingSource: "provisional",
+        lifecycle: "provisional",
+      });
+      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("provisional");
+
+      bindOdd({
+        workspaceId: workspace.id,
+        oddPath: PRIMARY_ODD,
+        event: { kind: "created" },
+        registry: fixture.registry,
+        oddTitle: "Pi Workspaces",
+      });
+      const named = fixture.registry.workspaces.get(workspace.id);
+      expect(named?.displayName).toBe("pi-workspaces");
+      expect(named?.namingSource).toBe("odd");
+
+      bindOdd({
+        workspaceId: workspace.id,
+        oddPath: SECOND_ODD,
+        event: { kind: "confirmed_edit" },
+        registry: fixture.registry,
+      });
+      expect(fixture.registry.workspaces.get(workspace.id)?.displayName).toBe("pi-workspaces");
+      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("odd");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("derives the name from the file name when no ODD title is known", async () => {
     const fixture = await setupSession();
     try {

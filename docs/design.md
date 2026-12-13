@@ -26,7 +26,7 @@ its result comes back.
 | Area | What you get |
 |---|---|
 | Protection | Write-family tools are blocked in the primary checkout, and nothing is created while you only browse |
-| First prompt | The first prompt of a session started in the primary checkout is held, a provisional workspace is created and provisioned, the session is switched to it, and the prompt runs there exactly once |
+| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation, and moves the session there when the turn ends; a prompt in the primary checkout creates nothing |
 | Isolation | Each worker and verify agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files and the dependency strategy |
 | Roles | Only `worker` and `verify` are managed. `explore`, review agents and unknown agents are left exactly as the model wrote them |
 | Retained results | A finished worker's delta is captured on a private ref and reported to the parent with its files and path |
@@ -64,30 +64,15 @@ flowchart TB
   Host --> Pure
 ```
 
-## First prompt: from the primary checkout into a workspace
+## Starting in the primary checkout
 
-Pi lets an `input` handler hold the prompt, and an internal command can switch the session to a new
-working directory. The routing uses both, so no launcher is needed.
-
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant Pi
-  participant X as Extension
-  participant G as Git and registry
-
-  U->>Pi: first prompt in the primary checkout
-  Pi->>X: input event (session unbound)
-  X-->>Pi: handled, prompt held
-  X->>G: create the provisional workspace from a snapshot
-  X->>G: provision it and take its writer lease
-  X->>Pi: sendUserMessage("/workspace __route <nonce>")
-  Pi->>X: internal command with switchSession
-  X->>Pi: switchSession(file whose cwd is the workspace)
-  Pi->>X: session_start, reason resume
-  X->>Pi: deliver the held prompt, exactly once
-  Note over X: a failure before delivery tells the user to resend.<br/>An ambiguous failure never replays the prompt.
-```
+A session that starts in the primary checkout stays unbound: prompts run there, nothing is created
+and no switch happens, and the write guard refuses writes by naming the next step. Writing an ODD
+under `odd/tasks/` creates or reuses that ODD's workspace — named from the ODD at creation, with a
+worktree and branch from its slug — and the session moves there when the turn settles. Manual
+creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
+never renamed automatically afterwards; a pre-existing registry row recorded with a provisional
+name stays readable and is named from its ODD once, when next bound to it.
 
 A session that starts inside a managed worktree binds and leases it. A session that starts inside a
 foreign worktree of the same clone is not moved: that worktree becomes the delegation parent.
@@ -246,9 +231,8 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
   [*] --> intent
-  intent --> provisional: created and provisioned
+  intent --> active: created, named manually or from its ODD
   intent --> failed: creation failed
-  provisional --> active: identified by name, branch or ODD
   active --> suspended: suspend
   suspended --> active: resume
   active --> archived: archive, recovery revision recorded

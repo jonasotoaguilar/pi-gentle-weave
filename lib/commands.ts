@@ -2,8 +2,7 @@
  * The user-facing commands wired into Pi (PRD 4.6, S6).
  *
  * `/workspace` (also `alt+e`) opens the manager seam: every workspace and conversation action is a
- * key in that panel, and the internal `/workspace __route <nonce>` argument is the first-prompt
- * route a held prompt uses. `/workspace-status` prints the read-only diagnostics report; it is the
+ * key in that panel. `/workspace-status` prints the read-only diagnostics report; it is the
  * only sibling command and never changes state.
  */
 
@@ -11,22 +10,16 @@ import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
 import {
   createMoveSlot,
-  createPromptSlot,
   type MoveSlot,
   moveNonce,
-  type PromptSlot,
   performPendingMove,
   resumeConversation,
-  routeFirstPrompt,
-  routeNonce,
   startConversationInWorkspace,
 } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 export interface CommandDeps {
   state(): RuntimeState | null;
-  /** Single-flight slot of held first prompts, shared with the `input` handler. */
-  slot: PromptSlot;
   /** Single-flight slot of a dispatched pending move, shared with the `agent_settled` handler. */
   moveSlot?: MoveSlot;
 }
@@ -38,13 +31,6 @@ async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDe
   const state = deps.state();
   if (state === null) {
     ctx.ui.notify(DISABLED_MESSAGE, "info");
-    return;
-  }
-  // `/workspace __route <nonce>` is the internal route of a held first prompt; the nonce must match
-  // the held slot. Anything else (including a stale nonce) opens the panel as usual.
-  const nonce = routeNonce(args);
-  if (nonce !== null && deps.slot.held?.nonce === nonce) {
-    await routeFirstPrompt({ state, ctx, slot: deps.slot, nonce });
     return;
   }
   // `/workspace __move <nonce>` is the internal pending-move command dispatched at
@@ -114,7 +100,6 @@ const COMMANDS: Readonly<
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
   const resolved: CommandDeps = {
     state: deps.state,
-    slot: deps.slot ?? createPromptSlot(),
     moveSlot: deps.moveSlot ?? createMoveSlot(),
   };
   for (const [name, definition] of Object.entries(COMMANDS)) {

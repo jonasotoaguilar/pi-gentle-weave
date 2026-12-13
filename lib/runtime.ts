@@ -187,7 +187,7 @@ export function primaryNotice(associated: WorkspaceRecord | null): PiNotice {
       : ` This conversation was last associated with workspace ${associated.displayName} (${associated.path}).`;
   return {
     kind: "info",
-    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Send your first prompt and pi-workspaces creates a workspace, moves the conversation there and runs the prompt once. Run /workspace to browse existing workspaces and conversations first.`,
+    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Write an ODD under odd/tasks/ and pi-workspaces creates or reuses its workspace and moves this conversation there, or run /workspace to browse existing workspaces and conversations.`,
   };
 }
 

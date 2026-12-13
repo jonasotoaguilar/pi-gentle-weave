@@ -134,6 +134,13 @@ export function createManagerActions(
 
   const actions: ManagerActions = {
     async createWorkspace(input) {
+      if (input.name == null || input.name.trim() === "") {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: a new workspace needs a name; type one, or write an ODD under odd/tasks/ to create its workspace.",
+        };
+      }
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) return missing ?? UNAVAILABLE;

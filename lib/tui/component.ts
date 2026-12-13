@@ -525,7 +525,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       const token = preview.token;
       confirm = {
-        message: `${preview.message}. Remove eligible provisional workspaces in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
+        message: `${preview.message}. Remove eligible legacy provisional workspaces in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
         run: () => actions.executeCleanup(scope, token),
       };
       changed();
@@ -541,7 +541,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (pressedLetter(input, "N")) {
       openPrompt({
         kind: "new-name",
-        label: "New workspace name (empty for an automatic provisional name)",
+        label: "New workspace name",
         value: "",
       });
       return;

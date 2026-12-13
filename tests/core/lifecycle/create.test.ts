@@ -64,13 +64,15 @@ describe("createRootWorkspace", () => {
     const failed = h.registry.workspaces.list({ creationState: "failed" });
     expect(failed).toHaveLength(1);
     const record = failed[0];
-    expect(record?.path).toBe(join(h.root, ".pi-worktrees", `repo-${shortId(record?.id ?? "")}`));
+    expect(record?.path).toBe(
+      join(h.root, "repo-worktrees", `workspace-${shortId(record?.id ?? "")}`),
+    );
     expect(h.registry.journal.list({ operation: "workspace_create" }).at(-1)?.state).toBe("failed");
   });
 
   it("refuses to overwrite an existing destination", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
-    const path = join(h.root, ".pi-worktrees", `repo-${shortId(id)}`);
+    const path = join(h.root, "repo-worktrees", `workspace-${shortId(id)}`);
     await mkdir(path, { recursive: true });
 
     const promise = createRootWorkspace({ ...h.context(), id });
@@ -122,15 +124,11 @@ describe("createRootWorkspace", () => {
     expect(existsSync(named.path)).toBe(true);
     expect(h.registry.sessions.list()).toHaveLength(0);
 
-    const unnamed = await createRootWorkspace(h.context());
-
-    expect(unnamed.provenance).toBe("manual");
-    expect(unnamed.namingSource).toBe("provisional");
-    expect(unnamed.lifecycle).toBe("active");
-    expect(unnamed.path).toBe(join(h.root, ".pi-worktrees", `repo-${shortId(unnamed.id)}`));
-    expect(unnamed.displayName).toBe(`workspace-${shortId(unnamed.id)}`);
-    expect(unnamed.gitAdminDir).not.toBeNull();
-    expect(unnamed.branch).toBe(`workspace/${shortId(unnamed.id)}`);
+    // Nothing is named provisionally any more: an unnamed root is refused outright.
+    await expect(createRootWorkspace(h.context({ name: null }))).rejects.toThrow(
+      /requires a manual name/,
+    );
+    expect(h.registry.workspaces.list()).toHaveLength(1);
   });
 
   it("is idempotent when retried with the same workspace id", async () => {
@@ -166,6 +164,9 @@ describe("createChildWorkspace", () => {
       join(h.root, ".pi-worktrees", ".children", `repo-${shortId(record.id)}`),
     );
     expect(record.branch).toBeNull();
+    expect(record.displayName).toBe("workspace--worker");
+    expect(record.namingSource).toBe("manual");
+    expect(record.lifecycle).toBe("provisional");
     expect((await git(record.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe("HEAD");
     expect(h.registry.delegations.get(delegation.id)?.childWorkspaceId).toBe(record.id);
   });

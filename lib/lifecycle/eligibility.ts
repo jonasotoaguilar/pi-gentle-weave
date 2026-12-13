@@ -11,9 +11,10 @@ import type {
 import { isRegenerableArtifact, listIgnoredPaths } from "./workstate.ts";
 
 /**
- * Whether a workspace may be cleaned up as an unused provisional root workspace (PRD 4.5.1).
+ * Whether a legacy provisional root workspace may be cleaned up (PRD 4.5.1). Only rows
+ * recorded provisionally by older builds qualify; nothing creates them any more.
  *
- * Physical location, provisional branch naming, session count and a clean tree never establish
+ * Physical location, legacy branch naming, session count and a clean tree never establish
  * eligibility on their own. Every unknown condition fails closed and is reported as a reason.
  */
 export async function eligibilityForProvisionalCleanup(
@@ -140,8 +141,9 @@ function hasMeaningfulConversation(registry: Registry, workspaceId: WorkspaceId)
 }
 
 /**
- * Candidates for the automatic cleanup of unused provisional workspaces: eligible automatic
- * provisionals with no meaningful conversation. Manual and external workspaces are never
+ * Candidates for the automatic cleanup of unused legacy provisional workspaces: eligible
+ * automatic rows recorded provisionally by older builds, with no meaningful conversation.
+ * Manual and external workspaces are never
  * candidates, whatever their state.
  */
 export async function emptyWorkspaceCleanupCandidates(

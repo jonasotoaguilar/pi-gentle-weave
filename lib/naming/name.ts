@@ -1,14 +1,16 @@
 /**
  * Workspace naming precedence (PRD 4.3).
  *
- * Manual names always win and are never replaced automatically. Automatic ODD naming
- * happens exactly once, while the workspace still carries its provisional name; afterwards
- * renames are user-controlled only.
+ * Manual names always win and are never replaced automatically. New workspaces are named
+ * at creation (manually or from their ODD) and never renamed automatically afterwards. The
+ * one exception is a legacy row recorded with `namingSource: "provisional"` by an older
+ * build: it stays readable, and its first ODD binding names it from that ODD exactly once.
  */
 
 import { NamingError } from "./errors.ts";
 import { hasControlCharacter, slugify } from "./slug.ts";
 
+/** `"provisional"` is legacy-only: no producer writes it any more, but old rows carry it. */
 export type NamingSource = "provisional" | "manual" | "odd";
 
 export interface OddIdentity {

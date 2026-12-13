@@ -82,12 +82,10 @@ export async function resumeWorkspace(options: WorkspaceOptions): Promise<Worksp
   }
 }
 
-function resumedLifecycle(workspace: WorkspaceRecord): Lifecycle {
-  const unidentified =
-    workspace.provenance === "automatic" &&
-    workspace.namingSource === "provisional" &&
-    workspace.primaryOdd === null;
-  return unidentified ? "provisional" : "active";
+function resumedLifecycle(_workspace: WorkspaceRecord): Lifecycle {
+  // New workspaces are never provisional; a legacy provisional row that was suspended resumes
+  // active rather than returning to a lifecycle nothing creates any more.
+  return "active";
 }
 
 /** Rename the display name immediately; the physical relocation is deferred to `relocate`. */

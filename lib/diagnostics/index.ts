@@ -63,7 +63,7 @@ const CAPABILITY_REASONS: Readonly<Record<keyof DelegationCapabilities, string>>
  */
 const JOURNAL_RECOVERY: Readonly<Record<string, string>> = {
   publish: "replay a complete publication or roll back a partial one",
-  workspace_create: "confirm or clean up the interrupted provisional workspace",
+  workspace_create: "confirm or clean up the interrupted workspace creation",
   workspace_remove: "retry the guarded, archival-first removal",
   workspace_tombstone: "retry the interrupted removal",
   workspace_relocate: "confirm or revert the pending physical relocation",
@@ -502,10 +502,8 @@ export function renderDiagnostics(report: DiagnosticsReport): string[] {
     `config.rolePolicy.unknown: ${config.rolePolicies.unknown}`,
     `config.strict: ${flag(config.strict)}`,
     `config.adapter: ${config.adapter}`,
-    `config.layout.provisionalDir: ${config.layout.provisionalDir}`,
     `config.layout.identifiedDirSuffix: ${config.layout.identifiedDirSuffix}`,
     `config.layout.childRoot: ${config.layout.childRoot}`,
-    `config.naming.provisionalBranchPrefix: ${config.naming.provisionalBranchPrefix}`,
     `config.naming.baseRef: ${config.naming.baseRef ?? NONE}`,
     `config.relocation.deferred: ${flag(config.relocation.deferred)}`,
   );

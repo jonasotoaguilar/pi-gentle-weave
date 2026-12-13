@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { WorktreeInfo } from "../git/index.ts";
-import { newId, shortId } from "../ids.ts";
-import { provisionalName, slugify } from "../naming/index.ts";
+import { newId } from "../ids.ts";
+import { slugify } from "../naming/index.ts";
 import type { RepositoryRecord, WorkspaceRecord } from "../types.ts";
 import {
   acquireLocks,
@@ -140,7 +140,9 @@ async function finishInterruptedCreation(
     gitAdminDir: entry.adminDir,
     branch: entry.branch ?? workspace.branch,
     baseRevision: workspace.baseRevision ?? entry.head,
-    lifecycle: workspace.lifecycle === "active" ? "active" : "provisional",
+    // Preserve the intent's recorded lifecycle: roots are `active`, children and legacy
+    // interrupted rows keep the `provisional` they were recorded with.
+    lifecycle: workspace.lifecycle,
   });
 }
 
@@ -285,10 +287,9 @@ async function adoptLocked(
     id = marker;
   }
 
-  const short = shortId(id);
   const derived = slugify(basename(entry.path));
-  const displayName = derived === "" ? provisionalName(short) : derived;
-  const namingSource = derived === "" ? "provisional" : "manual";
+  const displayName = derived === "" ? "workspace" : derived;
+  const namingSource = "manual";
 
   const journalId = env.registry.journal.start(repoScope(repository.id), "workspace_adopt", {
     path: entry.path,

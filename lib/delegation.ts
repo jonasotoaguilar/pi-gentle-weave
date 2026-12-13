@@ -143,7 +143,7 @@ export interface DelegationCallInput {
 }
 
 export const NO_MANAGED_WORKSPACE_REASON =
-  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Send your first prompt in the primary checkout to create and route to a provisional workspace, or open /workspace and press N to create one.";
+  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Open /workspace and press N to create a named workspace, or write an ODD under odd/tasks/ so this session gets its workspace.";
 
 export const NO_WRITER_LEASE_REASON =
   "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Open /workspace and press V for the recorded state before delegating.";

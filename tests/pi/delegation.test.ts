@@ -244,8 +244,9 @@ describe("interceptDelegation", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("managed workspace");
-    // Opening Pi in the primary checkout is a normal start now: the first prompt creates it.
-    expect(result?.reason).toContain("first prompt");
+    // Opening Pi in the primary checkout is a normal start now: nothing is created for a
+    // prompt; the message names the ODD write / panel as the next step.
+    expect(result?.reason).toContain("odd/tasks/");
     expect(result?.reason).not.toContain("launcher");
   });
 

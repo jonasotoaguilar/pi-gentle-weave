@@ -55,9 +55,9 @@ That registers the extension with Pi. There is no launcher and no `bin`: the pac
 ## Quick start
 
 Run `pi` in the repository you want to work in. If you start in the primary checkout, the session
-stays unbound and write-family tools are blocked until your first prompt: that prompt is held, a
-provisional workspace is created and provisioned, its writer lease is taken, the session is switched
-to it and the prompt runs there exactly once. Nothing is created while you browse.
+stays unbound: prompts run there, nothing is created and write-family tools are blocked. Writing an
+ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD, and moves the
+session there when the turn ends.
 
 `/workspace` is the single manager command; every workspace action is a key in its panel.
 
@@ -65,8 +65,7 @@ Workspaces are created next to the repository, never inside it:
 
 | Kind | Path |
 |---|---|
-| Provisional root | `<parent>/.pi-worktrees/<project>-<short-id>` |
-| Identified root | `<parent>/<project>-worktrees/<slug>-<short-id>` |
+| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
 | Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
 
 ## Command
@@ -84,10 +83,9 @@ actually imported or skipped. See [docs/architecture.md](docs/architecture.md) a
 
 ## Known limitations
 
-- **First-prompt routing is verified in RPC mode only.** The hold-and-route mechanism is exercised
-  against the fake host and verified against Pi 1.10 in RPC mode; the interactive TUI path of the
-  same mechanism is the open verification item in `docs/testing.md`. A session that starts in the
-  primary checkout stays unbound and read-only for write-family tools until its first prompt routes.
+- **No first-prompt routing.** A session that starts in the primary checkout stays unbound and
+  read-only for write-family tools until it writes an ODD, which creates or reuses that ODD's
+  workspace and moves the session there when the turn settles.
 - **Restore only revives archived workspaces.** A workspace whose directory is gone is refused by the
   core (`not-archived`) and the manager reports that reason instead of repairing the record. Session
   discovery never creates a workspace for a session whose recorded workspace is gone: that session is

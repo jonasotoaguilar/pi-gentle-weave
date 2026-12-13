@@ -24,8 +24,7 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 | PRD capability | Status | Notes |
 |---|---|---|
 | Version pinning | supported | See table above |
-| Hold and defer the first prompt | **partial** | `input` can only continue, transform or mark handled; there is no defer. Replaying through `pi.sendUserMessage` risks ambiguous delivery, which the PRD forbids |
-| Exactly-once first-prompt routing | **unsupported as specified** | No transactional hand-off primitive |
+| Prompt in the primary checkout | supported (no routing) | The prompt runs in place while the session stays unbound; nothing is created or switched, and the write guard refuses writes there until an ODD write routes the session |
 | Rebuild a bound session on another cwd | **unsupported in-extension** | Session cwd is recorded and immutable; only the SDK runtime recreates services for a new cwd |
 | Session replacement (new / switch / fork) | partial | Available on command contexts only; stale-context hazards when called from event handlers |
 | Repository-scoped session directory | partial | `sessionDir` setting / env / flag is process-level |
@@ -47,26 +46,24 @@ Pi-facing test in this repository runs against a fake host (`tests/pi/fake.ts`),
 
 - Load order between this extension and Gentle Shell.
 - Whether `message_end` can enrich a held `gentle-agents.result` before the model sees it.
-- Whether `pi.sendUserMessage` from inside an `input` handler is reliable.
 - Whether child Pi processes inherit this extension's path.
 
 ## Consequences for the design
 
-The first-prompt and cwd-rebuild gaps mean lazy provisioning cannot be claimed as specified. Per the PRD, validate a
-supported alternative (for example eager provisional creation with safe unused cleanup) and never fall back silently
-to the primary checkout.
+There is no first-prompt routing: a session in the primary checkout stays unbound, prompts run there,
+reads work and writes are refused by the guard naming the next step, and the first ODD write creates or
+reuses that ODD's workspace and moves the session when the turn settles. Nothing falls back silently to
+writing in the primary checkout.
 
 ## Pi 1.10 limits this build works within
 
 Three upstream limits shape the current design. They are properties of Pi 1.10, not temporary gaps in this
 repository, and the code depends on them rather than working around them.
 
-1. **First-prompt deferral needs two surfaces, and both exist.** The `input` hook can hold a prompt by returning
-   `{action:"handled"}`, but its context has no `switchSession`. A command handler does have one, and
-   `pi.sendUserMessage("/workspace __route <nonce>", { expandPromptTemplates: true })` reaches it from the `input`
-   handler. Routing therefore holds the prompt, creates and provisions the workspace, takes its writer lease, writes
-   the routed session file, switches, and delivers the prompt once inside `withSession` (verified against Pi 1.10 in
-   RPC mode; the interactive TUI path is the open item tracked in `docs/testing.md`). There is no launcher: the
+1. **A move needs two surfaces, and both exist.** An event handler has no `switchSession`, but a command
+   handler does, and `pi.sendUserMessage("/workspace __move <nonce>", { expandPromptTemplates: true })`
+   at `agent_settled` reaches it. The pending move therefore writes the routed session file, switches,
+   and tells user and model once inside `withSession`. There is no launcher and no prompt holding: the
    package ships no `bin` and no CLI entry point.
 2. **No in-place cwd change.** A session records its cwd at start and cannot be rebuilt on another directory from
    inside an extension; only the SDK runtime recreates services for a new cwd. A session that starts in the primary
@@ -87,32 +84,27 @@ old session, rebinds the runtime and emits `session_start` with the new cwd, and
 there. This build writes that header itself (one line, created exclusively, never rewriting an
 existing Pi session file) and routes both directions with it:
 
-- A first prompt typed in the primary checkout is held and routed into a new provisioned workspace.
+- Writing an ODD in the primary checkout creates or reuses its workspace and moves the session there at `agent_settled`.
 - `Enter` on a conversation in `/workspace` resumes it in its own workspace.
 - `N` on a conversation pane starts a new conversation in the selected workspace.
 
 Limits of this build:
 
-- A session that starts in the primary checkout stays unbound until its first prompt: nothing is
-  created and write-family tools are blocked. Read-only tools keep working.
+- A session that starts in the primary checkout stays unbound until its first ODD write: nothing is
+  created for a prompt and write-family tools are blocked. Read-only tools keep working.
 - A conversation whose recorded workspace is missing gets a recovery notice instead of a silent
   switch to another checkout.
 - Integration completion is reported through a separate correlated message (`tool_result`, or the
   `gentle-agents.result` custom message for background runs) because no supported pre-delivery
   completion hook exists. Execution status and integration status are reported separately.
 
-## First-prompt interception
+## Prompts in the primary checkout
 
-The first prompt of a session that starts in the primary checkout is intercepted, not executed there:
-
-- The `input` hook returns `{action:"handled"}` and the prompt is held in a single-flight slot.
-- The route runs in the internal `/workspace __route <nonce>` command, which is the only surface
-  with `switchSession`; a stale or unknown nonce opens the panel instead of routing.
-- The route creates and provisions a provisional workspace, takes its writer lease for the session
-  id the routed file will carry, writes that file, records the association and switches.
-- The prompt is delivered once inside `withSession`. A failure before delivery releases everything
-  and says the prompt was not sent; a failure during or after delivery is reported as uncertain and
-  is never replayed.
+A prompt typed in the primary checkout runs there: no workspace is created, nothing is held and the
+session is not switched. The session stays unbound, reads work, and write-family tools are refused by
+the guard with a message naming the next step. The first write or edit of an `odd/tasks/<slug>.md`
+creates or reuses that ODD's workspace, named from the ODD at creation, and the pending move switches
+the session there when the turn settles.
 
 Isolation is advertised only when the writer lease is held and the adapter proved its interception
 path. The interactive TUI path of the same mechanism is the open verification item.

@@ -1,7 +1,6 @@
 /**
  * Workspace directory layout (PRD 4.3 "Workspace directory layout and provenance").
  *
- *   provisional: <parent>/.pi-worktrees/<project>-<short-id>
  *   identified:  <parent>/<project>-worktrees/<slug>-<short-id>
  *   child:       <parent>/.pi-worktrees/.children/<project>-<id>
  *
@@ -14,11 +13,6 @@ import { requireSegment } from "./slug.ts";
 
 export interface LayoutConfig {
   layout: WorkspaceConfig["layout"];
-}
-
-export function provisionalPath(primaryPath: string, shortId: string, cfg: LayoutConfig): string {
-  const id = requireSegment(shortId, "short id");
-  return join(dirname(primaryPath), cfg.layout.provisionalDir, `${basename(primaryPath)}-${id}`);
 }
 
 export function identifiedPath(

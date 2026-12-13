@@ -2,9 +2,6 @@
  * Pi extension entry point (T8): wires the Pi-independent core into Pi 1.10.
  *
  * Event usage, per `docs/extensions.md` of the installed package:
- * - `input`: hold the first prompt of a session that is unbound in the primary checkout and route
- *   it to a new workspace through the internal `/workspace __route <nonce>` command (PRD 4.1);
- *   every other input continues untouched.
  * - `session_start` / `session_shutdown`: bind or release the workspace runtime and lease.
  * - `tool_call`: primary-checkout write guard (argument-free block) and delegation interception
  *   (`event.input` mutation is honoured by Pi; no schema is modified).
@@ -41,12 +38,7 @@ import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
-import {
-  createMoveSlot,
-  createPromptSlot,
-  dispatchPendingMove,
-  holdFirstPrompt,
-} from "../lib/routing.ts";
+import { createMoveSlot, dispatchPendingMove } from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { gatePendingMoveToolCall } from "../lib/session/move.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
@@ -70,7 +62,6 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
-  const slot = createPromptSlot();
   const moveSlot = createMoveSlot();
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
@@ -208,18 +199,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   });
 
-  host.on("input", (event, ctx) => {
-    // Degraded (I9): no routing either; the prompt continues in place with no workspace created.
-    if (degraded()) return undefined;
-    return holdFirstPrompt({
-      event,
-      state,
-      slot,
-      send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
-      notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
-    });
-  });
-
   host.on("before_agent_start", (event, ctx) => {
     if (state === null) return undefined;
     // A degraded session still gets a prompt section (the shortened one saying writes
@@ -328,7 +307,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     };
   });
 
-  registerWorkspaceCommands(host, { state: () => state, slot, moveSlot });
+  registerWorkspaceCommands(host, { state: () => state, moveSlot });
   host.registerTool(reconcileToolDefinition({ state: () => state }));
 
   return {

@@ -75,7 +75,7 @@ that the behaviour is missing, only that no test proves it.
 | Resuming a conversation and starting one in another workspace switch the session | `tests/pi/session-switch.test.ts` |
 | The package layout and the purity of the modules | `tests/architecture.test.ts` |
 | Lossless suspension and reactivation | `tests/core/lifecycle/transitions.test.ts` |
-| Successful restoration of archived eligible provisional sessions | `tests/core/session/restore.test.ts` |
+| Successful restoration of archived eligible sessions | `tests/core/session/restore.test.ts` |
 | Complete project session discovery (sessions recorded for this project are found, classified and imported) | `tests/core/session/discover.test.ts` |
 | Deferred physical relocation applies at a safe boundary | `tests/core/lifecycle/pending-moves.test.ts` |
 | Guarded individual removal | `tests/core/lifecycle/removal.test.ts`, `tests/pi/tui/keys.test.ts` |
@@ -88,7 +88,7 @@ that the behaviour is missing, only that no test proves it.
 | No duplicate active writers per persistent workspace | `tests/core/registry/leases.test.ts`, `tests/pi/guard.test.ts`, `tests/pi/session-start.test.ts` |
 | Role prompts preserve upstream rules and reflect runtime capabilities | `tests/core/prompt/prompt.test.ts`, `tests/pi/prompt.test.ts` |
 | Clean deterministic cases preserve final contents and parent index | `tests/fixtures/end-to-end.test.ts`, `tests/core/reconcile/preservation.test.ts` |
-| No first prompt executed in the primary checkout | `tests/cli/launch.test.ts`, `tests/pi/session-start.test.ts` |
+| A prompt in the primary checkout creates no workspace and switches nothing | `tests/pi/routing.test.ts`, `tests/pi/session-start.test.ts` |
 | Deterministic performance measured without thresholds | `benchmarks/run.mjs` (`npm run bench`) |
 
 Also covered as supporting behaviour: serialised simultaneous integrations

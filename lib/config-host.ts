@@ -145,15 +145,10 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
     strict: bool(layer.strict, base.strict),
     adapter: enumValue(layer.adapter, ["auto", "off"] as const, base.adapter),
     layout: {
-      provisionalDir: text(layout.provisionalDir, base.layout.provisionalDir),
       identifiedDirSuffix: text(layout.identifiedDirSuffix, base.layout.identifiedDirSuffix),
       childRoot: text(layout.childRoot, base.layout.childRoot),
     },
     naming: {
-      provisionalBranchPrefix: text(
-        naming.provisionalBranchPrefix,
-        base.naming.provisionalBranchPrefix,
-      ),
       baseRef: baseRef(naming.baseRef, base.naming.baseRef),
     },
     relocation: { deferred: bool(relocation.deferred, base.relocation.deferred) },

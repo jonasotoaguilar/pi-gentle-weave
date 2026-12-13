@@ -31,7 +31,7 @@ describe("resolveConfig defaults", () => {
     const config = resolveConfig(
       layer({
         surprise: true,
-        layout: { surprise: "x", provisionalDir: "custom" },
+        layout: { surprise: "x", identifiedDirSuffix: "-custom" },
         naming: { surprise: 1 },
         provisioning: { surprise: [] },
         hooks: { not_a_hook: [{ command: "echo nope" }] },
@@ -39,20 +39,20 @@ describe("resolveConfig defaults", () => {
     );
     expect(config).toEqual(
       expected((value) => {
-        value.layout.provisionalDir = "custom";
+        value.layout.identifiedDirSuffix = "-custom";
       }),
     );
   });
 
   it("ignores the removed naming.renameBranchOnIdentify key instead of crashing", () => {
     const config = resolveConfig(
-      layer({ naming: { renameBranchOnIdentify: true, provisionalBranchPrefix: "wip/" } }),
+      layer({ naming: { renameBranchOnIdentify: true, baseRef: "origin/main" } }),
     );
 
     expect(config).not.toHaveProperty("naming.renameBranchOnIdentify");
     expect(config.naming).toEqual({
       ...defaultConfig.naming,
-      provisionalBranchPrefix: "wip/",
+      baseRef: "origin/main",
     });
   });
 });
@@ -72,12 +72,10 @@ describe("resolveConfig layer merging", () => {
           unknown: "isolated_write",
         },
         layout: {
-          provisionalDir: "tmp/provisional",
           identifiedDirSuffix: "-managed",
           childRoot: "tmp/children",
         },
         naming: {
-          provisionalBranchPrefix: "wip/",
           baseRef: "origin/main",
         },
         relocation: { deferred: false },
@@ -102,12 +100,10 @@ describe("resolveConfig layer merging", () => {
           unknown: "isolated_write",
         };
         value.layout = {
-          provisionalDir: "tmp/provisional",
           identifiedDirSuffix: "-managed",
           childRoot: "tmp/children",
         };
         value.naming = {
-          provisionalBranchPrefix: "wip/",
           baseRef: "origin/main",
         };
         value.relocation = { deferred: false };
@@ -124,7 +120,7 @@ describe("resolveConfig layer merging", () => {
     const config = resolveConfig(
       layer({
         strict: false,
-        layout: { provisionalDir: "global/provisional" },
+        layout: { childRoot: "global/children" },
         naming: { baseRef: "origin/main" },
       }),
       layer({
@@ -137,7 +133,7 @@ describe("resolveConfig layer merging", () => {
       expected((value) => {
         value.strict = false;
         value.adapter = "off";
-        value.layout.provisionalDir = "global/provisional";
+        value.layout.childRoot = "global/children";
         value.layout.identifiedDirSuffix = "-project";
         value.naming.baseRef = "origin/main";
       }),
@@ -188,8 +184,8 @@ describe("resolveConfig invalid input", () => {
           explore: 3,
           unknown: "parent_readonly",
         },
-        layout: { provisionalDir: 7, identifiedDirSuffix: "-ok", childRoot: [] },
-        naming: { provisionalBranchPrefix: null, baseRef: 42 },
+        layout: { identifiedDirSuffix: "-ok", childRoot: [] },
+        naming: { baseRef: 42 },
         relocation: { deferred: "no" },
         provisioning: { allowlist: "dist/**", nodeModules: "symlink" },
         retention: { keepChangesets: "no", maxConcurrentChildren: "2" },
@@ -207,14 +203,14 @@ describe("resolveConfig invalid input", () => {
     const config = resolveConfig(
       layer({
         naming: { baseRef: "origin/main" },
-        layout: { provisionalDir: "global/provisional" },
+        layout: { childRoot: "global/children" },
         provisioning: { allowlist: ["dist/**"], nodeModules: "clone" },
         rolePolicies: { worker: "blocked" },
         hooks: { before_reconcile: [{ command: "npm run lint" }] },
       }),
       layer({
         naming: { baseRef: 42 },
-        layout: { provisionalDir: [] },
+        layout: { childRoot: [] },
         provisioning: { allowlist: 9, nodeModules: true },
         rolePolicies: { worker: "anything" },
         hooks: { before_reconcile: "npm run test" },
@@ -222,7 +218,7 @@ describe("resolveConfig invalid input", () => {
     );
 
     expect(config.naming.baseRef).toBe("origin/main");
-    expect(config.layout.provisionalDir).toBe("global/provisional");
+    expect(config.layout.childRoot).toBe("global/children");
     expect(config.provisioning).toEqual({ allowlist: ["dist/**"], nodeModules: "clone" });
     expect(config.rolePolicies.worker).toBe("blocked");
     expect(config.hooks).toEqual({ before_reconcile: [{ command: "npm run lint" }] });
@@ -237,8 +233,8 @@ describe("resolveConfig invalid input", () => {
   it("merges a partial nested object field by field, keeping sibling defaults", () => {
     const config = resolveConfig(
       layer({
-        layout: { provisionalDir: "custom" },
-        naming: { provisionalBranchPrefix: "wip/" },
+        layout: { identifiedDirSuffix: "-custom" },
+        naming: { baseRef: "origin/main" },
         retention: { maxConcurrentChildren: 1 },
         rolePolicies: { verify: "blocked" },
       }),
@@ -246,14 +242,13 @@ describe("resolveConfig invalid input", () => {
 
     expect(config).toEqual(
       expected((value) => {
-        value.layout.provisionalDir = "custom";
-        value.naming.provisionalBranchPrefix = "wip/";
+        value.layout.identifiedDirSuffix = "-custom";
+        value.naming.baseRef = "origin/main";
         value.retention.maxConcurrentChildren = 1;
         value.rolePolicies.verify = "blocked";
       }),
     );
     expect(config.layout.childRoot).toBe(defaultConfig.layout.childRoot);
-    expect(config.naming.baseRef).toBe(defaultConfig.naming.baseRef);
     expect(config.retention.keepChangesets).toBe(defaultConfig.retention.keepChangesets);
   });
 });

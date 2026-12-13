@@ -91,7 +91,7 @@ describe("workspace command surface", () => {
     expect(report).toContain("showing the registry list instead");
   });
 
-  it("/workspace opens the panel when its argument is not a held route", async () => {
+  it("/workspace opens the panel for an argument instead of routing anything", async () => {
     const workspace = await createRootWorkspace(fixture.context());
     const { pi, ctx } = await startInPrimary();
 
@@ -231,7 +231,7 @@ describe("panel actions", () => {
     const before = fixture.registry.workspaces.list().length;
 
     const result = await actionsOf(extension).createWorkspace({
-      name: null,
+      name: "Named workspace",
       base: "does-not-exist",
     });
 

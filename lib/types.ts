@@ -17,7 +17,11 @@ export type WorkspaceKind = "root" | "worker" | "verify";
 /** How a workspace came to exist, independent of its name and path. */
 export type Provenance = "automatic" | "manual" | "external" | "delegated" | "adopted";
 
-/** Runtime lifecycle. Dirty, conflicted, unpublished and merged are independent facts, not states. */
+/**
+ * Runtime lifecycle. Dirty, conflicted, unpublished and merged are independent facts, not states.
+ * `"provisional"` is kept for legacy rows and temporary delegation children only; no root
+ * workspace is created provisional any more.
+ */
 export type Lifecycle = "provisional" | "active" | "suspended" | "archived" | "missing";
 
 /** Creation progress, persisted before any Git operation (creation intent). */
@@ -66,6 +70,7 @@ export interface WorkspaceRecord {
   creationState: CreationState;
   /** Display name; "namingSource" tells where it came from. */
   displayName: string;
+  /** `"provisional"` appears only on legacy rows written by older builds; nothing produces it now. */
   namingSource: "provisional" | "manual" | "odd";
   path: string;
   previousPaths: string[];

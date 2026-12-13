@@ -18,7 +18,7 @@ import {
   externalWorktrees,
   reconcileOnStartup,
 } from "../../../lib/lifecycle/index.ts";
-import { provisionalBranch, provisionalName, provisionalPath } from "../../../lib/naming/index.ts";
+
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -102,15 +102,18 @@ describe("reconcileOnStartup", () => {
     const repository = await seedRepository();
     const id = newId();
     const short = shortId(id);
-    const path = provisionalPath(repository.primaryPath, short, h.config);
-    const branch = provisionalBranch(h.config.naming.provisionalBranchPrefix, short);
+    // A legacy interrupted-creation row, as older builds recorded it.
+    const path = join(h.root, ".pi-worktrees", `repo-${short}`);
+    const branch = `workspace/${short}`;
     await createWorktree({ repoPath: h.repo, path, branch, startPoint: "HEAD" });
     h.registry.workspaces.createIntent({
       id,
       repositoryId: repository.id,
       kind: "root",
       provenance: "automatic",
-      displayName: provisionalName(short),
+      displayName: `workspace-${short}`,
+      namingSource: "provisional",
+      lifecycle: "provisional",
       path,
       branch,
     });
@@ -137,8 +140,10 @@ describe("reconcileOnStartup", () => {
       repositoryId: repository.id,
       kind: "root",
       provenance: "automatic",
-      displayName: provisionalName(short),
-      path: provisionalPath(repository.primaryPath, short, h.config),
+      displayName: `workspace-${short}`,
+      namingSource: "provisional",
+      lifecycle: "provisional",
+      path: join(h.root, ".pi-worktrees", `repo-${short}`),
     });
 
     const result = await reconcileOnStartup(h.context());
@@ -146,7 +151,7 @@ describe("reconcileOnStartup", () => {
     expect(result.failed.map((record) => record.id)).toEqual([id]);
     expect(h.registry.workspaces.get(id)?.creationState).toBe("failed");
     expect(h.registry.workspaces.get(id)?.path).toBe(
-      provisionalPath(repository.primaryPath, short, h.config),
+      join(h.root, ".pi-worktrees", `repo-${short}`),
     );
   });
 });
@@ -178,6 +183,22 @@ describe("adoptExternalWorktree", () => {
 
     await expect(promise).rejects.toBeInstanceOf(AdoptionRefusedError);
     expect(h.registry.workspaces.list()).toHaveLength(0);
+  });
+
+  it("names an adopted worktree whose basename slugifies to nothing without a provisional name", async () => {
+    const worktreePath = join(h.root, "---");
+    await createWorktree({
+      repoPath: h.repo,
+      path: worktreePath,
+      branch: "adoptable",
+      startPoint: "HEAD",
+    });
+
+    const adopted = await adoptExternalWorktree(h.context({ path: worktreePath }));
+
+    expect(adopted.displayName).toBe("workspace");
+    expect(adopted.namingSource).toBe("manual");
+    expect(adopted.lifecycle).toBe("active");
   });
 
   it("refuses adoption when the identity marker belongs to another workspace", async () => {

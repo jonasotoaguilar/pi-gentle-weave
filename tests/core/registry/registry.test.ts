@@ -94,7 +94,8 @@ describe("workspace creation intent", () => {
     const workspace = seedWorkspace(repository.id, { id: "ws-intent" });
 
     expect(workspace.creationState).toBe("intent");
-    expect(workspace.lifecycle).toBe("provisional");
+    expect(workspace.lifecycle).toBe("active");
+    expect(workspace.namingSource).toBe("manual");
     expect(workspace.createdAt).toBe(clock.now());
     expect(workspace.updatedAt).toBe(clock.now());
     expect(workspace.lastActivityAt).toBe(clock.now());
@@ -176,7 +177,12 @@ describe("workspace queries", () => {
   it("filters by repository, kind, lifecycle and provenance", () => {
     const repository = seedRepository();
     const other = seedRepository(join(dir, "other.git"), join(dir, "other"));
-    seedWorkspace(repository.id, { id: "ws-root-auto", kind: "root", provenance: "automatic" });
+    seedWorkspace(repository.id, {
+      id: "ws-root-auto",
+      kind: "root",
+      provenance: "automatic",
+      lifecycle: "provisional",
+    });
     seedWorkspace(repository.id, {
       id: "ws-root-manual",
       kind: "root",
@@ -189,7 +195,12 @@ describe("workspace queries", () => {
       provenance: "delegated",
       lifecycle: "active",
     });
-    seedWorkspace(other.id, { id: "ws-other", kind: "root", provenance: "external" });
+    seedWorkspace(other.id, {
+      id: "ws-other",
+      kind: "root",
+      provenance: "external",
+      lifecycle: "provisional",
+    });
 
     expect(
       registry.workspaces.list({ repositoryId: repository.id }).map((entry) => entry.id),

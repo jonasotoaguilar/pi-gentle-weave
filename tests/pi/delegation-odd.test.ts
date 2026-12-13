@@ -195,8 +195,9 @@ describe("delegation into an ODD sub-workspace", () => {
     expect(result).toBeNull();
     const child = await onlyChild(session.id);
     expect(input[WORKSPACE_FIELD]).toBe(child.path);
-    // Today's ordinary child: provisional name, detached, no ODD refs.
-    expect(child.displayName).toMatch(/^workspace-/);
+    // Today's ordinary child: named after its parent, detached, no ODD refs.
+    expect(child.displayName).toBe("session--worker");
+    expect(child.namingSource).toBe("manual");
     expect(child.branch).toBeNull();
     expect(child.provenance).toBe("delegated");
     expect(child.primaryOdd).toBeNull();

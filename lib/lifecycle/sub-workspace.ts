@@ -167,7 +167,7 @@ async function createSubLocked(
       kind: role,
       provenance: "delegated",
       displayName: name,
-      namingSource: carriesOdd(parent) ? "odd" : "provisional",
+      namingSource: carriesOdd(parent) ? "odd" : "manual",
       path,
       branch,
       // The snapshot commit is only known after the capture below; it is recorded on completion.
