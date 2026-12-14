@@ -1,0 +1,121 @@
+/**
+ * Cleanup of managed root worktrees (S13).
+ *
+ * Two modes decide who may go:
+ * - `clean` removes only a worktree with nothing uncommitted: the branch keeps every commit, so
+ *   nothing a person wrote is lost on disk.
+ * - `force` also removes a worktree with uncommitted changes, and the preview states what that
+ *   would cost (modified and untracked paths).
+ *
+ * Sessions do not protect a worktree and are not deleted with it: the conversations keep their
+ * records and fall back to the project's primary checkout. A live writer lease does protect it,
+ * the bound workspace is never a candidate, and the branch is always kept.
+ */
+
+import { existsSync } from "node:fs";
+import type { GitOps } from "../lifecycle/index.ts";
+import { collectWorkState } from "../lifecycle/workstate.ts";
+import type { Registry } from "../registry/index.ts";
+import { getLease, isOwnerAlive } from "../registry/index.ts";
+import type { WorkspaceId } from "../types.ts";
+
+export type CleanupMode = "clean" | "force";
+
+export interface WorkspacePlan {
+  workspaceId: WorkspaceId;
+  displayName: string;
+  path: string;
+  branch: string | null;
+  lifecycle: string;
+  /** Whether the tree carries anything uncommitted (modified, untracked or conflicted). */
+  dirty: boolean;
+  /** Paths a `force` removal would discard, for the confirmation. */
+  uncommitted: { modified: number; untracked: number } | null;
+  removable: boolean;
+  reasons: string[];
+}
+
+export interface WorkspacePlansInput {
+  registry: Registry;
+  git: GitOps;
+  repositoryId: string;
+  currentWorkspaceId: WorkspaceId | null;
+  mode: CleanupMode;
+}
+
+/** Root worktrees of one repository, each with its removal verdict for the chosen mode. */
+export async function workspacePlans(input: WorkspacePlansInput): Promise<WorkspacePlan[]> {
+  const plans: WorkspacePlan[] = [];
+  const workspaces = input.registry.workspaces
+    .list({ repositoryId: input.repositoryId, kind: "root" })
+    .filter((workspace) => workspace.lifecycle !== "archived" && workspace.lifecycle !== "missing")
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+
+  for (const workspace of workspaces) {
+    if (!existsSync(workspace.path)) continue;
+    const reasons: string[] = [];
+    const lease =
+      safeLease(input.registry, workspace.id) !== null && leaseAlive(input.registry, workspace.id);
+    if (workspace.id === input.currentWorkspaceId) reasons.push("current workspace");
+    if (lease) reasons.push("active lease");
+
+    let dirty = false;
+    let uncommitted: WorkspacePlan["uncommitted"] = null;
+    try {
+      const state = await collectWorkState(input.git, workspace.path, workspace.baseRevision);
+      dirty = state.dirty || state.untracked || state.conflicted;
+      uncommitted = { modified: state.paths.length, untracked: state.untracked ? 1 : 0 };
+    } catch {
+      reasons.push("work state unknown");
+    }
+    if (dirty && input.mode === "clean") reasons.push("uncommitted changes");
+
+    plans.push({
+      workspaceId: workspace.id,
+      displayName: workspace.displayName,
+      path: workspace.path,
+      branch: workspace.branch,
+      lifecycle: workspace.lifecycle,
+      dirty,
+      uncommitted,
+      removable: reasons.length === 0,
+      reasons,
+    });
+  }
+  return plans;
+}
+
+function safeLease(registry: Registry, workspaceId: WorkspaceId) {
+  try {
+    return getLease(workspaceId, { dbPath: registry.dbPath });
+  } catch {
+    return null;
+  }
+}
+
+function leaseAlive(registry: Registry, workspaceId: WorkspaceId): boolean {
+  const lease = safeLease(registry, workspaceId);
+  if (lease === null) return false;
+  return isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker });
+}
+
+export interface WorkspaceTotals {
+  removable: number;
+  total: number;
+  /** Removable ones that would discard uncommitted changes (only possible in `force`). */
+  lossy: number;
+  /** Uncommitted paths the removal would discard. */
+  modified: number;
+  untracked: number;
+}
+
+export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotals {
+  const removable = plans.filter((plan) => plan.removable);
+  return {
+    removable: removable.length,
+    total: plans.length,
+    lossy: removable.filter((plan) => plan.dirty).length,
+    modified: removable.reduce((sum, plan) => sum + (plan.uncommitted?.modified ?? 0), 0),
+    untracked: removable.reduce((sum, plan) => sum + (plan.uncommitted?.untracked ?? 0), 0),
+  };
+}

@@ -8,6 +8,7 @@
  */
 
 import {
+  type CleanupMode,
   type CleanupPreview,
   type CleanupScope,
   type CleanupSummary,
@@ -18,10 +19,11 @@ import type { WorkspaceConfig } from "./config.ts";
 import type { Registry } from "./registry/index.ts";
 import type { WorkspaceId } from "./types.ts";
 
-export type { CleanupPreview, CleanupScope, CleanupSummary };
+export type { CleanupMode, CleanupPreview, CleanupScope, CleanupSummary };
 
 export interface CleanupRequest {
   scope: CleanupScope;
+  mode?: CleanupMode | undefined;
   repoPath: string;
   registry: Registry;
   config: WorkspaceConfig;
@@ -39,6 +41,7 @@ const cleanupEngine: CleanupEngine = {
   async preview(request) {
     return await previewCleanup({
       scope: request.scope,
+      mode: request.mode ?? "clean",
       repoPath: request.repoPath,
       registry: request.registry,
       config: request.config,
@@ -48,6 +51,7 @@ const cleanupEngine: CleanupEngine = {
   async execute(request, preview) {
     return await executeCleanup({
       plan: preview,
+      mode: request.mode ?? "clean",
       registry: request.registry,
       config: request.config,
       currentWorkspaceId: request.currentWorkspaceId ?? null,
@@ -68,22 +72,32 @@ export function loadCleanupEngine(): CleanupEngine {
  */
 export function describePreview(preview: CleanupPreview): string {
   const { totals } = preview;
-  const subagents = totals.subagents;
   const scope =
     preview.scope === "project" ? "this project" : `all ${totals.repositories} registered projects`;
-  const count = subagents.removable;
-  if (count === 0) {
-    const held = subagents.protected + subagents.orphan;
-    const nothing =
-      held === 0
-        ? "no delegated worktree is waiting to be removed"
-        : `none of the ${held} delegated worktrees can be removed yet`;
-    return `Nothing to clean in ${scope}: ${nothing}. Workspaces you created, sessions, branches and uncommitted work are never touched.`;
+  const workspaces = totals.workspaces;
+  const subagents = totals.subagents;
+  const parts: string[] = [];
+  if (workspaces.removable > 0) {
+    const what = workspaces.removable === 1 ? "worktree" : `${workspaces.removable} worktrees`;
+    parts.push(
+      `${what} (${workspaces.removable - workspaces.lossy} clean${workspaces.lossy > 0 ? `, ${workspaces.lossy} with uncommitted changes` : ""})`,
+    );
+    if (workspaces.lossy > 0) {
+      parts.push(
+        `that discards ${workspaces.modified} modified and ${workspaces.untracked} untracked path(s)`,
+      );
+    }
   }
-  const what = count === 1 ? "delegated worktree" : `${count} delegated worktrees`;
-  return `Clean up ${what} in ${scope}? ${
-    subagents.protected + subagents.orphan > 0
-      ? `${subagents.protected + subagents.orphan} more stay protected. `
-      : ""
-  }Sessions, branches and uncommitted work are never touched.`;
+  if (subagents.removable > 0) {
+    parts.push(`${subagents.removable} delegated subagent worktree(s)`);
+  }
+  if (parts.length === 0) {
+    return `Nothing to clean in ${scope}: no managed worktree is removable under this mode. Sessions, branches and uncommitted work are never touched.`;
+  }
+  const head = `Clean up ${parts.join(" and ")} in ${scope}?`;
+  const tail =
+    workspaces.lossy > 0
+      ? "The branch is kept, sessions are kept, and the listed uncommitted changes are discarded."
+      : "Branches and sessions are kept and nothing uncommitted is discarded.";
+  return `${head} ${tail}`;
 }

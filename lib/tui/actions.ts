@@ -28,7 +28,13 @@ import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
-import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
+import type {
+  ActionResult,
+  CleanupActionResult,
+  CleanupMode,
+  CleanupScope,
+  ManagerActions,
+} from "./types.ts";
 
 export const SESSION_SWITCH_UNAVAILABLE =
   "resuming a conversation needs Pi's native session switch, which this build does not provide; start Pi in the workspace directory and use /resume, or open /workspace again there.";
@@ -431,7 +437,7 @@ export function createManagerActions(
       };
     },
 
-    async previewCleanup(scope): Promise<CleanupActionResult> {
+    async previewCleanup(scope, mode = "clean"): Promise<CleanupActionResult> {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) {
@@ -441,6 +447,7 @@ export function createManagerActions(
         const engine = loadCleanupEngine();
         const request = {
           scope,
+          mode,
           repoPath: repository.primaryPath,
           registry,
           config,
@@ -457,7 +464,7 @@ export function createManagerActions(
       }
     },
 
-    async executeCleanup(scope, token) {
+    async executeCleanup(scope, token, mode = "clean") {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) {
@@ -468,6 +475,7 @@ export function createManagerActions(
         const summary = await engine.execute(
           {
             scope,
+            mode,
             repoPath: repository.primaryPath,
             registry,
             config,
@@ -477,7 +485,7 @@ export function createManagerActions(
         );
         return {
           ok: summary.failed.length === 0,
-          message: `cleanup removed ${summary.removedSubagents.length} subagent worktree(s), skipped ${summary.skipped.length}, failed ${summary.failed.length}; sessions and branches are untouched.`,
+          message: `cleanup removed ${summary.removedWorkspaces.length} worktree(s) and ${summary.removedSubagents.length} subagent worktree(s), skipped ${summary.skipped.length}, failed ${summary.failed.length}; sessions and branches are untouched.`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };

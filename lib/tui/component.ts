@@ -11,6 +11,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { errorMessage } from "./errors.ts";
 import type {
   ActionResult,
+  CleanupMode,
   CleanupScope,
   ManagerActions,
   ManagerComponent,
@@ -73,6 +74,10 @@ interface NoticeState {
 }
 
 const SCOPE_OPTIONS = ["Current project", "All registered projects"] as const;
+const MODE_OPTIONS = [
+  "Clean worktrees only (nothing uncommitted)",
+  "Force: also discard uncommitted changes",
+] as const;
 
 export function createManagerComponent(options: ManagerComponentOptions): ManagerComponent {
   const match =
@@ -99,6 +104,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let choice: ChoiceState | null = null;
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
+  let cleanupScope: CleanupScope | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
@@ -476,16 +482,18 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  function submitChoice(): void {
-    const current = choice;
-    if (current === null) return;
-    choice = null;
-    const scope: CleanupScope = current.index === 0 ? "project" : "global";
-    const scopeLabel = current.index === 0 ? "the current project" : "all registered projects";
+  /** Scope then mode, then the preview says what it would remove before anything runs. */
+  function askCleanupMode(scope: CleanupScope): void {
+    choice = { title: "Cleanup mode", options: MODE_OPTIONS, index: 0 };
+    cleanupScope = scope;
+    changed();
+  }
+
+  function runCleanupPreview(scope: CleanupScope, mode: CleanupMode): void {
     void track(async () => {
       let preview: ActionResult & { token?: unknown };
       try {
-        preview = await actions.previewCleanup(scope);
+        preview = await actions.previewCleanup(scope, mode);
       } catch (error) {
         preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
@@ -495,11 +503,24 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       const token = preview.token;
       confirm = {
-        message: `${preview.message}. Clean up delegated worktrees in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
-        run: () => actions.executeCleanup(scope, token),
+        message: preview.message,
+        run: () => actions.executeCleanup(scope, token, mode),
       };
       changed();
     });
+  }
+
+  function submitChoice(): void {
+    const current = choice;
+    if (current === null) return;
+    choice = null;
+    if (current.title === "Cleanup mode") {
+      const mode: CleanupMode = current.index === 0 ? "clean" : "force";
+      runCleanupPreview(cleanupScope ?? "project", mode);
+      return;
+    }
+    const scope: CleanupScope = current.index === 0 ? "project" : "global";
+    askCleanupMode(scope);
   }
 
   function workspacesKey(input: string): void {

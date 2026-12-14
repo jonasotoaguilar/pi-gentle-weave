@@ -11,6 +11,13 @@
 import type { RepositoryId, RepositoryRecord, WorkspaceId } from "../types.ts";
 import { type ChildPlan, type ChildTotals, childPlans, childTotals } from "./children.ts";
 import { type CleanupContext, type CleanupEnv, cleanupEnv, errorMessage } from "./env.ts";
+import {
+  type CleanupMode,
+  type WorkspacePlan,
+  type WorkspaceTotals,
+  workspacePlans,
+  workspaceTotals,
+} from "./workspaces.ts";
 
 export type CleanupScope = "project" | "global";
 
@@ -25,6 +32,8 @@ export interface CleanupRepositoryGroup {
   repoPath?: string;
   /** Worker and verify worktrees of the repository, with their own removal verdict. */
   children: ChildPlan[];
+  /** Managed root worktrees of the repository, with their removal verdict for the mode. */
+  workspaces: WorkspacePlan[];
   skippedRepos: SkippedRepository[];
 }
 
@@ -32,6 +41,8 @@ export interface CleanupTotals {
   repositories: number;
   /** Subagent worktrees: how many may go, how many are protected and how many are orphans. */
   subagents: ChildTotals;
+  /** Managed root worktrees of the scope, and what a removal would discard. */
+  workspaces: WorkspaceTotals;
 }
 
 export interface CleanupPreview {
@@ -42,6 +53,8 @@ export interface CleanupPreview {
 
 export interface CleanupPreviewInput extends CleanupContext {
   scope: CleanupScope;
+  /** `clean` removes only worktrees with nothing uncommitted; `force` also removes dirty ones. */
+  mode?: CleanupMode | undefined;
   /** Repository to clean when the scope is `project`. */
   repoPath?: string;
   /** Workspace bound to the current session; never a candidate. */
@@ -59,6 +72,7 @@ export async function repositoryGroup(
   env: CleanupEnv,
   repository: RepositoryRecord,
   currentWorkspaceId: WorkspaceId | null,
+  mode: CleanupMode = "clean",
 ): Promise<CleanupRepositoryGroup> {
   const invalid = await invalidIdentity(env, repository);
   if (invalid !== null) return skippedGroup(repository, invalid);
@@ -70,10 +84,18 @@ export async function repositoryGroup(
     currentWorkspaceId,
     counted: new Set<string>(),
   });
+  const workspaces = await workspacePlans({
+    registry: env.registry,
+    git: env.git,
+    repositoryId: repository.id,
+    currentWorkspaceId,
+    mode,
+  });
   return {
     repositoryId: repository.id,
     repoPath: repository.primaryPath,
     children,
+    workspaces,
     skippedRepos: [],
   };
 }
@@ -101,6 +123,7 @@ async function projectGroups(
         repositoryId: repoPath,
         repoPath,
         children: [],
+        workspaces: [],
         skippedRepos: [
           {
             repositoryId: repoPath,
@@ -117,6 +140,7 @@ async function projectGroups(
         repositoryId: commonDir,
         repoPath,
         children: [],
+        workspaces: [],
         skippedRepos: [
           {
             repositoryId: commonDir,
@@ -126,7 +150,7 @@ async function projectGroups(
       },
     ];
   }
-  return [await repositoryGroup(env, repository, input.currentWorkspaceId ?? null)];
+  return [await repositoryGroup(env, repository, input.currentWorkspaceId ?? null, input.mode)];
 }
 
 async function globalGroups(
@@ -150,7 +174,7 @@ async function globalGroups(
       groups.push(skippedGroup(record, failure));
       continue;
     }
-    groups.push(await repositoryGroup(env, record, input.currentWorkspaceId ?? null));
+    groups.push(await repositoryGroup(env, record, input.currentWorkspaceId ?? null, input.mode));
   }
   return groups;
 }
@@ -201,6 +225,7 @@ function skippedGroup(repository: RepositoryRecord, reason: string): CleanupRepo
     repositoryId: repository.id,
     repoPath: repository.primaryPath,
     children: [],
+    workspaces: [],
     skippedRepos: [{ repositoryId: repository.id, reason }],
   };
 }
@@ -209,5 +234,6 @@ function totalsOf(groups: readonly CleanupRepositoryGroup[]): CleanupTotals {
   return {
     repositories: groups.length,
     subagents: childTotals(groups.flatMap((group) => group.children)),
+    workspaces: workspaceTotals(groups.flatMap((group) => group.workspaces)),
   };
 }

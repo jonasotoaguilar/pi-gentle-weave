@@ -16,6 +16,7 @@ export type ManagerStatus = "active" | "suspended" | "archived" | "missing";
 
 /** Cleanup scope: the current project or every project in the durable registry. */
 export type CleanupScope = "project" | "global";
+export type CleanupMode = "clean" | "force";
 
 /** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
@@ -162,8 +163,8 @@ export interface ManagerActions {
   newConversation(workspaceId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
   deleteSession(sessionId: string): Promise<ActionResult>;
-  previewCleanup(scope: CleanupScope): Promise<CleanupActionResult>;
-  executeCleanup(scope: CleanupScope, token: unknown): Promise<ActionResult>;
+  previewCleanup(scope: CleanupScope, mode?: CleanupMode): Promise<CleanupActionResult>;
+  executeCleanup(scope: CleanupScope, token: unknown, mode?: CleanupMode): Promise<ActionResult>;
   /** What integrating or discarding this retained result would do, with the changed files. */
   inspectIntegration(integrationId: string): Promise<ActionResult>;
   /** Apply the retained change to its parent worktree. Never commits. */

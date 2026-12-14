@@ -138,12 +138,14 @@ export function fakeActions(
       calls.push(`renameSession:${id}:${name}`);
       return pick("renameSession");
     },
-    async previewCleanup(scope) {
-      calls.push(`previewCleanup:${scope}`);
+    async previewCleanup(scope, mode) {
+      calls.push(`previewCleanup:${scope}:${mode ?? "clean"}`);
       return { ...pick("previewCleanup"), token: { scope } };
     },
-    async executeCleanup(scope, token) {
-      calls.push(`executeCleanup:${scope}:${token === undefined ? "none" : "token"}`);
+    async executeCleanup(scope, token, mode) {
+      calls.push(
+        `executeCleanup:${scope}:${token === undefined ? "none" : "token"}:${mode ?? "clean"}`,
+      );
       return pick("executeCleanup");
     },
     async reload() {

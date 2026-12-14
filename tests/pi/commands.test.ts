@@ -3,6 +3,7 @@ import { type InstalledExtension, install } from "../../extensions/pi-workspaces
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { diagnosticsLines } from "../../lib/manager.ts";
 import { createManagerActions } from "../../lib/tui/index.ts";
+import { writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -188,17 +189,34 @@ describe("panel actions", () => {
     expect(Object.hasOwn(actions, "openWorkspace")).toBe(false);
   });
 
-  it("C previews without touching a manual workspace", async () => {
-    await createRootWorkspace(fixture.context());
+  it("C offers a clean worktree, previews it, and removes nothing without confirmation", async () => {
+    const root = await createRootWorkspace(fixture.context());
     const { extension } = await startInPrimary();
     const before = fixture.registry.workspaces.list().length;
 
-    const preview = await actionsOf(extension).previewCleanup("project");
+    const preview = await actionsOf(extension).previewCleanup("project", "clean");
 
     expect(preview.ok, preview.message).toBe(true);
-    expect(preview.message).toContain("Nothing to clean in this project");
-    expect(preview.message).toContain("never touched");
+    // A managed worktree with nothing uncommitted is a clean candidate now.
+    expect(preview.message).toContain("Clean up worktree");
+    expect(preview.message).toContain("in this project");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
-    expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
+    expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
+  });
+
+  it("C force names what it would discard and still waits for confirmation", async () => {
+    const root = await createRootWorkspace(fixture.context());
+    await writeFileAt(root.path, "late.txt", "uncommitted work\n");
+    const { extension } = await startInPrimary();
+    const actions = actionsOf(extension);
+
+    expect((await actions.previewCleanup("project", "clean")).message).toContain(
+      "Nothing to clean",
+    );
+    const forced = await actions.previewCleanup("project", "force");
+    expect(forced.message).toContain("Clean up worktree");
+    expect(forced.message).toContain("with uncommitted changes");
+    expect(forced.message).toContain("discards 1 modified and 1 untracked");
+    expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
 });

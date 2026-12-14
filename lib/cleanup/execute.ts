@@ -8,15 +8,18 @@
  * without duplicate deletion.
  */
 
-import { removeChildWorkspace } from "../lifecycle/index.ts";
+import { removeChildWorkspace, removeWorkspace } from "../lifecycle/index.ts";
 import type { LockHandle } from "../registry/index.ts";
 import type { RepositoryId, WorkspaceId } from "../types.ts";
 import { type ChildPlan, childPlans } from "./children.ts";
 import { type CleanupContext, type CleanupEnv, cleanupEnv, errorMessage } from "./env.ts";
 import type { CleanupPreview } from "./preview.ts";
+import type { CleanupMode, WorkspacePlan } from "./workspaces.ts";
 
 export interface ExecuteCleanupInput extends CleanupContext {
   plan: CleanupPreview;
+  /** Same mode the preview was made with: `force` is the only one that discards changes. */
+  mode?: CleanupMode | undefined;
   /** Cancellation between candidates; never checked while a candidate operation runs. */
   cancel?: AbortSignal;
   /** Workspace bound to the current session; never a candidate. */
@@ -30,6 +33,8 @@ export interface CleanupSkip {
 }
 
 export interface CleanupSummary {
+  /** Managed root worktrees removed, always a subset of what the preview listed as removable. */
+  removedWorkspaces: WorkspaceId[];
   /** Worker and verify worktrees the cascade removed; always a subset of the previewed plan. */
   removedSubagents: WorkspaceId[];
   skipped: CleanupSkip[];
@@ -40,6 +45,7 @@ export interface CleanupSummary {
 export async function executeCleanup(input: ExecuteCleanupInput): Promise<CleanupSummary> {
   const env = cleanupEnv(input);
   const summary: CleanupSummary = {
+    removedWorkspaces: [],
     removedSubagents: [],
     skipped: [],
     failed: [],
@@ -47,6 +53,7 @@ export async function executeCleanup(input: ExecuteCleanupInput): Promise<Cleanu
   };
   for (const group of input.plan.groups) {
     await runChildren(env, input, group.repositoryId, group.children, summary);
+    await runWorkspaces(env, input, group.repositoryId, group.workspaces, summary);
   }
   return summary;
 }
@@ -119,6 +126,57 @@ async function runChildren(
       summary.failed.push({
         repositoryId,
         workspaceId: child.workspaceId,
+        reason: errorMessage(error),
+      });
+    } finally {
+      lock?.release();
+    }
+  }
+}
+
+/**
+ * Remove the planned root worktrees of one repository, revalidating each with the lifecycle removal
+ * guards after the preview. The branch always stays; `force` is what allows discarding uncommitted
+ * changes, and the bound workspace is never a candidate.
+ */
+async function runWorkspaces(
+  env: CleanupEnv,
+  input: ExecuteCleanupInput,
+  repositoryId: RepositoryId,
+  planned: readonly WorkspacePlan[],
+  summary: CleanupSummary,
+): Promise<void> {
+  for (const plan of planned) {
+    if (!plan.removable) continue;
+    // Revalidation: the workspace this session is bound to is never a candidate, even if the
+    // preview was taken before the binding changed.
+    if (plan.workspaceId === input.currentWorkspaceId) continue;
+    if (input.cancel?.aborted === true) {
+      summary.cancelled = true;
+      return;
+    }
+    let lock: LockHandle | null = null;
+    try {
+      lock = env.workspaceLock(plan.workspaceId);
+      const journalId = env.registry.journal.start(`repo:${repositoryId}`, "workspace_cleanup", {
+        workspaceId: plan.workspaceId,
+        path: plan.path,
+        mode: input.mode ?? "clean",
+      });
+      await removeWorkspace({
+        registry: env.registry,
+        config: env.config,
+        lockDir: env.lockDir,
+        workspaceId: plan.workspaceId,
+        discardDirty: (input.mode ?? "clean") === "force",
+        acknowledgeUniqueCommits: true,
+      });
+      env.registry.journal.complete(journalId, { path: plan.path });
+      summary.removedWorkspaces.push(plan.workspaceId);
+    } catch (error) {
+      summary.failed.push({
+        repositoryId,
+        workspaceId: plan.workspaceId,
         reason: errorMessage(error),
       });
     } finally {

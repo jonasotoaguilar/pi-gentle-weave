@@ -189,7 +189,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.closed()).toBe(false);
   });
 
-  it("C asks for a cleanup scope, previews, then confirms before executing", async () => {
+  it("C asks for scope, then mode, previews, and confirms before executing", async () => {
     const view = harness({
       data: managerData({ workspaces: [WORKSPACE] }),
       actionResults: {
@@ -202,15 +202,18 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("Cleanup scope");
     view.input(KEY.down); // All registered projects
     view.input(KEY.enter);
+    expect(view.render()).toContain("Cleanup mode");
+    view.input(KEY.down); // Force: also discard uncommitted changes
+    view.input(KEY.enter);
     await view.settle();
 
-    expect(view.calls).toContain("previewCleanup:global");
+    expect(view.calls).toContain("previewCleanup:global:force");
     expect(view.render()).toContain("eligible=1 protected=0");
     expect(view.calls.some((call) => call.startsWith("executeCleanup:"))).toBe(false);
 
-    view.input("y");
+    view.input(KEY.enter);
     await view.settle();
-    expect(view.calls).toContain("executeCleanup:global:token");
+    expect(view.calls).toContain("executeCleanup:global:token:force");
     expect(view.render()).toContain("removed=1");
   });
 
