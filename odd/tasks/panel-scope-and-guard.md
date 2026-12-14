@@ -14,6 +14,8 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 - **S8 — Columns have one meaning each.** Left is workspaces, right is the sessions of the selected workspace and nothing else. `Enter` on the left opens that workspace (moves the session there) and never picks a session: the "resume the most recent session of this workspace" heuristic in `openWorkspace` is deleted. `Enter` on the right resumes the selected session; `N` creates a new one. `Tab` moves focus between the columns, and the legend lists only the focused column's keys.
 - **S9 — Managed worktrees only.** By default the list contains the worktrees this extension manages under its configured root. A worktree at any other path is external and is not listed anywhere in the panel; the External tab, its rows and its key handling are deleted. The session classification for such a cwd stays, because starting inside one still has to be decided.
 
+- **S10 — Dead rows are purged.** `C` also purges archived and missing root workspaces whose directory no longer exists, after a confirmation that names how many rows and how many conversations are involved. The conversations are not lost: they are re-pointed to their project, so they appear under that project's primary-checkout row (S2) and stay resumable. A row whose directory still exists is never purged; it is restored, not deleted.
+
 ## Tasks
 
 | Task | Specs | Route | Commit |
@@ -25,6 +27,7 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 | T5 | S6 | writer: the routed file's parent is recorded in a new nullable `parent_session` column, and the loader drops a session that has a live fork elsewhere | todo |
 | T6 | S5 | inline: the odd route moves when the written path is inside a managed worktree, from any binding it currently only associates from | todo |
 | T7 | S1-S9 | inline: README, PRD, docs sweep for tabs, external, ODD-required guard and the panel layout | todo |
+| T10 | S10 | inline: `previewCleanup`/`executeCleanup` gain the dead-root group with its own confirmation text; sessions re-pointed through the registry, never deleted | todo |
 | T8 | S1-S9 | inline: format, lint, typecheck, full suite; PNGs; independent verification of the schema change and the guard change | todo |
 
 ## Log
@@ -36,3 +39,4 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 - L5: three decisions answered by the owner: (a) resuming mid-task and writing a file inside a managed worktree **moves** the session there (S5); (b) suspended is hidden with archived behind the same key (S7); (c) the primary checkout is one row in the workspace list (S2).
 - L6: user, verbatim: "ademas por defecto deberia aparecer solo los worktrees del plugin gestionado (lo que creas en la ruta que asignamos) lo que worktree que esta en otros path no los contmplaremos de momento, digamos que son extenos".
 - L7: decision taken by the assistant, reversible: `Enter` on a workspace row performs the workspace action (move the session there) rather than only selecting it, because the owner did not ask for the second option and the PRD already named "move current conversation to the selected workspace" as the row's action.
+- L8: user, on the 8 archived rows with no directory: "y los archive aun no entiendo que son, que proposito tienen" then "porque podriamos dejar de basura worktrees que ya no usamos". Decision: purge the dead rows and re-point their conversations to the project (S10). Data: 8 archived roots, none with a directory on disk, 9 conversations between them.
