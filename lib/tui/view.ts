@@ -28,6 +28,7 @@ export const DEFAULT_VIEWPORT = 8;
 const COLUMN_GAP = "   ";
 
 export type ManagerEntry =
+  | { kind: "project"; project: { id: string; name: string }; count: number; expanded: boolean }
   | { kind: "managed"; workspace: WorkspaceRow }
   | { kind: "recovery"; workspace: WorkspaceRow }
   | { kind: "integration"; integration: PendingIntegrationRow };
@@ -193,7 +194,7 @@ export function listCounts(
  */
 export function visibleEntries(
   data: ManagerData,
-  view: Pick<ManagerViewState, "showInactive" | "allProjects" | "search">,
+  view: Pick<ManagerViewState, "showInactive" | "allProjects" | "search" | "expandedProjects">,
   now: number,
 ): EntryList {
   const entries: ManagerEntry[] = [];
@@ -247,14 +248,20 @@ export function visibleEntries(
           : "no active workspaces · N creates one",
     );
   } else if (view.allProjects) {
+    const expanded = view.expandedProjects ?? [];
     for (const project of projectsOf(data)) {
       const own = ordered(members.filter((w) => projectIdOf(data, w) === project.id));
       if (own.length === 0) continue;
-      lines.push({
-        text: project.name,
-        index: null,
-        section: { name: project.name, count: own.length },
+      const open = expanded.includes(project.id);
+      // Folded projects stay one selectable row each: you pick the one to open, you do not scroll
+      // a list of every workspace in every project.
+      push({ kind: "project", project, count: own.length, expanded: open }, project.name, {
+        glyph: open ? "▾" : "▸",
+        role: "muted",
+        name: project.name,
+        tail: String(own.length),
       });
+      if (!open) continue;
       for (const workspace of own) {
         push(
           entryFor(workspace),
@@ -605,7 +612,10 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
     return lines;
   }
-  const workspace = focused === null ? null : focused.workspace;
+  const workspace =
+    focused !== null && (focused.kind === "managed" || focused.kind === "recovery")
+      ? focused.workspace
+      : null;
   if (workspace === null) {
     lines.push(paint(theme, "muted", "(select a workspace to see its conversations)"));
     return lines;
@@ -726,7 +736,7 @@ function sessionLine(
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
     const selected =
-      focused === null || focused.kind === "integration"
+      focused === null || focused.kind === "integration" || focused.kind === "project"
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
@@ -743,6 +753,9 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
   const own = ((): string[] => {
     if (focused === null) return [];
     if (focused.kind === "integration") return ["I integrate", "X discard"];
+    if (focused.kind === "project") {
+      return [focused.expanded ? "Enter fold" : "Enter open"];
+    }
     if (focused.kind === "recovery") return ["Enter restore"];
     const { workspace } = focused;
     if (workspace.isPrimaryCheckout === true) return ["Enter sessions"];
@@ -818,7 +831,8 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     for (const line of wrapTextWithAnsi(`? ${confirm.message}`, input.width)) {
       lines.push(paint(theme, "warning", line));
     }
-    lines.push(legendRow(theme, "y/Enter confirm · n/Esc cancel"));
+    // One key named per action; y, n, Enter and Esc all still work, but only one is shown.
+    lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
     return lines;
   }
   for (const bar of actionLegend(view, focused)) {

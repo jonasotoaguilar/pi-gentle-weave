@@ -111,7 +111,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "integration") return null;
+    if (entry === null || entry.kind === "integration" || entry.kind === "project") return null;
     return entry.workspace;
   };
 
@@ -250,6 +250,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   /** Switch between the session's project and every project; the list stays where it is. */
   function toggleAllProjects(): void {
     view.allProjects = !view.allProjects;
+    view.expandedProjects = [];
     view.workspaceIndex = 0;
     view.sessionIndex = 0;
     offsets.workspaces = 0;
@@ -368,6 +369,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function destroyAction(entry: ManagerEntry): void {
+    if (entry.kind === "project") return;
     if (entry.kind === "integration") {
       say(false, "a pending integration is decided with I or X; nothing was modified.");
       return;
@@ -392,6 +394,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function archiveAction(entry: ManagerEntry): void {
+    if (entry.kind === "project") return;
     if (entry.kind !== "managed") {
       say(false, "only managed root workspaces can be archived; nothing was modified.");
       return;
@@ -425,7 +428,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
+  function toggleProject(entry: Extract<ManagerEntry, { kind: "project" }>): void {
+    const open = view.expandedProjects ?? [];
+    view.expandedProjects = entry.expanded
+      ? open.filter((id) => id !== entry.project.id)
+      : [...open, entry.project.id];
+    clampSelection();
+    changed();
+  }
+
   function openAction(entry: ManagerEntry): void {
+    if (entry.kind === "project") {
+      toggleProject(entry);
+      return;
+    }
     if (entry.kind !== "managed") {
       say(false, "only a managed workspace can be opened; nothing was modified.");
       return;

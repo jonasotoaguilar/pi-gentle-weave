@@ -65,21 +65,34 @@ describe("panel scope (S9)", () => {
     expect(rendered).not.toContain("other-project");
   });
 
-  it("A widens the list to every project as sections and A again narrows it", () => {
+  it("A folds every project and Enter opens the focused one", () => {
     const view = harness({ data: data() });
     view.input("a");
     expect(view.state().allProjects).toBe(true);
-    const wide = view.render();
-    expect(wide).toContain("this-project");
-    expect(wide).toContain("other-project");
-    expect(wide).toContain("elsewhere-one");
+    const folded = view.render();
+    expect(folded).toContain("this-project");
+    expect(folded).toContain("other-project");
+    // Folded by default: a project is a row to open, not a list to scroll.
+    expect(folded).not.toContain("elsewhere-one");
+
+    view.input("\r");
+    const opened = view.render();
+    expect(opened).toContain("mine-one");
+    expect(opened).not.toContain("elsewhere-one");
+
+    view.input("\r");
+    expect(view.render()).not.toContain("mine-one");
+
     view.input("a");
     expect(view.state().allProjects).toBe(false);
     expect(view.render()).not.toContain("elsewhere-one");
   });
 
   it("heads each project with one section row and indents its workspaces, with no nested box", () => {
-    const view = harness({ data: data(), initial: { allProjects: true } });
+    const view = harness({
+      data: data(),
+      initial: { allProjects: true, expandedProjects: ["repo-cur", "repo-other"] },
+    });
     const lines = view.render(100).split("\n");
     const headers = lines.filter((line) => /▾\s+(this-project|other-project)/.test(line));
     expect(headers).toHaveLength(2);
@@ -164,6 +177,10 @@ describe("hidden workspaces (S7)", () => {
     view.input("a");
     expect(view.state().showInactive).toBe(true);
     expect(view.state().allProjects).toBe(true);
+    // Open this-project, walk past its three hidden rows to the other header, open that one too.
+    view.input("\r");
+    for (let step = 0; step < 4; step += 1) view.input("\u001b[B");
+    view.input("\r");
     const wide = view.render();
     expect(wide).toContain("mine-paused");
     expect(wide).toContain("mine-old");

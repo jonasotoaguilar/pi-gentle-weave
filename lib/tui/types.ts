@@ -127,6 +127,8 @@ export interface ManagerData {
 export interface ManagerViewState {
   /** Show the paused, archived and missing workspaces instead of the live ones. */
   showInactive: boolean;
+  /** Projects opened in the all-projects view; every project starts folded. */
+  expandedProjects?: readonly string[] | undefined;
   pane: Pane;
   workspaceIndex: number;
   sessionIndex: number;
