@@ -55,7 +55,7 @@ describe("/workspace manager layout and empty states", () => {
 
     expect(view.state().showInactive).toBe(false);
     const rendered = view.render();
-    expect(rendered).toContain("0 active · 1 hidden");
+    expect(rendered).toContain("0 active · H 1 hidden");
     expect(rendered).toContain("no active workspaces");
     expect(rendered).not.toContain(SUSPENDED.displayName);
   });
@@ -150,25 +150,17 @@ describe("/workspace manager focus and action bar", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 
     const workspacesBar = view.render();
-    for (const hint of [
-      "[Enter] open",
-      "[R] rename",
-      "[S] suspend",
-      "[D] archive",
-      "[N] new",
-      "[C] cleanup",
-    ]) {
+    for (const hint of ["[Enter] open", "[C] cleanup"]) {
       expect(workspacesBar).toContain(hint);
     }
 
     view.input("\t");
     expect(view.state().pane).toBe("sessions");
     const sessionsBar = view.render();
-    expect(sessionsBar).toContain("[N] new");
+    expect(sessionsBar).not.toContain("[N] new");
     expect(sessionsBar).toContain("[Enter] resume");
-    expect(sessionsBar).toContain("[R] rename");
+    expect(sessionsBar).toContain("[X] delete");
     expect(sessionsBar).not.toContain("[C] cleanup");
-    expect(sessionsBar).not.toContain("[D] archive");
   });
 
   it("marks the focused pane and the selected row", () => {
@@ -180,8 +172,10 @@ describe("/workspace manager focus and action bar", () => {
 
     const rendered = view.render();
     expect(rendered).toContain("Workspaces");
-    expect(rendered).toContain(`▸ ● ${ACTIVE.displayName}`);
-    expect(rendered).not.toContain("▸ ● second");
+    // ACTIVE is the current row, marked by the accent and never by a word in its name.
+    expect(rendered).toContain(`▸ ○ ${ACTIVE.displayName}`);
+    expect(rendered).not.toContain("· current");
+    expect(rendered).not.toContain("▸ ○ second");
   });
 
   it("never mutates state on selection alone and leaves the manager open", async () => {

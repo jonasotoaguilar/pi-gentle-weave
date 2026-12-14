@@ -23,7 +23,7 @@ import {
   adoptionScanDue,
   scanForAdoptedWorktrees,
 } from "../lib/adoption.ts";
-import type { PiContext, PiHost, PiNotice, PiToolInfo } from "../lib/api.ts";
+import type { PiContext, PiHost, PiNotice, PiToolInfo, PiToolResultEvent } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
@@ -36,12 +36,15 @@ import {
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
+import {
+  type MergeCycleOutcome,
+  maybeRunMergeCycle,
+  releaseMergeCycle,
+} from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
-import { createMoveSlot, dispatchPendingMove } from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
-import { gatePendingMoveToolCall } from "../lib/session/move.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -63,7 +66,6 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
-  const moveSlot = createMoveSlot();
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -128,6 +130,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   function closeState(): void {
     if (state === null) return;
+    if (state.repository !== null) {
+      releaseMergeCycle(state.repository.primaryPath, state.sessionId);
+    }
     // releaseAllLeases reports failures instead of throwing: a fenced or already released
     // lease must not throw during shutdown.
     releaseAllLeases(state);
@@ -158,6 +163,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (state.requirements?.degraded === true) {
         warnGentleShellMissing(ctx, state.requirements);
       }
+      // One shared check per project: fetch, fast-forward the base when it is clean, and retire
+      // the worktrees whose work already landed. Awaited here so no git work overlaps the
+      // user's first action of the session.
+      const initialCycle = await maybeRunMergeCycle({ state, force: true }).catch(() => null);
+      notifyMergeCycle(state, initialCycle, (message) => ctx.ui.notify(message, "info"));
     } catch (error) {
       closeState();
       ctx.ui.notify(
@@ -190,13 +200,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       } catch {
         // The scan swallows its own failures; a host failure here changes nothing either.
       }
-    }
-    if (!degraded()) {
-      dispatchPendingMove({
-        state,
-        slot: moveSlot,
-        send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
-      });
     }
   });
 
@@ -237,21 +240,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state.toolTouched = true;
     if (event.toolName === "bash") state.bashTouched = true;
     renewLease(ctx);
-    // While a move is pending every call except the originating one is blocked with
-    // `terminate: true` (I4), so nothing else runs in the old workspace before the move.
-    if (state.pendingMove !== null) {
-      const targetPath =
-        state.registry?.workspaces.get(state.pendingMove.workspaceId)?.path ??
-        state.pendingMove.workspaceId;
-      const gate = gatePendingMoveToolCall({
-        pendingMove: state.pendingMove,
-        toolCallId: event.toolCallId,
-        targetPath,
-      });
-      if (gate !== null) return gate;
-    }
-    // The ODD route runs next: a handled call redirects the write before the tool runs and
-    // skips the guard for that call (I3); the resulting move switches at `agent_settled` (I4).
+    // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
+    // the tool runs, and the guard is skipped for that call.
     const routed = degraded()
       ? undefined
       : await routeOddWrite({
@@ -291,8 +281,22 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return blocked ?? undefined;
   });
 
-  host.on("tool_result", async (event) => {
+  host.on("tool_result", async (event, ctx) => {
     if (state === null) return undefined;
+    // A bash call can create a worktree (`git worktree add`). Catch it at the tool result, register
+    // it for this session through Gentle Shell, and say so in the output so the model knows it
+    // does not have to register it by hand.
+    if (event.toolName === "bash") {
+      if (bashMayHaveAddedWorktree(event)) {
+        await adoptWorktreesFromBash(state, host, event.toolCallId);
+      }
+      // Only a command that can move a ref is worth asking the cycle about; anything else does
+      // not even look at the project window.
+      if (bashMayHaveMerged(event)) {
+        const outcome = await maybeRunMergeCycle({ state }).catch(() => null);
+        notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
+      }
+    }
     const report = await correlateCompletion({
       state,
       toolName: event.toolName,
@@ -328,7 +332,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     };
   });
 
-  registerWorkspaceCommands(host, { state: () => state, moveSlot });
+  registerWorkspaceCommands(host, { state: () => state });
   host.registerTool(reconcileToolDefinition({ state: () => state }));
 
   return {
@@ -367,6 +371,80 @@ function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
     ...oddWriteHost(host),
     notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
+}
+
+/** Run the project's merge cycle without blocking the caller and tell the user once if it removed. */
+function notifyMergeCycle(
+  state: RuntimeState,
+  outcome: MergeCycleOutcome | null,
+  notify: (message: string) => void,
+): void {
+  if (outcome === null || outcome.removed.length === 0) return;
+  const names = outcome.removed.join(", ");
+  const key = `merge-cycle:${names}`;
+  if (state.notified.has(key)) return;
+  state.notified.add(key);
+  notify(
+    `pi-workspaces: cleaned ${
+      outcome.removed.length === 1
+        ? "1 merged worktree"
+        : `${outcome.removed.length} merged worktrees`
+    } (branch kept): ${names}.`,
+  );
+}
+
+/** Whether a bash command can move a ref (merge, pull, rebase, cherry-pick, worktree, reset). */
+function bashMayHaveMerged(event: PiToolResultEvent): boolean {
+  const command =
+    typeof event.input === "object" && event.input !== null
+      ? String((event.input as { command?: unknown }).command ?? "")
+      : "";
+  return /\b(merge|pull|rebase|cherry-pick|worktree|reset)\b/.test(command);
+}
+
+/** Whether a bash call looks like it created a worktree; the scan is cheap but not free. */
+function bashMayHaveAddedWorktree(event: PiToolResultEvent): boolean {
+  const command =
+    typeof event.input === "object" && event.input !== null
+      ? String((event.input as { command?: unknown }).command ?? "")
+      : "";
+  return /worktree\s+add/.test(command);
+}
+
+/**
+ * Register worktrees a bash call just created with Gentle Shell, once each, and leave the note the
+ * model reads in that tool's output.
+ */
+async function adoptWorktreesFromBash(
+  state: RuntimeState,
+  host: PiHost,
+  toolCallId: string,
+): Promise<void> {
+  const primary = state.repository?.primaryPath;
+  if (primary === undefined) return;
+  try {
+    const scan = await scanForAdoptedWorktrees({
+      state,
+      host: { ...oddWriteHost(host), notify: () => {} },
+      cwd: primary,
+    });
+    if (scan.adopted.length === 0) return;
+    const notes = scan.adopted.map(
+      (workspace) =>
+        `pi-workspaces: worktree registered in this session: ${workspace.path} (branch ${
+          workspace.branch ?? "detached"
+        }). Work there freely.`,
+    );
+    state.toolNotes ??= new Map<string, string>();
+    // The notes ride on the bash call that produced the worktree.
+    const existing = state.toolNotes.get(toolCallId);
+    state.toolNotes.set(
+      toolCallId,
+      [...(existing === undefined ? [] : [existing]), ...notes].join("\n"),
+    );
+  } catch {
+    // A failed scan never breaks the tool result.
+  }
 }
 
 /**

@@ -21,3 +21,4 @@ export type {
   SkippedRepository,
 } from "./preview.ts";
 export { previewCleanup } from "./preview.ts";
+export type { CleanupMode, WorkspacePlan, WorkspaceTotals } from "./workspaces.ts";

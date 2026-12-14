@@ -28,6 +28,7 @@ export const DEFAULT_VIEWPORT = 8;
 const COLUMN_GAP = "   ";
 
 export type ManagerEntry =
+  | { kind: "project"; project: { id: string; name: string }; count: number; expanded: boolean }
   | { kind: "managed"; workspace: WorkspaceRow }
   | { kind: "recovery"; workspace: WorkspaceRow }
   | { kind: "integration"; integration: PendingIntegrationRow };
@@ -38,6 +39,8 @@ export interface EntryRow {
   role: Parameters<ManagerTheme["fg"]>[0];
   name: string;
   tail: string;
+  /** The current row: marked by the accent colour, never by a word at the end of its name. */
+  current?: boolean;
 }
 
 export interface EntryLine {
@@ -46,7 +49,10 @@ export interface EntryLine {
   /** Index into the entry list, or null for a heading/hint line. */
   index: number | null;
   /** Part of a project section drawn as a card (all-projects scope). */
-  box?: "top" | "row" | "bottom";
+  /** A one-row section header (`▾ name  count`) instead of a framed group. */
+  section?: { name: string; count: number };
+  /** A row under a section header, inset by two columns so the hierarchy reads. */
+  indented?: boolean;
   /** Section title, on the top line of a card. */
   title?: { name: string; count: number };
 }
@@ -92,26 +98,22 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
     : `${workspace.oddTitle} · ${workspace.displayName}`;
 }
 
-const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"] }> = {
-  working: { glyph: "●", role: "success" },
-  blocked: { glyph: "◐", role: "warning" },
-  idle: { glyph: "○", role: "muted" },
-};
-
 /**
  * State glyph of one row: archived/missing keep `×`; otherwise the Gentle Shell agent state for
  * the row's cwd drives it (`●` working, `◐` blocked, `○` idle — including no status file), and
  * rows loaded before agent state existed fall back to the lifecycle glyph.
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
-  // The project's own checkout is not a worktree: it carries the checkout glyph, not an agent state.
+  // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
   if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: "accent" };
+  // A worktree nobody registered: listed like any other, marked as outside the plugin's records.
+  if (workspace.unmanaged === true) return { glyph: "◇", role: "muted" };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
-  if (workspace.agentState !== undefined)
-    return AGENT_GLYPH[workspace.agentState] ?? ROW_GLYPH[workspace.status];
-  return ROW_GLYPH[workspace.status];
+  // One fact, not a state machine: a live Pi has it open (orange accent) or nobody does.
+  if (workspace.open === true) return { glyph: "●", role: "accent" };
+  return { glyph: "○", role: "muted" };
 }
 
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
@@ -120,9 +122,25 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
   return {
     glyph,
     role,
-    name: workspace.isCurrent ? `${label} · current` : label,
+    name: label,
+    // The accent is the whole marker: a row that says "current" in words repeats what the colour
+    // and the glyph already carry.
+    current: workspace.isCurrent,
     tail: formatAge(now, workspace.lastActivityAt),
   };
+}
+
+/**
+ * Working-tree and branch movement, each number in its own role: lines added, lines removed,
+ * commits ahead of the base and commits behind it. A zero field is not shown at all.
+ */
+function changeLine(theme: ManagerTheme, changes: NonNullable<WorkspaceRow["changes"]>): string {
+  const parts: string[] = [];
+  if (changes.added > 0) parts.push(paint(theme, "success", `+${changes.added}`));
+  if (changes.removed > 0) parts.push(paint(theme, "error", `-${changes.removed}`));
+  if (changes.ahead > 0) parts.push(paint(theme, "accent", `↑${changes.ahead}`));
+  if (changes.behind > 0) parts.push(paint(theme, "warning", `↓${changes.behind}`));
+  return parts.join(paint(theme, "dim", " · "));
 }
 
 /** Search matches a workspace label, its display name, or its ODD title. */
@@ -178,7 +196,7 @@ export function listCounts(
  */
 export function visibleEntries(
   data: ManagerData,
-  view: Pick<ManagerViewState, "showInactive" | "allProjects" | "search">,
+  view: Pick<ManagerViewState, "showInactive" | "allProjects" | "search" | "expandedProjects">,
   now: number,
 ): EntryList {
   const entries: ManagerEntry[] = [];
@@ -190,13 +208,15 @@ export function visibleEntries(
     entry: ManagerEntry,
     text: string,
     row?: EntryRow,
-    box?: EntryLine["box"],
+    section?: EntryLine["section"],
+    indented?: boolean,
   ): void => {
     lines.push({
       text,
       index: entries.length,
       ...(row === undefined ? {} : { row }),
-      ...(box === undefined ? {} : { box }),
+      ...(section === undefined ? {} : { section }),
+      ...(indented === true ? { indented: true } : {}),
     });
     entries.push(entry);
   };
@@ -230,19 +250,29 @@ export function visibleEntries(
           : "no active workspaces · N creates one",
     );
   } else if (view.allProjects) {
+    const expanded = view.expandedProjects ?? [];
     for (const project of projectsOf(data)) {
       const own = ordered(members.filter((w) => projectIdOf(data, w) === project.id));
       if (own.length === 0) continue;
-      lines.push({
-        text: project.name,
-        index: null,
-        box: "top",
-        title: { name: project.name, count: own.length },
+      const open = expanded.includes(project.id);
+      // Folded projects stay one selectable row each: you pick the one to open, you do not scroll
+      // a list of every workspace in every project.
+      push({ kind: "project", project, count: own.length, expanded: open }, project.name, {
+        glyph: open ? "▾" : "▸",
+        role: "muted",
+        name: project.name,
+        tail: String(own.length),
       });
+      if (!open) continue;
       for (const workspace of own) {
-        push(entryFor(workspace), workspaceSummary(workspace, now), row(workspace), "row");
+        push(
+          entryFor(workspace),
+          workspaceSummary(workspace, now),
+          row(workspace),
+          undefined,
+          true,
+        );
       }
-      lines.push({ text: "", index: null, box: "bottom" });
     }
   } else {
     for (const workspace of ordered(members)) {
@@ -415,10 +445,13 @@ function headerLine(
     theme.bold(paint(theme, "text", scope)) +
     paint(theme, "dim", " · ") +
     paint(theme, "muted", `${counts.shown} active`) +
+    // The key sits where its fact is: a hidden count with no way to reach it is a dead end.
     (counts.hidden === 0
       ? ""
-      : `${paint(theme, "dim", " · ")}${paint(theme, "muted", `${counts.hidden} hidden`)}`) +
-    (view.showInactive ? paint(theme, "dim", " · H back to active") : "");
+      : `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", `${counts.hidden} hidden`)}`) +
+    (view.showInactive && counts.hidden > 0
+      ? `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", "back to active")}`
+      : "");
   const leave = "esc close";
   const room = width - visibleWidth(left);
   if (room <= leave.length + 2) return clip(left, width);
@@ -489,7 +522,7 @@ function clip(text: string, width: number, ellipsis = "…"): string {
 function listRow(
   theme: ManagerTheme,
   width: number,
-  row: { glyph: string; role: Role; name: string; tail: string },
+  row: { glyph: string; role: Role; name: string; tail: string; current?: boolean },
   selected: boolean,
 ): string {
   const room = Math.max(1, width - 2);
@@ -498,25 +531,14 @@ function listRow(
   const name = clip(row.name, Math.max(1, room - 2 - tailWidth));
   const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(tail));
   const glyph = paint(theme, row.role, row.glyph);
-  const label = selected ? theme.bold(paint(theme, "text", name)) : paint(theme, "text", name);
+  const labelRole = row.current === true ? "accent" : "text";
+  const label = selected
+    ? theme.bold(paint(theme, labelRole, name))
+    : paint(theme, labelRole, name);
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
   const fill = " ".repeat(Math.max(0, width - 4 - visibleWidth(name) - gap - visibleWidth(tail)));
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
-}
-
-/** Top edge of a project card: its name on the left, the count on the right. */
-function cardTop(theme: ManagerTheme, width: number, title: { name: string; count: number }) {
-  const count = String(title.count);
-  const name = clip(title.name, Math.max(1, width - visibleWidth(count) - 8));
-  const dashes = "─".repeat(Math.max(1, width - visibleWidth(name) - visibleWidth(count) - 8));
-  return (
-    paint(theme, "border", "╭─ ") +
-    theme.bold(paint(theme, "text", name)) +
-    paint(theme, "border", ` ${dashes} `) +
-    paint(theme, "dim", count) +
-    paint(theme, "border", " ─╮")
-  );
 }
 
 function workspaceColumn(
@@ -528,22 +550,20 @@ function workspaceColumn(
   const { theme, view } = input;
   // The list owns the whole height of the body: the right column spends its extra rows on details.
   const viewport = workspaceWindow(input.viewport ?? DEFAULT_VIEWPORT);
-  // A card sits one column in from each edge, so sections read as separate blocks.
-  const card = Math.max(12, width - 2);
-  const edge = paint(theme, "border", "│");
   const content = list.lines.map((line) => {
-    if (line.box === "top" && line.title !== undefined) {
-      return ` ${cardTop(theme, card, line.title)}`;
-    }
-    if (line.box === "bottom") {
-      return ` ${paint(theme, "border", `╰${"─".repeat(card - 2)}╯`)}`;
+    if (line.section !== undefined) {
+      const count = String(line.section.count);
+      const room = Math.max(1, width - visibleWidth(count) - 4);
+      const name = clip(line.section.name, room);
+      const fill = " ".repeat(Math.max(1, width - visibleWidth(name) - visibleWidth(count) - 4));
+      return `${paint(theme, "dim", "▾ ")}${paint(theme, "muted", name)}${fill}${paint(theme, "dim", count)} `;
     }
     if (line.index === null) return paint(theme, "muted", line.text);
     const entry = list.entries[line.index];
     const selected = entry === focused && view.pane === "workspaces";
     const row = line.row ?? { glyph: "·", role: "dim" as const, name: line.text, tail: "" };
-    if (line.box === "row") {
-      return ` ${edge} ${listRow(theme, card - 4, row, selected)} ${edge}`;
+    if (line.indented === true) {
+      return `  ${listRow(theme, Math.max(8, width - 2), row, selected)}`;
     }
     return listRow(theme, width, row, selected);
   });
@@ -594,15 +614,16 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
     return lines;
   }
-  const workspace = focused === null ? null : focused.workspace;
+  const workspace =
+    focused !== null && (focused.kind === "managed" || focused.kind === "recovery")
+      ? focused.workspace
+      : null;
   if (workspace === null) {
     lines.push(paint(theme, "muted", "(select a workspace to see its conversations)"));
     return lines;
   }
 
   const state = workspaceGlyph(workspace);
-  const dirty = workspace.dirty === null ? "state unknown" : workspace.dirty ? "dirty" : "clean";
-  const stateWord = workspace.agentState ?? workspace.status;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
   if (workspace.isPrimaryCheckout === true) {
     lines.push(
@@ -610,11 +631,8 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
-  } else if (workspace.status !== "archived") {
-    // An archived workspace has no live directory: the header already says what it is.
-    lines.push(
-      `${paint(theme, state.role, state.glyph)} ${stateWord} ${paint(theme, "dim", `· ${dirty}`)}`,
-    );
+  } else if (workspace.changes !== undefined && workspace.status !== "archived") {
+    lines.push(changeLine(theme, workspace.changes));
   }
   if ((workspace.delegationCount ?? 0) > 0) {
     const count = workspace.delegationCount ?? 0;
@@ -623,7 +641,19 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
-  if (workspace.lease !== null) lines.push(fact(theme, "lease", workspace.lease, width));
+  if (workspace.lease !== null) {
+    // The holder is named by what it means, not by a raw id: who owns the write and what you can
+    // do about it, in one line.
+    lines.push(
+      paint(
+        theme,
+        "warning",
+        workspace.takeoverIdle === true
+          ? "another session is writing here and looks idle · Enter takes the lease over"
+          : "another session is writing here; writes and archive stay blocked until it finishes",
+      ),
+    );
+  }
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.pendingMove !== null) {
@@ -633,9 +663,10 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     const shown = workspace.odds.slice(0, 2);
     for (const [index, odd] of shown.entries()) {
       const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
-      lines.push(
-        fact(theme, index === 0 ? "ODD" : "", `${odd.path} ${odd.progress} (${source})`, width),
-      );
+      // An unreadable ODD is still the ODD this worktree exists for: its path is the fact, and a
+      // progress word nobody can fill in is not.
+      const progress = odd.source === "unknown" ? "" : ` ${odd.progress} (${source})`;
+      lines.push(fact(theme, index === 0 ? "ODD" : "", `${odd.path}${progress}`, width));
     }
     if (workspace.odds.length > shown.length) {
       lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));
@@ -682,18 +713,19 @@ function sessionLine(
 ): string {
   const { view, theme, now } = input;
   const selected = view.pane === "sessions" && selectedSessionId === session.id;
-  const name = session.isCurrent ? `${session.name} · current` : session.name;
+  // The blue dot is the whole marker; the word "current" repeated it in every row.
+  const name = session.name;
   return listRow(
     theme,
     width,
     {
-      glyph: session.isCurrent ? "●" : "·",
-      role: session.isCurrent ? "success" : "dim",
+      // Blue: the conversation you are in. Orange: another live Pi has it open. Hollow: closed.
+      glyph: session.isCurrent || session.open === true ? "●" : "○",
+      role: session.isCurrent ? "accent" : session.open === true ? "warning" : "muted",
       name,
-      tail:
-        session.odd.kind === "current"
-          ? `${formatAge(now, session.lastActivityAt)} · ODD ${session.odd.text}`
-          : formatAge(now, session.lastActivityAt),
+      // The ODD belongs to the worktree and the header already states it: repeating it on every
+      // conversation inside that worktree says the same fact N times.
+      tail: formatAge(now, session.lastActivityAt),
     },
     selected,
   );
@@ -706,14 +738,15 @@ function sessionLine(
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
     const selected =
-      focused === null || focused.kind === "integration"
+      focused === null || focused.kind === "integration" || focused.kind === "project"
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
-    const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
-    return [[...resume, "N new", "R rename", "Tab back"].join(" · ")];
+    const usable = selected !== null && !selected.isCurrent && selected.open !== true;
+    const resume = usable ? ["Enter resume"] : [];
+    const remove = usable ? ["X delete"] : [];
+    return [[...resume, ...remove, "Tab back"].join(" · ")];
   }
   const general = [
-    "N new",
     view.allProjects ? "A this project" : "A all projects",
     "/ search",
     "C cleanup",
@@ -721,15 +754,16 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
   const own = ((): string[] => {
     if (focused === null) return [];
     if (focused.kind === "integration") return ["I integrate", "X discard"];
+    if (focused.kind === "project") {
+      return [focused.expanded ? "Enter fold" : "Enter open"];
+    }
     if (focused.kind === "recovery") return ["Enter restore"];
     const { workspace } = focused;
-    if (workspace.isPrimaryCheckout === true) return ["Enter sessions"];
-    return [
-      workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
-      "R rename",
-      `S ${workspace.status === "suspended" ? "activate" : "suspend"}`,
-      "D archive",
-    ];
+    if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
+      return ["Enter sessions"];
+    }
+    // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
+    return [workspace.takeoverIdle === true ? "Enter take over" : "Enter open"];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }
@@ -797,7 +831,8 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     for (const line of wrapTextWithAnsi(`? ${confirm.message}`, input.width)) {
       lines.push(paint(theme, "warning", line));
     }
-    lines.push(legendRow(theme, "y/Enter confirm · n/Esc cancel"));
+    // One key named per action; y, n, Enter and Esc all still work, but only one is shown.
+    lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
     return lines;
   }
   for (const bar of actionLegend(view, focused)) {

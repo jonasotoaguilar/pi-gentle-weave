@@ -1,4 +1,9 @@
-import type { RepositoryRecord, SessionAssociation, WorkspaceRecord } from "../types.ts";
+import type {
+  RepositoryRecord,
+  SessionAssociation,
+  WorkspaceId,
+  WorkspaceRecord,
+} from "../types.ts";
 import { structuralBlockers } from "./blockers.ts";
 import {
   acquireLocks,
@@ -100,6 +105,15 @@ export async function archiveWorkspace(options: ArchiveOptions): Promise<Workspa
   }
 }
 
+/** The worktree is gone: its conversations belong to the project's primary checkout again. */
+function releaseAssociations(env: LifecycleEnv, workspaceId: WorkspaceId): void {
+  try {
+    env.registry.associations.removeForWorkspace(workspaceId);
+  } catch {
+    // A failed cleanup of association rows must not undo a removal that already happened.
+  }
+}
+
 /**
  * Guarded removal: block while safety preconditions fail, persist the tombstone, then remove the
  * worktree without `--force`. Sessions, branches and unpublished commits are never deleted.
@@ -141,6 +155,7 @@ async function removeLocked(
       existingTombstone(env, workspace.id) ??
       recordTombstone(env, workspace, "directory already absent", null, workspace.recoveryRevision);
     const archived = env.registry.workspaces.setLifecycle(workspace.id, "archived");
+    releaseAssociations(env, workspace.id);
     return {
       workspace: archived,
       removedPath: null,
@@ -207,6 +222,7 @@ async function removeLocked(
     }
     await env.git.removeWorktree(repository.primaryPath, workspace.path);
     const archived = env.registry.workspaces.setLifecycle(workspace.id, "archived");
+    releaseAssociations(env, workspace.id);
     env.registry.journal.complete(journalId, { path: workspace.path, discarded });
     env.debug.log("remove", {
       workspace: workspace.id,

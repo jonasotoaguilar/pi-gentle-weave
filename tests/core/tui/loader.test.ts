@@ -79,6 +79,7 @@ async function load(
       pid: number | null;
       cwd: string;
       taskTitle: string | null;
+      sessionId: string | null;
       updatedAt: number;
     }
   >,
@@ -156,6 +157,7 @@ describe("panel loader ODD rows", () => {
       pid: 123,
       cwd: realpathSync(busy.path),
       taskTitle: null,
+      sessionId: null,
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(busy.path), entry]]));
@@ -180,11 +182,13 @@ describe("panel loader ODD rows", () => {
       pid: process.pid,
       cwd: realpathSync(root.path),
       taskTitle: null,
+      sessionId: null,
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(root.path), entry]]));
     const row = data.workspaces.find((w) => w.id === root.id);
-    expect(row?.lease).toBe("held by other-session");
+    // A foreign holder is a fact; the row keeps the sentence short and the id out of the detail.
+    expect(row?.lease).toBe("another session");
     expect(row?.leaseOwnerSessionId).toBe("other-session");
     expect(row?.takeoverIdle).toBe(true);
   });

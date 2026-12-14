@@ -80,7 +80,8 @@ describe("restoreArchivedWorkspace", () => {
     expect(existsSync(workspace.path)).toBe(true);
     expect((await git(workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(revision);
 
-    // Nothing is deleted: the tombstone, the conversation and its association stay.
+    // Archiving keeps the directory, so nothing is released: the tombstone, the conversation and
+    // its association stay, and restoring brings the same workspace back.
     expect(fixture.registry.journal.list({ operation: "workspace_tombstone" })).toHaveLength(1);
     expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
     expect(fixture.registry.sessions.get("session-restore")?.name).toBe("Keep me");
@@ -143,7 +144,10 @@ describe("restoreArchivedWorkspace", () => {
     );
 
     // Associations, session records and the branch are preserved; nothing is deleted.
-    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    // Removing the worktree released its conversations: they belong to the primary checkout
+    // again, and restoring the workspace does not pull them back.
+    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(0);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-recreate")).toBeNull();
     expect(fixture.registry.sessions.get("session-recreate")).not.toBeNull();
     // The branch is preserved: it is checked out in the restored worktree, never deleted.
     expect((await git(fixture.repo, ["branch", "--list", workspace.branch ?? ""])).trim()).toBe(

@@ -83,18 +83,14 @@ describe("routeOddWrite from the primary checkout", () => {
     expect(workspace.primaryOdd).toEqual({ path: "odd/tasks/my-feature.md", aliases: [] });
     expect(workspace.branch).toBe("my-feature");
     expect(input.path).toBe(join(workspace.path, "odd/tasks/my-feature.md"));
-    expect(state.pendingMove).toMatchObject({
-      workspaceId: workspace.id,
-      oddPath: "odd/tasks/my-feature.md",
-      kind: "created",
-      toolCallId: "call-1",
-    });
-    expect(typeof state.pendingMove?.at).toBe("number");
+    // The session is not moved: the worktree joins its workspaces instead.
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(workspace.id);
     const note = state.toolNotes.get("call-1") ?? "";
     expect(note).toContain(join(workspace.path, "odd/tasks/my-feature.md"));
     expect(note).toContain("my-feature");
-    expect(note).toContain("worktree managed by pi-workspaces");
-    expect(note).toContain("will move there when the turn ends");
+    expect(note).toContain("ODD worktree ready at");
+    expect(note).toContain("work on the ODD in that worktree");
 
     await realWrite(input as { path: string; content?: string });
     expect(await readFile(join(workspace.path, "odd/tasks/my-feature.md"), "utf8")).toBe(
@@ -124,12 +120,11 @@ describe("routeOddWrite from the primary checkout", () => {
     expect(result?.handled).toBe(true);
     expect(created.created).toBe(true);
     expect(input.path).toBe(join(created.workspace.path, "odd/tasks/owned.md"));
-    expect(state.pendingMove).toMatchObject({
-      workspaceId: created.workspace.id,
-      oddPath: "odd/tasks/owned.md",
-      kind: "resume",
-      toolCallId: "call-2",
-    });
+    // The session is not moved: the worktree joins its workspaces instead.
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      created.workspace.id,
+    );
     expect(h.registry.workspaces.list()).toHaveLength(1);
   });
 
@@ -175,14 +170,12 @@ describe("routeOddWrite from the primary checkout", () => {
 
     expect(result?.handled).toBe(true);
     expect(input.path).toBe(target);
-    expect(state.pendingMove).toMatchObject({
-      workspaceId: workspace.id,
-      kind: "enter",
-      toolCallId: "call-4",
-    });
+    // The session is not moved: the worktree joins its workspaces instead.
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(workspace.id);
     const note = state.toolNotes.get("call-4") ?? "";
     expect(note).toContain(target);
-    expect(note).toContain("will move there when the turn ends");
+    expect(note).toContain("work on the ODD in that worktree");
   });
 
   it("rule 5: blocks when the target lease is held by another live session, naming the holder and never rewriting", async () => {
@@ -302,7 +295,7 @@ describe("routeOddWrite from the primary checkout", () => {
     }
     const workspace = h.registry.workspaces.list()[0];
     expect(input.path).toBe(join(workspace?.path ?? "", "odd/tasks/fail-reg.md"));
-    expect(state.pendingMove?.kind).toBe("created");
+    expect(state.pendingMove).toBeNull();
   });
 
   it("rule 9: a creation failure blocks with the cause, does not rewrite and never throws", async () => {
@@ -398,11 +391,9 @@ describe("routeOddWrite in a bound home workspace", () => {
     if (!created) throw new Error("second workspace was not created");
     expect(created.baseRevision).toBe(mainHead);
     expect(input.path).toBe(join(created.path, "odd/tasks/next-odd.md"));
-    expect(state.pendingMove).toMatchObject({
-      workspaceId: created.id,
-      oddPath: "odd/tasks/next-odd.md",
-      kind: "created",
-    });
+    // The session is not moved: the worktree joins its workspaces instead.
+    expect(state.pendingMove).toBeNull();
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(created.id);
   });
 
   it("rule 4: an ODD owned by another workspace written inside it takes an extra lease, registers and does not move", async () => {
@@ -444,7 +435,7 @@ describe("routeOddWrite in a bound home workspace", () => {
     const note = state.toolNotes.get("call-other") ?? "";
     expect(note).toContain(target);
     expect(note).toContain("registered");
-    expect(note).not.toContain("will move there when the turn ends");
+    expect(note).not.toContain("work on the ODD in that worktree");
   });
 
   it("rules 4+5: an ODD owned by another workspace whose lease is live-held blocks naming the holder", async () => {

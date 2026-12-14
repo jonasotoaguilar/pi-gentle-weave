@@ -90,13 +90,9 @@ export function fakeActions(
     };
   return {
     calls,
-    async createWorkspace(input) {
-      calls.push(`createWorkspace:${input.name ?? ""}:${input.base ?? ""}`);
-      return pick("createWorkspace");
-    },
-    async suspendOrResume(id) {
-      calls.push(`suspendOrResume:${id}`);
-      return pick("suspendOrResume");
+    async deleteSession(id) {
+      calls.push(`deleteSession:${id}`);
+      return pick("deleteSession");
     },
     async inspectIntegration(id) {
       calls.push(`inspectIntegration:${id}`);
@@ -110,40 +106,26 @@ export function fakeActions(
       calls.push(`discardIntegration:${id}`);
       return pick("discardIntegration");
     },
-    async rename(id, name) {
-      calls.push(`rename:${id}:${name}`);
-      return pick("rename");
-    },
-    async archive(id) {
-      calls.push(`archive:${id}`);
-      return pick("archive");
-    },
     async restoreWorkspace(id) {
       calls.push(`restoreWorkspace:${id}`);
       return pick("restoreWorkspace");
-    },
-    async openWorkspace(id) {
-      calls.push(`openWorkspace:${id}`);
-      return pick("openWorkspace");
     },
     async resumeSession(id) {
       calls.push(`resumeSession:${id}`);
       return pick("resumeSession");
     },
-    async newConversation(id) {
-      calls.push(`newConversation:${id}`);
-      return pick("newConversation");
-    },
     async renameSession(id, name) {
       calls.push(`renameSession:${id}:${name}`);
       return pick("renameSession");
     },
-    async previewCleanup(scope) {
-      calls.push(`previewCleanup:${scope}`);
+    async previewCleanup(scope, mode) {
+      calls.push(`previewCleanup:${scope}:${mode ?? "clean"}`);
       return { ...pick("previewCleanup"), token: { scope } };
     },
-    async executeCleanup(scope, token) {
-      calls.push(`executeCleanup:${scope}:${token === undefined ? "none" : "token"}`);
+    async executeCleanup(scope, token, mode) {
+      calls.push(
+        `executeCleanup:${scope}:${token === undefined ? "none" : "token"}:${mode ?? "clean"}`,
+      );
       return pick("executeCleanup");
     },
     async reload() {

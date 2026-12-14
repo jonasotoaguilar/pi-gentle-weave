@@ -16,6 +16,7 @@ export type ManagerStatus = "active" | "suspended" | "archived" | "missing";
 
 /** Cleanup scope: the current project or every project in the durable registry. */
 export type CleanupScope = "project" | "global";
+export type CleanupMode = "clean" | "force";
 
 /** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
@@ -37,6 +38,10 @@ export interface SessionOddView {
 export interface SessionRow {
   id: string;
   name: string;
+  /** Another live Pi is running this conversation; its state is why the dot turns orange. */
+  live?: "working" | "blocked" | null;
+  /** Another live Pi has this conversation open, idle or not: it cannot be resumed or deleted. */
+  open?: boolean;
   lastActivityAt: number;
   odd: SessionOddView;
   isCurrent: boolean;
@@ -56,7 +61,9 @@ export interface WorkspaceRow {
   oddTitle?: string | null;
   /** Delegated sub-workspaces summarised under this row instead of listed (S6). */
   delegationCount?: number;
-  /** Gentle Shell agent state for the row's cwd, matched by realpath; idle without a status file. */
+  /** A live Pi has this workspace open (any state): the row's dot says so, and nothing else. */
+  open?: boolean;
+  /** Gentle Shell agent state for the row's cwd, matched by realpath. Kept for callers that ask. */
   agentState?: AgentState;
   /** Session holding the writer lease, or null when no lease is held. */
   leaseOwnerSessionId?: string | null;
@@ -64,12 +71,16 @@ export interface WorkspaceRow {
   takeoverIdle?: boolean;
   status: ManagerStatus;
   provenance: string;
+  /** A worktree Git knows that this registry has no record of (created outside the plugin). */
+  unmanaged?: boolean;
   branch: string | null;
   path: string;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
   directoryExists: boolean;
   /** null when Git state could not be read. */
   dirty: boolean | null;
+  /** Line and commit counts against the worktree's base; a zero field is not shown. */
+  changes?: { added: number; removed: number; ahead: number; behind: number };
   /** Lease description, or null when no lease is held. */
   lease: string | null;
   lastActivityAt: number;
@@ -119,6 +130,8 @@ export interface ManagerData {
 export interface ManagerViewState {
   /** Show the paused, archived and missing workspaces instead of the live ones. */
   showInactive: boolean;
+  /** Projects opened in the all-projects view; every project starts folded. */
+  expandedProjects?: readonly string[] | undefined;
   pane: Pane;
   workspaceIndex: number;
   sessionIndex: number;
@@ -141,19 +154,14 @@ export interface CleanupActionResult extends ActionResult {
 
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
-  createWorkspace(input: { name: string | null; base: string | null }): Promise<ActionResult>;
-  suspendOrResume(workspaceId: string): Promise<ActionResult>;
-  rename(workspaceId: string, displayName: string): Promise<ActionResult>;
-  archive(workspaceId: string): Promise<ActionResult>;
   /** Restore an archived workspace from its recorded branch and revision. */
   restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
-  openWorkspace(workspaceId: string): Promise<ActionResult>;
   resumeSession(sessionId: string): Promise<ActionResult>;
-  newConversation(workspaceId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
-  previewCleanup(scope: CleanupScope): Promise<CleanupActionResult>;
-  executeCleanup(scope: CleanupScope, token: unknown): Promise<ActionResult>;
+  deleteSession(sessionId: string): Promise<ActionResult>;
+  previewCleanup(scope: CleanupScope, mode?: CleanupMode): Promise<CleanupActionResult>;
+  executeCleanup(scope: CleanupScope, token: unknown, mode?: CleanupMode): Promise<ActionResult>;
   /** What integrating or discarding this retained result would do, with the changed files. */
   inspectIntegration(integrationId: string): Promise<ActionResult>;
   /** Apply the retained change to its parent worktree. Never commits. */

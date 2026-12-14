@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -101,6 +101,49 @@ async function fireSettled(pi: FakePi, ctx: FakeContext): Promise<void> {
 }
 
 describe("adoption by effect through the extension (I6)", () => {
+  it("registers a worktree created by bash at the tool result and says so in the output", async () => {
+    const sessionFile = sessionFileFor(fixture.repo);
+    await writeParentSession(sessionFile, fixture.repo);
+    const { pi, ctx } = await startSession(fixture.repo, sessionFile);
+    const path = await addWorktree("bash-made", "bash-branch");
+
+    await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "bash-add",
+        input: { command: "git worktree add -b bash-branch ../bash-made" },
+      },
+      ctx,
+    );
+    const result = (await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: "bash-add",
+        input: { command: "git worktree add -b bash-branch ../bash-made" },
+        content: [{ type: "text", text: "Preparing worktree" }],
+        isError: false,
+      },
+      ctx,
+    )) as { content?: Array<{ text?: string }> } | undefined;
+
+    const adopted = fixture.registry.workspaces.list({ provenance: "adopted" });
+    expect(adopted.map((workspace) => workspace.path)).toEqual([path]);
+    expect(
+      pi.entries.some(
+        (entry) =>
+          entry.type === "gentle-pi.session-worktree/v1" &&
+          (entry.data as { root?: unknown }).root === path,
+      ),
+    ).toBe(true);
+    const text = (result?.content ?? []).map((item) => item.text ?? "").join("\n");
+    expect(text).toContain("worktree registered in this session");
+    expect(text).toContain(path);
+  });
+
   it("does not scan without bash activity, then adopts in place once after a bash call settles", async () => {
     const { pi, ctx } = await startSession(fixture.repo);
     const state = installed?.state();
@@ -184,7 +227,8 @@ describe("adoption by effect through the extension (I6)", () => {
       { type: "tool_call", toolName: "write", toolCallId: "call-1", input },
       ctx,
     );
-    expect(state.pendingMove).not.toBeNull();
+    // No move is pending: the ODD write only redirected and registered its worktree.
+    expect(state.pendingMove).toBeNull();
     const oddWorkspace = fixture.registry.workspaces.list({ provenance: "manual" })[0];
     if (!oddWorkspace) throw new Error("no odd workspace");
     await mkdir(dirname(input.path as string), { recursive: true });
@@ -212,17 +256,7 @@ describe("adoption by effect through the extension (I6)", () => {
       ),
     ).toBe(true);
 
-    // ...and the pending move still happened: exactly one switch into the ODD workspace.
-    expect(ctx.switches).toHaveLength(1);
-    expect(ctx.switches[0]?.cancelled).toBe(false);
-    const header = JSON.parse(
-      readFileSync(ctx.switches[0]?.file as string, "utf8").split("\n")[0] ?? "{}",
-    ) as { cwd: string };
-    expect(header.cwd).toBe(oddWorkspace.path);
-    const live = installed?.state();
-    if (!live) throw new Error("no live state");
-    expect(live.binding.kind).toBe("managed");
-    if (live.binding.kind === "managed") expect(live.binding.workspace.id).toBe(oddWorkspace.id);
-    expect(live.pendingMove).toBeNull();
+    // ...and nothing moved: the session stayed in the primary checkout.
+    expect(ctx.switches).toHaveLength(0);
   });
 });

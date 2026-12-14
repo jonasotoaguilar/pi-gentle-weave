@@ -65,29 +65,44 @@ describe("panel scope (S9)", () => {
     expect(rendered).not.toContain("other-project");
   });
 
-  it("A widens the list to every project as sections and A again narrows it", () => {
+  it("A folds every project and Enter opens the focused one", () => {
     const view = harness({ data: data() });
     view.input("a");
     expect(view.state().allProjects).toBe(true);
-    const wide = view.render();
-    expect(wide).toContain("this-project");
-    expect(wide).toContain("other-project");
-    expect(wide).toContain("elsewhere-one");
+    const folded = view.render();
+    expect(folded).toContain("this-project");
+    expect(folded).toContain("other-project");
+    // Folded by default: a project is a row to open, not a list to scroll.
+    expect(folded).not.toContain("elsewhere-one");
+
+    view.input("\r");
+    const opened = view.render();
+    expect(opened).toContain("mine-one");
+    expect(opened).not.toContain("elsewhere-one");
+
+    view.input("\r");
+    expect(view.render()).not.toContain("mine-one");
+
     view.input("a");
     expect(view.state().allProjects).toBe(false);
     expect(view.render()).not.toContain("elsewhere-one");
   });
 
-  it("draws each project section as a card with its own border and the project's current row first", () => {
-    const view = harness({ data: data(), initial: { allProjects: true } });
+  it("heads each project with one section row and indents its workspaces, with no nested box", () => {
+    const view = harness({
+      data: data(),
+      initial: { allProjects: true, expandedProjects: ["repo-cur", "repo-other"] },
+    });
     const lines = view.render(100).split("\n");
-    const tops = lines.filter((line) => /│\s+╭─ (this-project|other-project)/.test(line));
-    expect(tops).toHaveLength(2);
+    const headers = lines.filter((line) => /▾\s+(this-project|other-project)/.test(line));
+    expect(headers).toHaveLength(2);
     expect(lines.findIndex((line) => line.includes("this-project"))).toBeLessThan(
       lines.findIndex((line) => line.includes("other-project")),
     );
-    // The card edge sits inside the panel frame, so it is the `╰──╯` that does not start the line.
-    expect(lines.filter((line) => /│\s+╰─+╯/.test(line))).toHaveLength(2);
+    // The floor rule: a side panel is sections with a one-row header, never boxes inside boxes.
+    expect(lines.filter((line) => /╭─ (this-project|other-project)/.test(line))).toHaveLength(0);
+    // The frame's own bottom edge starts at column 0; a nested box would be inset.
+    expect(lines.filter((line) => /\s╰─+╯/.test(line))).toHaveLength(0);
   });
 
   it("never lists a project that has nothing in the open list", () => {
@@ -129,12 +144,12 @@ describe("hidden workspaces (S7)", () => {
 
   it("the header states the scope and both counts, and how to get back", () => {
     const live = harness({ data: data() }).render();
-    expect(live).toContain("✦ this-project · 2 active · 3 hidden");
+    expect(live).toContain("✦ this-project · 2 active · H 3 hidden");
     expect(live).toContain("esc close");
     expect(live).not.toContain("H back to active");
 
     const hidden = harness({ data: data(), initial: { showInactive: true } }).render();
-    expect(hidden).toContain("✦ this-project · 2 active · 3 hidden · H back to active");
+    expect(hidden).toContain("✦ this-project · 2 active · H 3 hidden · H back to active");
   });
 
   it("says no hidden count when nothing is hidden", () => {
@@ -162,11 +177,15 @@ describe("hidden workspaces (S7)", () => {
     view.input("a");
     expect(view.state().showInactive).toBe(true);
     expect(view.state().allProjects).toBe(true);
+    // Open this-project, walk past its three hidden rows to the other header, open that one too.
+    view.input("\r");
+    for (let step = 0; step < 4; step += 1) view.input("\u001b[B");
+    view.input("\r");
     const wide = view.render();
     expect(wide).toContain("mine-paused");
     expect(wide).toContain("mine-old");
     expect(wide).toContain("elsewhere-paused");
-    expect(wide).toContain("✦ all projects · 3 active · 4 hidden · H back to active");
+    expect(wide).toContain("✦ all projects · 3 active · H 4 hidden · H back to active");
 
     view.input("a");
     expect(view.state().showInactive).toBe(true);
@@ -201,23 +220,25 @@ describe("panel legend follows the selected row (S7)", () => {
 
   it("offers on a live workspace only what it can do, plus the few general keys", () => {
     const text = legend(harness({ data: data() }));
-    for (const key of [
-      "[Enter] open",
-      "[S] suspend",
-      "[D] archive",
-      "[N] new",
-      "[A] all projects",
-    ]) {
+    for (const key of ["[Enter] open", "[A] all projects"]) {
       expect(text).toContain(key);
     }
+    // Conversations are started with /new, not from the panel.
+    expect(text).not.toContain("[N]");
+    for (const key of []) {
+      expect(text).toContain(key);
+    }
+    // Suspend and archive left the panel: a worktree ends when its work is merged.
+    expect(text).not.toContain("[S] suspend");
+    expect(text).not.toContain("[D] archive");
     expect(text).not.toContain("F filter");
     expect(text).not.toContain("externals");
   });
 
-  it("offers activate, not suspend, on a suspended workspace", () => {
+  it("offers no lifecycle key on a suspended workspace either", () => {
     const text = legend(harness({ data: data(), initial: { showInactive: true } }));
-    expect(text).toContain("[S] activate");
-    expect(text).not.toContain("[S] suspend");
+    expect(text).not.toContain("[S]");
+    expect(text).not.toContain("[D]");
   });
 
   it("offers only restore on an archived or missing row", () => {
@@ -226,7 +247,7 @@ describe("panel legend follows the selected row (S7)", () => {
     view.input("\x1b[B");
     const text = legend(view);
     expect(text).toContain("[Enter] restore");
-    for (const key of ["[S] suspend", "[D] archive", "[R] rename"]) expect(text).not.toContain(key);
+    for (const key of ["[S]", "[D]", "[R]"]) expect(text).not.toContain(key);
   });
 
   it("says what A does next: all projects, then this project only", () => {

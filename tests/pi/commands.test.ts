@@ -3,6 +3,7 @@ import { type InstalledExtension, install } from "../../extensions/pi-workspaces
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { diagnosticsLines } from "../../lib/manager.ts";
 import { createManagerActions } from "../../lib/tui/index.ts";
+import { writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -54,17 +55,19 @@ describe("workspace command surface", () => {
     expect([...pi.commands.keys()]).toEqual(["workspace", "workspace-status"]);
   });
 
-  it("alt+e runs /workspace, and waits while a turn is running", async () => {
+  it("alt+e runs /workspace even while a turn is running: looking never waits", async () => {
     const { pi, ctx } = await startInPrimary();
     const shortcut = pi.shortcuts.get("alt+e");
     expect(shortcut).toBeDefined();
 
     shortcut?.handler({ ...ctx, isIdle: () => false });
-    expect(pi.userMessages).toEqual([]);
-    expect(ctx.notifications.at(-1)?.message).toContain("wait for the current turn");
-
     shortcut?.handler({ ...ctx, isIdle: () => true });
-    expect(pi.userMessages).toEqual([{ text: "/workspace", expandPromptTemplates: true }]);
+
+    // Both presses reach the manager; the busy refusal lives in the two switching actions.
+    expect(pi.userMessages).toEqual([
+      { text: "/workspace", expandPromptTemplates: true },
+      { text: "/workspace", expandPromptTemplates: true },
+    ]);
   });
 
   it("/workspace-status prints the diagnostics report and changes nothing", async () => {
@@ -139,114 +142,46 @@ describe("panel actions", () => {
     }
   });
 
-  it("N creates a durable named workspace", async () => {
-    const { extension } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    const result = await actionsOf(extension).createWorkspace({ name: "alpha", base: null });
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => workspace.displayName.startsWith("alpha"));
-    expect(result.ok, result.message).toBe(true);
-    expect(created?.namingSource).toBe("manual");
-    expect(fixture.registry.workspaces.list()).toHaveLength(before + 1);
-    expect(result.message).toContain(created?.path ?? "");
-  });
-
-  it("N creates the workspace and plans a switch into a new conversation there", async () => {
+  it("Enter on a workspace row is a panel action, not a hidden session pick", async () => {
+    // The rail no longer resumes "the most recent" conversation: the rule that could resume a
+    // session nobody selected was deleted with the action that did it, so the panel keeps the
+    // conversation switch in the sessions column only.
     const { extension } = await startInPrimary();
     const state = extension.state();
     if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: (file) => planned.push(`resume:${file}`),
-      startConversation: (id, name) => planned.push(`start:${id}:${name}`),
-    });
-
-    const result = await actions.createWorkspace({ name: "alpha", base: null });
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => workspace.displayName.startsWith("alpha"));
-    expect(result.ok, result.message).toBe(true);
-    expect(created).toBeDefined();
-    expect(planned).toEqual([`start:${created?.id}:${created?.displayName}`]);
-    expect(result.message).toContain("switching into it");
+    const actions = createManagerActions(state);
+    expect(Object.hasOwn(actions, "openWorkspace")).toBe(false);
   });
 
-  it("Enter on a workspace resumes its latest conversation, or starts one when it has none", async () => {
-    const withSession = await createRootWorkspace(fixture.context());
-    const empty = await createRootWorkspace(fixture.context());
-    fixture.registry.sessions.upsert({
-      id: "old-session",
-      repositoryId: withSession.repositoryId,
-      file: "/tmp/old-session.jsonl",
-      name: "earlier work",
-      meaningful: true,
-    });
-    fixture.registry.associations.append({
-      sessionId: "old-session",
-      workspaceId: withSession.id,
-      cwd: withSession.path,
-    });
-    const { extension } = await startInPrimary();
-    const state = extension.state();
-    if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: (file, label) => planned.push(`resume:${file}:${label}`),
-      startConversation: (id) => planned.push(`start:${id}`),
-    });
-
-    const resumed = await actions.openWorkspace(withSession.id);
-    const started = await actions.openWorkspace(empty.id);
-
-    expect(resumed.ok, resumed.message).toBe(true);
-    expect(started.ok, started.message).toBe(true);
-    expect(planned).toEqual([`resume:/tmp/old-session.jsonl:earlier work`, `start:${empty.id}`]);
-  });
-
-  it("Enter on an unknown workspace refuses without planning a switch", async () => {
-    const { extension } = await startInPrimary();
-    const state = extension.state();
-    if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: () => planned.push("resume"),
-      startConversation: () => planned.push("start"),
-    });
-
-    const result = await actions.openWorkspace("nope");
-
-    expect(result.ok).toBe(false);
-    expect(planned).toEqual([]);
-  });
-
-  it("N rejects an unknown base without creating anything", async () => {
+  it("C offers a clean worktree, previews it, and removes nothing without confirmation", async () => {
+    const root = await createRootWorkspace(fixture.context());
     const { extension } = await startInPrimary();
     const before = fixture.registry.workspaces.list().length;
 
-    const result = await actionsOf(extension).createWorkspace({
-      name: "Named workspace",
-      base: "does-not-exist",
-    });
-
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("base ref not found");
-    expect(fixture.registry.workspaces.list()).toHaveLength(before);
-  });
-
-  it("C previews without touching a manual workspace", async () => {
-    await createRootWorkspace(fixture.context());
-    const { extension } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    const preview = await actionsOf(extension).previewCleanup("project");
+    const preview = await actionsOf(extension).previewCleanup("project", "clean");
 
     expect(preview.ok, preview.message).toBe(true);
-    expect(preview.message).toContain("subagent-worktrees=0/0");
+    // A managed worktree with nothing uncommitted is a clean candidate now.
+    expect(preview.message).toContain("Cleanup: remove 1 worktree");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
-    expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
+    expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
+  });
+
+  it("C force names what it would discard and still waits for confirmation", async () => {
+    const root = await createRootWorkspace(fixture.context());
+    await writeFileAt(root.path, "late.txt", "uncommitted work\n");
+    const { extension } = await startInPrimary();
+    const actions = actionsOf(extension);
+
+    expect((await actions.previewCleanup("project", "clean")).message).toBe(
+      "Cleanup: nothing to remove in this project. (scope: the current project)",
+    );
+    const forced = await actions.previewCleanup("project", "force");
+    const base = forced.message.split(" (scope:")[0] ?? "";
+    // Short, precise, only what applies: the worktree, the lost lines, the space.
+    expect(base).toMatch(
+      /^Cleanup: remove 1 worktree, losing uncommitted changes in 1 file\. Frees \d+ B\.$/,
+    );
+    expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
 });

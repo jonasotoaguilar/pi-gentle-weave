@@ -96,6 +96,7 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
         startConversation: (workspaceId, displayName) => {
           request = { kind: "new-conversation", workspaceId, displayName };
         },
+        canSwitch: () => (ctx as { isIdle?: () => boolean }).isIdle?.() !== false,
       });
       try {
         await custom(

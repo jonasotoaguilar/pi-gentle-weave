@@ -6,15 +6,10 @@
  * does not expose, so they degrade to a readable message instead of pretending to work.
  */
 
+import { rm } from "node:fs/promises";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
-import {
-  archiveWorkspace,
-  createRootWorkspace,
-  renameWorkspace,
-  resumeWorkspace,
-  suspendWorkspace,
-} from "../lifecycle/index.ts";
+import { WorkspaceBlockedError } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import {
   getLease,
@@ -26,6 +21,14 @@ import {
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
+
+function _subjectOf(
+  registry: { workspaces: { get(id: string): { displayName: string } | null } } | null,
+  workspaceId: string,
+): string {
+  return registry?.workspaces.get(workspaceId)?.displayName ?? "that workspace";
+}
+
 import { loadManagerData } from "./loader.ts";
 import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
 
@@ -37,6 +40,26 @@ export const SESSION_RENAME_UNAVAILABLE =
 
 function message(error: unknown): string {
   return `pi-workspaces: ${errorMessage(error)}`;
+}
+
+/** Plain words for a refused workspace operation, naming the workspace by its name. */
+const BLOCKER_WORDS: Readonly<Record<string, string>> = {
+  "active-lease": "another live session is working in it",
+  "unknown-process-state": "its writer lease belongs to a process that cannot be verified",
+  "active-children": "it still has delegated work running",
+  "pending-integration": "a retained worker result is waiting for your decision",
+  "pending-move": "a session move is still in flight",
+  "unresolved-reconciliation": "a worktree move needs your confirmation first",
+  "provenance:external": "it was created outside this extension",
+  "unknown-worktree": "Git no longer lists it as a worktree",
+  "unknown-work-state": "its working state could not be read",
+  "primary-checkout": "the primary checkout is protected",
+};
+
+function _blockedMessage(error: unknown, subject: string, verb: string): string | null {
+  if (!(error instanceof WorkspaceBlockedError)) return null;
+  const reasons = error.blockers.map((blocker) => BLOCKER_WORDS[blocker.code] ?? blocker.detail);
+  return `pi-workspaces: cannot ${verb} ${subject}: ${reasons.join("; ")}.`;
 }
 
 function scopeLabel(scope: CleanupScope): string {
@@ -56,7 +79,12 @@ const UNAVAILABLE: ActionResult = {
 export interface ManagerControls {
   resume(sessionFile: string, label: string): void;
   startConversation(workspaceId: string, displayName: string): void;
+  /** False while a turn is running: the panel reads fine, switching conversations has to wait. */
+  canSwitch?: (() => boolean) | undefined;
 }
+
+export const SWITCH_WHILE_BUSY =
+  "pi-workspaces: a turn is running; finish or stop it before switching conversations. The panel stays open for everything else.";
 
 export function createManagerActions(
   state: RuntimeState,
@@ -132,147 +160,11 @@ export function createManagerActions(
   }
 
   const actions: ManagerActions = {
-    async createWorkspace(input) {
-      if (input.name == null || input.name.trim() === "") {
-        return {
-          ok: false,
-          message:
-            "pi-workspaces: a new workspace needs a name; type one, or write an ODD under odd/tasks/ to create its workspace.",
-        };
-      }
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
-      try {
-        const created = await createRootWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          repoPath: repository.primaryPath,
-          name: input.name,
-          base: input.base,
-          provenance: "manual",
-        });
-        if (controls !== undefined) {
-          controls.startConversation(created.id, created.displayName);
-          return {
-            ok: true,
-            message: `created workspace ${created.displayName} (branch ${
-              created.branch ?? "detached"
-            }); switching into it once this panel closes.`,
-          };
-        }
-        return {
-          ok: true,
-          message: `created workspace ${created.displayName} at ${created.path} (branch ${
-            created.branch ?? "detached"
-          }).`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
-    async suspendOrResume(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const workspace = registry.workspaces.get(workspaceId);
-        if (workspace === null) {
-          return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-        }
-        if (workspace.lifecycle === "suspended") {
-          const resumed = await resumeWorkspace({
-            registry,
-            config,
-            lockDir: state.stateDir,
-            workspaceId,
-          });
-          return {
-            ok: true,
-            message: `activated workspace ${resumed.displayName} (${resumed.lifecycle}); files, sessions and identity are preserved.`,
-          };
-        }
-        const suspended = await suspendWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-        });
-        return {
-          ok: true,
-          message: `suspended workspace ${suspended.displayName}; files, sessions, branch and identity are preserved.`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
-    async rename(workspaceId, displayName) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const renamed = await renameWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-          displayName,
-        });
-        return {
-          ok: true,
-          message: `renamed workspace to ${renamed.displayName}; the directory path stays unchanged until relocation is applied at a safe boundary.`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
-    async archive(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const archived = await archiveWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-          reason: "archived from /workspace",
-        });
-        return {
-          ok: true,
-          message: `archived workspace ${archived.displayName}; sessions, branch, files and ODD progress are preserved and it stays listed for recovery.`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
     async restoreWorkspace(workspaceId) {
       const missing = unavailable();
       if (missing !== null) return missing;
       const outcome = await restoreArchived(state, workspaceId);
       return { ok: outcome.ok, message: outcome.message };
-    },
-
-    async openWorkspace(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      if (workspaceId === currentWorkspaceId) {
-        return { ok: false, message: "pi-workspaces: you are already in that workspace." };
-      }
-      const workspace = registry.workspaces.get(workspaceId);
-      if (workspace === null) {
-        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-      }
-      const data = await load();
-      const latest = data.workspaces.find((row) => row.id === workspaceId)?.sessions[0];
-      if (latest !== undefined) return await actions.resumeSession(latest.id);
-      return await actions.newConversation(workspaceId);
     },
 
     /**
@@ -359,6 +251,7 @@ export function createManagerActions(
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
       if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       const session = registry.sessions.get(sessionId);
       if (session === null) {
         return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
@@ -379,27 +272,45 @@ export function createManagerActions(
       };
     },
 
-    async newConversation(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
-      const workspace = registry.workspaces.get(workspaceId);
-      if (workspace === null) {
-        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-      }
-      controls.startConversation(workspaceId, workspace.displayName);
-      return {
-        ok: true,
-        message: `switch planned: starting a new conversation in ${workspace.displayName} once this panel closes. The current conversation is preserved.`,
-      };
-    },
-
     async renameSession() {
       return { ok: false, message: SESSION_RENAME_UNAVAILABLE };
     },
 
-    async previewCleanup(scope): Promise<CleanupActionResult> {
+    /**
+     * Delete one conversation the way Pi's own session list does: its file first, then its record,
+     * so a failure to remove the file leaves the registry untouched and the row still listed. The
+     * conversation this session is running in is never a candidate, and nothing else is touched:
+     * no workspace, no branch, no lease, no other conversation.
+     */
+    async deleteSession(sessionId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      if (sessionId === state.sessionId) {
+        return {
+          ok: false,
+          message: "pi-workspaces: that is the conversation you are in; it cannot be deleted here.",
+        };
+      }
+      const session = registry.sessions.get(sessionId);
+      if (session === null) {
+        return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
+      }
+      if (session.file !== null) {
+        try {
+          await rm(session.file, { force: true });
+        } catch (error) {
+          return { ok: false, message: message(error) };
+        }
+      }
+      registry.sessions.removeMany([sessionId]);
+      return {
+        ok: true,
+        message: `pi-workspaces: deleted conversation ${session.name ?? sessionId}; its file and its record are gone.`,
+      };
+    },
+
+    async previewCleanup(scope, mode = "clean"): Promise<CleanupActionResult> {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) {
@@ -409,6 +320,7 @@ export function createManagerActions(
         const engine = loadCleanupEngine();
         const request = {
           scope,
+          mode,
           repoPath: repository.primaryPath,
           registry,
           config,
@@ -425,7 +337,7 @@ export function createManagerActions(
       }
     },
 
-    async executeCleanup(scope, token) {
+    async executeCleanup(scope, token, mode = "clean") {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) {
@@ -436,6 +348,7 @@ export function createManagerActions(
         const summary = await engine.execute(
           {
             scope,
+            mode,
             repoPath: repository.primaryPath,
             registry,
             config,
@@ -445,7 +358,7 @@ export function createManagerActions(
         );
         return {
           ok: summary.failed.length === 0,
-          message: `cleanup removed ${summary.removedSubagents.length} subagent worktree(s), skipped ${summary.skipped.length}, failed ${summary.failed.length}; sessions and branches are untouched.`,
+          message: `cleanup removed ${summary.removedWorkspaces.length} worktree(s) and ${summary.removedSubagents.length} subagent worktree(s), skipped ${summary.skipped.length}, failed ${summary.failed.length}; sessions and branches are untouched.`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };

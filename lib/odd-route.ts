@@ -207,40 +207,71 @@ function registerTarget(
   return errors;
 }
 
-function movedNote(targetPath: string, workspace: WorkspaceRecord): string {
+/**
+ * The note the model reads after its write was redirected: where the file really went, which branch
+ * holds it, and the one thing it has to know to keep working — that the ODD lives in that worktree.
+ */
+function redirectedNote(targetPath: string, workspace: WorkspaceRecord): string {
   const branch = workspace.branch ?? workspace.displayName;
   return (
-    `pi-workspaces: the file was written in ${targetPath} on branch ${branch} ` +
-    `in a worktree managed by pi-workspaces (${workspace.path}). ` +
-    `The session will move there when the turn ends.`
+    `pi-workspaces: ODD worktree ready at ${workspace.path} (branch ${branch}). ` +
+    `This write went to ${targetPath}; work on the ODD in that worktree.`
   );
 }
 
+/**
+ * A handled write never moves the session: the file is written where the work belongs, the
+ * worktree joins this session's workspaces so the panel lists the conversation under it, and the
+ * tool output carries the note the model reads next.
+ */
 function finishHandled(
   input: RouteOddWriteInput,
   workspace: WorkspaceRecord,
-  kind: PendingMoveKind,
-  oddPath: string | null,
+  _kind: PendingMoveKind,
+  _oddPath: string | null,
   registrationErrors: string[],
   note: string,
 ): OddWriteRouteHandled {
   const { state } = input;
   state.toolNotes ??= new Map<string, string>();
   state.toolNotes.set(input.toolCallId, note);
-  state.pendingMove = {
-    workspaceId: workspace.id,
-    oddPath,
-    kind,
-    toolCallId: input.toolCallId,
-    at: Date.now(),
-  };
+  recordSessionWorkspace(state, workspace);
   return {
     handled: true,
-    kind,
+    kind: "associate",
     workspaceId: workspace.id,
     note,
     registrationErrors,
   };
+}
+
+/** Attach the worktree to this session; the previous association history is kept. */
+function recordSessionWorkspace(
+  state: RouteOddWriteInput["state"],
+  workspace: WorkspaceRecord,
+): void {
+  const registry = state.registry;
+  if (registry === null) return;
+  try {
+    // The association needs a session row; a session this process has not recorded yet gets the
+    // minimal one, so the panel can list the conversation under the worktree it just wrote in.
+    if (registry.sessions.get(state.sessionId) === null) {
+      registry.sessions.upsert({
+        id: state.sessionId,
+        repositoryId: workspace.repositoryId,
+        file: null,
+        name: null,
+        meaningful: false,
+      });
+    }
+    registry.associations.append({
+      sessionId: state.sessionId,
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+  } catch {
+    // A registry that cannot record the association must not fail the write that was redirected.
+  }
 }
 
 function blocked(reason: string): OddWriteRouteBlocked {
@@ -264,7 +295,7 @@ function redirectTo(
     kind,
     oddPath,
     registrationErrors,
-    movedNote(targetPath, workspace),
+    redirectedNote(targetPath, workspace),
   );
 }
 
@@ -333,7 +364,7 @@ async function routeFromPrimary(
       "enter",
       located.oddPath ?? workspace.primaryOdd?.path ?? null,
       registrationErrors,
-      movedNote(located.absolute, workspace),
+      redirectedNote(located.absolute, workspace),
     );
   }
 

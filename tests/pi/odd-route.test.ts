@@ -46,12 +46,11 @@ describe("extension ODD write interception (I3)", () => {
     const workspace = fixture.registry.workspaces.list()[0];
     if (!workspace) throw new Error("workspace was not created");
     expect(input.path).toBe(join(workspace.path, "odd/tasks/ext-odd.md"));
-    expect(state.pendingMove).toMatchObject({
-      workspaceId: workspace.id,
-      oddPath: "odd/tasks/ext-odd.md",
-      kind: "created",
-      toolCallId: "ext-call-1",
-    });
+    // The session is not moved: the worktree joins its workspaces instead.
+    expect(state.pendingMove).toBeNull();
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      workspace.id,
+    );
     expect(pi.entries).toHaveLength(1);
     expect(pi.entries[0]?.data).toMatchObject({ root: workspace.path, evidence: "pi-workspaces" });
     expect(state.toolNotes.get("ext-call-1")).toContain(workspace.path);
@@ -87,8 +86,9 @@ describe("extension ODD write interception (I3)", () => {
     expect(joined).toContain(`Successfully wrote ${input.path}`);
     expect(joined).toContain(join(workspace.path, "odd/tasks/ext-odd.md"));
     expect(joined).toContain(workspace.branch ?? "");
-    expect(joined).toContain("worktree managed by pi-workspaces");
-    expect(joined).toContain("will move there when the turn ends");
+    expect(joined).toContain("ODD worktree ready at");
+    expect(joined).toContain("work on the ODD in that worktree");
+    expect(joined).not.toContain("will move there");
   });
 
   it("rule 8 via the extension: a plain primary write still gets the guard block", async () => {

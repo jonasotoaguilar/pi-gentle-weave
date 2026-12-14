@@ -11,6 +11,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { errorMessage } from "./errors.ts";
 import type {
   ActionResult,
+  CleanupMode,
   CleanupScope,
   ManagerActions,
   ManagerComponent,
@@ -45,13 +46,14 @@ export interface ManagerComponentOptions {
   now?: () => number;
   viewport?: number;
   initial?: Partial<ManagerViewState>;
+  /** How long a notice stays on screen; tests set it explicitly. */
+  noticeTimeoutMs?: number;
 }
 
-type PromptState =
-  | { kind: "new-name"; label: string; value: string }
-  | { kind: "search"; label: string; value: string }
-  | { kind: "rename"; label: string; value: string; workspaceId: string }
-  | { kind: "rename-session"; label: string; value: string; sessionId: string };
+/** A notice is a glance: long enough to read once, short enough never to become furniture. */
+const NOTICE_TIMEOUT_MS = 5000;
+
+type PromptState = { kind: "search"; label: string; value: string };
 
 interface ConfirmState {
   message: string;
@@ -70,6 +72,10 @@ interface NoticeState {
 }
 
 const SCOPE_OPTIONS = ["Current project", "All registered projects"] as const;
+const MODE_OPTIONS = [
+  "Clean worktrees only (nothing uncommitted)",
+  "Force: also discard uncommitted changes",
+] as const;
 
 export function createManagerComponent(options: ManagerComponentOptions): ManagerComponent {
   const match =
@@ -96,6 +102,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let choice: ChoiceState | null = null;
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
+  let cleanupScope: CleanupScope | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
   let cache: { width: number; revision: number; lines: string[] } | null = null;
@@ -107,7 +115,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "integration") return null;
+    if (entry === null || entry.kind === "integration" || entry.kind === "project") return null;
     return entry.workspace;
   };
 
@@ -121,9 +129,30 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     options.requestRender();
   }
 
-  function say(ok: boolean, message: string): void {
-    notice = { ok, message };
+  /**
+   * A notice is a glance, not a permanent fixture: it clears itself after a few seconds so a stale
+   * refusal never sits under a panel that already moved on. The timer is replaced by the next
+   * notice and cleared with the panel.
+   */
+  function setNotice(next: NoticeState | null): void {
+    notice = next;
+    if (noticeTimer !== null) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    if (next !== null) {
+      noticeTimer = setTimeout(() => {
+        noticeTimer = null;
+        notice = null;
+        changed();
+      }, options.noticeTimeoutMs ?? NOTICE_TIMEOUT_MS);
+      (noticeTimer as { unref?: () => void }).unref?.();
+    }
     changed();
+  }
+
+  function say(ok: boolean, message: string): void {
+    setNotice({ ok, message });
   }
 
   function clampSelection(): void {
@@ -169,7 +198,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       try {
         await work();
       } catch (error) {
-        notice = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+        setNotice({ ok: false, message: `pi-workspaces: ${errorMessage(error)}` });
       } finally {
         busy = false;
         changed();
@@ -190,7 +219,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
-      notice = { ok: result.ok, message: result.message };
+      setNotice({ ok: result.ok, message: result.message });
       const shouldReload = options.reloadAlways === true || (result.ok && options.reload !== false);
       if (shouldReload) await reload();
     });
@@ -225,6 +254,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   /** Switch between the session's project and every project; the list stays where it is. */
   function toggleAllProjects(): void {
     view.allProjects = !view.allProjects;
+    view.expandedProjects = [];
     view.workspaceIndex = 0;
     view.sessionIndex = 0;
     offsets.workspaces = 0;
@@ -278,31 +308,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         changed();
         return;
       }
-      case "new-name": {
-        const name = current.value.trim() === "" ? null : current.value.trim();
-        startSwitch(() => actions.createWorkspace({ name, base: null }));
-        return;
-      }
-      case "rename": {
-        const displayName = current.value.trim();
-        if (displayName === "") {
-          changed();
-          return;
-        }
-        void runAction(() => actions.rename(current.workspaceId, displayName));
-        return;
-      }
-      case "rename-session": {
-        const displayName = current.value.trim();
-        if (displayName === "") {
-          changed();
-          return;
-        }
-        void runAction(() => actions.renameSession(current.sessionId, displayName), {
-          reload: false,
-        });
-        return;
-      }
     }
   }
 
@@ -314,7 +319,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (current.kind === "search") {
         view.search = "";
       } else {
-        notice = { ok: false, message: "cancelled; nothing was modified." };
       }
       changed();
       return;
@@ -345,17 +349,14 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function cancelOverlay(): boolean {
     if (prompt !== null) {
       prompt = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     if (choice !== null) {
       choice = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     if (confirm !== null) {
       confirm = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     return false;
@@ -366,55 +367,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  function destroyAction(entry: ManagerEntry): void {
-    if (entry.kind === "integration") {
-      say(false, "a pending integration is decided with I or X; nothing was modified.");
-      return;
-    }
-    if (entry.kind === "recovery") {
-      say(
-        false,
-        "recovery item: press Enter to restore an archived workspace or see why it cannot be restored.",
-      );
-      return;
-    }
-    const workspace = entry.workspace;
-    const suspending = workspace.status !== "suspended";
-    startConfirm(
-      `${suspending ? "Suspend" : "Activate"} workspace ${workspace.displayName}? ${
-        suspending
-          ? "Files, sessions, identity and branch are preserved; active jobs and leases block suspension."
-          : "The workspace returns to its previous lifecycle state."
-      }`,
-      () => actions.suspendOrResume(workspace.id),
-    );
-  }
-
-  function archiveAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed") {
-      say(false, "only managed root workspaces can be archived; nothing was modified.");
-      return;
-    }
-    const workspace = entry.workspace;
-    startConfirm(
-      `Archive workspace ${workspace.displayName}? Sessions, branch, files and ODD progress are preserved; removal is guarded separately.`,
-      () => actions.archive(workspace.id),
-    );
-  }
-
-  function renameAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed") {
-      say(false, "only managed root workspaces can be renamed; nothing was modified.");
-      return;
-    }
-    openPrompt({
-      kind: "rename",
-      label: `Rename workspace ${entry.workspace.displayName} (empty cancels)`,
-      value: "",
-      workspaceId: entry.workspace.id,
-    });
-  }
-
   /**
    * Restore an archived workspace. A directory that no longer exists is recreated from the
    * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
@@ -422,7 +374,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
    */
   function restoreAction(entry: ManagerEntry): void {
     if (entry.kind !== "recovery") {
-      say(false, "no archived workspace is selected; nothing was modified.");
       return;
     }
     const workspace = entry.workspace;
@@ -438,13 +389,26 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
+  function toggleProject(entry: Extract<ManagerEntry, { kind: "project" }>): void {
+    const open = view.expandedProjects ?? [];
+    view.expandedProjects = entry.expanded
+      ? open.filter((id) => id !== entry.project.id)
+      : [...open, entry.project.id];
+    clampSelection();
+    changed();
+  }
+
   function openAction(entry: ManagerEntry): void {
+    if (entry.kind === "project") {
+      toggleProject(entry);
+      return;
+    }
     if (entry.kind !== "managed") {
       say(false, "only a managed workspace can be opened; nothing was modified.");
       return;
     }
     const workspace = entry.workspace;
-    if (workspace.isPrimaryCheckout === true) {
+    if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
       // The checkout is not a workspace: opening it means reading its conversations, nothing else.
       view.pane = "sessions";
       changed();
@@ -464,7 +428,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       );
       return;
     }
-    startSwitch(() => actions.openWorkspace(workspace.id));
+    // One column, one verb: the rail opens the detail, it never picks a conversation for you.
+    focusPane("sessions");
   }
 
   function cleanupAction(): void {
@@ -472,30 +437,45 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  function submitChoice(): void {
-    const current = choice;
-    if (current === null) return;
-    choice = null;
-    const scope: CleanupScope = current.index === 0 ? "project" : "global";
-    const scopeLabel = current.index === 0 ? "the current project" : "all registered projects";
+  /** Scope then mode, then the preview says what it would remove before anything runs. */
+  function askCleanupMode(scope: CleanupScope): void {
+    choice = { title: "Cleanup mode", options: MODE_OPTIONS, index: 0 };
+    cleanupScope = scope;
+    changed();
+  }
+
+  function runCleanupPreview(scope: CleanupScope, mode: CleanupMode): void {
     void track(async () => {
       let preview: ActionResult & { token?: unknown };
       try {
-        preview = await actions.previewCleanup(scope);
+        preview = await actions.previewCleanup(scope, mode);
       } catch (error) {
         preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
       if (!preview.ok) {
-        notice = { ok: false, message: preview.message };
+        setNotice({ ok: false, message: preview.message });
         return;
       }
       const token = preview.token;
       confirm = {
-        message: `${preview.message}. Clean up delegated worktrees in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
-        run: () => actions.executeCleanup(scope, token),
+        message: preview.message,
+        run: () => actions.executeCleanup(scope, token, mode),
       };
       changed();
     });
+  }
+
+  function submitChoice(): void {
+    const current = choice;
+    if (current === null) return;
+    choice = null;
+    if (current.title === "Cleanup mode") {
+      const mode: CleanupMode = current.index === 0 ? "clean" : "force";
+      runCleanupPreview(cleanupScope ?? "project", mode);
+      return;
+    }
+    const scope: CleanupScope = current.index === 0 ? "project" : "global";
+    askCleanupMode(scope);
   }
 
   function workspacesKey(input: string): void {
@@ -504,56 +484,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       integrationKey(entry.integration, input);
       return;
     }
-    if (pressedLetter(input, "N")) {
-      openPrompt({
-        kind: "new-name",
-        label: "New workspace name",
-        value: "",
-      });
-      return;
-    }
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
       return;
     }
     if (pressedLetter(input, "H")) {
       toggleHidden();
-      return;
-    }
-    if (pressedLetter(input, "S")) {
-      if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      destroyAction(entry);
-      return;
-    }
-    if (pressedLetter(input, "R")) {
-      if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      renameAction(entry);
-      return;
-    }
-    if (pressedLetter(input, "D")) {
-      if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      archiveAction(entry);
       return;
     }
     if (pressedLetter(input, "C")) {
@@ -570,7 +506,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
         return;
       }
       if (entry.kind === "recovery") {
@@ -599,7 +534,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
-      notice = { ok: result.ok, message: result.message };
+      setNotice({ ok: result.ok, message: result.message });
       changed();
       if (result.ok) options.done();
     });
@@ -641,40 +576,42 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function sessionsKey(input: string): void {
-    const workspace = focusedWorkspace();
-    if (pressedLetter(input, "N")) {
-      if (workspace === null) {
-        say(false, "select a managed workspace before starting a conversation.");
-        return;
-      }
-      startSwitch(() => actions.newConversation(workspace.id));
-      return;
-    }
-    if (pressedLetter(input, "R")) {
-      const session = selectedSession();
-      if (session === null) {
-        say(false, "no conversation is selected; nothing was modified.");
-        return;
-      }
-      openPrompt({
-        kind: "rename-session",
-        label: `Rename conversation ${session.name} (empty cancels)`,
-        value: "",
-        sessionId: session.id,
-      });
-      return;
-    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       const session = selectedSession();
       if (session === null) {
-        say(false, "no conversation is selected; nothing was modified.");
         return;
       }
       if (session.isCurrent) {
         say(false, "this is the conversation you are in; nothing to resume.");
         return;
       }
+      if (session.open === true) {
+        say(
+          false,
+          "another Pi has that conversation open; finish it there before resuming it here.",
+        );
+        return;
+      }
       startSwitch(() => actions.resumeSession(session.id));
+      return;
+    }
+    if (pressedLetter(input, "X")) {
+      const session = selectedSession();
+      if (session === null) {
+        return;
+      }
+      if (session.isCurrent) {
+        say(false, "this is the conversation you are in; it cannot be deleted here.");
+        return;
+      }
+      if (session.open === true) {
+        say(false, "another Pi has that conversation open; close it there before deleting it.");
+        return;
+      }
+      startConfirm(
+        `Delete conversation ${session.name}? Its file and its record are removed; this cannot be undone.`,
+        () => actions.deleteSession(session.id),
+      );
     }
   }
 
@@ -688,7 +625,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (choice !== null) {
       if (matchKey(input, "escape")) {
         choice = null;
-        say(false, "cancelled; nothing was modified.");
         return;
       }
       if (matchKey(input, "enter") || matchKey(input, "return")) {
@@ -726,6 +662,16 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "tab")) {
       focusPane(view.pane === "workspaces" ? "sessions" : "workspaces");
+      return;
+    }
+    // The arrows follow the columns: right enters the conversations, left goes back. Tab does the
+    // same and is the only one the legend names, so the hints stay short.
+    if (matchKey(input, "right")) {
+      if (view.pane !== "sessions") focusPane("sessions");
+      return;
+    }
+    if (matchKey(input, "left")) {
+      if (view.pane !== "workspaces") focusPane("workspaces");
       return;
     }
     if (matchKey(input, "up")) {

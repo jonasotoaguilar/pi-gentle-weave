@@ -18,6 +18,8 @@ export type AgentState = "working" | "blocked" | "idle";
 export interface AgentStatusEntry {
   state: AgentState;
   pid: number | null;
+  /** Pi session running there, when Gentle Shell recorded it. */
+  sessionId: string | null;
   /** cwd realpath this entry is keyed by. */
   cwd: string;
   taskTitle: string | null;
@@ -80,6 +82,7 @@ function parseEntry(raw: unknown): AgentStatusEntry | null {
   return {
     state: record.state as AgentState,
     pid: typeof record.pid === "number" && Number.isInteger(record.pid) ? record.pid : null,
+    sessionId: typeof record.session === "string" && record.session !== "" ? record.session : null,
     cwd,
     taskTitle,
     updatedAt,

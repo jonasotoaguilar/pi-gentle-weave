@@ -30,21 +30,21 @@ describe("panel ODD rows and agent state glyphs", () => {
     expect(view.render()).toContain("Panel rows for ODDs · panel-fix");
   });
 
-  it("shows the glyph per agent state and idle when there is no status", () => {
+  it("marks a workspace as open when a live Pi has it, and hollow when nobody does", () => {
     const view = harness({
       data: managerData({
         workspaces: [
-          workspaceRow({ id: "ws-w", displayName: "working-ws", agentState: "working" }),
-          workspaceRow({ id: "ws-b", displayName: "blocked-ws", agentState: "blocked" }),
-          workspaceRow({ id: "ws-i", displayName: "idle-ws", agentState: "idle" }),
+          workspaceRow({ id: "ws-open", displayName: "open-ws", open: true }),
+          workspaceRow({ id: "ws-closed", displayName: "closed-ws", open: false }),
         ],
       }),
     });
     const rendered = view.render();
-    expect(rendered).toMatch(/● working-ws/);
-    expect(rendered).toMatch(/◐ blocked-ws/);
-    expect(rendered).toMatch(/○ idle-ws/);
-    // A row with no status file loads with agentState "idle" (loader test) and renders ○ here.
+    // The dot says one thing: whether a live Pi has it open. Idle versus working is not shown.
+    expect(rendered).toMatch(/● open-ws/);
+    expect(rendered).toMatch(/○ closed-ws/);
+    expect(rendered).not.toContain("idle");
+    expect(rendered).not.toContain("working");
   });
 
   it("summarises delegations under the parent row detail", () => {

@@ -55,6 +55,8 @@ async function preview() {
     config: fixture.config,
     repoPath: fixture.repo,
     scope: "project",
+    // The parent is the bound workspace here: these tests are about its children.
+    currentWorkspaceId: parent.id,
   });
 }
 
@@ -165,10 +167,11 @@ describe("executing the cascade", () => {
       registry: fixture.registry,
       config: fixture.config,
       plan: shown,
-      currentWorkspaceId: null,
+      currentWorkspaceId: parent.id,
     });
 
     expect(summary.removedSubagents).toEqual([]);
+    expect(summary.removedWorkspaces).toEqual([]);
     expect(summary.failed.map((entry) => entry.workspaceId)).toEqual([settled.id]);
     expect(existsSync(settled.path)).toBe(true);
   });
@@ -186,10 +189,11 @@ describe("executing the cascade", () => {
       registry: fixture.registry,
       config: fixture.config,
       plan: shown,
-      currentWorkspaceId: null,
+      currentWorkspaceId: parent.id,
     });
 
     expect(summary).toEqual({
+      removedWorkspaces: [],
       removedSubagents: [],
       skipped: [
         {

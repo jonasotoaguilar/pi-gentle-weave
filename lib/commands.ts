@@ -8,20 +8,11 @@
 
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
-import {
-  createMoveSlot,
-  type MoveSlot,
-  moveNonce,
-  performPendingMove,
-  resumeConversation,
-  startConversationInWorkspace,
-} from "./routing.ts";
+import { resumeConversation, startConversationInWorkspace } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 export interface CommandDeps {
   state(): RuntimeState | null;
-  /** Single-flight slot of a dispatched pending move, shared with the `agent_settled` handler. */
-  moveSlot?: MoveSlot;
 }
 
 const DISABLED_MESSAGE =
@@ -39,23 +30,14 @@ function notifySafely(ctx: PiCommandContext, message: string, kind: "info" | "er
   }
 }
 
-async function runWorkspace(args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
+async function runWorkspace(
+  _args: string,
+  ctx: PiCommandContext,
+  deps: CommandDeps,
+): Promise<void> {
   const state = deps.state();
   if (state === null) {
     ctx.ui.notify(DISABLED_MESSAGE, "info");
-    return;
-  }
-  // `/workspace __move <nonce>` is the internal pending-move command dispatched at
-  // `agent_settled`; the nonce must match the dispatched move.
-  const pendingNonce = moveNonce(args);
-  if (pendingNonce !== null && deps.moveSlot?.nonce === pendingNonce) {
-    await performPendingMove({
-      state,
-      ctx,
-      slot: deps.moveSlot,
-      nonce: pendingNonce,
-      getState: deps.state,
-    });
     return;
   }
   const outcome = await createWorkspaceManager({ state, ctx }).open();
@@ -111,10 +93,7 @@ const COMMANDS: Readonly<
 
 /** Register the workspace command on a Pi host. */
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
-  const resolved: CommandDeps = {
-    state: deps.state,
-    moveSlot: deps.moveSlot ?? createMoveSlot(),
-  };
+  const resolved: CommandDeps = { state: deps.state };
   for (const [name, definition] of Object.entries(COMMANDS)) {
     const command: PiCommandDefinition = {
       description: definition.description,
@@ -125,14 +104,9 @@ export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void
   // The shortcut handler has no `switchSession`, so it runs the command, which does.
   host.registerShortcut?.("alt+e", {
     description: "Open the pi-workspaces manager",
-    handler: (ctx) => {
-      if (ctx.isIdle?.() === false) {
-        ctx.ui.notify(
-          "pi-workspaces: wait for the current turn to finish before opening /workspace.",
-          "info",
-        );
-        return;
-      }
+    handler: () => {
+      // Looking never waits for the turn. The manager refuses the two actions that would replace
+      // the conversation while one is running, and nothing else needs the host to be idle.
       host.sendUserMessage("/workspace", { expandPromptTemplates: true });
     },
   });

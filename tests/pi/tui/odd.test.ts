@@ -167,7 +167,7 @@ describe("manager data loading", () => {
     expect(row?.odds[0]?.source).toBe("unknown");
 
     const rendered = harness({ data }).render();
-    expect(rendered).toContain("odd/tasks/gone.md unknown");
+    expect(rendered).toContain("odd/tasks/gone.md");
     expect(rendered).not.toContain("0/0");
   });
 
@@ -225,7 +225,7 @@ describe("manager data loading", () => {
 
     const rendered = harness({ data, initial: { showInactive: true } }).render();
     expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("1 active · 1 hidden");
+    expect(rendered).toContain("1 active · H 1 hidden");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {

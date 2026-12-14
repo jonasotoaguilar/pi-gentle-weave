@@ -85,13 +85,46 @@ describe("removeWorkspace", () => {
     expect(existsSync(workspace.path)).toBe(false);
     expect(result.branch).toBe(branch);
     expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
-    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    // The conversation survives; its association to the removed worktree does not, so it falls
+    // back to the project's primary checkout row.
+    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(0);
+    expect(h.registry.associations.currentWorkspaceForSession(session.id)).toBeNull();
     expect(h.registry.sessions.get(session.id)?.name).toBe("Kept conversation");
     expect(await tryGit(h.repo, ["rev-parse", "--verify", `refs/heads/${branch}`])).not.toBeNull();
     expect(h.registry.journal.list({ operation: "workspace_tombstone" })).toHaveLength(1);
     expect(h.registry.journal.list({ operation: "workspace_remove" }).at(-1)?.state).toBe(
       "completed",
     );
+  });
+
+  it("drops only the removed worktree's association and leaves the rest of the session's alone", async () => {
+    const first = await createRootWorkspace(h.context());
+    const second = await createRootWorkspace(h.context());
+    h.registry.sessions.upsert({
+      id: "session-multi",
+      repositoryId: first.repositoryId,
+      meaningful: true,
+    });
+    for (const workspace of [first, second]) {
+      h.registry.associations.append({
+        sessionId: "session-multi",
+        workspaceId: workspace.id,
+        cwd: workspace.path,
+      });
+    }
+
+    await removeWorkspace(h.context({ workspaceId: first.id }));
+
+    // The session still belongs to the other worktree: it is not sent back to the primary checkout.
+    expect(h.registry.associations.listForWorkspace(first.id)).toHaveLength(0);
+    expect(h.registry.associations.listForWorkspace(second.id)).toHaveLength(1);
+    expect(h.registry.associations.currentWorkspaceForSession("session-multi")).toBe(second.id);
+
+    await removeWorkspace(h.context({ workspaceId: second.id }));
+
+    // With no worktree left, the conversation falls back to the project's primary checkout.
+    expect(h.registry.associations.currentWorkspaceForSession("session-multi")).toBeNull();
+    expect(h.registry.sessions.get("session-multi")).not.toBeNull();
   });
 
   it("blocks removal while a writer lease is held", async () => {

@@ -9,10 +9,12 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
+import { defaultBranchRef } from "../git/default-branch.ts";
+import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
-import { getLease } from "../registry/index.ts";
+import { getLease, isProcessAlive } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
@@ -71,6 +73,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
   // loader counts them under their parent instead (S6).
   const statuses =
     input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
+  const live = liveSessionsIndex(statuses);
   const repositories = registry.repositories.list();
   const ordered = [
     ...repositories.filter((repository) => repository.id === repositoryId),
@@ -85,9 +88,20 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
-      rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses));
+      rows.push(
+        await loadWorkspace(
+          input,
+          registry,
+          workspace,
+          repository.id,
+          statuses,
+          live,
+          repository.primaryPath,
+        ),
+      );
     }
-    rows.push(loadPrimaryCheckout(input, registry, repository, statuses));
+    rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
+    rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses)));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -145,6 +159,7 @@ function loadPrimaryCheckout(
   registry: Registry,
   repository: { id: string; primaryPath: string; createdAt: number },
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  live: ReadonlyMap<string, AgentStatusEntry>,
 ): WorkspaceRow {
   const sessions: SessionRow[] = [];
   for (const session of registry.sessions.list({ repositoryId: repository.id })) {
@@ -152,6 +167,7 @@ function loadPrimaryCheckout(
     sessions.push({
       id: session.id,
       name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      ...liveFacts(live, session.id),
       lastActivityAt: session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,
@@ -173,6 +189,7 @@ function loadPrimaryCheckout(
     oddTitle: null,
     delegationCount: 0,
     agentState: statuses.get(realpathOrSelf(repository.primaryPath))?.state ?? "idle",
+    open: liveEntry(statuses, repository.primaryPath) !== null,
     leaseOwnerSessionId: null,
     takeoverIdle: false,
     status: "active",
@@ -191,20 +208,144 @@ function loadPrimaryCheckout(
   };
 }
 
+/** The Gentle Shell status entry for a directory when its Pi process is alive, or null. */
+function liveEntry(
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+  directory: string,
+): AgentStatusEntry | null {
+  const entry = statuses.get(realpathOrSelf(directory));
+  if (entry === undefined) return null;
+  if (entry.pid !== null && !isProcessAlive(entry.pid)) return null;
+  return entry;
+}
+
+/**
+ * Worktrees Git knows that the registry has no record of: created outside this extension, by the
+ * agent through bash or by hand. They are listed like any other worktree; their ODD is read from
+ * their own changes, because that is the only place it exists for them.
+ */
+async function loadUnmanagedWorktrees(
+  input: LoadManagerInput,
+  repository: { id: string; primaryPath: string },
+  registered: readonly WorkspaceRecord[],
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): Promise<WorkspaceRow[]> {
+  if (input.probeGit === false) return [];
+  const known = new Set(registered.map((workspace) => workspace.path));
+  known.add(realpathOrSelf(repository.primaryPath));
+  const out = await runGit(repository.primaryPath, ["worktree", "list", "--porcelain"], {
+    allowFailure: true,
+  });
+  if (out.code !== 0) return [];
+  const rows: WorkspaceRow[] = [];
+  let path: string | null = null;
+  let branch: string | null = null;
+  const flush = async (): Promise<void> => {
+    if (path === null || known.has(path)) return;
+    const odd = await detectOddInWorktree(path, repository.primaryPath);
+    const entry = statuses.get(realpathOrSelf(path));
+    rows.push({
+      id: `unmanaged:${path}`,
+      displayName: branch ?? basename(path),
+      unmanaged: true,
+      repositoryId: repository.id,
+      oddTitle: odd?.title ?? null,
+      delegationCount: 0,
+      agentState: entry?.state ?? "idle",
+      open: entry !== undefined && (entry.pid === null || isProcessAlive(entry.pid)),
+      leaseOwnerSessionId: null,
+      takeoverIdle: false,
+      status: "active",
+      provenance: "external",
+      branch,
+      path,
+      directoryExists: true,
+      dirty: null,
+      lease: null,
+      lastActivityAt: 0,
+      sessionCount: 0,
+      pendingMove: null,
+      odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "current" }],
+      sessions: [],
+      isCurrent: false,
+    });
+  };
+  for (const line of out.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      await flush();
+      path = line.slice("worktree ".length).trim();
+      branch = null;
+    } else if (line.startsWith("branch refs/heads/")) {
+      branch = line.slice("branch refs/heads/".length).trim();
+    } else if (line.trim() === "") {
+      await flush();
+      path = null;
+      branch = null;
+    }
+  }
+  await flush();
+  return rows;
+}
+
+/** The ODD a foreign worktree is working on, read from the files it changed against the base. */
+async function detectOddInWorktree(
+  worktreePath: string,
+  primaryPath: string,
+): Promise<{ path: string; title: string } | null> {
+  const base = await defaultBranchRef(primaryPath).catch(() => null);
+  if (base === null) return null;
+  const names = new Set<string>();
+  const diff = await runGit(worktreePath, ["diff", "--name-only", `${base}...HEAD`], {
+    allowFailure: true,
+  });
+  if (diff.code === 0)
+    for (const line of diff.stdout.split("\n")) if (line.trim() !== "") names.add(line.trim());
+  const status = await runGit(worktreePath, ["status", "--porcelain"], { allowFailure: true });
+  if (status.code === 0) {
+    for (const line of status.stdout.split("\n")) {
+      const file = line.slice(3).trim();
+      if (file !== "") names.add(file);
+    }
+  }
+  for (const name of names) {
+    if (!/^odd\/tasks\/[^/]+\.md$/.test(name)) continue;
+    const stem = name.slice("odd/tasks/".length, -".md".length);
+    return { path: name, title: stem };
+  }
+  return null;
+}
+
+/** Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. */
+function liveSessionsIndex(
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): Map<string, AgentStatusEntry> {
+  const live = new Map<string, AgentStatusEntry>();
+  for (const entry of statuses.values()) {
+    if (entry.sessionId === null) continue;
+    if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    live.set(entry.sessionId, entry);
+  }
+  return live;
+}
+
 async function loadWorkspace(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
   repositoryId: string,
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  live: ReadonlyMap<string, AgentStatusEntry>,
+  primaryPath: string | null,
 ): Promise<WorkspaceRow> {
   const status = workspaceStatus(workspace);
   const isCurrent = workspace.id === input.currentWorkspaceId;
   const odds = await loadOddRows(workspace);
-  const sessions = loadSessions(input, registry, workspace, isCurrent, odds);
-  const dirty = await readDirty(input, workspace);
+  const sessions = loadSessions(input, registry, workspace, isCurrent, odds, live);
+  const gitFacts = await readGitFacts(input, workspace, primaryPath);
+  const dirty = gitFacts.dirty;
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
+  const open = liveEntry(statuses, workspace.path) !== null;
 
   return {
     id: workspace.id,
@@ -213,6 +354,7 @@ async function loadWorkspace(
     oddTitle: oddTitle(workspace),
     delegationCount: delegationCount(registry, workspace),
     agentState,
+    open,
     leaseOwnerSessionId: lease?.ownerSessionId ?? null,
     takeoverIdle:
       lease !== null && lease.ownerSessionId !== input.sessionId && agentState === "idle",
@@ -222,7 +364,10 @@ async function loadWorkspace(
     path: workspace.path,
     directoryExists: existsSync(workspace.path),
     dirty,
-    lease: lease === null ? null : `held by ${lease.ownerSessionId}`,
+    ...(gitFacts.changes === undefined ? {} : { changes: gitFacts.changes }),
+    // A lease this session holds itself is not a fact worth a row; only a foreign one changes
+    // what the user can do here (the takeover, and why a write is refused).
+    lease: lease !== null && lease.ownerSessionId !== input.sessionId ? "another session" : null,
     lastActivityAt: workspace.lastActivityAt,
     sessionCount: sessions.length,
     pendingMove: workspace.pendingMove?.toPath ?? null,
@@ -276,12 +421,25 @@ function oddTitle(workspace: WorkspaceRecord): string | null {
   return stem === "" ? null : stem;
 }
 
+function liveFacts(
+  live: ReadonlyMap<string, AgentStatusEntry>,
+  sessionId: string,
+): { open: boolean; live: "working" | "blocked" | null } {
+  const entry = live.get(sessionId);
+  if (entry === undefined) return { open: false, live: null };
+  return {
+    open: true,
+    live: entry.state === "working" || entry.state === "blocked" ? entry.state : null,
+  };
+}
+
 function loadSessions(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
   isCurrent: boolean,
   odds: WorkspaceRow["odds"],
+  live: ReadonlyMap<string, AgentStatusEntry>,
 ): SessionRow[] {
   const seen = new Set<string>();
   const rows: SessionRow[] = [];
@@ -295,6 +453,7 @@ function loadSessions(
     rows.push({
       id: session.id,
       name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      ...liveFacts(live, session.id),
       lastActivityAt: session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,
@@ -309,18 +468,62 @@ function loadSessions(
   return rows.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
 
-async function readDirty(
+async function readGitFacts(
   input: LoadManagerInput,
   workspace: WorkspaceRecord,
-): Promise<boolean | null> {
-  if (input.probeGit === false) return null;
-  if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") return null;
+  primaryPath: string | null,
+): Promise<{ dirty: boolean | null; changes: WorkspaceRow["changes"] }> {
+  if (input.probeGit === false) return { dirty: null, changes: undefined };
+  if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") {
+    return { dirty: null, changes: undefined };
+  }
   try {
     const facts = await statusFacts(workspace.path);
-    return facts.dirty || facts.untracked || facts.conflicted;
+    const dirty = facts.dirty || facts.untracked || facts.conflicted;
+    return { dirty, changes: await readChanges(workspace, primaryPath) };
   } catch {
-    return null;
+    return { dirty: null, changes: undefined };
   }
+}
+
+/** Uncommitted line counts and commits ahead of and behind the base ref, when readable. */
+async function readChanges(
+  workspace: WorkspaceRecord,
+  primaryPath: string | null,
+): Promise<WorkspaceRow["changes"]> {
+  let added = 0;
+  let removed = 0;
+  const numstat = await runGit(workspace.path, ["diff", "--numstat", "HEAD"], {
+    allowFailure: true,
+  });
+  if (numstat.code === 0) {
+    for (const line of numstat.stdout.split("\n")) {
+      const [a, r] = line.split("\t");
+      if (a === undefined || r === undefined) continue;
+      const n = Number(a);
+      const m = Number(r);
+      if (Number.isFinite(n)) added += n;
+      if (Number.isFinite(m)) removed += m;
+    }
+  }
+  let ahead = 0;
+  let behind = 0;
+  const base = primaryPath === null ? null : await defaultBranchRef(primaryPath).catch(() => null);
+  if (base !== null) {
+    const count = await runGit(
+      workspace.path,
+      ["rev-list", "--left-right", "--count", `${base}...HEAD`],
+      {
+        allowFailure: true,
+      },
+    );
+    if (count.code === 0) {
+      const [left, right] = count.stdout.trim().split(/\s+/);
+      behind = Number(left) || 0;
+      ahead = Number(right) || 0;
+    }
+  }
+  return { added, removed, ahead, behind };
 }
 
 function readLeaseRecord(registry: Registry, workspace: WorkspaceRecord) {

@@ -8,6 +8,7 @@
  */
 
 import {
+  type CleanupMode,
   type CleanupPreview,
   type CleanupScope,
   type CleanupSummary,
@@ -18,10 +19,11 @@ import type { WorkspaceConfig } from "./config.ts";
 import type { Registry } from "./registry/index.ts";
 import type { WorkspaceId } from "./types.ts";
 
-export type { CleanupPreview, CleanupScope, CleanupSummary };
+export type { CleanupMode, CleanupPreview, CleanupScope, CleanupSummary };
 
 export interface CleanupRequest {
   scope: CleanupScope;
+  mode?: CleanupMode | undefined;
   repoPath: string;
   registry: Registry;
   config: WorkspaceConfig;
@@ -39,6 +41,7 @@ const cleanupEngine: CleanupEngine = {
   async preview(request) {
     return await previewCleanup({
       scope: request.scope,
+      mode: request.mode ?? "clean",
       repoPath: request.repoPath,
       registry: request.registry,
       config: request.config,
@@ -48,6 +51,7 @@ const cleanupEngine: CleanupEngine = {
   async execute(request, preview) {
     return await executeCleanup({
       plan: preview,
+      mode: request.mode ?? "clean",
       registry: request.registry,
       config: request.config,
       currentWorkspaceId: request.currentWorkspaceId ?? null,
@@ -61,10 +65,48 @@ export function loadCleanupEngine(): CleanupEngine {
 }
 
 /** One-line summary of a preview, shown before confirmation. */
+/**
+ * What a cleanup would do, in the words a person reads before confirming it. It says the scope,
+ * how many delegated worktrees would be removed and what is never touched, because the count is the
+ * only thing the confirmation is about.
+ */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+/**
+ * The confirmation, short and only with the facts that apply: how many worktrees go, the lines a
+ * force removal would discard, how many projects are touched when the scope is every project, and
+ * the disk space that comes back. Nothing else.
+ */
 export function describePreview(preview: CleanupPreview): string {
   const { totals } = preview;
+  const workspaces = totals.workspaces;
   const subagents = totals.subagents;
-  const bytes =
-    subagents.reclaimableBytes === null ? "unknown" : `${subagents.reclaimableBytes} bytes`;
-  return `scope=${preview.scope} repositories=${totals.repositories} subagent-worktrees=${subagents.removable}/${subagents.total} (protected ${subagents.protected}, orphans ${subagents.orphan}) reclaimable=${bytes}`;
+  const count = workspaces.removable + subagents.removable;
+  if (count === 0) {
+    return preview.scope === "project"
+      ? "Cleanup: nothing to remove in this project."
+      : "Cleanup: nothing to remove in any registered project.";
+  }
+  const worktrees = count === 1 ? "1 worktree" : `${count} worktrees`;
+  const projects =
+    preview.scope === "global"
+      ? ` across ${totals.repositories} ${totals.repositories === 1 ? "project" : "projects"}`
+      : "";
+  // Lines when Git can count them; an untracked file has no diff line, so it is named as a file.
+  const lineCount = workspaces.added + workspaces.removed;
+  const files = workspaces.modified;
+  const lines =
+    workspaces.lossy === 0
+      ? ""
+      : lineCount > 0
+        ? `, losing ${lineCount} lines of uncommitted changes (+${workspaces.added} −${workspaces.removed})`
+        : `, losing uncommitted changes in ${files} ${files === 1 ? "file" : "files"}`;
+  const bytes = workspaces.reclaimableBytes;
+  const space = bytes === undefined || bytes <= 0 ? "" : ` Frees ${formatBytes(bytes)}.`;
+  return `Cleanup: remove ${worktrees}${projects}${lines}.${space}`;
 }

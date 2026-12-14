@@ -29,17 +29,11 @@ export { deriveSessionTitle, sessionIdentity } from "./identity.ts";
 export type {
   MoveConversationInput,
   MoveConversationResult,
-  MovedWorkspaceSummary,
-  PendingMoveGateInput,
-  PendingMoveGateResult,
   StaleContextInput,
   StaleContextNotice,
 } from "./move.ts";
 export {
-  gatePendingMoveToolCall,
   moveConversation,
-  movedModelMessage,
-  movedNotice,
   staleContextNotice,
 } from "./move.ts";
 export type {
