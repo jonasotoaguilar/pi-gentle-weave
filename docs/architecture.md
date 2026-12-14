@@ -34,7 +34,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/provision/` | Provisioning allowlists, private dependency copies and reuse strategies |
 | `lib/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
 | `lib/indexadapter/` | Optional code-index adapter contract and preparation policy |
-| `lib/cleanup/` | Scoped cleanup of legacy provisional roots and settled children: preview, execute, archived sessions, size measurement |
+| `lib/cleanup/` | Scoped cleanup of settled delegated worktrees and orphans: preview, execute, archived sessions, size measurement |
 | `lib/adapter/` | Delegation-adapter contract, Gentle Shell capabilities, interception, correlation, continuation |
 | `lib/roles/` | Role classification from declared metadata and role policy resolution |
 | `lib/prompt/` | Stable prompt blocks and additive composition |
@@ -45,7 +45,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
 
 `lib/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
-and renders it as `key: value` lines. The `/workspace` panel shows that report on `V`, through
+and renders it as `key: value` lines. `/workspace-status` prints that report, through
 `diagnosticsLines` in `lib/manager.ts`.
 
 Session restore is reachable from `Enter` on an archived row of the `/workspace` recovery group,
@@ -110,8 +110,8 @@ Workspace directories (`<parent>` is the directory that contains the primary che
 
 | Kind | Path |
 |---|---|
-| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
+| Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
+| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
 
 ## Invariants
 
@@ -130,23 +130,23 @@ the content; `HEAD` never moves and the parent reviews and commits
 worker's behalf.
 
 **Fail closed.** Unknown identity, ownership or runtime state blocks the operation instead of
-guessing: a workspace whose work state cannot be observed is never offered for cleanup
-(`tests/core/lifecycle/eligibility.test.ts`), a lock whose owner cannot be verified is never
+guessing: a delegated worktree whose work state cannot be observed is never offered for cleanup
+(`tests/core/cleanup/preview.test.ts`), a lock whose owner cannot be verified is never
 reclaimed (`tests/core/registry/locks.test.ts`), repository-provided hooks do not run without
 explicit trust (`tests/core/hooks/hooks.test.ts`) and an adoption of an unidentified checkout is
 refused (`tests/core/lifecycle/reconcile.test.ts`).
 
-**Sessions are never deleted.** Scoped cleanup removes eligible workspace directories and
-reports a session deletion count that is always zero (`tests/core/cleanup/execute.test.ts`); the
-registry exposes no session deletion at all.
+**Sessions are never deleted.** Scoped cleanup removes settled delegated worktrees only and
+touches no conversation; the registry exposes no session deletion at all.
 
 **One active writer per workspace.** A writer lease is fenced by a monotonic generation: a second
 live owner is refused, an explicit panel takeover writes a higher generation that fences the
 previous holder (its next renewal or write is rejected), and a stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
 the session does not hold the lease (`tests/pi/guard.test.ts`).
 
-**Manual and external workspaces are never removed automatically.** Cleanup eligibility derives
-from the durable registry, never from a name, a prefix or a location
+**A workspace a person created is never removed automatically.** Cleanup covers settled delegated
+worktrees only, and what it enumerates derives from the durable registry, never from a name, a
+prefix or a location
 (`tests/core/cleanup/preview.test.ts`, `tests/fixtures/end-to-end.test.ts`).
 
 **A failed session import leaves the registry unchanged.** Every session in a batch is validated

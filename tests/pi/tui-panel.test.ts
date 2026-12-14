@@ -59,11 +59,11 @@ describe("panel ODD rows and agent state glyphs", () => {
   it("does not repeat the agent state in the footer legend", () => {
     const bar = actionBar(
       {
-        filter: "active",
+        showInactive: false,
         pane: "workspaces",
         workspaceIndex: 0,
         sessionIndex: 0,
-        showExternals: false,
+        allProjects: false,
       },
       { kind: "managed", workspace: workspaceRow({ agentState: "working" }) },
     ).join("\n");
@@ -74,22 +74,6 @@ describe("panel ODD rows and agent state glyphs", () => {
 });
 
 describe("panel legend offers only usable keys", () => {
-  it("offers no workspace operations on an external row", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [workspaceRow({})],
-        externals: [{ path: "/tmp/ext", branch: "spike", detached: false }],
-      }),
-    });
-    view.input("A");
-    view.input(KEY.down); // external row
-    const rendered = view.render();
-    expect(rendered).toContain("F filter");
-    expect(rendered).not.toContain("R rename");
-    expect(rendered).not.toContain("D archive");
-    expect(rendered).not.toContain("Enter open");
-  });
-
   it("offers restore, not suspend/rename/archive, on a recovery row", () => {
     const view = harness({
       data: managerData({
@@ -98,13 +82,12 @@ describe("panel legend offers only usable keys", () => {
           workspaceRow({ id: "ws-old", displayName: "archived-ws", status: "archived" }),
         ],
       }),
+      initial: { showInactive: true },
     });
-    // Recovery rows follow the managed rows; walk to the archived one.
-    for (let i = 0; i < 4; i += 1) view.input(KEY.down);
     const rendered = view.render();
-    expect(rendered).toContain("Enter restore");
-    expect(rendered).not.toContain("D archive");
-    expect(rendered).not.toContain("R rename");
+    expect(rendered).toContain("[Enter] restore");
+    expect(rendered).not.toContain("[D] archive");
+    expect(rendered).not.toContain("[R] rename");
   });
 
   it("offers takeover instead of open on an idle-held row", () => {
@@ -117,8 +100,8 @@ describe("panel legend offers only usable keys", () => {
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     const rendered = view.render();
-    expect(rendered).toContain("Enter take over");
-    expect(rendered).not.toContain("Enter open");
+    expect(rendered).toContain("[Enter] take over");
+    expect(rendered).not.toContain("[Enter] open");
   });
 });
 
@@ -148,83 +131,6 @@ describe("panel takeover flow", () => {
     view.input("y");
     await view.settle();
     expect(view.calls).toContain("takeoverLease:ws-held");
-  });
-});
-
-describe("panel project grouping (S11)", () => {
-  const currentWs = workspaceRow({
-    id: "ws-cur",
-    displayName: "current-ws",
-    repositoryId: "repo-cur",
-  });
-  const otherWs = workspaceRow({
-    id: "ws-other",
-    displayName: "other-ws",
-    repositoryId: "repo-other",
-  });
-  const otherBusy = workspaceRow({
-    id: "ws-busy",
-    displayName: "busy-elsewhere",
-    repositoryId: "repo-other",
-    agentState: "working",
-  });
-
-  function groupedData() {
-    return managerData({
-      repositoryId: "repo-cur",
-      currentWorkspaceId: "ws-cur",
-      projects: [
-        { id: "repo-cur", name: "cur-proj", isCurrent: true, workspaceCount: 1 },
-        { id: "repo-other", name: "other-proj", isCurrent: false, workspaceCount: 2 },
-      ],
-      workspaces: [currentWs, otherWs, otherBusy],
-    });
-  }
-
-  it("lists the current project first and expanded, others collapsed to one row with their count", () => {
-    const view = harness({ data: groupedData() });
-    const rendered = view.render();
-    expect(rendered).toContain("cur-proj");
-    expect(rendered).toContain("current-ws");
-    expect(rendered).toContain("other-proj");
-    expect(rendered).toContain("2 workspaces");
-    expect(rendered).not.toContain("other-ws");
-  });
-
-  it("shows the highest member state on a collapsed group row", () => {
-    const view = harness({ data: groupedData() });
-    const line = view
-      .render()
-      .split("\n")
-      .find((l) => l.includes("other-proj"));
-    expect(line).toContain("●"); // busy-elsewhere is working
-  });
-
-  it("expands a group with Enter from its group row", async () => {
-    const view = harness({ data: groupedData() });
-    // Walk to the other-proj group row: current-ws is selected first.
-    view.input(KEY.down);
-    expect(view.render()).toContain("other-proj");
-    view.input(KEY.enter);
-    await view.settle();
-    expect(view.render()).toContain("other-ws");
-    expect(view.calls.filter((c) => c.startsWith("openWorkspace"))).toEqual([]);
-  });
-
-  it("search auto-expands groups with matches by workspace label and ODD title", async () => {
-    const view = harness({ data: groupedData() });
-    view.input("/");
-    for (const ch of "busy-elsewhere") view.input(ch);
-    await view.settle();
-    expect(view.render()).toContain("busy-elsewhere");
-  });
-
-  it("offers expand/collapse, not Enter-to-switch, on a group row", () => {
-    const view = harness({ data: groupedData() });
-    view.input(KEY.down); // other-proj group row
-    const rendered = view.render();
-    expect(rendered).toContain("Enter expand");
-    expect(rendered).not.toContain("Enter open");
   });
 });
 

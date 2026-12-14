@@ -196,7 +196,7 @@ export function missingNotice(binding: Extract<SessionBinding, { kind: "missing"
   const reasons = binding.reasons.length === 0 ? "" : ` (${binding.reasons.join("; ")})`;
   return {
     kind: "warning",
-    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: open /workspace and press V for the recorded actions, restore the archived workspace with Enter on its recovery row (or git worktree add), or create a new workspace with N.`,
+    message: `pi-workspaces: the workspace recorded for this conversation is missing: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. Recovery: run /workspace-status for the recorded state, restore the archived workspace with Enter on its recovery row (or git worktree add), or create a new workspace with N.`,
   };
 }
 

@@ -385,7 +385,7 @@ export function workspaceRecord(overrides: Partial<WorkspaceRecord> = {}): Works
     lifecycle: "provisional",
     creationState: "created",
     displayName: "workspace-1",
-    namingSource: "provisional",
+    namingSource: "manual",
     path: "/tmp/managed/workspace-1",
     previousPaths: [],
     branch: "workspace/1",

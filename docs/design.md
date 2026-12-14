@@ -35,7 +35,7 @@ its result comes back.
 | Lifecycle | Create, adopt, rename, relocate, suspend, resume, archive, restore and remove workspaces, each journaled |
 | Cleanup | Previewed, scoped, and cascading to subagent worktrees and orphans; it refuses to remove anything holding unintegrated work |
 | Sessions | Existing Pi sessions are discovered and imported without ever being overwritten or deleted |
-| Observability | A `V` diagnostic report and an opt-in, bounded, payload-free debug log |
+| Observability | A `/workspace-status` report and an opt-in, bounded, payload-free debug log |
 
 ## Module layers
 
@@ -71,8 +71,7 @@ and no switch happens, and the write guard refuses writes by naming the next ste
 under `odd/tasks/` creates or reuses that ODD's workspace — named from the ODD at creation, with a
 worktree and branch from its slug — and the session moves there when the turn settles. Manual
 creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
-never renamed automatically afterwards; a pre-existing registry row recorded with a provisional
-name stays readable and is named from its ODD once, when next bound to it.
+never renamed automatically afterwards.
 
 A session that starts inside a managed worktree binds and leases it. A session that starts inside a
 foreign worktree of the same clone is not moved: that worktree becomes the delegation parent.
@@ -189,32 +188,38 @@ Known limits:
 
 ## The `/workspace` panel
 
-One bordered overlay, drawn the way the other Gentle panels are: the frame title carries the panel
-name and, muted, the filter and where the session is (`Workspaces · Provisional · workspace-a82f`),
-so no header line repeats it. Inside, a workspace list on the left grouped by project (S11) and
-the focused workspace on the right as aligned `label  value` facts, then its conversations. One
-group row per project in the registry, headed by the primary checkout's directory name with its
-workspace count: the current project comes first and starts expanded, the others start collapsed
-as a single row that shows the highest state of its members (`● ◐ ○ ×`), so a working workspace
-is never hidden. Inside a project, rows for workspaces that own an ODD come first, labelled with
-the ODD title (falling back to the ODD path's file stem) and showing the workspace name; then the
-project's other workspaces, `adopted` ones included. Delegated sub-workspaces are not rows: they
-are summarised under their parent row (`N delegations`), because the panel selects sessions, not
-children. Each row's state glyph comes from Gentle Shell's `agent-status` files, matched by the
-row's cwd realpath (`●` working, `◐` blocked, `○` idle; a row with no status file, or one older
-than the 10 s heartbeat, is `○`), never from color alone — the detail repeats the state as a word.
-`/` searches workspace labels and ODD titles across groups and auto-expands the groups with a
-match. On a row whose writer lease another session holds while reporting `idle`, `Enter` offers
-takeover instead of opening: confirming takes the lease with a new, higher fencing generation, so
-the displaced session keeps its conversation but can no longer write there and learns it on its
-next renewal. A dead owner's lease is released instead, so generations stay low. Nothing is
-deleted behind a live process's back. The selected row has a `selectedBg` band and a `▸` marker. A thin rule
-separates the body from the key legend, which lists only the keys the focus can use — a group row
-offers expand/collapse, not Enter-to-switch (key in the accent role, description muted), and the
-state is not repeated in the footer. Every line is padded to the overlay width, because Pi only
-repaints the cells a line covers. The body keeps one height while the selection moves. Keys are
-decoded with `matchesKey`, not the host's namespaced keybinding ids. The panel opens on the
-current workspace's own status filter.
+One bordered overlay, drawn the way the other Gentle panels are and sized to its content. The
+frame title carries the panel name and, muted, the project and where the session is
+(`Workspaces · pi-workspaces · odd-first`), so no header line repeats it. Inside, a tab strip, a
+workspace list on the left and the focused workspace on the right as aligned `label  value` facts,
+then its conversations.
+
+The list shows only the focus project's workspaces. The tabs are the lifecycle, not a filter you
+cycle: Active is always there; Suspended, Archived (archived and missing) and External appear only
+when they have something, and `←`/`→` move between them. Nothing of another tab is mixed into the
+Active list. `A` shows every project of the registry instead, each as a bordered card headed by
+the primary checkout's directory name; cards are always open, never collapsed. Inside a project,
+rows for workspaces that own an ODD come first, labelled with the ODD title (falling back to the
+ODD path's file stem) and showing the workspace name; then the project's other workspaces.
+Delegated sub-workspaces are not rows: they are summarised under their parent row
+(`N delegations`), because the panel selects sessions, not children. Each row's state glyph comes
+from Gentle Shell's `agent-status` files, matched by the row's cwd realpath (`●` working, `◐`
+blocked, `○` idle; a row with no status file, or one older than the 10 s heartbeat, is `○`),
+never from color alone — the detail repeats the state as a word. `/` searches workspace labels and
+ODD titles. On a row whose writer lease another session holds while reporting `idle`, `Enter`
+offers takeover instead of opening: confirming takes the lease with a new, higher fencing
+generation, so the displaced session keeps its conversation but can no longer write there and
+learns it on its next renewal. A dead owner's lease is released instead, so generations stay low.
+Nothing is deleted behind a live process's back. The selected row has a `selectedBg` band and a
+`▸` marker. A thin rule separates the body from the key legend, which lists only the keys the
+focus can use (the focused row's own keys first, then `N new · A all projects · / search ·
+C cleanup`; key in the accent role, description muted). Every line is padded to the overlay width,
+because Pi only repaints the cells a line covers. Keys are decoded with `matchesKey`, not the
+host's namespaced keybinding ids. The panel opens on the Active tab.
+
+`/workspace-status` is separate from the panel: it prints the read-only report of this session's
+lease, pending integrations and unfinished journal operations, and `problems: none` when there is
+nothing to act on.
 
 ## Cleanup cascade
 

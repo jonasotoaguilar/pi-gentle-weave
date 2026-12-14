@@ -20,16 +20,10 @@ export {
   UNKNOWN_ODD,
   workspaceOddPaths,
 } from "./odd.ts";
-export {
-  hasWorkIdentity,
-  matchesStatusFilter,
-  nextStatusFilter,
-  workspaceStatus,
-} from "./status.ts";
+export { isInactive, workspaceStatus } from "./status.ts";
 export type {
   ActionResult,
   CleanupActionResult,
-  ExternalRow,
   ManagerActions,
   ManagerComponent,
   ManagerComponentFactory,
@@ -45,10 +39,8 @@ export type {
   Pane,
   SessionOddView,
   SessionRow,
-  StatusFilter,
   WorkspaceRow,
 } from "./types.ts";
-export { STATUS_FILTERS } from "./types.ts";
 export type { EntryLine, EntryList, ManagerEntry, RenderInput } from "./view.ts";
 export {
   actionBar,

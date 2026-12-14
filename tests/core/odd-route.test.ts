@@ -571,7 +571,7 @@ describe("routeOddWrite not handled (rule 8)", () => {
   });
 
   it("preserves the existing guard behaviour for a plain primary write the route does not handle", async () => {
-    const { evaluateWriteGuard, PRIMARY_CHECKOUT_REASON } = await import("../../lib/guard.ts");
+    const { evaluateWriteGuard, primaryCheckoutReason } = await import("../../lib/guard.ts");
     const state = await primaryState();
     const result = await routeOddWrite({
       state,
@@ -588,8 +588,10 @@ describe("routeOddWrite not handled (rule 8)", () => {
         toolName: "write",
         binding: state.binding,
         hasLease: false,
+        primaryBranch: "main",
+        principalBranch: "main",
       }),
-    ).toEqual({ block: true, reason: PRIMARY_CHECKOUT_REASON });
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
     await commitAll(h.repo, "keep main");
   });
 });

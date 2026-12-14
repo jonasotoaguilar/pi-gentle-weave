@@ -51,7 +51,7 @@ export function fixtureWorkspace(overrides: Partial<WorkspaceRecord> = {}): Work
 }
 
 export function fixtureSession(overrides: Partial<DiagnosticsSession> = {}): DiagnosticsSession {
-  return { id: "sess-1", cwd: "/fixtures/feature", workspaceId: "ws-1", ...overrides };
+  return { id: "sess-1", workspaceId: "ws-1", ...overrides };
 }
 
 export function fixtureLease(overrides: Partial<LeaseRecord> = {}): LeaseRecord {
@@ -98,7 +98,7 @@ export function fixtureJournalEntry(overrides: Partial<JournalEntry> = {}): Jour
 }
 
 export function fixtureAdapter(overrides: Partial<DiagnosticsAdapter> = {}): DiagnosticsAdapter {
-  return { name: "gentle-shell", version: "5.3.0", discovery: null, ...overrides };
+  return { discovery: null, ...overrides };
 }
 
 /** Complete dependency set for the collector; every slice is overridable per test. */
@@ -107,8 +107,6 @@ export function diagnosticsDeps(overrides: Partial<DiagnosticsDeps> = {}): Diagn
     config: defaultConfig,
     adapter: fixtureAdapter(),
     repository: null,
-    stateDir: "/tmp/pi-ws-state",
-    registryPath: "/tmp/pi-ws-state/registry.db",
     session: null,
     workspaces: [],
     lease: null,

@@ -109,6 +109,22 @@ describe("session_start classification", () => {
     expect(read).toBeUndefined();
   });
 
+  it("allows a write in the primary checkout once it is on another branch", async () => {
+    await git(fixture.repo, ["checkout", "-q", "-b", "fix/mechanical"]);
+    const { pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    // The refusal is about the principal branch, not about the checkout: a mechanical change on a
+    // branch of its own needs no ODD and no worktree.
+    const allowed = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-1", input: { path: "a.ts" } },
+      ctx,
+    );
+    expect(allowed).toBeUndefined();
+  });
+
   it("reports the missing-workspace recovery notice and refuses to write", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });
@@ -124,7 +140,8 @@ describe("session_start classification", () => {
     const notice = ctx.notifications.find((entry) => entry.message.includes("is missing"));
     expect(notice?.kind).toBe("warning");
     expect(notice?.message).toContain("/workspace");
-    expect(notice?.message).toContain("press V");
+    expect(notice?.message).toContain("/workspace-status");
+    expect(notice?.message).not.toContain("press V");
 
     const blocked = (await pi.fire(
       "tool_call",

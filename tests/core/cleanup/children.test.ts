@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { childPlans } from "../../../lib/cleanup/children.ts";
 import { executeCleanup } from "../../../lib/cleanup/execute.ts";
 import { previewCleanup } from "../../../lib/cleanup/preview.ts";
+import type { Registry } from "../../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { writeFileAt } from "../git/helpers.ts";
 import { type CleanupFixture, setupCleanup } from "./helpers.ts";
@@ -94,12 +95,6 @@ describe("subagent worktree cascade", () => {
       const plan = plans.find((row) => row.workspaceId === blocked.id);
       expect(plan?.removable).toBe(false);
       expect(plan?.reasons.join(" ")).toContain(integration);
-
-      // The cascade fails closed upwards: the parent stays while the child is unresolved.
-      const shown = await preview();
-      const parentPlan = shown.groups[0]?.workspaces.find((row) => row.id === parent.id);
-      expect(parentPlan?.eligible).toBe(false);
-      expect(parentPlan?.reasons.join(" ")).toContain("subagent worktree");
     },
   );
 
@@ -155,7 +150,6 @@ describe("executing the cascade", () => {
     expect(summary.removedSubagents).toEqual([settled.id]);
     expect(existsSync(settled.path)).toBe(false);
     expect(existsSync(blocked.path)).toBe(true);
-    expect(summary.sessionDeletions).toBe(0);
     expect(fixture.registry.workspaces.get(settled.id)?.lifecycle).toBe("archived");
   });
 
@@ -176,6 +170,95 @@ describe("executing the cascade", () => {
 
     expect(summary.removedSubagents).toEqual([]);
     expect(summary.failed.map((entry) => entry.workspaceId)).toEqual([settled.id]);
+    expect(existsSync(settled.path)).toBe(true);
+  });
+
+  it("refuses a root id even when a removable child plan carries it", async () => {
+    const settled = await child({ integration: "merged" });
+    const shown = await preview();
+    const group = shown.groups[0];
+    if (group === undefined || group.children[0] === undefined) throw new Error("no child plan");
+    // A plan carrying the parent's own id revalidates against the children of the cascade, so the
+    // root is not found among them and nothing about it is touched.
+    group.children = [{ ...group.children[0], workspaceId: parent.id, path: parent.path }];
+
+    const summary = await executeCleanup({
+      registry: fixture.registry,
+      config: fixture.config,
+      plan: shown,
+      currentWorkspaceId: null,
+    });
+
+    expect(summary).toEqual({
+      removedSubagents: [],
+      skipped: [
+        {
+          repositoryId: fixture.repository.id,
+          workspaceId: parent.id,
+          reason: "the child worktree is no longer registered",
+        },
+      ],
+      failed: [],
+      cancelled: false,
+    });
+    expect(existsSync(parent.path)).toBe(true);
+    expect(existsSync(settled.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(parent.id)?.lifecycle).toBe("active");
+  });
+
+  it("stops after the first removal when cancelled between children", async () => {
+    const first = await child({ integration: "merged" });
+    const second = await child({ integration: "merged" });
+    const shown = await preview();
+    expect(shown.groups[0]?.children).toHaveLength(2);
+
+    // Cancel as soon as one removal is journalled complete: the loop must not start another one.
+    const journal = (fixture.registry as Registry).journal;
+    const complete = journal.complete.bind(journal);
+    const controller = new AbortController();
+    const spy = vi.spyOn(journal, "complete").mockImplementation((id, payload) => {
+      const entry = complete(id, payload);
+      controller.abort();
+      return entry;
+    });
+
+    try {
+      const summary = await executeCleanup({
+        registry: fixture.registry,
+        config: fixture.config,
+        plan: shown,
+        cancel: controller.signal,
+        currentWorkspaceId: null,
+      });
+
+      expect(summary.cancelled).toBe(true);
+      expect(summary.removedSubagents).toHaveLength(1);
+      expect(summary.failed).toEqual([]);
+      const removed = summary.removedSubagents[0] as string;
+      const survivor = removed === first.id ? second : first;
+      expect(existsSync(survivor.path)).toBe(true);
+      expect(fixture.registry.workspaces.get(survivor.id)?.lifecycle).not.toBe("archived");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stops before acting when the signal is already aborted", async () => {
+    const settled = await child({ integration: "merged" });
+    const shown = await preview();
+    const controller = new AbortController();
+    controller.abort();
+
+    const summary = await executeCleanup({
+      registry: fixture.registry,
+      config: fixture.config,
+      plan: shown,
+      cancel: controller.signal,
+      currentWorkspaceId: null,
+    });
+
+    expect(summary.cancelled).toBe(true);
+    expect(summary.removedSubagents).toEqual([]);
     expect(existsSync(settled.path)).toBe(true);
   });
 });

@@ -60,19 +60,19 @@ ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the OD
 session there when the turn ends.
 
 `/workspace` is the single manager command, also bound to `alt+e`; every workspace action is a key
-in its panel. The panel lists every project of the registry, current first and expanded, and each
-project's workspaces by ODD title, each with its live agent state (`working`, `blocked`, `idle`).
+in its panel. The panel shows the workspaces of the project you are in, by ODD title, each with its live agent
+state (`working`, `blocked`, `idle`); `A` shows every project of the registry as one card each.
 
 There is no worktree tool: nothing is created by asking for a worktree, and `git worktree add` is
 never needed. A worktree that appears some other way is adopted in place — registered, announced and
 readable — while the session's home stays where it is until it writes there.
 
-Workspaces are created next to the repository, never inside it:
+Workspaces live under one hidden directory per project, apart from the checkout itself:
 
 | Kind | Path |
 |---|---|
-| Root (manual name or ODD slug) | `<parent>/<project>-worktrees/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/.children/<project>-<id>` |
+| Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
+| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
 
 ## Command
 
@@ -80,7 +80,7 @@ There is exactly one command. Every workspace and conversation action is a key i
 
 | Command | What it does |
 |---|---|
-| `/workspace` (also `alt+e`) | Opens the manager: project groups with their ODD rows, session rows, the pending-integrations group and the action bar. Keys: `N` new conversation · `F` status filter · `A` externals · `S` suspend/activate · `Enter` open a row, collapse/expand a project, restore an archived row or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup · `V` diagnostics · `/` search · `Tab` panes · `Esc` close. In the pending-integrations group `I` integrates a retained worker result and `X` discards it. |
+| `/workspace` (also `alt+e`) | Opens the manager for the current project: its workspaces on the left, the focused one with its conversations on the right. `←`/`→` switch tabs: Active, plus Suspended, Archived and External when they have something. Keys: `N` new conversation · `A` all projects / this project · `S` suspend/activate · `Enter` open a row, restore an archived one or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup of delegated worktrees · `/` search · `Tab` panes · `Esc` close. On a pending integration `I` integrates a retained worker result and `X` discards it. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was

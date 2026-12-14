@@ -21,7 +21,35 @@ const WORKSPACE = workspaceRow({
 const UNAVAILABLE_PI =
   "resuming a conversation needs Pi's native session switch, which this build does not provide";
 
+const PRIMARY = workspaceRow({
+  id: "primary:repo",
+  displayName: "primary checkout",
+  isPrimaryCheckout: true,
+  status: "active",
+  provenance: "primary",
+  path: "/repo",
+  branch: null,
+  sessions: [sessionRow({ id: "s-old", name: "before the plugin" })],
+  sessionCount: 1,
+});
+
 describe("/workspace manager key bindings", () => {
+  it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
+    const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
+
+    // Nothing about the checkout can be renamed, suspended or archived: the keys say so and act not.
+    for (const key of ["R", "S", "D"]) {
+      view.input(key);
+      await view.settle();
+      expect(view.render()).toContain("the primary checkout is not a managed worktree");
+    }
+    expect(view.calls).toEqual([]);
+
+    view.input(KEY.enter);
+    expect(view.state().pane).toBe("sessions");
+    expect(view.render()).toContain("before the plugin");
+  });
+
   it("N opens one name prompt, creates the workspace and closes the panel to switch into it", async () => {
     const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
 
@@ -179,8 +207,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("suspendOrResume:ws-1");
   });
 
-  it("keeps external rows read-only and offers restore on archived rows", async () => {
-    const external = { path: "/tmp/external", branch: "spike", detached: false };
+  it("hides archived rows until H and offers only restore on them", async () => {
     const archived = workspaceRow({
       id: "ws-old",
       displayName: "archived-work",
@@ -188,19 +215,19 @@ describe("/workspace manager key bindings", () => {
       provenance: "automatic",
     });
     const view = harness({
-      data: managerData({ workspaces: [WORKSPACE, archived], externals: [external] }),
+      data: managerData({ workspaces: [WORKSPACE, archived] }),
     });
 
-    view.input("A");
-    view.input(KEY.down); // external row
+    expect(view.render()).not.toContain("archived-work");
+    view.input("H");
+    expect(view.render()).toContain("[Enter] restore");
+
     view.input("S");
     await view.settle();
     expect(view.calls.filter((call) => call.startsWith("suspendOrResume"))).toEqual([]);
-    expect(view.render()).toContain("adoption required");
 
-    view.input(KEY.down); // archived recovery row
-    expect(view.render()).toContain("Enter restores");
     view.input("D");
+    await view.settle();
     expect(view.calls.filter((call) => call.startsWith("archive"))).toEqual([]);
 
     view.input(KEY.enter);
@@ -220,6 +247,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [archived] }) });
 
+    view.input("H");
     view.input(KEY.enter);
     expect(view.render()).toContain("Restore workspace removed-work");
     expect(view.render()).toContain("nothing is deleted");
@@ -241,6 +269,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [archived] }) });
 
+    view.input("H");
     view.input(KEY.enter);
     await view.settle();
 
@@ -290,7 +319,7 @@ describe("/workspace manager key bindings", () => {
     });
 
     view.input(KEY.tab);
-    expect(view.render()).not.toContain("Enter resume");
+    expect(view.render()).not.toContain("[Enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
@@ -298,7 +327,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("nothing to resume");
 
     view.input(KEY.down);
-    expect(view.render()).toContain("Enter resume");
+    expect(view.render()).toContain("[Enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("resumeSession:s-old");

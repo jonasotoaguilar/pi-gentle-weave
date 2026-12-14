@@ -3,7 +3,8 @@
  *
  * Creation persists its intent before any mutating Git operation, reconciliation never adopts or
  * removes an unmanaged checkout automatically, relocation is journalled and reversible, removal is
- * guarded and archival-first, and provisional cleanup fails closed on every unknown condition.
+ * guarded and archival-first, and cleanup of delegated worktrees fails closed on every unknown
+ * condition.
  */
 
 export { leaseBlocker } from "./blockers.ts";
@@ -15,10 +16,6 @@ export {
   createChildWorkspace,
   createRootWorkspace,
 } from "./create.ts";
-export {
-  eligibilityForProvisionalCleanup,
-  emptyWorkspaceCleanupCandidates,
-} from "./eligibility.ts";
 export type { LifecycleEnv } from "./env.ts";
 export { directoryExists, directoryExistsSync, lifecycleEnv, livenessReasons } from "./env.ts";
 export type { WorkspaceBlocker } from "./errors.ts";
@@ -64,11 +61,7 @@ export type {
   ApplyPendingMovesResult,
   ArchiveOptions,
   ChildWorkspaceOptions,
-  CleanupCandidate,
-  CleanupCandidatesContext,
-  CleanupEligibility,
   DiscardedState,
-  EligibilityContext,
   ExternalWorktree,
   ExternalWorktreeOptions,
   LifecycleContext,

@@ -10,17 +10,14 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
 import { statusFacts } from "../git/status.ts";
-import type { ExternalWorktree } from "../lifecycle/index.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
-import { errorMessage } from "./errors.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
-  ExternalRow,
   ManagerData,
   PendingIntegrationRow,
   ProjectRow,
@@ -36,8 +33,6 @@ export interface LoadManagerInput {
   now: () => number;
   /** Read Git dirty state for each workspace. Off in tests; on in a real session. */
   probeGit?: boolean;
-  /** Enumerate unmanaged external worktrees. Omitted when the host cannot run Git. */
-  externalWorktrees?: () => Promise<ExternalWorktree[]>;
   /**
    * Gentle Shell agent-status entries keyed by cwd realpath. Injected by tests; otherwise read
    * from the resolved config home at load time.
@@ -54,9 +49,7 @@ function unavailable(reason: string, input: LoadManagerInput): ManagerData {
     sessionId: input.sessionId,
     loadedAt: input.now(),
     workspaces: [],
-    externals: [],
     integrations: [],
-    externalStatus: null,
     unavailable: reason,
   };
 }
@@ -94,6 +87,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     for (const workspace of roots) {
       rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses));
     }
+    rows.push(loadPrimaryCheckout(input, registry, repository, statuses));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -106,8 +100,6 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     workspaces.push(...oddRows, ...plainRows);
   }
 
-  const { externals, externalStatus } = await loadExternals(input);
-
   return {
     repositoryId,
     currentWorkspaceId: input.currentWorkspaceId,
@@ -115,9 +107,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     loadedAt: input.now(),
     projects,
     workspaces,
-    externals,
     integrations: loadIntegrations(registry, repositoryId),
-    externalStatus,
     unavailable: null,
   };
 }
@@ -143,6 +133,62 @@ function loadIntegrations(registry: Registry, repositoryId: string): PendingInte
     });
   }
   return rows;
+}
+
+/**
+ * The project's primary checkout as a row: the conversations recorded there that belong to no
+ * managed workspace, which is where every session from before this extension existed lives. Its
+ * directory is the checkout itself, so it never carries a lease, a lifecycle or an ODD of its own.
+ */
+function loadPrimaryCheckout(
+  input: LoadManagerInput,
+  registry: Registry,
+  repository: { id: string; primaryPath: string; createdAt: number },
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): WorkspaceRow {
+  const sessions: SessionRow[] = [];
+  for (const session of registry.sessions.list({ repositoryId: repository.id })) {
+    if (registry.associations.currentWorkspaceForSession(session.id) !== null) continue;
+    sessions.push({
+      id: session.id,
+      name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      lastActivityAt: session.lastActivityAt,
+      odd: sessionOddView({
+        sessionId: session.id,
+        currentSessionId: input.sessionId,
+        isBoundWorkspace: false,
+        activeOdd: null,
+        odds: [],
+      }),
+      isCurrent: session.id === input.sessionId,
+    });
+  }
+  sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
+  return {
+    id: `primary:${repository.id}`,
+    displayName: "primary checkout",
+    isPrimaryCheckout: true,
+    repositoryId: repository.id,
+    oddTitle: null,
+    delegationCount: 0,
+    agentState: statuses.get(realpathOrSelf(repository.primaryPath))?.state ?? "idle",
+    leaseOwnerSessionId: null,
+    takeoverIdle: false,
+    status: "active",
+    provenance: "primary",
+    branch: null,
+    path: repository.primaryPath,
+    directoryExists: true,
+    dirty: null,
+    lease: null,
+    lastActivityAt,
+    sessionCount: sessions.length,
+    pendingMove: null,
+    odds: [],
+    sessions,
+    isCurrent: input.currentWorkspaceId === null,
+  };
 }
 
 async function loadWorkspace(
@@ -282,29 +328,5 @@ function readLeaseRecord(registry: Registry, workspace: WorkspaceRecord) {
     return getLease(workspace.id, { dbPath: registry.dbPath });
   } catch {
     return null;
-  }
-}
-
-async function loadExternals(
-  input: LoadManagerInput,
-): Promise<{ externals: ExternalRow[]; externalStatus: string | null }> {
-  if (input.externalWorktrees === undefined) {
-    return { externals: [], externalStatus: null };
-  }
-  try {
-    const worktrees = await input.externalWorktrees();
-    return {
-      externals: worktrees.map((worktree) => ({
-        path: worktree.path,
-        branch: worktree.branch,
-        detached: worktree.detached,
-      })),
-      externalStatus: null,
-    };
-  } catch (error) {
-    return {
-      externals: [],
-      externalStatus: `external worktrees are unavailable: ${errorMessage(error)}`,
-    };
   }
 }

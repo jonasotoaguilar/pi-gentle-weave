@@ -142,17 +142,7 @@ describe("workspace lifecycle end to end", () => {
       expect.arrayContaining(["A  packages/lib/src/routed.ts", "M  packages/lib/src/index.ts"]),
     );
 
-    // 5. Cleanup preview: a manual workspace is reported as protected and nothing is removed.
-    registry.sessions.upsert({
-      id: "sess-1",
-      repositoryId: workspace.repositoryId,
-      meaningful: true,
-    });
-    registry.associations.append({
-      sessionId: "sess-1",
-      workspaceId: workspace.id,
-      cwd: workspace.path,
-    });
+    // 5. Cleanup preview: a workspace a person created is never offered and nothing is removed.
     const preview = await previewCleanup({
       registry,
       config,
@@ -164,26 +154,9 @@ describe("workspace lifecycle end to end", () => {
     expect(preview.groups).toHaveLength(1);
     const group = preview.groups[0];
     expect(group?.skippedRepos).toEqual([]);
-    expect(group?.workspaces).toHaveLength(1);
-    const plan = group?.workspaces[0];
-    expect(plan?.id).toBe(workspace.id);
-    expect(plan?.eligible).toBe(false);
-    expect(plan?.action).toBe("none");
-    expect(plan?.reasons).toEqual(
-      expect.arrayContaining(["provenance:manual", "identity:identified", "current-workspace"]),
-    );
-    expect(plan?.sessions).toBe(1);
-    expect(plan?.meaningfulSessions).toBe(1);
-    expect(plan?.reclaimableBytes).toBeNull();
-    expect(preview.totals).toMatchObject({
-      repositories: 1,
-      workspaces: 1,
-      eligible: 0,
-      protected: 1,
-      sessions: 1,
-      retirable: 0,
-      archivable: 0,
-    });
+    expect(group?.children).toEqual([]);
+    expect(preview.totals).toMatchObject({ repositories: 1 });
+    expect(preview.totals.subagents.total).toBe(0);
 
     // A preview mutates nothing: parent index, HEAD and the workspace all survive it.
     expect(await indexEntries(fixture.repo)).toEqual(afterIndex);

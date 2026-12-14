@@ -19,8 +19,7 @@ export type Provenance = "automatic" | "manual" | "external" | "delegated" | "ad
 
 /**
  * Runtime lifecycle. Dirty, conflicted, unpublished and merged are independent facts, not states.
- * `"provisional"` is kept for legacy rows and temporary delegation children only; no root
- * workspace is created provisional any more.
+ * `"provisional"` is the state of a temporary delegation child only.
  */
 export type Lifecycle = "provisional" | "active" | "suspended" | "archived" | "missing";
 
@@ -70,8 +69,7 @@ export interface WorkspaceRecord {
   creationState: CreationState;
   /** Display name; "namingSource" tells where it came from. */
   displayName: string;
-  /** `"provisional"` appears only on legacy rows written by older builds; nothing produces it now. */
-  namingSource: "provisional" | "manual" | "odd";
+  namingSource: "manual" | "odd";
   path: string;
   previousPaths: string[];
   branch: string | null;

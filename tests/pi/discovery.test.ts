@@ -115,10 +115,8 @@ describe("startup session discovery", () => {
     expect(state?.discovery.skipped).toBe(0);
     expect(state?.discovery.unavailable).toBeNull();
 
-    const status = await diagnostics(extension);
-    expect(status).toContain(`sessionDir=${sessionDir()}`);
-    expect(status).toContain("source=session-file");
-    expect(status).toContain("discovery:");
+    // A clean import is told once at startup; the status report only speaks up when it failed.
+    expect(await diagnostics(extension)).not.toContain("session import");
 
     // A second identical start finds only already-registered sessions: no notice at all.
     ctx.notifications.length = 0;
@@ -168,7 +166,6 @@ describe("startup session discovery", () => {
 
     expect(extension.state()?.discovery.source).toBe("settings");
     expect(extension.state()?.discovery.imported).toBe(1);
-    expect(await diagnostics(extension)).toContain(`sessionDir=${sessionDir()}`);
   });
 
   it("degrades to a quiet skip when the session directory is missing", async () => {
@@ -200,6 +197,6 @@ describe("startup session discovery", () => {
     expect(extension.state()?.discovery.unavailable).toContain("could not be determined");
     expect(fixture.registry.sessions.list()).toHaveLength(0);
 
-    expect(await diagnostics(extension)).toContain("discovery: unavailable (");
+    expect(await diagnostics(extension)).toContain("session import: unavailable (");
   });
 });

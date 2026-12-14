@@ -83,8 +83,7 @@ export async function resumeWorkspace(options: WorkspaceOptions): Promise<Worksp
 }
 
 function resumedLifecycle(_workspace: WorkspaceRecord): Lifecycle {
-  // New workspaces are never provisional; a legacy provisional row that was suspended resumes
-  // active rather than returning to a lifecycle nothing creates any more.
+  // A resumed workspace is active: provisional is only the state of a delegated child.
   return "active";
 }
 

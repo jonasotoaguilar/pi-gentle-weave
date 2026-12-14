@@ -162,7 +162,7 @@ describe("/workspace manager wiring", () => {
     for (const line of rendered) expect(visibleWidth(line)).toBe(90);
     expect(rendered[0]?.startsWith("╭")).toBe(true);
     expect(rendered.at(-1)?.startsWith("╰")).toBe(true);
-    expect(rendered.join("\n")).toContain("Esc close");
+    expect(rendered.join("\n")).toContain("esc close");
   });
 
   it("degrades to a readable message when the custom surface throws", async () => {

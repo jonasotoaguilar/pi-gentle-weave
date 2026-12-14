@@ -9,15 +9,14 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
-import { type EligibilityContext, type GitOps, gitOps } from "../lifecycle/index.ts";
+import { type GitOps, gitOps } from "../lifecycle/index.ts";
 import {
   acquireParentLock,
-  acquireRepoLock,
   defaultStateDir,
   type LockHandle,
   type Registry,
 } from "../registry/index.ts";
-import type { RepositoryId, WorkspaceId } from "../types.ts";
+import type { WorkspaceId } from "../types.ts";
 
 /** A contended cleanup lock fails immediately; cleanup never blocks on another operation. */
 const CLEANUP_LOCK_TIMEOUT_MS = 0;
@@ -34,11 +33,8 @@ export interface CleanupEnv {
   config: WorkspaceConfig;
   git: GitOps;
   lockDir: string;
-  /** Per-repository exclusion lock of one candidate operation. */
-  repoLock(repositoryId: RepositoryId): LockHandle;
   /** Per-workspace exclusion lock of one candidate operation. */
   workspaceLock(workspaceId: WorkspaceId): LockHandle;
-  eligibilityContext(currentWorkspaceId: WorkspaceId | null): EligibilityContext;
 }
 
 export function cleanupEnv(context: CleanupContext): CleanupEnv {
@@ -48,19 +44,8 @@ export function cleanupEnv(context: CleanupContext): CleanupEnv {
     config: context.config,
     git: gitOps(undefined),
     lockDir,
-    repoLock: (repositoryId) =>
-      acquireRepoLock(lockDir, `cleanup:${repositoryId}`, { timeoutMs: CLEANUP_LOCK_TIMEOUT_MS }),
     workspaceLock: (workspaceId) =>
       acquireParentLock(lockDir, `cleanup:${workspaceId}`, { timeoutMs: CLEANUP_LOCK_TIMEOUT_MS }),
-    eligibilityContext(currentWorkspaceId) {
-      const eligibility: EligibilityContext = {
-        registry: context.registry,
-        config: context.config,
-        lockDir,
-      };
-      if (currentWorkspaceId !== null) eligibility.currentWorkspaceId = currentWorkspaceId;
-      return eligibility;
-    },
   };
 }
 

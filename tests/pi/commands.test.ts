@@ -75,7 +75,7 @@ describe("workspace command surface", () => {
 
     const report = ctx.notifications.at(-1)?.message ?? "";
     expect(report).toContain("pi-workspaces status");
-    expect(report).toContain("session.mapping: unbound");
+    expect(report).toContain("binding: primary(unbound)");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
   });
 
@@ -116,7 +116,7 @@ describe("workspace command surface", () => {
 });
 
 describe("panel actions", () => {
-  it("the status report covers capabilities, mapping, leases, integrations and versions", async () => {
+  it("the status report lists a pending integration and what is unavailable, not configuration", async () => {
     const workspace = await createRootWorkspace(fixture.context());
     fixture.registry.delegations.create({
       role: "worker",
@@ -128,18 +128,15 @@ describe("panel actions", () => {
     const { extension } = await startInPrimary();
     const report = diagnosticsLines(extension.state() as never).join("\n");
 
-    expect(report).toContain("target.pi: ");
-    expect(report).toContain("target.gentleShell: ");
-    expect(report).toContain("adapter.capability.toolCallMutation:");
-    expect(report).toContain("adapter.capability.completionHook: unsupported");
-    expect(report).toContain("session.mapping: unbound");
-    expect(report).toContain("workspace.id: <none>");
-    expect(report).toContain("workspace.lease: ");
-    expect(report).toContain("integration.count: 1");
-    expect(report).toContain("config.enabled: yes");
-    expect(report).toContain("journal.count: ");
-    expect(report).toContain("unavailable:");
-    expect(report).toContain("recovery actions:");
+    expect(report).toContain("binding: primary(unbound)");
+    expect(report).toContain("pending integrations: 1");
+    expect(report).toContain("problems:");
+    expect(report).toContain("capability:completionHook");
+    // No lease line for a session bound to no workspace, and no configuration or counters.
+    expect(report).not.toContain("writer lease");
+    for (const noise of ["config.", "adapter.", "target.", "unfinished operations: 0"]) {
+      expect(report).not.toContain(noise);
+    }
   });
 
   it("N creates a durable named workspace", async () => {
@@ -240,7 +237,7 @@ describe("panel actions", () => {
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
   });
 
-  it("C previews and protects a manual workspace", async () => {
+  it("C previews without touching a manual workspace", async () => {
     await createRootWorkspace(fixture.context());
     const { extension } = await startInPrimary();
     const before = fixture.registry.workspaces.list().length;
@@ -248,7 +245,7 @@ describe("panel actions", () => {
     const preview = await actionsOf(extension).previewCleanup("project");
 
     expect(preview.ok, preview.message).toBe(true);
-    expect(preview.message).toContain("protected=1");
+    expect(preview.message).toContain("subagent-worktrees=0/0");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
     expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
   });

@@ -8,7 +8,7 @@ const PRIMARY_ODD = "odd/tasks/pi-workspaces.md";
 const SECOND_ODD = "odd/tasks/cleanup.md";
 
 describe("bindOdd", () => {
-  it("establishes the first confirmed ODD as primary and derives the name once", async () => {
+  it("establishes the first confirmed ODD as primary and leaves the name alone", async () => {
     const fixture = await setupSession();
     try {
       const workspace = await fixture.addWorkspace({ displayName: "workspace-a82f" });
@@ -17,7 +17,6 @@ describe("bindOdd", () => {
         oddPath: PRIMARY_ODD,
         event: { kind: "created" },
         registry: fixture.registry,
-        oddTitle: "Pi Workspaces",
       });
       expect(result.action).toBe("bound-primary");
       expect(result.oddPath).toBe(PRIMARY_ODD);
@@ -28,60 +27,9 @@ describe("bindOdd", () => {
       const stored = fixture.registry.workspaces.get(workspace.id);
       expect(stored?.primaryOdd?.path).toBe(PRIMARY_ODD);
       expect(stored?.activeOdd).toBe(PRIMARY_ODD);
-      expect(stored?.displayName).toBe("pi-workspaces");
-      expect(stored?.namingSource).toBe("odd");
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("reads a legacy provisional row and names it from its ODD exactly once", async () => {
-    const fixture = await setupSession();
-    try {
-      // A row written before provisional creation was removed: readable without error,
-      // named from the ODD on its first binding, and never renamed again.
-      const workspace = await fixture.addWorkspace({
-        displayName: "workspace-a82f",
-        namingSource: "provisional",
-        lifecycle: "provisional",
-      });
-      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("provisional");
-
-      bindOdd({
-        workspaceId: workspace.id,
-        oddPath: PRIMARY_ODD,
-        event: { kind: "created" },
-        registry: fixture.registry,
-        oddTitle: "Pi Workspaces",
-      });
-      const named = fixture.registry.workspaces.get(workspace.id);
-      expect(named?.displayName).toBe("pi-workspaces");
-      expect(named?.namingSource).toBe("odd");
-
-      bindOdd({
-        workspaceId: workspace.id,
-        oddPath: SECOND_ODD,
-        event: { kind: "confirmed_edit" },
-        registry: fixture.registry,
-      });
-      expect(fixture.registry.workspaces.get(workspace.id)?.displayName).toBe("pi-workspaces");
-      expect(fixture.registry.workspaces.get(workspace.id)?.namingSource).toBe("odd");
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("derives the name from the file name when no ODD title is known", async () => {
-    const fixture = await setupSession();
-    try {
-      const workspace = await fixture.addWorkspace({ displayName: "workspace-a82f" });
-      bindOdd({
-        workspaceId: workspace.id,
-        oddPath: PRIMARY_ODD,
-        event: { kind: "selected_for_execution" },
-        registry: fixture.registry,
-      });
-      expect(fixture.registry.workspaces.get(workspace.id)?.displayName).toBe("pi-workspaces");
+      // A workspace is named when it is created, never when an ODD is bound to it afterwards.
+      expect(stored?.displayName).toBe("workspace-a82f");
+      expect(stored?.namingSource).toBe("manual");
     } finally {
       await fixture.cleanup();
     }
@@ -96,7 +44,6 @@ describe("bindOdd", () => {
         oddPath: PRIMARY_ODD,
         event: { kind: "created" },
         registry: fixture.registry,
-        oddTitle: "Pi Workspaces",
       });
       const named = fixture.registry.workspaces.get(workspace.id);
       const result = bindOdd({
@@ -113,7 +60,7 @@ describe("bindOdd", () => {
       expect(stored?.primaryOdd?.path).toBe(PRIMARY_ODD);
       expect(stored?.associatedOdds.map((odd) => odd.path)).toEqual([SECOND_ODD]);
       expect(stored?.displayName).toBe(named?.displayName);
-      expect(stored?.namingSource).toBe("odd");
+      expect(stored?.namingSource).toBe(named?.namingSource);
       expect(stored?.path).toBe(named?.path);
     } finally {
       await fixture.cleanup();
@@ -243,7 +190,6 @@ describe("bindOdd", () => {
         oddPath: PRIMARY_ODD,
         event: { kind: "created" },
         registry: fixture.registry,
-        oddTitle: "Pi Workspaces",
       });
       expect(result.action).toBe("bound-primary");
       const stored = fixture.registry.workspaces.get(workspace.id);

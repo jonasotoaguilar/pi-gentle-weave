@@ -18,7 +18,7 @@ Nothing is created inside the project checkout.
 |---|---|
 | `tests/core/git/` | Git runner, repository identity, worktrees, snapshot, changeset, merge |
 | `tests/core/registry/` | SQLite registry, migrations, journal, locks, leases, process identity |
-| `tests/core/lifecycle/` | Create, recover/adopt, transitions, removal, eligibility |
+| `tests/core/lifecycle/` | Create, recover/adopt, transitions, removal |
 | `tests/core/reconcile/` | Integration, preservation, recovery, retention, safe points, roles, notifications |
 | `tests/core/session/`, `tests/core/odd/`, `tests/core/naming/` | Routing, ODD binding and identity, ODD parsing, names and layout, archive restore, project session discovery and import |
 | `tests/core/cleanup/`, `tests/core/provision/`, `tests/core/hooks/`, `tests/core/indexadapter/` | Cleanup preview/execute, provisioning, hooks, optional index adapter |
@@ -27,7 +27,6 @@ Nothing is created inside the project checkout.
 | `tests/core/observability/` | Opt-in debug log: documented fields, per-line bounds, rotation and the payload-free guard |
 | `tests/core/config/` | Guard that every configuration key documented in `docs/configuration.md` exists in code or says it is inert |
 | `tests/pi/` | Extension wiring against a fake Pi host: guard, delegation, completion, commands, prompt injection, TUI, `piWorkspaces` settings resolution |
-| `tests/cli/` | Launcher argument parsing and process behaviour |
 | `tests/fixtures/` | Reusable PRD section 13 fixture builders, one end-to-end test and the secret-leak guards |
 
 ## Fixture builders (`tests/fixtures/`)
@@ -65,11 +64,10 @@ that the behaviour is missing, only that no test proves it.
 | Zero root checkout writes by supported workflows | `tests/pi/guard.test.ts`, `tests/pi/session-start.test.ts`, `tests/core/git/snapshot.test.ts`, `tests/core/git/changeset.test.ts`, `tests/fixtures/end-to-end.test.ts` |
 | Zero verifier changes merged | `tests/core/reconcile/roles.test.ts`, `tests/core/reconcile/publication-regressions.test.ts` |
 | Zero explorer worktrees on the supported read-only path | `tests/core/adapter/prepare.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/pi/delegation.test.ts` |
-| Exact recovery after injected failures | `tests/core/reconcile/recovery.test.ts`, `tests/core/reconcile/publication-regressions.test.ts`, `tests/core/cleanup/execute.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/core/lifecycle/transitions.test.ts` |
-| No automatic removal of manual or external empty workspaces | `tests/core/cleanup/preview.test.ts`, `tests/core/lifecycle/eligibility.test.ts`, `tests/fixtures/end-to-end.test.ts` |
-| Zero session deletions during scoped cleanup | `tests/core/cleanup/execute.test.ts` |
-| Zero removal of protected or unregistered workspaces | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/execute.test.ts` |
-| Correct three-state filtering and independent external discovery | `tests/pi/tui/filter.test.ts` |
+| Exact recovery after injected failures | `tests/core/reconcile/recovery.test.ts`, `tests/core/reconcile/publication-regressions.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/core/lifecycle/transitions.test.ts` |
+| Cleanup never offers a workspace a person created | `tests/core/cleanup/preview.test.ts`, `tests/fixtures/end-to-end.test.ts` |
+| Zero removal of unregistered repositories or unsettled children | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/children.test.ts` |
+| Tabs show only what has something; `A` widens to every project | `tests/pi/tui/tabs.test.ts`, `tests/pi/tui/filter.test.ts` |
 | A retained worker result is decided by the root parent only | `tests/pi/tool-reconcile.test.ts` (inspect/integrate/discard, no commit, child removal, root-only refusal) |
 | The panel decides a pending integration without treating it as a workspace | `tests/pi/tui/integrations.test.ts` |
 | Resuming a conversation and starting one in another workspace switch the session | `tests/pi/session-switch.test.ts` |
@@ -84,7 +82,7 @@ that the behaviour is missing, only that no test proves it.
 | No automatic second ODD rename | `tests/core/naming/naming.test.ts`, `tests/core/session/binding.test.ts` |
 | No automatic session identity overwrite, at most one automatic identity decision per session | `tests/core/session/identity.test.ts`, `tests/core/registry/registry.test.ts` |
 | No additional model invocation for naming | `tests/core/session/identity.test.ts` (the title is derived, never generated) |
-| No automatic deletion of unpublished work | `tests/core/lifecycle/removal.test.ts`, `tests/core/lifecycle/eligibility.test.ts` |
+| No automatic deletion of unpublished work | `tests/core/lifecycle/removal.test.ts`, `tests/core/cleanup/children.test.ts` |
 | No duplicate active writers per persistent workspace | `tests/core/registry/leases.test.ts`, `tests/pi/guard.test.ts`, `tests/pi/session-start.test.ts` |
 | Role prompts preserve upstream rules and reflect runtime capabilities | `tests/core/prompt/prompt.test.ts`, `tests/pi/prompt.test.ts` |
 | Clean deterministic cases preserve final contents and parent index | `tests/fixtures/end-to-end.test.ts`, `tests/core/reconcile/preservation.test.ts` |

@@ -11,7 +11,6 @@ import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
 import {
   archiveWorkspace,
   createRootWorkspace,
-  externalWorktrees,
   renameWorkspace,
   resumeWorkspace,
   suspendWorkspace,
@@ -69,18 +68,12 @@ export function createManagerActions(
   const currentWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
 
   async function load() {
-    const external = async () => {
-      if (state.reconcile !== null) return state.reconcile.external;
-      if (repository === null || registry === null) return [];
-      return await externalWorktrees({ repoPath: repository.primaryPath, registry });
-    };
     return await loadManagerData({
       registry,
       repositoryId: repository?.id ?? null,
       sessionId: state.sessionId,
       currentWorkspaceId,
       now: () => Date.now(),
-      externalWorktrees: external,
     });
   }
 
@@ -452,7 +445,7 @@ export function createManagerActions(
         );
         return {
           ok: summary.failed.length === 0,
-          message: `cleanup removed=${summary.removed.length} subagent-worktrees=${summary.removedSubagents.length} archived=${summary.archived.length} skipped=${summary.skipped.length} failed=${summary.failed.length} preserved-sessions=${summary.preservedSessions} sessions-deleted=${summary.sessionDeletions}.`,
+          message: `cleanup removed ${summary.removedSubagents.length} subagent worktree(s), skipped ${summary.skipped.length}, failed ${summary.failed.length}; sessions and branches are untouched.`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };

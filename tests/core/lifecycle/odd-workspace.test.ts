@@ -47,7 +47,9 @@ describe("createOrReuseOddWorkspace", () => {
     expect(ws.lifecycle).toBe("active");
     expect(ws.creationState).toBe("created");
     expect(ws.branch).toBe("my-cool-feature");
-    expect(ws.path).toBe(join(h.root, "repo-worktrees", `my-cool-feature-${shortId(ws.id)}`));
+    expect(ws.path).toBe(
+      join(h.root, ".pi-worktrees", "repo", `my-cool-feature-${shortId(ws.id)}`),
+    );
     expect(existsSync(ws.path)).toBe(true);
     expect(ws.primaryOdd).toEqual({ path: oddPath, aliases: [] });
     expect(ws.activeOdd).toBe(oddPath);
@@ -69,7 +71,7 @@ describe("createOrReuseOddWorkspace", () => {
     expect(result.workspace.displayName).toBe("plain-thing");
     expect(result.workspace.branch).toBe("plain-thing");
     expect(result.workspace.path).toBe(
-      join(h.root, "repo-worktrees", `plain-thing-${shortId(result.workspace.id)}`),
+      join(h.root, ".pi-worktrees", "repo", `plain-thing-${shortId(result.workspace.id)}`),
     );
   });
 
@@ -143,7 +145,7 @@ describe("createOrReuseOddWorkspace", () => {
 
   it("fails closed and leaves no row when the workspace path already exists", async () => {
     const id = newId();
-    const path = join(h.root, "repo-worktrees", `my-feature-${shortId(id)}`);
+    const path = join(h.root, ".pi-worktrees", "repo", `my-feature-${shortId(id)}`);
     await mkdir(path, { recursive: true });
 
     const promise = createOrReuseOddWorkspace(h.context({ id, oddPath }));

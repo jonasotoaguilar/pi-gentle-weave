@@ -8,7 +8,6 @@
  */
 
 import { WorkspaceNotFoundError } from "../lifecycle/index.ts";
-import { resolveWorkspaceName } from "../naming/index.ts";
 import { canonicalOddPath, classifyOddEvent, type OddEvent } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import type { OddRef, WorkspaceId, WorkspaceRecord } from "../types.ts";
@@ -21,8 +20,6 @@ export interface BindOddInput {
   oddPath: string;
   event: OddEvent;
   registry: Registry;
-  /** ODD title when the caller already parsed it; the file name is used otherwise. */
-  oddTitle?: string | null;
 }
 
 export interface BindOddResult {
@@ -100,18 +97,10 @@ function bindPrimary(
   input: BindOddInput,
 ): BindOddResult {
   const primaryOdd: OddRef = { path: oddPath, aliases: [] };
-  let updated = input.registry.workspaces.setOdd(workspace.id, { primaryOdd, activeOdd: oddPath });
-
-  // Automatic naming is derived from the ODD exactly once, here, and never by an LLM call.
-  if (updated.namingSource === "provisional") {
-    const resolved = resolveWorkspaceName({
-      odd: { path: oddPath, title: input.oddTitle ?? null },
-      current: { displayName: updated.displayName, namingSource: updated.namingSource },
-    });
-    if (resolved.source === "odd" && resolved.changed) {
-      updated = input.registry.workspaces.rename(updated.id, resolved.name, "odd");
-    }
-  }
+  const updated = input.registry.workspaces.setOdd(workspace.id, {
+    primaryOdd,
+    activeOdd: oddPath,
+  });
 
   return {
     action: "bound-primary",

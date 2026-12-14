@@ -9,7 +9,6 @@
 
 import { matchesKey } from "@earendil-works/pi-tui";
 import { errorMessage } from "./errors.ts";
-import { nextStatusFilter } from "./status.ts";
 import type {
   ActionResult,
   CleanupScope,
@@ -23,10 +22,8 @@ import type {
 } from "./types.ts";
 import {
   DEFAULT_VIEWPORT,
-  defaultCollapsedProjectIds,
   frameLines,
   frameTitle,
-  initialFilter,
   type ManagerEntry,
   renderManager,
   scrollOffset,
@@ -86,24 +83,14 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   let data = options.data;
   const view: ManagerViewState = {
-    filter: initialFilter(options.data),
+    showInactive: false,
     pane: "workspaces",
     workspaceIndex: 0,
     sessionIndex: 0,
-    showExternals: false,
-    collapsedProjectIds: defaultCollapsedProjectIds(options.data),
+    allProjects: false,
     search: "",
     ...options.initial,
   };
-  if (options.initial?.workspaceIndex === undefined) {
-    // Start on the first workspace row, not on the current project's group row (S11).
-    const initial = visibleEntries(data, view.filter, view.showExternals, now(), {
-      collapsedProjectIds: view.collapsedProjectIds,
-      search: view.search,
-    });
-    const firstWorkspace = initial.entries.findIndex((entry) => entry.kind !== "project");
-    if (firstWorkspace > 0) view.workspaceIndex = firstWorkspace;
-  }
   const offsets = { workspaces: 0, sessions: 0 };
   let prompt: PromptState | null = null;
   let choice: ChoiceState | null = null;
@@ -114,24 +101,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let cache: { width: number; revision: number; lines: string[] } | null = null;
   let revision = 0;
 
-  const entries = (): ReturnType<typeof visibleEntries> =>
-    visibleEntries(data, view.filter, view.showExternals, now(), {
-      collapsedProjectIds: view.collapsedProjectIds,
-      search: view.search,
-    });
+  const entries = (): ReturnType<typeof visibleEntries> => visibleEntries(data, view, now());
 
   const focusedEntry = (): ManagerEntry | null => selectedEntry(entries(), view.workspaceIndex);
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (
-      entry === null ||
-      entry.kind === "external" ||
-      entry.kind === "integration" ||
-      entry.kind === "project"
-    ) {
-      return null;
-    }
+    if (entry === null || entry.kind === "integration") return null;
     return entry.workspace;
   };
 
@@ -236,8 +212,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     return match(input, lower) || match(input, `shift+${lower}`);
   }
 
-  function cycleFilter(): void {
-    view.filter = nextStatusFilter(view.filter);
+  /** Swap the live workspaces for the paused, archived and missing ones, or back. */
+  function toggleHidden(): void {
+    view.showInactive = !view.showInactive;
     view.workspaceIndex = 0;
     view.sessionIndex = 0;
     offsets.workspaces = 0;
@@ -245,9 +222,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  function toggleExternals(): void {
-    view.showExternals = !view.showExternals;
-    clampSelection();
+  /** Switch between the session's project and every project; the list stays where it is. */
+  function toggleAllProjects(): void {
+    view.allProjects = !view.allProjects;
+    view.workspaceIndex = 0;
+    view.sessionIndex = 0;
+    offsets.workspaces = 0;
+    offsets.sessions = 0;
     changed();
   }
 
@@ -390,17 +371,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       say(false, "a pending integration is decided with I or X; nothing was modified.");
       return;
     }
-    if (entry.kind === "external") {
-      say(
-        false,
-        "unmanaged external worktree: explicit adoption is required before managed operations (adoption is not available in this view).",
-      );
-      return;
-    }
-    if (entry.kind === "project") {
-      say(false, "project group: press Enter to expand or collapse it; nothing was modified.");
-      return;
-    }
     if (entry.kind === "recovery") {
       say(
         false,
@@ -421,7 +391,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function archiveAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+    if (entry.kind !== "managed") {
       say(false, "only managed root workspaces can be archived; nothing was modified.");
       return;
     }
@@ -433,7 +403,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function renameAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+    if (entry.kind !== "managed") {
       say(false, "only managed root workspaces can be renamed; nothing was modified.");
       return;
     }
@@ -468,22 +438,18 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
-  function toggleProject(projectId: string): void {
-    const collapsed = new Set(view.collapsedProjectIds ?? defaultCollapsedProjectIds(data));
-    if (collapsed.has(projectId)) collapsed.delete(projectId);
-    else collapsed.add(projectId);
-    view.collapsedProjectIds = [...collapsed];
-    view.search = "";
-    clampSelection();
-    changed();
-  }
-
   function openAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed" && entry.kind !== "pinned") {
+    if (entry.kind !== "managed") {
       say(false, "only a managed workspace can be opened; nothing was modified.");
       return;
     }
     const workspace = entry.workspace;
+    if (workspace.isPrimaryCheckout === true) {
+      // The checkout is not a workspace: opening it means reading its conversations, nothing else.
+      view.pane = "sessions";
+      changed();
+      return;
+    }
     if (workspace.takeoverIdle === true) {
       const takeover = actions.takeoverLease;
       startConfirm(
@@ -525,7 +491,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       const token = preview.token;
       confirm = {
-        message: `${preview.message}. Remove eligible legacy provisional workspaces in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
+        message: `${preview.message}. Clean up delegated worktrees in ${scopeLabel}? Sessions, branches and unpublished work are preserved.`,
         run: () => actions.executeCleanup(scope, token),
       };
       changed();
@@ -546,17 +512,21 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       });
       return;
     }
-    if (pressedLetter(input, "F")) {
-      cycleFilter();
+    if (pressedLetter(input, "A")) {
+      toggleAllProjects();
       return;
     }
-    if (pressedLetter(input, "A")) {
-      toggleExternals();
+    if (pressedLetter(input, "H")) {
+      toggleHidden();
       return;
     }
     if (pressedLetter(input, "S")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
         return;
       }
       destroyAction(entry);
@@ -567,12 +537,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "no workspace is selected; nothing was modified.");
         return;
       }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
+        return;
+      }
       renameAction(entry);
       return;
     }
     if (pressedLetter(input, "D")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
         return;
       }
       archiveAction(entry);
@@ -593,10 +571,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
-        return;
-      }
-      if (entry.kind === "project") {
-        toggleProject(entry.project.id);
         return;
       }
       if (entry.kind === "recovery") {
@@ -632,12 +606,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
-    if (pressedLetter(input, "F")) {
-      cycleFilter();
+    if (pressedLetter(input, "A")) {
+      toggleAllProjects();
       return;
     }
-    if (pressedLetter(input, "A")) {
-      toggleExternals();
+    if (pressedLetter(input, "H")) {
+      toggleHidden();
       return;
     }
     if (pressedLetter(input, "C")) {
@@ -787,7 +761,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         notice,
         busy,
       });
-      const lines = width < 8 ? content : frameLines(content, width, frameTitle(data, view), theme);
+      const lines = width < 8 ? content : frameLines(content, width, frameTitle(), theme);
       cache = { width, revision, lines };
       return lines;
     },

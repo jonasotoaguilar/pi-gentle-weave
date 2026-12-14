@@ -112,7 +112,7 @@ describe("reconcileOnStartup", () => {
       kind: "root",
       provenance: "automatic",
       displayName: `workspace-${short}`,
-      namingSource: "provisional",
+      namingSource: "manual",
       lifecycle: "provisional",
       path,
       branch,
@@ -141,7 +141,7 @@ describe("reconcileOnStartup", () => {
       kind: "root",
       provenance: "automatic",
       displayName: `workspace-${short}`,
-      namingSource: "provisional",
+      namingSource: "manual",
       lifecycle: "provisional",
       path: join(h.root, ".pi-worktrees", `repo-${short}`),
     });

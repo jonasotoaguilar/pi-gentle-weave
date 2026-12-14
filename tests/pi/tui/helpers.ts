@@ -64,9 +64,7 @@ export function managerData(overrides: Partial<ManagerData> = {}): ManagerData {
     sessionId: "session-current",
     loadedAt: 0,
     workspaces: [],
-    externals: [],
     integrations: [],
-    externalStatus: null,
     unavailable: null,
     ...overrides,
   };
