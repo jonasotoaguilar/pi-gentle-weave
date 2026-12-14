@@ -26,6 +26,9 @@ import type { RuntimeState } from "./runtime.ts";
 /** How long one project's check is reused before another session may run it again. */
 const TTL_MS = 5 * 60_000;
 
+/** How many read-only git probes may run at once against one project. */
+const PROBE_CONCURRENCY = 4;
+
 interface ProjectWindow {
   lastCheck: number;
   sessions: Set<string>;
@@ -108,24 +111,33 @@ async function runMergeCycle(state: RuntimeState, fetch: boolean): Promise<Merge
     .list({ repositoryId: repository.id, kind: "root" })
     .filter((workspace) => workspace.lifecycle === "active");
 
-  for (const workspace of roots) {
-    if (workspace.id === currentId) continue;
-    if (leaseIsAlive(workspace.id, registry.dbPath)) continue;
+  // The read-only probes run a few at a time: one git process after another added up to a
+  // visible pause on a project with many worktrees. Removals stay serial, because each takes the
+  // repository's lifecycle lock.
+  const retired = await mapLimit(roots, PROBE_CONCURRENCY, async (workspace) => {
+    if (workspace.id === currentId) return null;
+    if (leaseIsAlive(workspace.id, registry.dbPath)) return null;
     // A worktree born from the base and never worked in has its tip at the base commit: it is
     // trivially an ancestor of main and has no work to retire. Skip it.
     const head = await runGit(workspace.path, ["rev-parse", "HEAD"], { allowFailure: true });
-    if (head.code !== 0) continue;
-    if (workspace.baseRevision !== null && head.stdout.trim() === workspace.baseRevision) continue;
+    if (head.code !== 0) return null;
+    if (workspace.baseRevision !== null && head.stdout.trim() === workspace.baseRevision)
+      return null;
     const merged = await runGit(workspace.path, ["merge-base", "--is-ancestor", "HEAD", base], {
       allowFailure: true,
     });
-    if (merged.code !== 0) continue;
+    if (merged.code !== 0) return null;
     try {
       const facts = await statusFacts(workspace.path);
-      if (facts.dirty || facts.untracked || facts.conflicted) continue;
+      if (facts.dirty || facts.untracked || facts.conflicted) return null;
     } catch {
-      continue;
+      return null;
     }
+    return workspace;
+  });
+
+  for (const workspace of retired) {
+    if (workspace === null) continue;
     try {
       await removeWorkspace({
         registry,
@@ -171,4 +183,23 @@ function leaseIsAlive(workspaceId: string, dbPath: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** Run `fn` over `items` with at most `limit` in flight, keeping the input order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

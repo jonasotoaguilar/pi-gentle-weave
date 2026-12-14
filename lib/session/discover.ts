@@ -109,8 +109,13 @@ export async function discoverProjectSessions(
   const pending: DiscoveredSession[] = [];
   const seen = new Set<SessionId>();
 
-  for (const file of files) {
-    const header = await readSessionHeader(file);
+  // Header reads are independent: a few at a time keeps a project with hundreds of sessions
+  // from serializing one file open after another on every session start.
+  const headers = await mapLimit(files, 8, async (file) => ({
+    file,
+    header: await readSessionHeader(file),
+  }));
+  for (const { file, header } of headers) {
     if ("ignored" in header) {
       report.skipped.push({ file, sessionId: null, reason: header.ignored });
       continue;
@@ -365,4 +370,23 @@ async function sessionFiles(dir: string, depth = 0): Promise<string[]> {
     if (entry.isFile()) files.push(path);
   }
   return files;
+}
+
+/** Run `fn` over `items` with at most `limit` in flight, keeping the input order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
