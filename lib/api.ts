@@ -241,6 +241,8 @@ export interface PiHost {
   registerCommand(name: string, definition: PiCommandDefinition): void;
   registerTool(definition: PiToolDefinition): void;
   /** Bind a key; optional because not every host or fake exposes shortcuts. */
+  /** Gentle Shell's session identity write (Pi `setSessionName`). */
+  setSessionName?(name: string): void;
   registerShortcut?(
     shortcut: string,
     definition: { description: string; handler: (ctx: PiContext & { isIdle?(): boolean }) => void },

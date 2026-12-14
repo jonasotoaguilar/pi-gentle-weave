@@ -45,6 +45,8 @@ export interface FakePi extends PiHost {
   readonly entries: Array<{ type: string; data: unknown }>;
   /** Events emitted through `emit`, in order. */
   readonly emitted: Array<{ name: string; data: unknown }>;
+  /** Session titles written through `setSessionName`, in order. */
+  readonly sessionNames: string[];
   /** Prompts that actually started an agent run, with the cwd the run executed in. */
   readonly agentRuns: Array<{ text: string; cwd: string }>;
   /** The context of the live session; replaced by every session switch. */
@@ -71,6 +73,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   const tools = new Map<string, PiToolDefinition>();
   // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
   const shortcuts = new Map<string, { description: string; handler: (ctx: any) => void }>();
+  const sessionNames: string[] = [];
   const notifications: PiNotice[] = [];
   const sentMessages: FakePi["sentMessages"] = [];
 
@@ -155,6 +158,9 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     ) {
       shortcuts.set(key, definition);
     },
+    setSessionName(name: string) {
+      sessionNames.push(name);
+    },
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
     sendMessage(
@@ -177,6 +183,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     commands,
     tools,
     shortcuts,
+    sessionNames,
     notifications,
     sentMessages,
     userMessages,

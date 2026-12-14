@@ -46,6 +46,7 @@ import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
+import { sessionIdentity } from "../lib/session/identity.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -259,6 +260,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           host: oddWriteHost(host),
         });
     if (routed !== undefined) {
+      if (routed.block !== true) {
+        await applyOddIdentity(state, host, ctx, routed.workspaceId);
+      }
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
     // Only a primary session needs the branch facts, and only then is Git read: one probe per
@@ -413,6 +417,37 @@ function notifyMergeCycle(
         : `${outcome.removed.length} merged worktrees`
     } (branch kept): ${names}.`,
   );
+}
+
+/**
+ * Give the session its identity from the ODD it just started working on, once and only when it has
+ * none: Gentle Shell's own title is read first, an existing meaningful name is preserved, and the
+ * check settles after one attempt so a later ODD never renames the session.
+ */
+async function applyOddIdentity(
+  state: RuntimeState,
+  host: PiHost,
+  ctx: PiContext,
+  workspaceId: string,
+): Promise<void> {
+  if (state.registry === null) return;
+  try {
+    await sessionIdentity({
+      sessionId: state.sessionId,
+      workspaceId,
+      registry: state.registry,
+      identityApi: {
+        getTitle: async () => ctx.sessionManager.getSessionName(),
+        setTitle: async (title) => {
+          if (host.setSessionName === undefined) return undefined;
+          host.setSessionName(title);
+          return true;
+        },
+      },
+    });
+  } catch {
+    // An identity that cannot be read or written never blocks the write it came with.
+  }
 }
 
 /** Whether a bash command can move a ref (merge, pull, rebase, cherry-pick, worktree, reset). */
