@@ -89,9 +89,9 @@ function parseEntry(raw: unknown): AgentStatusEntry | null {
   };
 }
 
-/** Read every agent-status file under the config home, keyed by cwd realpath. Never throws. */
-export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, AgentStatusEntry> {
-  const byCwd = new Map<string, AgentStatusEntry>();
+/** Every fresh agent-status entry under the config home, one per file, never keyed. Never throws. */
+export function listAgentStatusEntries(input: ReadAgentStatusInput = {}): AgentStatusEntry[] {
+  const entries: AgentStatusEntry[] = [];
   const now = input.now ?? Date.now();
   const staleAfterMs = input.staleAfterMs ?? 10_000;
   const dir = join(resolveAgentStatusConfigHome(input.configHome), "agent-status");
@@ -99,7 +99,7 @@ export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, A
   try {
     names = readdirSync(dir);
   } catch {
-    return byCwd;
+    return entries;
   }
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
@@ -111,10 +111,18 @@ export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, A
     }
     if (entry === null) continue;
     if (now - entry.updatedAt > staleAfterMs) entry = { ...entry, state: "idle" };
+    entries.push(entry);
+  }
+  return entries;
+}
+
+/** Read every agent-status file under the config home, keyed by cwd realpath. Never throws. */
+export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, AgentStatusEntry> {
+  const byCwd = new Map<string, AgentStatusEntry>();
+  for (const entry of listAgentStatusEntries(input)) {
     const existing = byCwd.get(entry.cwd);
-    if (existing === undefined || entry.updatedAt >= existing.updatedAt) {
+    if (existing === undefined || entry.updatedAt >= existing.updatedAt)
       byCwd.set(entry.cwd, entry);
-    }
   }
   return byCwd;
 }
