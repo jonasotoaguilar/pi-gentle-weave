@@ -28,8 +28,8 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 | Task | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S3 | inline: `evaluateWriteGuard` inspects the primary checkout's branch and refuses only the principal one, offering branch or worktree; `PRIMARY_CHECKOUT_REASON` deleted; the extension probes `checkedOutBranch` and `principalBranchName` once per write | 746f5fd |
-| T2 | S7, S9 | inline: `TABS`, `tabStrip`, `moveTab` and the external rows are deleted; `ManagerViewState.showInactive` filters the list, `H` toggles it, the header states scope and counts; legend keys are bracketed | PENDING |
-| T3 | S1 | inline: the overlay takes the palette's dimensions (`70%`, `minWidth 60`, `maxHeight 85%`), the frame title stops repeating the scope and the columns are separated by space, not a rule | PENDING |
+| T2 | S7, S9 | inline: `TABS`, `tabStrip`, `moveTab` and the external rows are deleted; `ManagerViewState.showInactive` filters the list, `H` toggles it, the header states scope and counts; legend keys are bracketed | 6d5751d |
+| T3 | S1 | inline: the overlay takes the palette's dimensions (`70%`, `minWidth 60`, `maxHeight 85%`), the frame title stops repeating the scope and the columns are separated by space, not a rule | 6d5751d |
 | T4 | S2, S8 | inline: the loader emits the primary checkout as a row from the discovered sessions; `openWorkspace` moves instead of resuming; Enter semantics per column | todo |
 | T5 | S6 | writer: the routed file's parent is recorded in a new nullable `parent_session` column, and the loader drops a session that has a live fork elsewhere | todo |
 | T6 | S5 | inline: the odd route moves when the written path is inside a managed worktree, from any binding it currently only associates from | todo |
