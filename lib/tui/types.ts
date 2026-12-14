@@ -76,6 +76,8 @@ export interface WorkspaceRow {
   directoryExists: boolean;
   /** null when Git state could not be read. */
   dirty: boolean | null;
+  /** Line and commit counts against the worktree's base; a zero field is not shown. */
+  changes?: { added: number; removed: number; ahead: number; behind: number };
   /** Lease description, or null when no lease is held. */
   lease: string | null;
   lastActivityAt: number;

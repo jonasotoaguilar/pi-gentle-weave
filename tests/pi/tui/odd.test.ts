@@ -167,7 +167,7 @@ describe("manager data loading", () => {
     expect(row?.odds[0]?.source).toBe("unknown");
 
     const rendered = harness({ data }).render();
-    expect(rendered).toContain("odd/tasks/gone.md unknown");
+    expect(rendered).toContain("odd/tasks/gone.md");
     expect(rendered).not.toContain("0/0");
   });
 

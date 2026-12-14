@@ -97,12 +97,6 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
     : `${workspace.oddTitle} · ${workspace.displayName}`;
 }
 
-const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"] }> = {
-  working: { glyph: "●", role: "success" },
-  blocked: { glyph: "◐", role: "warning" },
-  idle: { glyph: "○", role: "muted" },
-};
-
 /**
  * State glyph of one row: archived/missing keep `×`; otherwise the Gentle Shell agent state for
  * the row's cwd drives it (`●` working, `◐` blocked, `○` idle — including no status file), and
@@ -131,6 +125,19 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
     current: workspace.isCurrent,
     tail: formatAge(now, workspace.lastActivityAt),
   };
+}
+
+/**
+ * Working-tree and branch movement, each number in its own role: lines added, lines removed,
+ * commits ahead of the base and commits behind it. A zero field is not shown at all.
+ */
+function changeLine(theme: ManagerTheme, changes: NonNullable<WorkspaceRow["changes"]>): string {
+  const parts: string[] = [];
+  if (changes.added > 0) parts.push(paint(theme, "success", `+${changes.added}`));
+  if (changes.removed > 0) parts.push(paint(theme, "error", `-${changes.removed}`));
+  if (changes.ahead > 0) parts.push(paint(theme, "accent", `↑${changes.ahead}`));
+  if (changes.behind > 0) parts.push(paint(theme, "warning", `⬇${changes.behind}`));
+  return parts.join(paint(theme, "dim", " · "));
 }
 
 /** Search matches a workspace label, its display name, or its ODD title. */
@@ -605,9 +612,6 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   }
 
   const state = workspaceGlyph(workspace);
-  // Only the states that change a decision: a clean tree and an unreadable one say nothing the
-  // user acts on, and silence is cheaper than `clean` on every workspace.
-  const dirty = workspace.dirty === true ? "uncommitted changes" : null;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
   if (workspace.isPrimaryCheckout === true) {
     lines.push(
@@ -615,9 +619,8 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
-  } else if (dirty !== null && workspace.status !== "archived") {
-    // Only what changes a decision: an idle or working word says nothing the dot does not.
-    lines.push(paint(theme, "warning", dirty));
+  } else if (workspace.changes !== undefined && workspace.status !== "archived") {
+    lines.push(changeLine(theme, workspace.changes));
   }
   if ((workspace.delegationCount ?? 0) > 0) {
     const count = workspace.delegationCount ?? 0;
@@ -648,9 +651,10 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     const shown = workspace.odds.slice(0, 2);
     for (const [index, odd] of shown.entries()) {
       const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
-      lines.push(
-        fact(theme, index === 0 ? "ODD" : "", `${odd.path} ${odd.progress} (${source})`, width),
-      );
+      // An unreadable ODD is still the ODD this worktree exists for: its path is the fact, and a
+      // progress word nobody can fill in is not.
+      const progress = odd.source === "unknown" ? "" : ` ${odd.progress} (${source})`;
+      lines.push(fact(theme, index === 0 ? "ODD" : "", `${odd.path}${progress}`, width));
     }
     if (workspace.odds.length > shown.length) {
       lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));

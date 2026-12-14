@@ -310,6 +310,7 @@ describe("/workspace manager key bindings", () => {
             displayName: "detailed",
             branch: "workspace/detailed",
             dirty: true,
+            changes: { added: 12, removed: 3, ahead: 2, behind: 1 },
             lease: "held by session-other",
             pendingMove: "/tmp/next",
             sessionCount: 2,
@@ -322,7 +323,12 @@ describe("/workspace manager key bindings", () => {
     const rendered = view.render();
     expect(rendered).toMatch(/branch\s+workspace\/detailed/);
     // The facts that change a decision are stated as words, not as raw state codes or ids.
-    expect(rendered).toContain("uncommitted changes");
+    // Each number carries its own role and a zero field is never printed.
+    expect(rendered).toContain("+12");
+    expect(rendered).toContain("-3");
+    expect(rendered).toContain("↑2");
+    expect(rendered).toContain("⬇1");
+    expect(rendered).not.toContain("uncommitted changes");
     expect(rendered).toContain("another session is writing here");
     expect(rendered).not.toContain("session-other");
     expect(rendered).toMatch(/Sessions\s+2/);

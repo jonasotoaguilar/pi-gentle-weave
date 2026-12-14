@@ -125,7 +125,7 @@ export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void
   // The shortcut handler has no `switchSession`, so it runs the command, which does.
   host.registerShortcut?.("alt+e", {
     description: "Open the pi-workspaces manager",
-    handler: (ctx) => {
+    handler: () => {
       // Looking never waits for the turn. The manager refuses the two actions that would replace
       // the conversation while one is running, and nothing else needs the host to be idle.
       host.sendUserMessage("/workspace", { expandPromptTemplates: true });

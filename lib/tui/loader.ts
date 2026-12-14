@@ -9,6 +9,8 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
+import { defaultBranchRef } from "../git/default-branch.ts";
+import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
@@ -86,7 +88,17 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
-      rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses, live));
+      rows.push(
+        await loadWorkspace(
+          input,
+          registry,
+          workspace,
+          repository.id,
+          statuses,
+          live,
+          repository.primaryPath,
+        ),
+      );
     }
     rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
     projects.push({
@@ -226,12 +238,14 @@ async function loadWorkspace(
   repositoryId: string,
   statuses: ReadonlyMap<string, AgentStatusEntry>,
   live: ReadonlyMap<string, AgentStatusEntry>,
+  primaryPath: string | null,
 ): Promise<WorkspaceRow> {
   const status = workspaceStatus(workspace);
   const isCurrent = workspace.id === input.currentWorkspaceId;
   const odds = await loadOddRows(workspace);
   const sessions = loadSessions(input, registry, workspace, isCurrent, odds, live);
-  const dirty = await readDirty(input, workspace);
+  const gitFacts = await readGitFacts(input, workspace, primaryPath);
+  const dirty = gitFacts.dirty;
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
   const open = liveEntry(statuses, workspace.path) !== null;
@@ -253,6 +267,7 @@ async function loadWorkspace(
     path: workspace.path,
     directoryExists: existsSync(workspace.path),
     dirty,
+    ...(gitFacts.changes === undefined ? {} : { changes: gitFacts.changes }),
     // A lease this session holds itself is not a fact worth a row; only a foreign one changes
     // what the user can do here (the takeover, and why a write is refused).
     lease: lease !== null && lease.ownerSessionId !== input.sessionId ? "another session" : null,
@@ -356,18 +371,62 @@ function loadSessions(
   return rows.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
 
-async function readDirty(
+async function readGitFacts(
   input: LoadManagerInput,
   workspace: WorkspaceRecord,
-): Promise<boolean | null> {
-  if (input.probeGit === false) return null;
-  if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") return null;
+  primaryPath: string | null,
+): Promise<{ dirty: boolean | null; changes: WorkspaceRow["changes"] }> {
+  if (input.probeGit === false) return { dirty: null, changes: undefined };
+  if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") {
+    return { dirty: null, changes: undefined };
+  }
   try {
     const facts = await statusFacts(workspace.path);
-    return facts.dirty || facts.untracked || facts.conflicted;
+    const dirty = facts.dirty || facts.untracked || facts.conflicted;
+    return { dirty, changes: await readChanges(workspace, primaryPath) };
   } catch {
-    return null;
+    return { dirty: null, changes: undefined };
   }
+}
+
+/** Uncommitted line counts and commits ahead of and behind the base ref, when readable. */
+async function readChanges(
+  workspace: WorkspaceRecord,
+  primaryPath: string | null,
+): Promise<WorkspaceRow["changes"]> {
+  let added = 0;
+  let removed = 0;
+  const numstat = await runGit(workspace.path, ["diff", "--numstat", "HEAD"], {
+    allowFailure: true,
+  });
+  if (numstat.code === 0) {
+    for (const line of numstat.stdout.split("\n")) {
+      const [a, r] = line.split("\t");
+      if (a === undefined || r === undefined) continue;
+      const n = Number(a);
+      const m = Number(r);
+      if (Number.isFinite(n)) added += n;
+      if (Number.isFinite(m)) removed += m;
+    }
+  }
+  let ahead = 0;
+  let behind = 0;
+  const base = primaryPath === null ? null : await defaultBranchRef(primaryPath).catch(() => null);
+  if (base !== null) {
+    const count = await runGit(
+      workspace.path,
+      ["rev-list", "--left-right", "--count", `${base}...HEAD`],
+      {
+        allowFailure: true,
+      },
+    );
+    if (count.code === 0) {
+      const [left, right] = count.stdout.trim().split(/\s+/);
+      behind = Number(left) || 0;
+      ahead = Number(right) || 0;
+    }
+  }
+  return { added, removed, ahead, behind };
 }
 
 function readLeaseRecord(registry: Registry, workspace: WorkspaceRecord) {
