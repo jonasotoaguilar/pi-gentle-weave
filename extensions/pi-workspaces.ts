@@ -16,6 +16,7 @@
  * path falls back silently to writing in the primary checkout.
  */
 
+import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter } from "../lib/adapter/index.ts";
 import {
@@ -164,9 +165,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         warnGentleShellMissing(ctx, state.requirements);
       }
       // One shared check per project: fetch, fast-forward the base when it is clean, and retire
-      // the worktrees whose work already landed. Awaited here so no git work overlaps the
-      // user's first action of the session.
-      const initialCycle = await maybeRunMergeCycle({ state, force: true }).catch(() => null);
+      // the worktrees whose work already landed. It runs in the background: awaiting it here made
+      // every session start (and /resume) wait on a network fetch and a git pass per worktree.
+      // The start check is local and awaited: no network fetch can hold a session start (or a
+      // /resume) hostage, and no git work overlaps the first action of the session. The fetch runs
+      // at the next bash boundary that can move a ref.
+      const initialCycle = await maybeRunMergeCycle({ state, force: true, fetch: false }).catch(
+        () => null,
+      );
       notifyMergeCycle(state, initialCycle, (message) => ctx.ui.notify(message, "info"));
     } catch (error) {
       closeState();
@@ -256,7 +262,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
     // Only a primary session needs the branch facts, and only then is Git read: one probe per
-    // write, never cached, so a branch switched mid-session is seen at once.
+    // write, never cached, so a branch switched mid-session is seen at once. A checkout whose
+    // directory is gone (project moved or renamed) has no branch to protect: like a directory
+    // that is not a repository, there is nothing to guard.
+    const primaryMissing =
+      state.binding.kind === "primary" &&
+      state.repository !== null &&
+      !existsSync(state.repository.primaryPath);
+    if (primaryMissing) {
+      if (!state.notified.has("primary-missing")) {
+        state.notified.add("primary-missing");
+        ctx.ui.notify(
+          `pi-workspaces: the project directory ${state.repository?.primaryPath ?? ""} no longer exists; workspace guards stay inactive for this session.`,
+          "warning",
+        );
+      }
+      return undefined;
+    }
     const branchFacts =
       state.binding.kind === "primary" && state.repository !== null
         ? await primaryBranchFacts(state.repository.primaryPath, state.config)

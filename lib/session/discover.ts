@@ -109,15 +109,35 @@ export async function discoverProjectSessions(
   const pending: DiscoveredSession[] = [];
   const seen = new Set<SessionId>();
 
-  for (const file of files) {
-    const facts = await readSessionFacts(file);
-    if ("ignored" in facts) {
-      report.skipped.push({ file, sessionId: null, reason: facts.ignored });
+  // Header reads are independent: a few at a time keeps a project with hundreds of sessions
+  // from serializing one file open after another on every session start.
+  const headers = await mapLimit(files, 8, async (file) => ({
+    file,
+    header: await readSessionHeader(file),
+  }));
+  for (const { file, header } of headers) {
+    if ("ignored" in header) {
+      report.skipped.push({ file, sessionId: null, reason: header.ignored });
       continue;
     }
-    const placement = await classify(facts.session.cwd, primaryPath, workspaces);
+    const placement = await classify(header.cwd, primaryPath, workspaces);
+    // A session the registry already knows is never overwritten: its tail is not read at all.
+    if (input.registry.sessions.get(header.id) !== null) {
+      report.collided.push({
+        sessionId: header.id,
+        file,
+        reason: `session ${header.id} is already registered and is never overwritten`,
+      });
+      continue;
+    }
+    const tail = await readSessionTail(file, header.createdAt);
     const discovered: DiscoveredSession = {
-      ...facts.session,
+      id: header.id,
+      file,
+      cwd: header.cwd,
+      name: tail.name,
+      createdAt: header.createdAt,
+      lastActivityAt: tail.lastActivityAt,
       classification: placement.kind,
       workspaceId: placement.workspaceId,
     };
@@ -135,14 +155,6 @@ export async function discoverProjectSessions(
         sessionId: discovered.id,
         file,
         reason: `session ${discovered.id} was already found in this discovery and is never overwritten`,
-      });
-      continue;
-    }
-    if (input.registry.sessions.get(discovered.id) !== null) {
-      report.collided.push({
-        sessionId: discovered.id,
-        file,
-        reason: `session ${discovered.id} is already registered and is never overwritten`,
       });
       continue;
     }
@@ -218,12 +230,17 @@ async function registerRepository(input: DiscoverProjectSessionsInput): Promise<
   });
 }
 
-interface SessionFileFacts {
-  session: Omit<DiscoveredSession, "classification" | "workspaceId">;
+interface SessionHeaderFacts {
+  id: SessionId;
+  cwd: string;
+  createdAt: number;
 }
 
-/** Header and tail facts of one session file, or the reason it is not a Pi session. */
-async function readSessionFacts(file: string): Promise<SessionFileFacts | { ignored: string }> {
+/**
+ * The session header of one file, or the reason it is not a Pi session. Only the first line is
+ * read, so a start that finds every session already registered never touches the tails.
+ */
+async function readSessionHeader(file: string): Promise<SessionHeaderFacts | { ignored: string }> {
   const handle = await open(file, "r");
   try {
     const { size, mtimeMs } = await handle.stat();
@@ -241,8 +258,24 @@ async function readSessionFacts(file: string): Promise<SessionFileFacts | { igno
     ) {
       return { ignored: "the first line is not a Pi session header" };
     }
-    const createdAt = timestampOf(header.timestamp) ?? mtimeMs;
+    return {
+      id: header.id,
+      cwd: header.cwd,
+      createdAt: timestampOf(header.timestamp) ?? mtimeMs,
+    };
+  } finally {
+    await handle.close();
+  }
+}
 
+/** Name and last activity read from the tail of one file: only for a session being imported. */
+async function readSessionTail(
+  file: string,
+  createdAt: number,
+): Promise<{ name: string | null; lastActivityAt: number }> {
+  const handle = await open(file, "r");
+  try {
+    const { size } = await handle.stat();
     const tailStart = Math.max(0, size - TAIL_BYTES);
     const tailBuffer = Buffer.alloc(Math.min(TAIL_BYTES, size));
     await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
@@ -261,17 +294,7 @@ async function readSessionFacts(file: string): Promise<SessionFileFacts | { igno
         name = null;
       }
     }
-
-    return {
-      session: {
-        id: header.id,
-        file,
-        cwd: header.cwd,
-        name,
-        createdAt,
-        lastActivityAt,
-      },
-    };
+    return { name, lastActivityAt };
   } finally {
     await handle.close();
   }
@@ -347,4 +370,23 @@ async function sessionFiles(dir: string, depth = 0): Promise<string[]> {
     if (entry.isFile()) files.push(path);
   }
   return files;
+}
+
+/** Run `fn` over `items` with at most `limit` in flight, keeping the input order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
