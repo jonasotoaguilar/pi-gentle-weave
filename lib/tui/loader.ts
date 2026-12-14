@@ -108,7 +108,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
         await loadWorkspace(input, registry, workspace, repository.id, statuses, live, baseRef),
       );
     }
-    rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
+    rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live));
     rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses, baseRef)));
     projects.push({
       id: repository.id,
@@ -162,13 +162,13 @@ function loadIntegrations(registry: Registry, repositoryId: string): PendingInte
  * managed workspace, which is where every session from before this extension existed lives. Its
  * directory is the checkout itself, so it never carries a lease, a lifecycle or an ODD of its own.
  */
-function loadPrimaryCheckout(
+async function loadPrimaryCheckout(
   input: LoadManagerInput,
   registry: Registry,
   repository: { id: string; primaryPath: string; createdAt: number },
   statuses: ReadonlyMap<string, AgentStatusEntry>,
   live: ReadonlyMap<string, AgentStatusEntry>,
-): WorkspaceRow {
+): Promise<WorkspaceRow> {
   const sessions: SessionRow[] = [];
   for (const session of registry.sessions.list({ repositoryId: repository.id })) {
     if (registry.associations.currentWorkspaceForSession(session.id) !== null) continue;
@@ -202,7 +202,7 @@ function loadPrimaryCheckout(
     takeoverIdle: false,
     status: "active",
     provenance: "primary",
-    branch: null,
+    branch: await checkedOutBranchOf(repository.primaryPath),
     path: repository.primaryPath,
     directoryExists: true,
     dirty: null,
@@ -215,6 +215,14 @@ function loadPrimaryCheckout(
     // Current only when the session sits in the primary checkout of *this* project.
     isCurrent: input.currentWorkspaceId === null && repository.id === input.repositoryId,
   };
+}
+
+/** The branch checked out at `path`, or null for a detached HEAD or unreadable repo. */
+async function checkedOutBranchOf(path: string): Promise<string | null> {
+  const head = await runGit(path, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFailure: true });
+  if (head.code !== 0) return null;
+  const name = head.stdout.trim();
+  return name === "" || name === "HEAD" ? null : name;
 }
 
 /** The Gentle Shell status entry for a directory when its Pi process is alive, or null. */

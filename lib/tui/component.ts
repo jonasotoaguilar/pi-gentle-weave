@@ -254,6 +254,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
    * the rest are fetched the first time this view asks for them, with a loading line on screen.
    */
   let loadedAllProjects = false;
+  let loadingAllProjects = false;
 
   function toggleAllProjects(): void {
     view.allProjects = !view.allProjects;
@@ -266,6 +267,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       changed();
       return;
     }
+    loadingAllProjects = true;
+    changed();
     void track(async () => {
       try {
         data = await actions.reload(true);
@@ -273,6 +276,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         setNotice({ ok: false, message: `pi-workspaces: ${errorMessage(error)}` });
       }
+      loadingAllProjects = false;
       clampSelection();
       changed();
     });
@@ -746,6 +750,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         confirm: confirm === null ? null : { message: confirm.message },
         notice,
         busy,
+        loading: loadingAllProjects,
       });
       const lines = width < 8 ? content : frameLines(content, width, frameTitle(), theme);
       cache = { width, revision, lines };

@@ -90,13 +90,13 @@ describe("panel scope (S9)", () => {
 
     view.input("a");
     expect(view.state().allProjects).toBe(true);
-    // The loading line is on screen while the other projects are read.
-    expect(view.render()).toContain("working…");
+    // The loading line is in the panel body while the other projects are read.
+    expect(view.render()).toContain("loading workspaces and worktrees…");
     await view.settle();
 
     expect(view.calls.filter((call) => call === "reload:all")).toHaveLength(1);
     expect(view.render()).toContain("other-project");
-    expect(view.render()).not.toContain("working…");
+    expect(view.render()).not.toContain("loading workspaces");
 
     // Folding and reopening the all-projects view reuses what was loaded.
     view.input("a");
