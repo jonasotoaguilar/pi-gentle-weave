@@ -195,7 +195,7 @@ describe("scanForAdoptedWorktrees (I6)", () => {
     expect(h.registry.workspaces.list()).toHaveLength(0);
   });
 
-  it("swallows a failing git scan and a missing registry, reporting each once through notified", async () => {
+  it("warns once about a failing git scan and stays silent without a registry", async () => {
     const state = await primaryState();
     state.knownWorktrees = new Set([realpathSync(h.repo)]);
     const { host, notices } = adoptionHost();
@@ -226,7 +226,8 @@ describe("scanForAdoptedWorktrees (I6)", () => {
     });
     expect(missing.adopted).toHaveLength(0);
     expect(missingAgain.adopted).toHaveLength(0);
-    expect(notices2).toHaveLength(1);
+    // No registry means the session is outside any repository: nothing to adopt, nothing to say.
+    expect(notices2).toHaveLength(0);
     expect(entries2).toHaveLength(0);
     expect(h.registry.workspaces.list()).toHaveLength(0);
   });

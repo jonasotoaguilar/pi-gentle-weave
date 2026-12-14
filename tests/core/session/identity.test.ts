@@ -47,11 +47,11 @@ describe("sessionIdentity", () => {
       });
       expect(first.outcome).toBe("assigned");
       expect(first.assigned).toBe(true);
-      expect(first.title).toBe("pi workspaces");
-      expect(api.titles).toEqual(["pi workspaces"]);
+      expect(first.title).toBe("Pi workspaces");
+      expect(api.titles).toEqual(["Pi workspaces"]);
       const stored = fixture.registry.sessions.get("session-1");
       expect(stored?.identity).toBe("assigned");
-      expect(stored?.name).toBe("pi workspaces");
+      expect(stored?.name).toBe("Pi workspaces");
       expect(stored?.intendedTitle).toBeNull();
 
       const second = await sessionIdentity({
@@ -62,7 +62,7 @@ describe("sessionIdentity", () => {
       });
       expect(second.outcome).toBe("assigned");
       expect(second.assigned).toBe(false);
-      expect(api.titles).toEqual(["pi workspaces"]);
+      expect(api.titles).toEqual(["Pi workspaces"]);
     } finally {
       await fixture.cleanup();
     }
@@ -274,7 +274,7 @@ describe("sessionIdentity", () => {
       });
       expect(afterSwitch.outcome).toBe("assigned");
       expect(afterSwitch.assigned).toBe(false);
-      expect(api.titles).toEqual(["pi workspaces"]);
+      expect(api.titles).toEqual(["Pi workspaces"]);
     } finally {
       await fixture.cleanup();
     }

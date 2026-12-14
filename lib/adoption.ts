@@ -177,10 +177,9 @@ export async function scanForAdoptedWorktrees(
   const notices: PiNotice[] = [];
   const errors: string[] = [];
 
+  // No registry means the session is outside any Git repository (the guards and the whole system
+  // stay inactive there): there is nothing to adopt and nothing to warn about.
   if (state.registry === null || state.repository === null) {
-    const message = "pi-workspaces: adoption scan skipped (no registry for this session).";
-    errors.push(message);
-    reportOnce(state, host, notices, "adoption-scan-unavailable", { kind: "warning", message });
     return { adopted, notices, errors };
   }
 

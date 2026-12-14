@@ -205,7 +205,10 @@ export function deriveSessionTitle(
   const path = workspace.activeOdd ?? workspace.primaryOdd?.path ?? null;
   if (path === null) return null;
   const file = basename(path).replace(/\.md$/i, "");
-  return meaningfulTitle(file.replace(/[-_]+/g, " "));
+  const words = file.replace(/[-_]+/g, " ").trim();
+  if (words === "") return null;
+  // 'task-panel' becomes 'Task panel': the identity reads like a title, not a slug.
+  return meaningfulTitle(`${words[0]?.toUpperCase() ?? ""}${words.slice(1)}`);
 }
 
 function meaningfulTitle(value: string | null | undefined): string | null {
