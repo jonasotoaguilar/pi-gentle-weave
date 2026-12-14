@@ -1,5 +1,5 @@
 /**
- * Scoped provisional-cleanup wiring (PRD 4.5.1).
+ * Scoped cleanup wiring for delegated worktrees (PRD 4.5.1).
  *
  * The engine lives in `lib/cleanup/`: preview is non-destructive and lock-free, execution
  * revalidates every candidate, locks only around its own operation and never deletes sessions,
