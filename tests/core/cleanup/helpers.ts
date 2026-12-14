@@ -24,7 +24,7 @@ export interface AddCleanupWorkspaceOptions {
   baseRevision?: string | null;
   kind?: WorkspaceKind;
   lifecycle?: Lifecycle;
-  namingSource?: "provisional" | "manual" | "odd";
+  namingSource?: "manual" | "odd";
   provenance?: Provenance;
   parentWorkspaceId?: string | null;
   worktree?: boolean;
@@ -97,7 +97,7 @@ export async function setupCleanup(files?: CleanupFixtureFiles[]): Promise<Clean
       kind: options.kind ?? "root",
       provenance: options.provenance ?? "automatic",
       displayName: options.displayName ?? `workspace-${short}`,
-      namingSource: options.namingSource ?? "provisional",
+      namingSource: options.namingSource ?? "manual",
       path,
       branch,
       baseRevision: options.baseRevision === undefined ? base : options.baseRevision,

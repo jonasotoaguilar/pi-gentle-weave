@@ -113,27 +113,9 @@ describe("resolveWorkspaceName", () => {
       resolveWorkspaceName({
         manualName: "My Feature",
         odd: { path: "odd/tasks/pi-workspaces.md", title: "pi-workspaces" },
-        current: { displayName: "workspace-a82f", namingSource: "provisional" },
+        current: { displayName: "workspace-a82f", namingSource: "odd" },
       }),
     ).toEqual({ name: "My Feature", source: "manual", changed: true });
-  });
-
-  it("names a legacy provisional row from its ODD exactly once", () => {
-    const first = resolveWorkspaceName({
-      odd: { path: "odd/tasks/pi-workspaces.md", title: "pi-workspaces — build the extension" },
-      current: { displayName: "workspace-a82f", namingSource: "provisional" },
-    });
-    expect(first).toEqual({
-      name: "pi-workspaces-build-the-extension",
-      source: "odd",
-      changed: true,
-    });
-
-    const later = resolveWorkspaceName({
-      odd: { path: "odd/tasks/another.md", title: "Another ODD" },
-      current: { displayName: first.name, namingSource: "odd" },
-    });
-    expect(later).toEqual({ name: first.name, source: "odd", changed: false });
   });
 
   it("never renames a manual workspace automatically", () => {
@@ -152,15 +134,6 @@ describe("resolveWorkspaceName", () => {
         current: null,
       }),
     ).toEqual({ name: "pi-workspaces", source: "odd", changed: true });
-  });
-
-  it("keeps a legacy provisional name when the ODD identity yields no usable slug", () => {
-    expect(
-      resolveWorkspaceName({
-        odd: { path: "odd/tasks/日本語.md" },
-        current: { displayName: "workspace-a82f", namingSource: "provisional" },
-      }),
-    ).toEqual({ name: "workspace-a82f", source: "provisional", changed: false });
   });
 
   it("fails closed without any name source", () => {

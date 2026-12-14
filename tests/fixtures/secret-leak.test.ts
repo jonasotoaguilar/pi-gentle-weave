@@ -166,7 +166,7 @@ describe("diagnostics never leak file contents, journal payloads or environment 
       lifecycle: "active",
       creationState: "created",
       displayName: "worker",
-      namingSource: "provisional",
+      namingSource: "manual",
       path: "/fixtures/repo-worktrees/worker-1",
       previousPaths: [],
       branch: "workspace/worker",

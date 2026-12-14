@@ -1,17 +1,14 @@
 /**
  * Workspace naming precedence (PRD 4.3).
  *
- * Manual names always win and are never replaced automatically. New workspaces are named
- * at creation (manually or from their ODD) and never renamed automatically afterwards. The
- * one exception is a legacy row recorded with `namingSource: "provisional"` by an older
- * build: it stays readable, and its first ODD binding names it from that ODD exactly once.
+ * Manual names always win and are never replaced automatically. A workspace is named at
+ * creation, manually or from its ODD, and is never renamed automatically afterwards.
  */
 
 import { NamingError } from "./errors.ts";
 import { hasControlCharacter, slugify } from "./slug.ts";
 
-/** `"provisional"` is legacy-only: no producer writes it any more, but old rows carry it. */
-export type NamingSource = "provisional" | "manual" | "odd";
+export type NamingSource = "manual" | "odd";
 
 export interface OddIdentity {
   /** Repository-relative ODD path. */
@@ -51,14 +48,9 @@ export function resolveWorkspaceName(input: ResolveWorkspaceNameInput): Resolved
   }
 
   const odd = input.odd ?? null;
-  if (odd !== null && (current === null || current.namingSource === "provisional")) {
+  if (odd !== null && current === null) {
     const slug = oddIdentitySlug(odd);
-    if (slug !== "") {
-      return { name: slug, source: "odd", changed: current?.displayName !== slug };
-    }
-    if (current !== null) {
-      return { name: current.displayName, source: current.namingSource, changed: false };
-    }
+    if (slug !== "") return { name: slug, source: "odd", changed: true };
   }
 
   if (current !== null) {

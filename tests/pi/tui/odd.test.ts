@@ -65,7 +65,7 @@ async function workspace(options: WorkspaceOptions = {}): Promise<WorkspaceRecor
       kind: options.kind ?? "root",
       provenance: options.provenance ?? "automatic",
       displayName: name,
-      namingSource: options.namingSource ?? "provisional",
+      namingSource: options.namingSource ?? "manual",
       path,
       branch: `workspace/${name}`,
       ...(options.parentWorkspaceId === undefined

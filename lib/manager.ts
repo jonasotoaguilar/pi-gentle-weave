@@ -149,7 +149,6 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
 
 const FILTERS = [
   ["active", ["active"]],
-  ["provisional", ["provisional"]],
   ["suspended", ["suspended"]],
   ["archived or missing", ["archived", "missing"]],
 ] as const;
