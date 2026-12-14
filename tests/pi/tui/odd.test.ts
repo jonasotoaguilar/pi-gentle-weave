@@ -71,7 +71,7 @@ async function workspace(options: WorkspaceOptions = {}): Promise<WorkspaceRecor
         ? {}
         : { parentWorkspaceId: options.parentWorkspaceId }),
     }).id,
-    { lifecycle: options.lifecycle ?? "provisional" },
+    { lifecycle: options.lifecycle ?? "active" },
   );
   if (options.odd !== undefined) {
     if (options.odd.content !== null) {
@@ -202,30 +202,6 @@ describe("manager data loading", () => {
     const rendered = harness({ data }).render();
     expect(rendered).toContain("primary.md 2/3 tasks (current)");
     expect(rendered).toContain("secondary.md 1/2 tasks (current)");
-  });
-
-  it("reports retained ODD progress for an archived workspace as a historical snapshot", async () => {
-    const archived = await workspace({
-      name: "archived-work",
-      lifecycle: "archived",
-      odd: { path: "odd/tasks/old.md", content: ODD },
-    });
-
-    const data = await loadManagerData({
-      registry,
-      repositoryId,
-      sessionId: "s-current",
-      currentWorkspaceId: null,
-      now: () => now,
-      probeGit: false,
-    });
-
-    const row = data.workspaces.find((entry) => entry.id === archived.id);
-    expect(row?.odds[0]?.source).toBe("historical_snapshot");
-
-    const rendered = harness({ data, initial: { showInactive: true } }).render();
-    expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("1 active · H 1 hidden");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {

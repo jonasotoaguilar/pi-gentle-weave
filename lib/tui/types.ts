@@ -128,8 +128,6 @@ export interface ManagerData {
 }
 
 export interface ManagerViewState {
-  /** Show the paused, archived and missing workspaces instead of the live ones. */
-  showInactive: boolean;
   /** Projects opened in the all-projects view; every project starts folded. */
   expandedProjects?: readonly string[] | undefined;
   pane: Pane;
@@ -155,7 +153,6 @@ export interface CleanupActionResult extends ActionResult {
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
   /** Restore an archived workspace from its recorded branch and revision. */
-  restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;

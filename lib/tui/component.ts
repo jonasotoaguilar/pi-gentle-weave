@@ -89,7 +89,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   let data = options.data;
   const view: ManagerViewState = {
-    showInactive: false,
     pane: "workspaces",
     workspaceIndex: 0,
     sessionIndex: 0,
@@ -99,7 +98,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   };
   // Open on the workspace this session is in, even when the project's checkout leads the rail.
   const startIndex = visibleEntries(data, view, now()).entries.findIndex(
-    (entry) => (entry.kind === "managed" || entry.kind === "recovery") && entry.workspace.isCurrent,
+    (entry) => entry.kind === "managed" && entry.workspace.isCurrent,
   );
   if (options.initial?.workspaceIndex === undefined && startIndex > 0) {
     view.workspaceIndex = startIndex;
@@ -250,16 +249,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     return match(input, lower) || match(input, `shift+${lower}`);
   }
 
-  /** Swap the live workspaces for the paused, archived and missing ones, or back. */
-  function toggleHidden(): void {
-    view.showInactive = !view.showInactive;
-    view.workspaceIndex = 0;
-    view.sessionIndex = 0;
-    offsets.workspaces = 0;
-    offsets.sessions = 0;
-    changed();
-  }
-
   /**
    * Switch between the session's project and every project. Opening the panel reads one project;
    * the rest are fetched the first time this view asks for them, with a loading line on screen.
@@ -395,28 +384,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  /**
-   * Restore an archived workspace. A directory that no longer exists is recreated from the
-   * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
-   * message and never thrown.
-   */
-  function restoreAction(entry: ManagerEntry): void {
-    if (entry.kind !== "recovery") {
-      return;
-    }
-    const workspace = entry.workspace;
-    if (workspace.status !== "archived" || workspace.directoryExists) {
-      void runAction(() => actions.restoreWorkspace(workspace.id));
-      return;
-    }
-    startConfirm(
-      `Restore workspace ${workspace.displayName}? Its directory is recreated at ${workspace.path} from the recorded branch ${
-        workspace.branch ?? "detached"
-      } and revision; nothing is deleted and its sessions, ODD metadata and associations stay.`,
-      () => actions.restoreWorkspace(workspace.id),
-    );
-  }
-
   function toggleProject(entry: Extract<ManagerEntry, { kind: "project" }>): void {
     const open = view.expandedProjects ?? [];
     view.expandedProjects = entry.expanded
@@ -465,7 +432,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
    * that worktree alone. The checkout and the bound workspace are never candidates.
    */
   function deleteWorktreeAction(entry: ManagerEntry | null): void {
-    if (entry === null || (entry.kind !== "managed" && entry.kind !== "recovery")) return;
+    if (entry === null || entry.kind !== "managed") return;
     const workspace = entry.workspace;
     if (workspace.isPrimaryCheckout === true) {
       say(false, "the primary checkout is not a worktree; nothing to remove.");
@@ -553,10 +520,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       toggleAllProjects();
       return;
     }
-    if (pressedLetter(input, "H")) {
-      toggleHidden();
-      return;
-    }
     if (pressedLetter(input, "X")) {
       deleteWorktreeAction(entry);
       return;
@@ -575,10 +538,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
-        return;
-      }
-      if (entry.kind === "recovery") {
-        restoreAction(entry);
         return;
       }
       openAction(entry);
@@ -612,10 +571,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
-      return;
-    }
-    if (pressedLetter(input, "H")) {
-      toggleHidden();
       return;
     }
     if (pressedLetter(input, "C")) {

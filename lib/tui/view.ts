@@ -12,7 +12,6 @@
  */
 
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { isInactive } from "./status.ts";
 import type {
   ManagerData,
   ManagerStatus,
@@ -30,7 +29,6 @@ const COLUMN_GAP = "   ";
 export type ManagerEntry =
   | { kind: "project"; project: { id: string; name: string }; count: number; expanded: boolean }
   | { kind: "managed"; workspace: WorkspaceRow }
-  | { kind: "recovery"; workspace: WorkspaceRow }
   | { kind: "integration"; integration: PendingIntegrationRow };
 
 /** Structured list row, painted by the column once its width is known. */
@@ -188,11 +186,9 @@ export function currentProjectName(data: ManagerData): string | null {
 /** Counts the header states: what the list shows now and what is behind `H`. */
 export function listCounts(
   data: ManagerData,
-  view: Pick<ManagerViewState, "showInactive" | "allProjects">,
-): { shown: number; hidden: number } {
-  const scoped = inScope(data, view);
-  const hidden = scoped.filter((workspace) => isInactive(workspace.status)).length;
-  return { shown: scoped.length - hidden, hidden };
+  view: Pick<ManagerViewState, "allProjects">,
+): { shown: number } {
+  return { shown: inScope(data, view).length };
 }
 
 /**
@@ -201,7 +197,7 @@ export function listCounts(
  */
 export function visibleEntries(
   data: ManagerData,
-  view: Pick<ManagerViewState, "showInactive" | "allProjects" | "search" | "expandedProjects">,
+  view: Pick<ManagerViewState, "allProjects" | "search" | "expandedProjects">,
   now: number,
 ): EntryList {
   const entries: ManagerEntry[] = [];
@@ -228,14 +224,11 @@ export function visibleEntries(
 
   const search = (view.search ?? "").trim();
 
+  // Archived and suspended records are tombstones, not rows: only live workspaces are listed.
   const members = inScope(data, view).filter(
-    (workspace) =>
-      isInactive(workspace.status) === view.showInactive && matchesSearch(workspace, search),
+    (workspace) => workspace.status === "active" && matchesSearch(workspace, search),
   );
-  const entryFor = (workspace: WorkspaceRow): ManagerEntry =>
-    isInactive(workspace.status) && workspace.status !== "suspended"
-      ? { kind: "recovery", workspace }
-      : { kind: "managed", workspace };
+  const entryFor = (workspace: WorkspaceRow): ManagerEntry => ({ kind: "managed", workspace });
   const row = (workspace: WorkspaceRow): EntryRow => ({
     ...workspaceRow(workspace, now),
     ...(workspace.status === "missing" ? { tail: "missing" } : {}),
@@ -253,13 +246,7 @@ export function visibleEntries(
   ];
 
   if (members.length === 0) {
-    heading(
-      search !== ""
-        ? `no workspace matches "${search}"`
-        : view.showInactive
-          ? "nothing paused, archived or missing here · H goes back"
-          : "no active workspaces · N creates one",
-    );
+    heading(search !== "" ? `no workspace matches "${search}"` : "no active workspaces");
   } else if (view.allProjects) {
     const expanded = view.expandedProjects ?? [];
     for (const project of projectsOf(data)) {
@@ -299,7 +286,7 @@ export function visibleEntries(
     }
   }
 
-  if (!view.showInactive && data.integrations.length > 0) {
+  if (data.integrations.length > 0) {
     heading(`Pending integrations (${data.integrations.length})`);
     for (const integration of data.integrations) {
       push(
@@ -447,25 +434,14 @@ function bodyHeight(input: RenderInput): number {
  * The first line inside the frame: what the rail is, its scope, its counts and the way out. Said
  * once, so neither the frame title nor the legend repeats any of it.
  */
-function headerLine(
-  input: RenderInput,
-  width: number,
-  counts: { shown: number; hidden: number },
-): string {
+function headerLine(input: RenderInput, width: number, counts: { shown: number }): string {
   const { theme, data, view } = input;
   const scope = view.allProjects ? "all projects" : (currentProjectName(data) ?? "this project");
   const left =
     paint(theme, "accent", "✦ ") +
     theme.bold(paint(theme, "text", scope)) +
     paint(theme, "dim", " · ") +
-    paint(theme, "muted", `${counts.shown} active`) +
-    // The key sits where its fact is: a hidden count with no way to reach it is a dead end.
-    (counts.hidden === 0
-      ? ""
-      : `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", `${counts.hidden} hidden`)}`) +
-    (view.showInactive && counts.hidden > 0
-      ? `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", "back to active")}`
-      : "");
+    paint(theme, "muted", `${counts.shown} active`);
   const leave = "esc close";
   const room = width - visibleWidth(left);
   if (room <= leave.length + 2) return clip(left, width);
@@ -626,10 +602,7 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
     return lines;
   }
-  const workspace =
-    focused !== null && (focused.kind === "managed" || focused.kind === "recovery")
-      ? focused.workspace
-      : null;
+  const workspace = focused !== null && focused.kind === "managed" ? focused.workspace : null;
   if (workspace === null) {
     lines.push(paint(theme, "muted", "(select a workspace to see its conversations)"));
     return lines;
@@ -769,7 +742,6 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     if (focused.kind === "project") {
       return [focused.expanded ? "Enter fold" : "Enter open"];
     }
-    if (focused.kind === "recovery") return ["Enter restore"];
     const { workspace } = focused;
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
       return ["Enter sessions"];

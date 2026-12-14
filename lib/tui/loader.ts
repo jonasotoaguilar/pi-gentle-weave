@@ -91,7 +91,11 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     const baseRef = await defaultBranchRef(repository.primaryPath).catch(() => null);
     const roots = registry.workspaces
       .list({ repositoryId: repository.id, kind: "root" })
-      .filter((workspace) => workspace.creationState === "created")
+      // Archived and missing records are tombstones of worktrees that left the panel; only the
+      // ones that exist stay rows.
+      .filter(
+        (workspace) => workspace.creationState === "created" && workspace.lifecycle === "active",
+      )
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {

@@ -4,7 +4,6 @@
  * every list to every project, drawn as bordered sections.
  */
 
-import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { harness, managerData, workspaceRow } from "./helpers.ts";
 
@@ -40,8 +39,8 @@ const foreignPaused = workspaceRow({
   status: "suspended",
 });
 
-const HIDDEN = ["mine-paused", "mine-old", "mine-lost"];
-const LIVE = ["mine-one", "mine-two"];
+const _HIDDEN = ["mine-paused", "mine-old", "mine-lost"];
+const _LIVE = ["mine-one", "mine-two"];
 
 function data(overrides: Parameters<typeof managerData>[0] = {}) {
   return managerData({
@@ -146,116 +145,6 @@ describe("panel scope (S9)", () => {
     // The frame's own bottom edge starts at column 0; a nested box would be inset.
     expect(lines.filter((line) => /\s╰─+╯/.test(line))).toHaveLength(0);
   });
-
-  it("never lists a project that has nothing in the open list", async () => {
-    const view = harness({ data: data({ workspaces: [mine, foreignPaused] }) });
-    view.input("a");
-    await view.settle();
-    view.input("H");
-    expect(view.render()).not.toContain("this-project");
-  });
-});
-
-describe("hidden workspaces (S7)", () => {
-  it("opens on the live list and keeps suspended, archived and missing workspaces out of it", () => {
-    const view = harness({ data: data() });
-    expect(view.state().showInactive).toBe(false);
-    const rendered = view.render();
-    for (const name of LIVE) expect(rendered).toContain(name);
-    for (const name of HIDDEN) expect(rendered).not.toContain(name);
-  });
-
-  it("H shows the suspended, archived and missing workspaces together in the current scope", () => {
-    const view = harness({ data: data() });
-    view.input("H");
-    expect(view.state().showInactive).toBe(true);
-    const rendered = view.render();
-    for (const name of HIDDEN) expect(rendered).toContain(name);
-    for (const name of LIVE) expect(rendered).not.toContain(name);
-    expect(rendered).not.toContain("elsewhere-paused");
-  });
-
-  it("H again returns to the live list", () => {
-    const view = harness({ data: data() });
-    view.input("H");
-    view.input("H");
-    expect(view.state().showInactive).toBe(false);
-    const rendered = view.render();
-    expect(rendered).toContain("mine-one");
-    expect(rendered).not.toContain("mine-paused");
-  });
-
-  it("the header states the scope and both counts, and how to get back", () => {
-    const live = harness({ data: data() }).render();
-    expect(live).toContain("✦ this-project · 2 active · H 3 hidden");
-    expect(live).toContain("esc close");
-    expect(live).not.toContain("H back to active");
-
-    const hidden = harness({ data: data(), initial: { showInactive: true } }).render();
-    expect(hidden).toContain("✦ this-project · 2 active · H 3 hidden · H back to active");
-  });
-
-  it("says no hidden count when nothing is hidden", () => {
-    const rendered = harness({ data: data({ workspaces: [mine, mineToo] }) }).render();
-    expect(rendered).toContain("✦ this-project · 2 active");
-    expect(rendered).not.toContain("hidden");
-  });
-
-  it("never leaks a hidden row into the live list", () => {
-    const rendered = harness({ data: data() }).render();
-    for (const status of ["[suspended]", "[archived]", "[missing]"]) {
-      expect(rendered).not.toContain(status);
-    }
-  });
-
-  it("A keeps hidden mode and changes which project's hidden rows appear", async () => {
-    const view = harness({ data: data(), initial: { showInactive: true } });
-    expect(view.state().allProjects).toBe(false);
-    const mineOnly = view.render();
-    expect(mineOnly).toContain("mine-paused");
-    expect(mineOnly).toContain("mine-old");
-    expect(mineOnly).toContain("mine-lost");
-    expect(mineOnly).not.toContain("elsewhere-paused");
-
-    view.input("a");
-    await view.settle();
-    expect(view.state().showInactive).toBe(true);
-    expect(view.state().allProjects).toBe(true);
-    // Open this-project, walk past its three hidden rows to the other header, open that one too.
-    view.input("\r");
-    for (let step = 0; step < 4; step += 1) view.input("\u001b[B");
-    view.input("\r");
-    const wide = view.render();
-    expect(wide).toContain("mine-paused");
-    expect(wide).toContain("mine-old");
-    expect(wide).toContain("elsewhere-paused");
-    expect(wide).toContain("✦ all projects · 3 active · H 4 hidden · H back to active");
-
-    view.input("a");
-    expect(view.state().showInactive).toBe(true);
-    expect(view.render()).not.toContain("elsewhere-paused");
-    expect(view.render()).toContain("mine-paused");
-  });
-
-  it("the arrow keys no longer change the list; H does", () => {
-    const view = harness({ data: data() });
-    view.input("\x1b[C");
-    view.input("\x1b[D");
-    expect(view.state().showInactive).toBe(false);
-    expect(view.render()).not.toContain("mine-paused");
-    view.input("H");
-    expect(view.state().showInactive).toBe(true);
-  });
-
-  it("keeps the whole frame inside the width on both lists", () => {
-    for (const showInactive of [false, true]) {
-      for (const line of harness({ data: data(), initial: { showInactive, allProjects: true } })
-        .render(84)
-        .split("\n")) {
-        expect(visibleWidth(line)).toBeLessThanOrEqual(84);
-      }
-    }
-  });
 });
 
 describe("panel legend follows the selected row (S7)", () => {
@@ -279,33 +168,17 @@ describe("panel legend follows the selected row (S7)", () => {
     expect(text).not.toContain("externals");
   });
 
-  it("offers no lifecycle key on a suspended workspace either", () => {
-    const text = legend(harness({ data: data(), initial: { showInactive: true } }));
-    expect(text).not.toContain("[S]");
-    expect(text).not.toContain("[D]");
-  });
-
-  it("offers only restore on an archived or missing row", () => {
-    // The suspended row comes first in the hidden list; the archived row follows it.
-    const view = harness({ data: data(), initial: { showInactive: true } });
-    view.input("\x1b[B");
-    const text = legend(view);
-    expect(text).toContain("[Enter] restore");
-    for (const key of ["[S]", "[D]", "[R]"]) expect(text).not.toContain(key);
-  });
-
-  it("says what A does next: all projects, then this project only", () => {
+  it("says what A does next: all projects, then this project only", async () => {
     const view = harness({ data: data() });
     expect(legend(view)).toContain("[A] all projects");
     view.input("a");
+    await view.settle();
     expect(legend(view)).toContain("[A] this project");
   });
 
   it("stays short: at most eight key hints in the whole legend", () => {
-    for (const showInactive of [false, true]) {
-      const text = legend(harness({ data: data(), initial: { showInactive } }));
-      const hints = text.match(/\[[^\]]+\]\s[a-z]/g) ?? [];
-      expect(hints.length).toBeLessThanOrEqual(8);
-    }
+    const text = legend(harness({ data: data() }));
+    const hints = text.match(/\[[^\]]+\]\s[a-z]/g) ?? [];
+    expect(hints.length).toBeLessThanOrEqual(8);
   });
 });

@@ -106,10 +106,6 @@ export function fakeActions(
       calls.push(`discardIntegration:${id}`);
       return pick("discardIntegration");
     },
-    async restoreWorkspace(id) {
-      calls.push(`restoreWorkspace:${id}`);
-      return pick("restoreWorkspace");
-    },
     async resumeSession(id) {
       calls.push(`resumeSession:${id}`);
       return pick("resumeSession");

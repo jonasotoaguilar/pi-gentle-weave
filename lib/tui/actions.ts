@@ -18,7 +18,6 @@ import {
   releaseLease,
   takeLease,
 } from "../registry/index.ts";
-import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 
@@ -167,13 +166,6 @@ export function createManagerActions(
   }
 
   const actions: ManagerActions = {
-    async restoreWorkspace(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      const outcome = await restoreArchived(state, workspaceId);
-      return { ok: outcome.ok, message: outcome.message };
-    },
-
     /**
      * Takeover: the panel offers it only for a row another session holds and that session's
      * agent-status reports `idle`, and it never deletes a lease behind a live process. The

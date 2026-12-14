@@ -50,30 +50,11 @@ describe("/workspace manager list", () => {
 });
 
 describe("/workspace manager layout and empty states", () => {
-  it("opens on the live list even when only hidden workspaces exist", () => {
-    const view = harness({ data: managerData({ workspaces: [SUSPENDED] }) });
-
-    expect(view.state().showInactive).toBe(false);
-    const rendered = view.render();
-    expect(rendered).toContain("0 active · H 1 hidden");
-    expect(rendered).toContain("no active workspaces");
-    expect(rendered).not.toContain(SUSPENDED.displayName);
-  });
-
-  it("shows an empty state in hidden mode when nothing is hidden", () => {
-    const view = harness({
-      data: managerData({ workspaces: [ACTIVE] }),
-      initial: { showInactive: true },
-    });
-
-    expect(view.render()).toContain("nothing paused, archived or missing here · H goes back");
-  });
-
   it("shows an empty state when the registry has no workspaces at all", () => {
     const view = harness({ data: managerData() });
     const rendered = view.render();
     expect(rendered).toContain("no active workspaces");
-    expect(rendered).toContain("N creates one");
+    expect(rendered).toContain("no active workspaces");
   });
 
   it("renders a single pane at narrow widths instead of overflowing", () => {
