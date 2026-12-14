@@ -9,7 +9,6 @@
 import { WorkspaceNotFoundError } from "../lifecycle/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "../registry/index.ts";
-import type { PendingMove } from "../runtime.ts";
 import type { SessionAssociation, SessionId, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { errorMessage, pathExists } from "./paths.ts";
 
@@ -177,82 +176,4 @@ function refuseWith(reason: string): MoveConversationResult {
   return { moved: false, reason, association: null, contextEvent: null };
 }
 
-/** Block returned by the pending-move gate: ending the batch is the accepted turn end (I4). */
-export interface PendingMoveGateResult {
-  block: true;
-  reason: string;
-  terminate: true;
-}
-
-export interface PendingMoveGateInput {
-  pendingMove: PendingMove | null;
-  toolCallId: string;
-  /** Absolute path of the workspace the session is moving to; named in the one-line reason. */
-  targetPath: string;
-}
-
-/**
- * Gate for tool calls made while a session move is pending (I4): every call except the one that
- * recorded the move is blocked with `terminate: true`, so the turn ends at the current batch and
- * nothing else runs in the old workspace once a move is due.
- */
-export function gatePendingMoveToolCall(input: PendingMoveGateInput): PendingMoveGateResult | null {
-  if (input.pendingMove === null) return null;
-  if (input.toolCallId === input.pendingMove.toolCallId) return null;
-  return {
-    block: true,
-    terminate: true,
-    reason:
-      `pi-workspaces: the session is moving to ${input.targetPath}; ` +
-      "this tool call is blocked and the turn ends while the move finishes, then work continues in the new workspace.",
-  };
-}
-
 /** The workspace facts the moved messages name. */
-export interface MovedWorkspaceSummary {
-  displayName: string;
-  path: string;
-  branch: string | null;
-}
-
-/** The one user notice after a successful move (I5): always `info`, never `warning`. */
-export function movedNotice(input: { workspace: MovedWorkspaceSummary; oddPath: string | null }): {
-  kind: "info";
-  message: string;
-} {
-  const branch = input.workspace.branch ?? input.workspace.displayName;
-  const subject = input.oddPath ?? input.workspace.path;
-  return {
-    kind: "info",
-    message:
-      `pi-workspaces: moved to ${input.workspace.displayName} (${input.workspace.path}) ` +
-      `on branch ${branch} for ${subject}.`,
-  };
-}
-
-/**
- * The model-facing text of the moved custom message (I5): it states the new cwd, the branch and
- * the ODD location, and carries the stale-context wording of `staleContextNotice` so earlier
- * reads and absolute paths are not trusted after the move.
- */
-export function movedModelMessage(input: {
-  workspace: MovedWorkspaceSummary;
-  oddPath: string | null;
-  fromPath: string;
-  fromWorkspaceId?: string | undefined;
-  toWorkspaceId?: string | undefined;
-}): string {
-  const branch = input.workspace.branch ?? input.workspace.displayName;
-  const oddSubject = input.oddPath ?? input.workspace.path;
-  const stale = staleContextNotice({
-    fromWorkspaceId: input.fromWorkspaceId ?? input.toWorkspaceId ?? "primary",
-    toWorkspaceId: input.toWorkspaceId ?? input.fromWorkspaceId ?? input.workspace.displayName,
-    fromPath: input.fromPath,
-    toPath: input.workspace.path,
-  }).message;
-  return (
-    `pi-workspaces: the session moved to ${input.workspace.path} on branch ${branch}; ` +
-    `your working directory is now ${input.workspace.path} and the ODD file ${oddSubject} is there. ` +
-    `Continue working in the new workspace. ${stale}`
-  );
-}

@@ -39,9 +39,7 @@ import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
-import { createMoveSlot, dispatchPendingMove } from "../lib/routing.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
-import { gatePendingMoveToolCall } from "../lib/session/move.ts";
 import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -63,7 +61,6 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
-  const moveSlot = createMoveSlot();
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -191,13 +188,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         // The scan swallows its own failures; a host failure here changes nothing either.
       }
     }
-    if (!degraded()) {
-      dispatchPendingMove({
-        state,
-        slot: moveSlot,
-        send: (command) => host.sendUserMessage(command, { expandPromptTemplates: true }),
-      });
-    }
   });
 
   host.on("before_agent_start", (event, ctx) => {
@@ -237,21 +227,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state.toolTouched = true;
     if (event.toolName === "bash") state.bashTouched = true;
     renewLease(ctx);
-    // While a move is pending every call except the originating one is blocked with
-    // `terminate: true` (I4), so nothing else runs in the old workspace before the move.
-    if (state.pendingMove !== null) {
-      const targetPath =
-        state.registry?.workspaces.get(state.pendingMove.workspaceId)?.path ??
-        state.pendingMove.workspaceId;
-      const gate = gatePendingMoveToolCall({
-        pendingMove: state.pendingMove,
-        toolCallId: event.toolCallId,
-        targetPath,
-      });
-      if (gate !== null) return gate;
-    }
-    // The ODD route runs next: a handled call redirects the write before the tool runs and
-    // skips the guard for that call (I3); the resulting move switches at `agent_settled` (I4).
+    // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
+    // the tool runs, and the guard is skipped for that call.
     const routed = degraded()
       ? undefined
       : await routeOddWrite({
@@ -328,7 +305,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     };
   });
 
-  registerWorkspaceCommands(host, { state: () => state, moveSlot });
+  registerWorkspaceCommands(host, { state: () => state });
   host.registerTool(reconcileToolDefinition({ state: () => state }));
 
   return {

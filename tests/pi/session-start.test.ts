@@ -125,6 +125,67 @@ describe("session_start classification", () => {
     expect(allowed).toBeUndefined();
   });
 
+  it("blocks a plain write on main, and redirects an ODD write to its worktree instead", async () => {
+    const { pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const blocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "write",
+        toolCallId: "call-1",
+        input: { path: "src/a.ts", content: "x" },
+      },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toContain("cannot work directly on main");
+    expect(blocked?.reason).toContain("work in a worktree");
+
+    // An ODD is the exception: it is never written in main, it gets its own worktree.
+    const oddInput: Record<string, unknown> = { path: "odd/tasks/feature.md", content: "# F\n" };
+    const redirected = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-2", input: oddInput },
+      ctx,
+    );
+    expect(redirected).toBeUndefined();
+    const workspace = fixture.registry.workspaces.list()[0];
+    if (!workspace) throw new Error("the ODD worktree was not created");
+    expect(oddInput.path).toBe(join(workspace.path, "odd/tasks/feature.md"));
+  });
+
+  it("on another branch the checkout is writable and an ODD still goes to its worktree", async () => {
+    await git(fixture.repo, ["checkout", "-q", "-b", "fix/light"]);
+    const { pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const plain = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "write",
+        toolCallId: "call-1",
+        input: { path: "src/b.ts", content: "y" },
+      },
+      ctx,
+    );
+    expect(plain).toBeUndefined();
+
+    const oddInput: Record<string, unknown> = { path: "odd/tasks/other.md", content: "# O\n" };
+    await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-2", input: oddInput },
+      ctx,
+    );
+    const workspace = fixture.registry.workspaces.list()[0];
+    if (!workspace) throw new Error("the ODD worktree was not created");
+    expect(oddInput.path).toBe(join(workspace.path, "odd/tasks/other.md"));
+  });
+
   it("reports the missing-workspace recovery notice and refuses to write", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });
