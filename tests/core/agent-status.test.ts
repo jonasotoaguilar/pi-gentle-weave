@@ -2,7 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readAgentStatus, resolveAgentStatusConfigHome } from "../../lib/agent-status.ts";
+import {
+  listAgentStatusEntries,
+  readAgentStatus,
+  resolveAgentStatusConfigHome,
+} from "../../lib/agent-status.ts";
 
 const NOW = 1_700_000_000_000;
 let home: string;
@@ -26,6 +30,33 @@ async function statusFile(name: string, body: unknown): Promise<void> {
     "utf8",
   );
 }
+
+describe("listAgentStatusEntries", () => {
+  it("keeps one entry per file, so two sessions on the same cwd both survive", async () => {
+    await statusFile("a.json", {
+      state: "working",
+      pid: 10,
+      cwd,
+      session: "session-a",
+      updatedAt: new Date(NOW).toISOString(),
+    });
+    await statusFile("b.json", {
+      state: "idle",
+      pid: 11,
+      cwd,
+      session: "session-b",
+      updatedAt: new Date(NOW + 1).toISOString(),
+    });
+
+    const entries = listAgentStatusEntries({ configHome: home, now: NOW + 100 });
+
+    expect(entries.map((entry) => entry.sessionId).sort()).toEqual(["session-a", "session-b"]);
+    // The cwd-keyed map still keeps one per cwd, as workspace state wants.
+    expect(readAgentStatus({ configHome: home, now: NOW + 100 }).get(cwd)?.sessionId).toBe(
+      "session-b",
+    );
+  });
+});
 
 describe("readAgentStatus", () => {
   it("parses status files grouped by cwd realpath", async () => {

@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
+import { type AgentStatusEntry, listAgentStatusEntries, readAgentStatus } from "../agent-status.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
@@ -76,7 +76,12 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
   // loader counts them under their parent instead (S6).
   const statuses =
     input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
-  const live = liveSessionsIndex(statuses);
+  // Sessions live in their own files: keying by cwd would drop a second session on the same cwd.
+  const liveEntries =
+    input.agentStatus === undefined
+      ? listAgentStatusEntries({ configHome: input.configHome, now: input.now() })
+      : [...input.agentStatus.values()];
+  const live = liveSessionsIndex(statuses, liveEntries);
   const repositories = registry.repositories.list();
   const currentProject = repositories.filter((repository) => repository.id === repositoryId);
   // Opening the panel costs one project, not every project the registry has ever seen: the rest
@@ -207,7 +212,8 @@ function loadPrimaryCheckout(
     pendingMove: null,
     odds: [],
     sessions,
-    isCurrent: input.currentWorkspaceId === null,
+    // Current only when the session sits in the primary checkout of *this* project.
+    isCurrent: input.currentWorkspaceId === null && repository.id === input.repositoryId,
   };
 }
 
@@ -345,10 +351,11 @@ async function detectOddInWorktree(
 
 /** Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. */
 function liveSessionsIndex(
-  statuses: ReadonlyMap<string, AgentStatusEntry>,
+  _statuses: ReadonlyMap<string, AgentStatusEntry>,
+  entries: readonly AgentStatusEntry[],
 ): Map<string, AgentStatusEntry> {
   const live = new Map<string, AgentStatusEntry>();
-  for (const entry of statuses.values()) {
+  for (const entry of entries) {
     if (entry.sessionId === null) continue;
     if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
     live.set(entry.sessionId, entry);
