@@ -173,8 +173,10 @@ describe("/workspace manager focus and action bar", () => {
 
     const rendered = view.render();
     expect(rendered).toContain("Workspaces");
-    expect(rendered).toContain(`▸ ● ${ACTIVE.displayName}`);
-    expect(rendered).not.toContain("▸ ● second");
+    // ACTIVE is the current row, marked by the accent and never by a word in its name.
+    expect(rendered).toContain(`▸ ○ ${ACTIVE.displayName}`);
+    expect(rendered).not.toContain("· current");
+    expect(rendered).not.toContain("▸ ○ second");
   });
 
   it("never mutates state on selection alone and leaves the manager open", async () => {

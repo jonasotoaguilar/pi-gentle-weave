@@ -79,6 +79,7 @@ async function load(
       pid: number | null;
       cwd: string;
       taskTitle: string | null;
+      sessionId: string | null;
       updatedAt: number;
     }
   >,
@@ -156,6 +157,7 @@ describe("panel loader ODD rows", () => {
       pid: 123,
       cwd: realpathSync(busy.path),
       taskTitle: null,
+      sessionId: null,
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(busy.path), entry]]));
@@ -180,6 +182,7 @@ describe("panel loader ODD rows", () => {
       pid: process.pid,
       cwd: realpathSync(root.path),
       taskTitle: null,
+      sessionId: null,
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(root.path), entry]]));

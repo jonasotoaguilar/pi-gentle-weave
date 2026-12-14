@@ -12,7 +12,7 @@ import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
 import { statusFacts } from "../git/status.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
-import { getLease } from "../registry/index.ts";
+import { getLease, isProcessAlive } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
@@ -71,6 +71,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
   // loader counts them under their parent instead (S6).
   const statuses =
     input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
+  const live = liveSessionsIndex(statuses);
   const repositories = registry.repositories.list();
   const ordered = [
     ...repositories.filter((repository) => repository.id === repositoryId),
@@ -85,9 +86,9 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
-      rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses));
+      rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses, live));
     }
-    rows.push(loadPrimaryCheckout(input, registry, repository, statuses));
+    rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -145,6 +146,7 @@ function loadPrimaryCheckout(
   registry: Registry,
   repository: { id: string; primaryPath: string; createdAt: number },
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  live: ReadonlyMap<string, AgentStatusEntry>,
 ): WorkspaceRow {
   const sessions: SessionRow[] = [];
   for (const session of registry.sessions.list({ repositoryId: repository.id })) {
@@ -152,6 +154,7 @@ function loadPrimaryCheckout(
     sessions.push({
       id: session.id,
       name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      ...liveFacts(live, session.id),
       lastActivityAt: session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,
@@ -173,6 +176,7 @@ function loadPrimaryCheckout(
     oddTitle: null,
     delegationCount: 0,
     agentState: statuses.get(realpathOrSelf(repository.primaryPath))?.state ?? "idle",
+    open: liveEntry(statuses, repository.primaryPath) !== null,
     leaseOwnerSessionId: null,
     takeoverIdle: false,
     status: "active",
@@ -191,20 +195,46 @@ function loadPrimaryCheckout(
   };
 }
 
+/** The Gentle Shell status entry for a directory when its Pi process is alive, or null. */
+function liveEntry(
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+  directory: string,
+): AgentStatusEntry | null {
+  const entry = statuses.get(realpathOrSelf(directory));
+  if (entry === undefined) return null;
+  if (entry.pid !== null && !isProcessAlive(entry.pid)) return null;
+  return entry;
+}
+
+/** Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. */
+function liveSessionsIndex(
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): Map<string, AgentStatusEntry> {
+  const live = new Map<string, AgentStatusEntry>();
+  for (const entry of statuses.values()) {
+    if (entry.sessionId === null) continue;
+    if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    live.set(entry.sessionId, entry);
+  }
+  return live;
+}
+
 async function loadWorkspace(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
   repositoryId: string,
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  live: ReadonlyMap<string, AgentStatusEntry>,
 ): Promise<WorkspaceRow> {
   const status = workspaceStatus(workspace);
   const isCurrent = workspace.id === input.currentWorkspaceId;
   const odds = await loadOddRows(workspace);
-  const sessions = loadSessions(input, registry, workspace, isCurrent, odds);
+  const sessions = loadSessions(input, registry, workspace, isCurrent, odds, live);
   const dirty = await readDirty(input, workspace);
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
+  const open = liveEntry(statuses, workspace.path) !== null;
 
   return {
     id: workspace.id,
@@ -213,6 +243,7 @@ async function loadWorkspace(
     oddTitle: oddTitle(workspace),
     delegationCount: delegationCount(registry, workspace),
     agentState,
+    open,
     leaseOwnerSessionId: lease?.ownerSessionId ?? null,
     takeoverIdle:
       lease !== null && lease.ownerSessionId !== input.sessionId && agentState === "idle",
@@ -278,12 +309,25 @@ function oddTitle(workspace: WorkspaceRecord): string | null {
   return stem === "" ? null : stem;
 }
 
+function liveFacts(
+  live: ReadonlyMap<string, AgentStatusEntry>,
+  sessionId: string,
+): { open: boolean; live: "working" | "blocked" | null } {
+  const entry = live.get(sessionId);
+  if (entry === undefined) return { open: false, live: null };
+  return {
+    open: true,
+    live: entry.state === "working" || entry.state === "blocked" ? entry.state : null,
+  };
+}
+
 function loadSessions(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
   isCurrent: boolean,
   odds: WorkspaceRow["odds"],
+  live: ReadonlyMap<string, AgentStatusEntry>,
 ): SessionRow[] {
   const seen = new Set<string>();
   const rows: SessionRow[] = [];
@@ -297,6 +341,7 @@ function loadSessions(
     rows.push({
       id: session.id,
       name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      ...liveFacts(live, session.id),
       lastActivityAt: session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,

@@ -57,7 +57,12 @@ const UNAVAILABLE: ActionResult = {
 export interface ManagerControls {
   resume(sessionFile: string, label: string): void;
   startConversation(workspaceId: string, displayName: string): void;
+  /** False while a turn is running: the panel reads fine, switching conversations has to wait. */
+  canSwitch?: (() => boolean) | undefined;
 }
+
+export const SWITCH_WHILE_BUSY =
+  "pi-workspaces: a turn is running; finish or stop it before switching conversations. The panel stays open for everything else.";
 
 export function createManagerActions(
   state: RuntimeState,
@@ -155,6 +160,13 @@ export function createManagerActions(
           provenance: "manual",
         });
         if (controls !== undefined) {
+          if (controls.canSwitch?.() === false) {
+            // The workspace exists now; saying so matters more than the switch that must wait.
+            return {
+              ok: true,
+              message: `created workspace ${created.displayName} at ${created.path}; it will open once the running turn finishes.`,
+            };
+          }
           controls.startConversation(created.id, created.displayName);
           return {
             ok: true,
@@ -343,6 +355,7 @@ export function createManagerActions(
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
       if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       const session = registry.sessions.get(sessionId);
       if (session === null) {
         return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
@@ -368,6 +381,7 @@ export function createManagerActions(
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
       if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       const workspace = registry.workspaces.get(workspaceId);
       if (workspace === null) {
         return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };

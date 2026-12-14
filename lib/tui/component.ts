@@ -632,6 +632,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "this is the conversation you are in; nothing to resume.");
         return;
       }
+      if (session.open === true) {
+        say(
+          false,
+          "another Pi has that conversation open; finish it there before resuming it here.",
+        );
+        return;
+      }
       startSwitch(() => actions.resumeSession(session.id));
       return;
     }
@@ -642,6 +649,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       if (session.isCurrent) {
         say(false, "this is the conversation you are in; it cannot be deleted here.");
+        return;
+      }
+      if (session.open === true) {
+        say(false, "another Pi has that conversation open; close it there before deleting it.");
         return;
       }
       startConfirm(

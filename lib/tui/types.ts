@@ -37,6 +37,10 @@ export interface SessionOddView {
 export interface SessionRow {
   id: string;
   name: string;
+  /** Another live Pi is running this conversation; its state is why the dot turns orange. */
+  live?: "working" | "blocked" | null;
+  /** Another live Pi has this conversation open, idle or not: it cannot be resumed or deleted. */
+  open?: boolean;
   lastActivityAt: number;
   odd: SessionOddView;
   isCurrent: boolean;
@@ -56,7 +60,9 @@ export interface WorkspaceRow {
   oddTitle?: string | null;
   /** Delegated sub-workspaces summarised under this row instead of listed (S6). */
   delegationCount?: number;
-  /** Gentle Shell agent state for the row's cwd, matched by realpath; idle without a status file. */
+  /** A live Pi has this workspace open (any state): the row's dot says so, and nothing else. */
+  open?: boolean;
+  /** Gentle Shell agent state for the row's cwd, matched by realpath. Kept for callers that ask. */
   agentState?: AgentState;
   /** Session holding the writer lease, or null when no lease is held. */
   leaseOwnerSessionId?: string | null;

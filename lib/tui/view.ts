@@ -38,6 +38,8 @@ export interface EntryRow {
   role: Parameters<ManagerTheme["fg"]>[0];
   name: string;
   tail: string;
+  /** The current row: marked by the accent colour, never by a word at the end of its name. */
+  current?: boolean;
 }
 
 export interface EntryLine {
@@ -107,14 +109,14 @@ const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"] }> = {
  * rows loaded before agent state existed fall back to the lifecycle glyph.
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
-  // The project's own checkout is not a worktree: it carries the checkout glyph, not an agent state.
+  // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
   if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: "accent" };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
-  if (workspace.agentState !== undefined)
-    return AGENT_GLYPH[workspace.agentState] ?? ROW_GLYPH[workspace.status];
-  return ROW_GLYPH[workspace.status];
+  // One fact, not a state machine: a live Pi has it open (orange accent) or nobody does.
+  if (workspace.open === true) return { glyph: "●", role: "accent" };
+  return { glyph: "○", role: "muted" };
 }
 
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
@@ -123,7 +125,10 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
   return {
     glyph,
     role,
-    name: workspace.isCurrent ? `${label} · current` : label,
+    name: label,
+    // The accent is the whole marker: a row that says "current" in words repeats what the colour
+    // and the glyph already carry.
+    current: workspace.isCurrent,
     tail: formatAge(now, workspace.lastActivityAt),
   };
 }
@@ -501,7 +506,7 @@ function clip(text: string, width: number, ellipsis = "…"): string {
 function listRow(
   theme: ManagerTheme,
   width: number,
-  row: { glyph: string; role: Role; name: string; tail: string },
+  row: { glyph: string; role: Role; name: string; tail: string; current?: boolean },
   selected: boolean,
 ): string {
   const room = Math.max(1, width - 2);
@@ -510,7 +515,10 @@ function listRow(
   const name = clip(row.name, Math.max(1, room - 2 - tailWidth));
   const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(tail));
   const glyph = paint(theme, row.role, row.glyph);
-  const label = selected ? theme.bold(paint(theme, "text", name)) : paint(theme, "text", name);
+  const labelRole = row.current === true ? "accent" : "text";
+  const label = selected
+    ? theme.bold(paint(theme, labelRole, name))
+    : paint(theme, labelRole, name);
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
   const fill = " ".repeat(Math.max(0, width - 4 - visibleWidth(name) - gap - visibleWidth(tail)));
@@ -600,7 +608,6 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   // Only the states that change a decision: a clean tree and an unreadable one say nothing the
   // user acts on, and silence is cheaper than `clean` on every workspace.
   const dirty = workspace.dirty === true ? "uncommitted changes" : null;
-  const stateWord = workspace.agentState ?? workspace.status;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
   if (workspace.isPrimaryCheckout === true) {
     lines.push(
@@ -608,13 +615,9 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
-  } else if (workspace.status !== "archived") {
-    // An archived workspace has no live directory: the header already says what it is.
-    lines.push(
-      `${paint(theme, state.role, state.glyph)} ${stateWord}${
-        dirty === null ? "" : paint(theme, "warning", ` · ${dirty}`)
-      }`,
-    );
+  } else if (dirty !== null && workspace.status !== "archived") {
+    // Only what changes a decision: an idle or working word says nothing the dot does not.
+    lines.push(paint(theme, "warning", dirty));
   }
   if ((workspace.delegationCount ?? 0) > 0) {
     const count = workspace.delegationCount ?? 0;
@@ -694,13 +697,15 @@ function sessionLine(
 ): string {
   const { view, theme, now } = input;
   const selected = view.pane === "sessions" && selectedSessionId === session.id;
-  const name = session.isCurrent ? `${session.name} · current` : session.name;
+  // The blue dot is the whole marker; the word "current" repeated it in every row.
+  const name = session.name;
   return listRow(
     theme,
     width,
     {
-      glyph: session.isCurrent ? "●" : "·",
-      role: session.isCurrent ? "success" : "dim",
+      // Blue: the conversation you are in. Orange: another live Pi has it open. Hollow: closed.
+      glyph: session.isCurrent || session.open === true ? "●" : "○",
+      role: session.isCurrent ? "accent" : session.open === true ? "warning" : "muted",
       name,
       // The ODD belongs to the worktree and the header already states it: repeating it on every
       // conversation inside that worktree says the same fact N times.
@@ -720,8 +725,9 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
       focused === null || focused.kind === "integration"
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
-    const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
-    const remove = selected !== null && !selected.isCurrent ? ["X delete"] : [];
+    const usable = selected !== null && !selected.isCurrent && selected.open !== true;
+    const resume = usable ? ["Enter resume"] : [];
+    const remove = usable ? ["X delete"] : [];
     return [[...resume, ...remove, "N new", "Tab back"].join(" · ")];
   }
   const general = [

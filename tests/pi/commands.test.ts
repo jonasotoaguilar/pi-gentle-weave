@@ -54,17 +54,19 @@ describe("workspace command surface", () => {
     expect([...pi.commands.keys()]).toEqual(["workspace", "workspace-status"]);
   });
 
-  it("alt+e runs /workspace, and waits while a turn is running", async () => {
+  it("alt+e runs /workspace even while a turn is running: looking never waits", async () => {
     const { pi, ctx } = await startInPrimary();
     const shortcut = pi.shortcuts.get("alt+e");
     expect(shortcut).toBeDefined();
 
     shortcut?.handler({ ...ctx, isIdle: () => false });
-    expect(pi.userMessages).toEqual([]);
-    expect(ctx.notifications.at(-1)?.message).toContain("wait for the current turn");
-
     shortcut?.handler({ ...ctx, isIdle: () => true });
-    expect(pi.userMessages).toEqual([{ text: "/workspace", expandPromptTemplates: true }]);
+
+    // Both presses reach the manager; the busy refusal lives in the two switching actions.
+    expect(pi.userMessages).toEqual([
+      { text: "/workspace", expandPromptTemplates: true },
+      { text: "/workspace", expandPromptTemplates: true },
+    ]);
   });
 
   it("/workspace-status prints the diagnostics report and changes nothing", async () => {

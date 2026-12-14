@@ -126,13 +126,8 @@ export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void
   host.registerShortcut?.("alt+e", {
     description: "Open the pi-workspaces manager",
     handler: (ctx) => {
-      if (ctx.isIdle?.() === false) {
-        ctx.ui.notify(
-          "pi-workspaces: wait for the current turn to finish before opening /workspace.",
-          "info",
-        );
-        return;
-      }
+      // Looking never waits for the turn. The manager refuses the two actions that would replace
+      // the conversation while one is running, and nothing else needs the host to be idle.
       host.sendUserMessage("/workspace", { expandPromptTemplates: true });
     },
   });
