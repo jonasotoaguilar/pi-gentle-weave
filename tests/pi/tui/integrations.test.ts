@@ -25,7 +25,7 @@ function withPending() {
 }
 
 describe("/workspace pending integrations group", () => {
-  it("lists a retained result on the Active tab, and selection alone touches nothing", async () => {
+  it("lists a retained result in the live list, and selection alone touches nothing", async () => {
     const view = harness({ data: withPending() });
 
     expect(view.render()).toContain("Pending integrations (1)");
@@ -34,7 +34,7 @@ describe("/workspace pending integrations group", () => {
     view.input(KEY.down);
     await view.settle();
     expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("I integrate · X discard");
+    expect(view.render()).toContain("[I] integrate · [X] discard");
   });
 
   it("I inspects the retained result, confirms, then integrates it", async () => {

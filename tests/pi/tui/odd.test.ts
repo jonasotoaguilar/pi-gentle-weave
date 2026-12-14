@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExternalWorktree } from "../../../lib/lifecycle/index.ts";
 import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
 import { loadManagerData, workspaceStatus } from "../../../lib/tui/index.ts";
 import type { WorkspaceRecord } from "../../../lib/types.ts";
@@ -93,8 +92,6 @@ function associate(sessionId: string, workspaceId: string, cwd: string): void {
   registry.associations.append({ sessionId, workspaceId, cwd });
 }
 
-const noExternals = async (): Promise<ExternalWorktree[]> => [];
-
 describe("workspace status classification", () => {
   it("shows a live workspace as active however it was created", async () => {
     const manual = await workspace({ name: "manual-empty", provenance: "manual" });
@@ -129,7 +126,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: identified.id,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     const row = data.workspaces.find((entry) => entry.id === identified.id);
@@ -164,7 +160,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: missing.id,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     const row = data.workspaces.find((entry) => entry.id === missing.id);
@@ -196,7 +191,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: identified.id,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     const row = data.workspaces.find((entry) => entry.id === identified.id);
@@ -224,15 +218,14 @@ describe("manager data loading", () => {
       currentWorkspaceId: null,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     const row = data.workspaces.find((entry) => entry.id === archived.id);
     expect(row?.odds[0]?.source).toBe("historical_snapshot");
 
-    const rendered = harness({ data, initial: { tab: "archived" } }).render();
+    const rendered = harness({ data, initial: { showInactive: true } }).render();
     expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("Archived 1");
+    expect(rendered).toContain("0 active · 1 hidden");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {
@@ -251,7 +244,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: identified.id,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     const row = data.workspaces.find((entry) => entry.id === identified.id);
@@ -265,19 +257,8 @@ describe("manager data loading", () => {
     expect(old?.odd.text).toContain("unknown");
   });
 
-  it("lists managed workspaces without sessions and exposes sessionless external worktrees", async () => {
+  it("lists managed workspaces without sessions", async () => {
     const empty = await workspace({ name: "manual-empty", provenance: "manual" });
-    const external: ExternalWorktree = {
-      repositoryId,
-      provenance: "external",
-      // Short and fixed: this is rendering data, and the panel truncates a path that does not fit,
-      // which would make the assertion below depend on how long the machine's temp directory is.
-      path: "/piw/external-sessionless",
-      adminDir: "/piw/external-admin",
-      branch: "spike",
-      head: "0123456",
-      detached: false,
-    };
 
     const data = await loadManagerData({
       registry,
@@ -286,18 +267,14 @@ describe("manager data loading", () => {
       currentWorkspaceId: null,
       now: () => now,
       probeGit: false,
-      externalWorktrees: async () => [external],
     });
 
     const row = data.workspaces.find((entry) => entry.id === empty.id);
     expect(row?.sessionCount).toBe(0);
     expect(row?.sessions).toEqual([]);
-    expect(data.externals.map((entry) => entry.path)).toContain(external.path);
 
     const view = harness({ data: managerData(data) });
     expect(view.render()).toContain(empty.displayName);
-    view.input("\x1b[C"); // the External tab
-    expect(view.render()).toContain(external.path);
   });
 
   it("never includes worker or verify child worktrees", async () => {
@@ -312,7 +289,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: root.id,
       now: () => now,
       probeGit: false,
-      externalWorktrees: noExternals,
     });
 
     expect(data.workspaces.map((entry) => entry.displayName)).toEqual(["root-work"]);
@@ -349,7 +325,6 @@ describe("manager data loading", () => {
       currentWorkspaceId: null,
       now: () => now,
       probeGit: false,
-      externalWorktrees: async () => [],
     });
 
     expect(data.integrations.map((row) => row.id)).toEqual([pending.id]);

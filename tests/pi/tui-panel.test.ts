@@ -59,7 +59,7 @@ describe("panel ODD rows and agent state glyphs", () => {
   it("does not repeat the agent state in the footer legend", () => {
     const bar = actionBar(
       {
-        tab: "active",
+        showInactive: false,
         pane: "workspaces",
         workspaceIndex: 0,
         sessionIndex: 0,
@@ -74,21 +74,6 @@ describe("panel ODD rows and agent state glyphs", () => {
 });
 
 describe("panel legend offers only usable keys", () => {
-  it("offers no workspace operations on an external row", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [workspaceRow({})],
-        externals: [{ path: "/tmp/ext", branch: "spike", detached: false }],
-      }),
-    });
-    view.input("\x1b[C"); // the External tab; its first row is selected
-    const rendered = view.render();
-    expect(rendered).toContain("A all projects");
-    expect(rendered).not.toContain("R rename");
-    expect(rendered).not.toContain("D archive");
-    expect(rendered).not.toContain("Enter open");
-  });
-
   it("offers restore, not suspend/rename/archive, on a recovery row", () => {
     const view = harness({
       data: managerData({
@@ -97,12 +82,12 @@ describe("panel legend offers only usable keys", () => {
           workspaceRow({ id: "ws-old", displayName: "archived-ws", status: "archived" }),
         ],
       }),
-      initial: { tab: "archived" },
+      initial: { showInactive: true },
     });
     const rendered = view.render();
-    expect(rendered).toContain("Enter restore");
-    expect(rendered).not.toContain("D archive");
-    expect(rendered).not.toContain("R rename");
+    expect(rendered).toContain("[Enter] restore");
+    expect(rendered).not.toContain("[D] archive");
+    expect(rendered).not.toContain("[R] rename");
   });
 
   it("offers takeover instead of open on an idle-held row", () => {
@@ -115,8 +100,8 @@ describe("panel legend offers only usable keys", () => {
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     const rendered = view.render();
-    expect(rendered).toContain("Enter take over");
-    expect(rendered).not.toContain("Enter open");
+    expect(rendered).toContain("[Enter] take over");
+    expect(rendered).not.toContain("[Enter] open");
   });
 });
 

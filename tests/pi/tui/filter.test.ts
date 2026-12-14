@@ -26,11 +26,11 @@ const MANUAL_UNNAMED = workspaceRow({
 });
 
 describe("/workspace manager list", () => {
-  it("shows a manually created unnamed workspace as Active", () => {
+  it("shows a manually created unnamed workspace in the live list", () => {
     const view = harness({ data: managerData({ workspaces: [MANUAL_UNNAMED] }) });
 
     const rendered = view.render();
-    expect(rendered).toContain("Active 1");
+    expect(rendered).toContain("1 active");
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
   });
 
@@ -42,68 +42,31 @@ describe("/workspace manager list", () => {
     expect(rendered).toContain("none yet");
   });
 
-  it("keeps suspended workspaces out of the Active tab", () => {
+  it("keeps suspended workspaces out of the live list", () => {
     const rendered = harness({ data: managerData({ workspaces: [ACTIVE, SUSPENDED] }) }).render();
     expect(rendered).toContain(ACTIVE.displayName);
     expect(rendered).not.toContain(SUSPENDED.displayName);
   });
 });
 
-describe("/workspace manager external worktrees", () => {
-  const EXTERNAL = { path: "/tmp/external-sessionless", branch: "spike", detached: false };
-  const RIGHT = "\x1b[C";
-
-  it("keeps unmanaged external worktrees on their own tab, read-only", () => {
-    const view = harness({
-      data: managerData({ workspaces: [ACTIVE], externals: [EXTERNAL] }),
-    });
-    expect(view.render()).not.toContain(EXTERNAL.path);
-
-    view.input(RIGHT);
-    expect(view.state().tab).toBe("external");
-    const rendered = view.render();
-    expect(rendered).toContain(EXTERNAL.path);
-    expect(rendered).toContain("not tracked");
-  });
-
-  it("never shows worker or verify child worktrees", () => {
-    const view = harness({
-      data: managerData({ workspaces: [ACTIVE], externals: [EXTERNAL] }),
-    });
-    view.input(RIGHT);
-
-    const rendered = view.render();
-    expect(rendered).not.toContain("[worker]");
-    expect(rendered).not.toContain("[verify]");
-  });
-
-  it("explains when external worktrees could not be enumerated", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [ACTIVE],
-        externalStatus: "external worktrees are unavailable: git worktree list failed",
-      }),
-    });
-    view.input(RIGHT);
-
-    expect(view.render()).toContain("external worktrees are unavailable");
-  });
-});
-
 describe("/workspace manager layout and empty states", () => {
-  it("opens on the first tab that has workspaces", () => {
+  it("opens on the live list even when only hidden workspaces exist", () => {
     const view = harness({ data: managerData({ workspaces: [SUSPENDED] }) });
 
-    expect(view.state().tab).toBe("suspended");
+    expect(view.state().showInactive).toBe(false);
+    const rendered = view.render();
+    expect(rendered).toContain("0 active · 1 hidden");
+    expect(rendered).toContain("no active workspaces");
+    expect(rendered).not.toContain(SUSPENDED.displayName);
   });
 
-  it("shows an empty state when the open tab has nothing", () => {
+  it("shows an empty state in hidden mode when nothing is hidden", () => {
     const view = harness({
-      data: managerData({ workspaces: [SUSPENDED] }),
-      initial: { tab: "active" },
+      data: managerData({ workspaces: [ACTIVE] }),
+      initial: { showInactive: true },
     });
 
-    expect(view.render()).toContain("no active workspaces");
+    expect(view.render()).toContain("nothing paused, archived or missing here · H goes back");
   });
 
   it("shows an empty state when the registry has no workspaces at all", () => {
@@ -187,18 +150,25 @@ describe("/workspace manager focus and action bar", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 
     const workspacesBar = view.render();
-    for (const hint of ["Enter open", "R rename", "S suspend", "D archive", "N new", "C cleanup"]) {
+    for (const hint of [
+      "[Enter] open",
+      "[R] rename",
+      "[S] suspend",
+      "[D] archive",
+      "[N] new",
+      "[C] cleanup",
+    ]) {
       expect(workspacesBar).toContain(hint);
     }
 
     view.input("\t");
     expect(view.state().pane).toBe("sessions");
     const sessionsBar = view.render();
-    expect(sessionsBar).toContain("N new");
-    expect(sessionsBar).toContain("Enter resume");
-    expect(sessionsBar).toContain("R rename");
-    expect(sessionsBar).not.toContain("C cleanup");
-    expect(sessionsBar).not.toContain("D archive");
+    expect(sessionsBar).toContain("[N] new");
+    expect(sessionsBar).toContain("[Enter] resume");
+    expect(sessionsBar).toContain("[R] rename");
+    expect(sessionsBar).not.toContain("[C] cleanup");
+    expect(sessionsBar).not.toContain("[D] archive");
   });
 
   it("marks the focused pane and the selected row", () => {

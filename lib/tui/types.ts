@@ -17,14 +17,7 @@ export type ManagerStatus = "active" | "suspended" | "archived" | "missing";
 /** Cleanup scope: the current project or every project in the durable registry. */
 export type CleanupScope = "project" | "global";
 
-/**
- * The list the panel shows. Live work is the default; everything that is paused, retired or not
- * ours sits behind its own tab so it never competes with it. Archived covers missing too.
- */
-export type Tab = "active" | "suspended" | "archived" | "external";
-
-export const TABS: readonly Tab[] = ["active", "suspended", "archived", "external"];
-
+/** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
 
 /** ODD progress shown for a workspace: current shared progress or a retained snapshot. */
@@ -82,13 +75,6 @@ export interface WorkspaceRow {
   isCurrent: boolean;
 }
 
-/** An unmanaged Git worktree. Visible only after the independent `A` toggle. */
-export interface ExternalRow {
-  path: string;
-  branch: string | null;
-  detached: boolean;
-}
-
 /**
  * A retained worker result still waiting for the parent's decision (S12). Integrating and
  * discarding are the same two actions the `workspace_reconcile` tool exposes.
@@ -119,17 +105,15 @@ export interface ManagerData {
   sessionId: string;
   loadedAt: number;
   workspaces: readonly WorkspaceRow[];
-  externals: readonly ExternalRow[];
-  /** Retained results awaiting a decision, shown on the Active tab whatever the scope. */
+  /** Retained results awaiting a decision, shown whatever the scope. */
   integrations: readonly PendingIntegrationRow[];
-  /** Why the external list could not be produced, if it could not. */
-  externalStatus: string | null;
   /** Set when the manager cannot show live data; the view renders it as a readable message. */
   unavailable: string | null;
 }
 
 export interface ManagerViewState {
-  tab: Tab;
+  /** Show the paused, archived and missing workspaces instead of the live ones. */
+  showInactive: boolean;
   pane: Pane;
   workspaceIndex: number;
   sessionIndex: number;

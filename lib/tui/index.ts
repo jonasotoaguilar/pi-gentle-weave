@@ -20,11 +20,10 @@ export {
   UNKNOWN_ODD,
   workspaceOddPaths,
 } from "./odd.ts";
-export { tabOf, workspaceStatus } from "./status.ts";
+export { isInactive, workspaceStatus } from "./status.ts";
 export type {
   ActionResult,
   CleanupActionResult,
-  ExternalRow,
   ManagerActions,
   ManagerComponent,
   ManagerComponentFactory,
@@ -40,10 +39,8 @@ export type {
   Pane,
   SessionOddView,
   SessionRow,
-  Tab,
   WorkspaceRow,
 } from "./types.ts";
-export { TABS } from "./types.ts";
 export type { EntryLine, EntryList, ManagerEntry, RenderInput } from "./view.ts";
 export {
   actionBar,

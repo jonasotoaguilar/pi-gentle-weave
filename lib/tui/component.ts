@@ -21,11 +21,9 @@ import type {
   SessionRow,
 } from "./types.ts";
 import {
-  adjacentTab,
   DEFAULT_VIEWPORT,
   frameLines,
   frameTitle,
-  initialTab,
   type ManagerEntry,
   renderManager,
   scrollOffset,
@@ -85,7 +83,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   let data = options.data;
   const view: ManagerViewState = {
-    tab: initialTab(options.data),
+    showInactive: false,
     pane: "workspaces",
     workspaceIndex: 0,
     sessionIndex: 0,
@@ -109,7 +107,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "external" || entry.kind === "integration") return null;
+    if (entry === null || entry.kind === "integration") return null;
     return entry.workspace;
   };
 
@@ -214,11 +212,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     return match(input, lower) || match(input, `shift+${lower}`);
   }
 
-  /** Open a tab (or the same one at either end): the list starts from its first row. */
-  function moveTab(direction: -1 | 1): void {
-    const tab = adjacentTab(data, view, direction);
-    if (tab === view.tab) return;
-    view.tab = tab;
+  /** Swap the live workspaces for the paused, archived and missing ones, or back. */
+  function toggleHidden(): void {
+    view.showInactive = !view.showInactive;
     view.workspaceIndex = 0;
     view.sessionIndex = 0;
     offsets.workspaces = 0;
@@ -226,7 +222,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  /** Switch between the session's project and every project; the tab stays. */
+  /** Switch between the session's project and every project; the list stays where it is. */
   function toggleAllProjects(): void {
     view.allProjects = !view.allProjects;
     view.workspaceIndex = 0;
@@ -375,13 +371,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       say(false, "a pending integration is decided with I or X; nothing was modified.");
       return;
     }
-    if (entry.kind === "external") {
-      say(
-        false,
-        "unmanaged external worktree: explicit adoption is required before managed operations (adoption is not available in this view).",
-      );
-      return;
-    }
     if (entry.kind === "recovery") {
       say(
         false,
@@ -521,12 +510,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       toggleAllProjects();
       return;
     }
-    if (matchKey(input, "left")) {
-      moveTab(-1);
-      return;
-    }
-    if (matchKey(input, "right")) {
-      moveTab(1);
+    if (pressedLetter(input, "H")) {
+      toggleHidden();
       return;
     }
     if (pressedLetter(input, "S")) {
@@ -607,12 +592,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       toggleAllProjects();
       return;
     }
-    if (matchKey(input, "left")) {
-      moveTab(-1);
-      return;
-    }
-    if (matchKey(input, "right")) {
-      moveTab(1);
+    if (pressedLetter(input, "H")) {
+      toggleHidden();
       return;
     }
     if (pressedLetter(input, "C")) {
@@ -762,7 +743,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         notice,
         busy,
       });
-      const lines = width < 8 ? content : frameLines(content, width, frameTitle(data, view), theme);
+      const lines = width < 8 ? content : frameLines(content, width, frameTitle(), theme);
       cache = { width, revision, lines };
       return lines;
     },

@@ -21,13 +21,15 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 - **S13 — Two bulk cleanups, both explicit.** Cleanup offers two separate actions. The first removes worktrees whose work is already committed and safe to lose on disk, because their branch keeps the commits: nothing a person wrote disappears. The second purges worktrees that still hold uncommitted changes, and its confirmation states how much would be lost before anything runs. Neither action deletes a branch, a session or recovery data.
 - **S14 — One row, one decision.** From a single row, one key deletes that worktree. It does not ask which of the two modes applies: it classifies the row and warns accordingly — a safe row names what will be kept (the branch), a lossy row names what would be lost, with counts. Sessions are never deleted here either: they move to the project's primary checkout and are not duplicated.
 
+- **S15 — No Git, no system.** These rules apply only when the session's directory is inside a Git repository. In a directory that is not one, nothing is classified, nothing is guarded, no workspace is offered and the system creates nothing; the session is told once that isolation is unavailable and that the primary-checkout guard is inactive. Already true (`lib/bootstrap.ts:156`, `lib/runtime.ts:214`, the `unavailable` arm of `lib/guard.ts`); it stays as an invariant with a test instead of silently regressing.
+
 ## Tasks
 
 | Task | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S3 | inline: `evaluateWriteGuard` inspects the primary checkout's branch and refuses only the principal one, offering branch or worktree; `PRIMARY_CHECKOUT_REASON` deleted; the extension probes `checkedOutBranch` and `principalBranchName` once per write | 746f5fd |
-| T2 | S7, S9 | inline: `TABS`, `tabStrip`, `moveTab` and the external rows are deleted; `ManagerViewState.tab` becomes a boolean `showInactive`; the list filters by it and by scope; legend and keys follow | todo |
-| T3 | S1 | inline: the overlay takes the palette's dimensions and the view fills the width it is given | todo |
+| T2 | S7, S9 | inline: `TABS`, `tabStrip`, `moveTab` and the external rows are deleted; `ManagerViewState.showInactive` filters the list, `H` toggles it, the header states scope and counts; legend keys are bracketed | PENDING |
+| T3 | S1 | inline: the overlay takes the palette's dimensions (`70%`, `minWidth 60`, `maxHeight 85%`), the frame title stops repeating the scope and the columns are separated by space, not a rule | PENDING |
 | T4 | S2, S8 | inline: the loader emits the primary checkout as a row from the discovered sessions; `openWorkspace` moves instead of resuming; Enter semantics per column | todo |
 | T5 | S6 | writer: the routed file's parent is recorded in a new nullable `parent_session` column, and the loader drops a session that has a live fork elsewhere | todo |
 | T6 | S5 | inline: the odd route moves when the written path is inside a managed worktree, from any binding it currently only associates from | todo |
@@ -36,6 +38,7 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 | T11 | S11 | writer: the `merged` fact per workspace (ancestry probe, optional `gh` query behind `publish.detect`), its tests with a real squash merge and a rebase merge | todo |
 | T12 | S12 | writer: at settle, a merged worktree with a live session forks the conversation back to the primary checkout, then archives the directory; refuses while any other live lease or active child remains | todo |
 | T13 | S13, S14 | writer: the two bulk modes and the single-row delete, each with its own confirmation text; the loss summary is computed from the worktree's real state, never from the preview | todo |
+| T14 | S15 | inline: pin the non-Git session in one integration test: binding `unavailable`, one notice, no write blocked, nothing created | todo |
 | T8 | S1-S9 | inline: format, lint, typecheck, full suite; PNGs; independent verification of the schema change and the guard change | todo |
 
 ## Log

@@ -179,8 +179,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("suspendOrResume:ws-1");
   });
 
-  it("keeps external rows read-only and offers restore on archived rows", async () => {
-    const external = { path: "/tmp/external", branch: "spike", detached: false };
+  it("hides archived rows until H and offers only restore on them", async () => {
     const archived = workspaceRow({
       id: "ws-old",
       displayName: "archived-work",
@@ -188,19 +187,19 @@ describe("/workspace manager key bindings", () => {
       provenance: "automatic",
     });
     const view = harness({
-      data: managerData({ workspaces: [WORKSPACE, archived], externals: [external] }),
+      data: managerData({ workspaces: [WORKSPACE, archived] }),
     });
 
-    view.input("\x1b[C"); // Archived tab
-    view.input("\x1b[C"); // External tab; its first row is selected
+    expect(view.render()).not.toContain("archived-work");
+    view.input("H");
+    expect(view.render()).toContain("[Enter] restore");
+
     view.input("S");
     await view.settle();
     expect(view.calls.filter((call) => call.startsWith("suspendOrResume"))).toEqual([]);
-    expect(view.render()).toContain("not tracked");
 
-    view.input("\x1b[D"); // back to the Archived tab: its first row is the recovery row
-    expect(view.render()).toContain("Enter restore");
     view.input("D");
+    await view.settle();
     expect(view.calls.filter((call) => call.startsWith("archive"))).toEqual([]);
 
     view.input(KEY.enter);
@@ -220,6 +219,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [archived] }) });
 
+    view.input("H");
     view.input(KEY.enter);
     expect(view.render()).toContain("Restore workspace removed-work");
     expect(view.render()).toContain("nothing is deleted");
@@ -241,6 +241,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [archived] }) });
 
+    view.input("H");
     view.input(KEY.enter);
     await view.settle();
 
@@ -290,7 +291,7 @@ describe("/workspace manager key bindings", () => {
     });
 
     view.input(KEY.tab);
-    expect(view.render()).not.toContain("Enter resume");
+    expect(view.render()).not.toContain("[Enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
@@ -298,7 +299,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("nothing to resume");
 
     view.input(KEY.down);
-    expect(view.render()).toContain("Enter resume");
+    expect(view.render()).toContain("[Enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("resumeSession:s-old");

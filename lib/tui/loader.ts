@@ -10,17 +10,14 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
 import { statusFacts } from "../git/status.ts";
-import type { ExternalWorktree } from "../lifecycle/index.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
 import type { WorkspaceRecord } from "../types.ts";
-import { errorMessage } from "./errors.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
-  ExternalRow,
   ManagerData,
   PendingIntegrationRow,
   ProjectRow,
@@ -36,8 +33,6 @@ export interface LoadManagerInput {
   now: () => number;
   /** Read Git dirty state for each workspace. Off in tests; on in a real session. */
   probeGit?: boolean;
-  /** Enumerate unmanaged external worktrees. Omitted when the host cannot run Git. */
-  externalWorktrees?: () => Promise<ExternalWorktree[]>;
   /**
    * Gentle Shell agent-status entries keyed by cwd realpath. Injected by tests; otherwise read
    * from the resolved config home at load time.
@@ -54,9 +49,7 @@ function unavailable(reason: string, input: LoadManagerInput): ManagerData {
     sessionId: input.sessionId,
     loadedAt: input.now(),
     workspaces: [],
-    externals: [],
     integrations: [],
-    externalStatus: null,
     unavailable: reason,
   };
 }
@@ -106,8 +99,6 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     workspaces.push(...oddRows, ...plainRows);
   }
 
-  const { externals, externalStatus } = await loadExternals(input);
-
   return {
     repositoryId,
     currentWorkspaceId: input.currentWorkspaceId,
@@ -115,9 +106,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     loadedAt: input.now(),
     projects,
     workspaces,
-    externals,
     integrations: loadIntegrations(registry, repositoryId),
-    externalStatus,
     unavailable: null,
   };
 }
@@ -282,29 +271,5 @@ function readLeaseRecord(registry: Registry, workspace: WorkspaceRecord) {
     return getLease(workspace.id, { dbPath: registry.dbPath });
   } catch {
     return null;
-  }
-}
-
-async function loadExternals(
-  input: LoadManagerInput,
-): Promise<{ externals: ExternalRow[]; externalStatus: string | null }> {
-  if (input.externalWorktrees === undefined) {
-    return { externals: [], externalStatus: null };
-  }
-  try {
-    const worktrees = await input.externalWorktrees();
-    return {
-      externals: worktrees.map((worktree) => ({
-        path: worktree.path,
-        branch: worktree.branch,
-        detached: worktree.detached,
-      })),
-      externalStatus: null,
-    };
-  } catch (error) {
-    return {
-      externals: [],
-      externalStatus: `external worktrees are unavailable: ${errorMessage(error)}`,
-    };
   }
 }

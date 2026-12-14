@@ -9,7 +9,6 @@
 
 import type { PiContext } from "./api.ts";
 import { collectDiagnostics, renderDiagnostics } from "./diagnostics/index.ts";
-import { externalWorktrees } from "./lifecycle/index.ts";
 import { getLease } from "./registry/index.ts";
 import type { RuntimeState, SessionBinding } from "./runtime.ts";
 import {
@@ -56,8 +55,6 @@ function customUi(ctx: PiContext): CustomUi | null {
  * Rows the lists may use: the overlay is capped at 85% of the terminal and Pi clips from the end,
  * so the header, the detail block, the footer and the frame must fit inside what is left.
  */
-/** Columns the panel asks for; the host clamps it to a narrower terminal. */
-const PANEL_WIDTH = 112;
 
 function viewportFor(rows: number): number {
   return Math.max(3, Math.min(20, Math.floor(rows * 0.9) - 17));
@@ -78,14 +75,6 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           sessionId: state.sessionId,
           currentWorkspaceId: state.binding.kind === "managed" ? state.binding.workspace.id : null,
           now: () => Date.now(),
-          externalWorktrees: async () => {
-            if (state.reconcile !== null) return state.reconcile.external;
-            if (state.repository === null || state.registry === null) return [];
-            return await externalWorktrees({
-              repoPath: state.repository.primaryPath,
-              registry: state.registry,
-            });
-          },
         });
       } catch (error) {
         return {
@@ -122,13 +111,13 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           {
             overlay: true,
             blocked: { kind: "question", message: "workspace manager" },
-            // As wide as the list and the detail column need, not the terminal; the height follows the
-            // content up to what the terminal leaves.
+            // The dimensions Gentle Shell's command palette uses, so the panels feel like one family:
+            // most of the terminal wide, never a narrow column, and never taller than it leaves.
             overlayOptions: {
               anchor: "center",
-              width: PANEL_WIDTH,
+              width: "70%",
               minWidth: 60,
-              maxHeight: "92%",
+              maxHeight: "85%",
             },
           },
         );
