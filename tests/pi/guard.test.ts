@@ -3,7 +3,8 @@ import {
   evaluateWriteGuard,
   isWriteCapableTool,
   MISSING_WORKSPACE_REASON,
-  PRIMARY_CHECKOUT_REASON,
+  primaryCheckoutReason,
+  UNKNOWN_PRIMARY_BRANCH_REASON,
 } from "../../lib/guard.ts";
 import type { SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
@@ -28,32 +29,63 @@ describe("isWriteCapableTool", () => {
 });
 
 describe("evaluateWriteGuard", () => {
-  it("blocks write-family tools in an unbound primary checkout", () => {
+  it("blocks a write in the primary checkout when it has the principal branch checked out", () => {
     const result = evaluateWriteGuard({
       enabled: true,
       toolName: "write",
       binding: { kind: "primary", primaryPath: "/repo" },
       hasLease: false,
+      primaryBranch: "main",
+      principalBranch: "main",
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("primary checkout");
     expect(result?.reason).toContain("pi-workspaces");
+    expect(result?.reason).toContain("cannot work directly on main");
   });
 
-  it("blocks both write and edit in the primary checkout with a message naming the next step", () => {
+  it("offers exactly the two ways out and asks for no ODD", () => {
     for (const toolName of ["write", "edit"]) {
       const result = evaluateWriteGuard({
         enabled: true,
         toolName,
         binding: { kind: "primary", primaryPath: "/repo" },
         hasLease: false,
+        primaryBranch: "main",
+        principalBranch: "main",
       });
       expect(result?.block).toBe(true);
-      expect(result?.reason).toContain("odd/tasks/<feature>.md");
-      expect(result?.reason).toContain("creates the workspace");
-      expect(result?.reason).toContain("moves this session there");
+      expect(result?.reason).toContain("Switch to another branch");
+      expect(result?.reason).toContain("work in a worktree");
+      expect(result?.reason).toContain("odd/tasks/<feature>.md to get one");
+      expect(result?.reason).not.toContain("create the ODD first");
       expect(result?.reason).not.toMatch(/warning/i);
     }
+  });
+
+  it("allows the same write when the primary checkout is on another branch", () => {
+    expect(
+      evaluateWriteGuard({
+        enabled: true,
+        toolName: "write",
+        binding: { kind: "primary", primaryPath: "/repo" },
+        hasLease: false,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+      }),
+    ).toBeNull();
+  });
+
+  it("fails closed when the primary checkout branch cannot be read", () => {
+    const result = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: null,
+      principalBranch: "main",
+    });
+    expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
   });
 
   it("keeps decisions unchanged for the existing blocked cases", () => {
@@ -211,20 +243,20 @@ describe("evaluateWriteGuard", () => {
   });
 
   it("keeps the message templates stable for the commands and diagnostics", () => {
-    expect(PRIMARY_CHECKOUT_REASON).toContain("pi-workspaces");
+    expect(primaryCheckoutReason("main")).toContain("pi-workspaces");
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace");
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
     expect(MISSING_WORKSPACE_REASON).not.toContain("press V");
   });
 
   it("names the next step instead of only refusing, in one or two lines and without warning wording", () => {
-    expect(PRIMARY_CHECKOUT_REASON).toContain("primary checkout");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("create the ODD first");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("odd/tasks/<feature>.md");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("writing it creates the workspace");
-    expect(PRIMARY_CHECKOUT_REASON).toContain("moves this session there");
-    expect(PRIMARY_CHECKOUT_REASON.split("\n").length).toBeLessThanOrEqual(2);
-    expect(PRIMARY_CHECKOUT_REASON).not.toMatch(/warning/i);
-    expect(PRIMARY_CHECKOUT_REASON).not.toContain("launcher");
+    const reason = primaryCheckoutReason("main");
+    expect(reason).toContain("primary checkout");
+    expect(reason).toContain("odd/tasks/<feature>.md");
+    expect(reason).toContain("Switch to another branch");
+    expect(reason).toContain("work in a worktree");
+    expect(reason.split("\n").length).toBeLessThanOrEqual(2);
+    expect(reason).not.toMatch(/warning/i);
+    expect(reason).not.toContain("launcher");
   });
 });

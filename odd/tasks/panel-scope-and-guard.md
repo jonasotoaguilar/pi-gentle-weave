@@ -22,7 +22,7 @@ Branch `feat/panel-scope-and-guard` (from `feat/focus-panel-and-layout`, which i
 
 | Task | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S3 | inline: `evaluateWriteGuard` inspects the primary checkout's branch and returns the new refusal; delete `PRIMARY_CHECKOUT_REASON` and its tests; update the guard tests and the texts test | todo |
+| T1 | S3 | inline: `evaluateWriteGuard` inspects the primary checkout's branch and refuses only the principal one, offering branch or worktree; `PRIMARY_CHECKOUT_REASON` deleted; the extension probes `checkedOutBranch` and `principalBranchName` once per write | c1a9f5d |
 | T2 | S7, S9 | inline: `TABS`, `tabStrip`, `moveTab` and the external rows are deleted; `ManagerViewState.tab` becomes a boolean `showInactive`; the list filters by it and by scope; legend and keys follow | todo |
 | T3 | S1 | inline: the overlay takes the palette's dimensions and the view fills the width it is given | todo |
 | T4 | S2, S8 | inline: the loader emits the primary checkout as a row from the discovered sessions; `openWorkspace` moves instead of resuming; Enter semantics per column | todo |

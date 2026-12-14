@@ -26,12 +26,14 @@ import {
 import type { PiContext, PiHost, PiNotice, PiToolInfo } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
+import type { WorkspaceConfig } from "../lib/config.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
   correlateCompletion,
   delegationToolDescriptors,
   interceptDelegation,
 } from "../lib/delegation.ts";
+import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
@@ -216,6 +218,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return injected === null ? undefined : { systemPrompt: injected };
   });
 
+  /** The branch checked out in the primary checkout and the branch this repository treats as principal. */
+  async function primaryBranchFacts(
+    primaryPath: string,
+    config: WorkspaceConfig,
+  ): Promise<{ primaryBranch: string | null; principalBranch: string | null }> {
+    const [primaryBranch, principalBranch] = await Promise.all([
+      checkedOutBranch(primaryPath),
+      principalBranchName(primaryPath, config),
+    ]);
+    return { primaryBranch, principalBranch };
+  }
+
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
     // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
@@ -251,11 +265,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (routed !== undefined) {
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
+    // Only a primary session needs the branch facts, and only then is Git read: one probe per
+    // write, never cached, so a branch switched mid-session is seen at once.
+    const branchFacts =
+      state.binding.kind === "primary" && state.repository !== null
+        ? await primaryBranchFacts(state.repository.primaryPath, state.config)
+        : null;
     const guard = evaluateWriteGuard({
       enabled: true,
       toolName: event.toolName,
       binding: state.binding,
       hasLease: homeLease(state) !== null,
+      primaryBranch: branchFacts?.primaryBranch ?? null,
+      principalBranch: branchFacts?.principalBranch ?? null,
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({

@@ -4,10 +4,15 @@
  * The guard is argument-free by design: it never inspects or rewrites tool arguments, because a
  * path inside a workspace can still be a symlink or an absolute reference to the primary
  * checkout. Instead it refuses the whole write-capable call while the session is not a bound
- * workspace writer, and names the next step: in the primary checkout, create the ODD first
- * (`odd/tasks/<feature>.md`); writing it creates the workspace and moves the session there.
- * It is the backstop for a route that
- * failed before the session was bound, and it stays in force in every routing failure path.
+ * workspace writer.
+ *
+ * The primary checkout is refused for one structural reason only: it has the principal branch
+ * checked out, so a write there would land straight on `main`. The refusal offers the two ways
+ * out, another branch or a worktree, and no write anywhere requires an ODD: writing an ODD is one
+ * way to get a worktree, not a precondition for editing a file.
+ *
+ * It is the backstop for a route that failed before the session was bound, and it stays in force
+ * in every routing failure path.
  */
 
 import type { PiToolCallResult } from "./api.ts";
@@ -31,8 +36,18 @@ export const BUILTIN_WRITE_TOOLS: readonly string[] = [
 /** Prefixes of write-family tool names (`write_file`, `edit_file`, `patch_file`, ...). */
 const WRITE_FAMILY_PREFIXES: readonly string[] = ["write", "edit", "patch"];
 
-export const PRIMARY_CHECKOUT_REASON =
-  "pi-workspaces blocked this write in the primary checkout: create the ODD first at odd/tasks/<feature>.md: writing it creates the workspace and moves this session there. Read-only tools remain available.";
+/** Refusal for a write in the primary checkout, which has the principal branch checked out. */
+export function primaryCheckoutReason(branch: string): string {
+  return (
+    `pi-workspaces blocked this write: cannot work directly on ${branch} — the primary checkout ` +
+    `has ${branch} checked out. Switch to another branch, or work in a worktree (write an ODD at ` +
+    "odd/tasks/<feature>.md to get one). Read-only tools remain available."
+  );
+}
+
+/** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
+export const UNKNOWN_PRIMARY_BRANCH_REASON =
+  "pi-workspaces blocked this write: the branch checked out in the primary checkout could not be read, so writes stay blocked there. Run /workspace-status, switch to another branch or work in a worktree. Read-only tools remain available.";
 
 export const MISSING_WORKSPACE_REASON =
   "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for the recorded state, then open /workspace to restore it.";
@@ -52,6 +67,10 @@ export interface WriteGuardInput {
   toolName: string;
   binding: SessionBinding;
   hasLease: boolean;
+  /** Branch checked out in the primary checkout; null when it could not be read. */
+  primaryBranch?: string | null;
+  /** Branch this repository treats as principal, without a remote prefix. */
+  principalBranch?: string | null;
 }
 
 /**
@@ -63,8 +82,14 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
   if (!isWriteCapableTool(input.toolName)) return null;
 
   switch (input.binding.kind) {
-    case "primary":
-      return { block: true, reason: PRIMARY_CHECKOUT_REASON };
+    case "primary": {
+      const current = input.primaryBranch ?? null;
+      const principal = input.principalBranch ?? null;
+      if (current === null || principal === null) {
+        return { block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON };
+      }
+      return current === principal ? { block: true, reason: primaryCheckoutReason(current) } : null;
+    }
     case "missing":
       return { block: true, reason: MISSING_WORKSPACE_REASON };
     case "managed":
