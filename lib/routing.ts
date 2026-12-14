@@ -258,8 +258,15 @@ export async function resumeConversation(input: {
       message: `pi-workspaces: the session file of ${input.label} is gone, so nothing was switched.`,
     };
   }
+  // `withSession` only runs once the replacement booted: after that the context captured by the
+  // caller is stale, so the caller must not reach for it to report the outcome.
+  let replacementBooted = false;
   try {
-    const outcome = await input.ctx.switchSession(input.sessionFile);
+    const outcome = await input.ctx.switchSession(input.sessionFile, {
+      withSession: async () => {
+        replacementBooted = true;
+      },
+    });
     if (outcome.cancelled) {
       return {
         ok: false,
@@ -271,6 +278,7 @@ export async function resumeConversation(input: {
     return {
       ok: false,
       message: `pi-workspaces: the conversation could not be resumed (${errorMessage(error)}).`,
+      ...(replacementBooted ? { stale: true } : {}),
     };
   }
 }

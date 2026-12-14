@@ -142,42 +142,6 @@ describe("panel actions", () => {
     }
   });
 
-  it("N creates a durable named workspace", async () => {
-    const { extension } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    const result = await actionsOf(extension).createWorkspace({ name: "alpha", base: null });
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => workspace.displayName.startsWith("alpha"));
-    expect(result.ok, result.message).toBe(true);
-    expect(created?.namingSource).toBe("manual");
-    expect(fixture.registry.workspaces.list()).toHaveLength(before + 1);
-    expect(result.message).toContain(created?.path ?? "");
-  });
-
-  it("N creates the workspace and plans a switch into a new conversation there", async () => {
-    const { extension } = await startInPrimary();
-    const state = extension.state();
-    if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: (file) => planned.push(`resume:${file}`),
-      startConversation: (id, name) => planned.push(`start:${id}:${name}`),
-    });
-
-    const result = await actions.createWorkspace({ name: "alpha", base: null });
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => workspace.displayName.startsWith("alpha"));
-    expect(result.ok, result.message).toBe(true);
-    expect(created).toBeDefined();
-    expect(planned).toEqual([`start:${created?.id}:${created?.displayName}`]);
-    expect(result.message).toContain("switching into it");
-  });
-
   it("Enter on a workspace row is a panel action, not a hidden session pick", async () => {
     // The rail no longer resumes "the most recent" conversation: the rule that could resume a
     // session nobody selected was deleted with the action that did it, so the panel keeps the

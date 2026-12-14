@@ -102,38 +102,6 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("before the plugin");
   });
 
-  it("N opens one name prompt, creates the workspace and closes the panel to switch into it", async () => {
-    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
-
-    view.input("N");
-    expect(view.render()).toContain("New workspace name");
-
-    for (const char of "spike") view.input(char);
-    view.input(KEY.enter);
-    await view.settle();
-
-    expect(view.calls).toEqual(["createWorkspace:spike:"]);
-    expect(view.closed()).toBe(true);
-  });
-
-  it("N with an empty name creates an unnamed workspace and Escape cancels", async () => {
-    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
-
-    view.input("N");
-    view.input(KEY.escape);
-    expect(view.calls).toEqual([]);
-    expect(view.closed()).toBe(false);
-
-    view.input("N");
-    for (const char of "aim") view.input(char);
-    view.input(KEY.backspace);
-    view.input("n");
-    view.input(KEY.enter);
-    await view.settle();
-
-    expect(view.calls[0]).toBe("createWorkspace:ain:");
-  });
-
   it("Enter on a workspace row moves the focus to its sessions, even when it has just one", async () => {
     const target = workspaceRow({
       id: "ws-2",

@@ -9,7 +9,7 @@
 import { rm } from "node:fs/promises";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
-import { createRootWorkspace, renameWorkspace, WorkspaceBlockedError } from "../lifecycle/index.ts";
+import { WorkspaceBlockedError } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import {
   getLease,
@@ -160,75 +160,6 @@ export function createManagerActions(
   }
 
   const actions: ManagerActions = {
-    async createWorkspace(input) {
-      if (input.name == null || input.name.trim() === "") {
-        return {
-          ok: false,
-          message:
-            "pi-workspaces: a new workspace needs a name; type one, or write an ODD under odd/tasks/ to create its workspace.",
-        };
-      }
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
-      try {
-        const created = await createRootWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          repoPath: repository.primaryPath,
-          name: input.name,
-          base: input.base,
-          provenance: "manual",
-        });
-        if (controls !== undefined) {
-          if (controls.canSwitch?.() === false) {
-            // The workspace exists now; saying so matters more than the switch that must wait.
-            return {
-              ok: true,
-              message: `created workspace ${created.displayName} at ${created.path}; it will open once the running turn finishes.`,
-            };
-          }
-          controls.startConversation(created.id, created.displayName);
-          return {
-            ok: true,
-            message: `created workspace ${created.displayName} (branch ${
-              created.branch ?? "detached"
-            }); switching into it once this panel closes.`,
-          };
-        }
-        return {
-          ok: true,
-          message: `created workspace ${created.displayName} at ${created.path} (branch ${
-            created.branch ?? "detached"
-          }).`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
-    async rename(workspaceId, displayName) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const renamed = await renameWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-          displayName,
-        });
-        return {
-          ok: true,
-          message: `renamed workspace to ${renamed.displayName}; the directory path stays unchanged until relocation is applied at a safe boundary.`,
-        };
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    },
-
     async restoreWorkspace(workspaceId) {
       const missing = unavailable();
       if (missing !== null) return missing;
@@ -338,23 +269,6 @@ export function createManagerActions(
         message: `switch planned: resuming conversation ${
           session.name ?? sessionId
         } in its own workspace once this panel closes.`,
-      };
-    },
-
-    async newConversation(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
-      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
-      const workspace = registry.workspaces.get(workspaceId);
-      if (workspace === null) {
-        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-      }
-      controls.startConversation(workspaceId, workspace.displayName);
-      return {
-        ok: true,
-        message: `switch planned: starting a new conversation in ${workspace.displayName} once this panel closes. The current conversation is preserved.`,
       };
     },
 

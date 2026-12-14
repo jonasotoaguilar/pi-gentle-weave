@@ -744,10 +744,9 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const resume = usable ? ["Enter resume"] : [];
     const remove = usable ? ["X delete"] : [];
-    return [[...resume, ...remove, "N new", "Tab back"].join(" · ")];
+    return [[...resume, ...remove, "Tab back"].join(" · ")];
   }
   const general = [
-    "N new",
     view.allProjects ? "A this project" : "A all projects",
     "/ search",
     "C cleanup",

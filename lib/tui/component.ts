@@ -53,9 +53,7 @@ export interface ManagerComponentOptions {
 /** A notice is a glance: long enough to read once, short enough never to become furniture. */
 const NOTICE_TIMEOUT_MS = 5000;
 
-type PromptState =
-  | { kind: "new-name"; label: string; value: string }
-  | { kind: "search"; label: string; value: string };
+type PromptState = { kind: "search"; label: string; value: string };
 
 interface ConfirmState {
   message: string;
@@ -310,11 +308,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         changed();
         return;
       }
-      case "new-name": {
-        const name = current.value.trim() === "" ? null : current.value.trim();
-        startSwitch(() => actions.createWorkspace({ name, base: null }));
-        return;
-      }
     }
   }
 
@@ -491,14 +484,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       integrationKey(entry.integration, input);
       return;
     }
-    if (pressedLetter(input, "N")) {
-      openPrompt({
-        kind: "new-name",
-        label: "New workspace name",
-        value: "",
-      });
-      return;
-    }
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
       return;
@@ -591,15 +576,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function sessionsKey(input: string): void {
-    const workspace = focusedWorkspace();
-    if (pressedLetter(input, "N")) {
-      if (workspace === null || workspace.unmanaged === true) {
-        say(false, "select a managed workspace before starting a conversation.");
-        return;
-      }
-      startSwitch(() => actions.newConversation(workspace.id));
-      return;
-    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       const session = selectedSession();
       if (session === null) {

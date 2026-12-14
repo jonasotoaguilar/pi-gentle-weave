@@ -90,10 +90,6 @@ export function fakeActions(
     };
   return {
     calls,
-    async createWorkspace(input) {
-      calls.push(`createWorkspace:${input.name ?? ""}:${input.base ?? ""}`);
-      return pick("createWorkspace");
-    },
     async deleteSession(id) {
       calls.push(`deleteSession:${id}`);
       return pick("deleteSession");
@@ -110,10 +106,6 @@ export function fakeActions(
       calls.push(`discardIntegration:${id}`);
       return pick("discardIntegration");
     },
-    async rename(id, name) {
-      calls.push(`rename:${id}:${name}`);
-      return pick("rename");
-    },
     async restoreWorkspace(id) {
       calls.push(`restoreWorkspace:${id}`);
       return pick("restoreWorkspace");
@@ -121,10 +113,6 @@ export function fakeActions(
     async resumeSession(id) {
       calls.push(`resumeSession:${id}`);
       return pick("resumeSession");
-    },
-    async newConversation(id) {
-      calls.push(`newConversation:${id}`);
-      return pick("newConversation");
     },
     async renameSession(id, name) {
       calls.push(`renameSession:${id}:${name}`);

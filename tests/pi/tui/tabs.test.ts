@@ -220,7 +220,12 @@ describe("panel legend follows the selected row (S7)", () => {
 
   it("offers on a live workspace only what it can do, plus the few general keys", () => {
     const text = legend(harness({ data: data() }));
-    for (const key of ["[Enter] open", "[N] new", "[A] all projects"]) {
+    for (const key of ["[Enter] open", "[A] all projects"]) {
+      expect(text).toContain(key);
+    }
+    // Conversations are started with /new, not from the panel.
+    expect(text).not.toContain("[N]");
+    for (const key of []) {
       expect(text).toContain(key);
     }
     // Suspend and archive left the panel: a worktree ends when its work is merged.

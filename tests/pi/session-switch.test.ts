@@ -46,6 +46,35 @@ afterEach(async () => {
   await fixture.cleanup();
 });
 
+/** A conversation recorded in `target`, so the panel's Enter-Enter resumes instead of nothing. */
+async function seedTargetConversation(): Promise<string> {
+  const file = join(sessionRoot, "target.jsonl");
+  await writeFile(
+    file,
+    `${JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "session-target",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: target.path,
+    })}
+`,
+  );
+  fixture.registry.sessions.upsert({
+    id: "session-target",
+    repositoryId: target.repositoryId,
+    file,
+    name: "target conversation",
+    meaningful: true,
+  });
+  fixture.registry.associations.append({
+    sessionId: "session-target",
+    workspaceId: target.id,
+    cwd: target.path,
+  });
+  return file;
+}
+
 interface Started {
   extension: InstalledExtension;
   pi: FakePi;
@@ -301,7 +330,8 @@ describe("the switch and the writer lease", () => {
       if (kind === "error") throw new Error("the context is stale");
       shown.push(message);
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
+    await seedTargetConversation();
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "\r"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
     expect(ctx.switches.at(-1)?.cancelled).toBe(true);
@@ -309,7 +339,7 @@ describe("the switch and the writer lease", () => {
 });
 
 describe("panel actions hand the switch to the command", () => {
-  it("resumeSession and newConversation only record the request while the overlay is open", async () => {
+  it("resumeSession only records the request while the overlay is open", async () => {
     const { state } = await startSession();
     const requests: string[] = [];
     const actions = createManagerActions(state, {
@@ -329,14 +359,9 @@ describe("panel actions hand the switch to the command", () => {
     });
 
     const resumed = await actions.resumeSession(session.id);
-    const started = await actions.newConversation(target.id);
 
     expect(resumed.ok, resumed.message).toBe(true);
-    expect(started.ok, started.message).toBe(true);
-    expect(requests).toEqual([
-      `resume:${join(sessionRoot, "old.jsonl")}:old work`,
-      `new:${target.id}:target-work`,
-    ]);
+    expect(requests).toEqual([`resume:${join(sessionRoot, "old.jsonl")}:old work`]);
   });
 });
 
@@ -359,29 +384,6 @@ function typeIntoPanel(ctx: FakeContext, keys: readonly string[]): void {
 }
 
 describe("/workspace end to end", () => {
-  it("N creates a real worktree and the session ends up running inside it", async () => {
-    const { pi, ctx } = await startSession();
-    const known = new Set(fixture.registry.workspaces.list().map((workspace) => workspace.id));
-    typeIntoPanel(ctx, ["N", "a", "l", "p", "h", "a", "\r"]);
-
-    await pi.submit("/workspace", ctx);
-
-    const created = fixture.registry.workspaces
-      .list()
-      .find((workspace) => !known.has(workspace.id));
-    expect(created?.displayName).toContain("alpha");
-    expect(existsSync(created?.path ?? "")).toBe(true);
-    const switched = ctx.switches.at(-1);
-    expect(switched?.cancelled).toBe(false);
-    const header = JSON.parse(
-      readFileSync(switched?.file ?? "", "utf8").split("\n")[0] ?? "{}",
-    ) as {
-      cwd: string;
-    };
-    expect(header.cwd).toBe(created?.path);
-    expect(pi.live.cwd).toBe(created?.path);
-  });
-
   it("does not read the replaced command context after a late switch throw", async () => {
     const { pi, ctx } = await startSession();
     const realSwitch = ctx.switchSession.bind(ctx);
@@ -397,7 +399,8 @@ describe("/workspace end to end", () => {
       });
       throw new Error("late switch failure");
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
+    await seedTargetConversation();
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "\r"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 
@@ -411,7 +414,8 @@ describe("/workspace end to end", () => {
 
   it("Enter on a workspace without conversations starts one there and switches", async () => {
     const { pi, ctx } = await startSession();
-    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
+    await seedTargetConversation();
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "\r"]);
 
     await pi.submit("/workspace", ctx);
 
@@ -443,7 +447,8 @@ describe("/workspace end to end", () => {
       };
       return outcome;
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
+    await seedTargetConversation();
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "\r"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 

@@ -290,9 +290,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (bashMayHaveAddedWorktree(event)) {
         await adoptWorktreesFromBash(state, host, event.toolCallId);
       }
-      // A bash call is where a merge usually happens; the cycle runs at most once per project TTL.
-      const outcome = await maybeRunMergeCycle({ state }).catch(() => null);
-      notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
+      // Only a command that can move a ref is worth asking the cycle about; anything else does
+      // not even look at the project window.
+      if (bashMayHaveMerged(event)) {
+        const outcome = await maybeRunMergeCycle({ state }).catch(() => null);
+        notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
+      }
     }
     const report = await correlateCompletion({
       state,
@@ -388,6 +391,15 @@ function notifyMergeCycle(
         : `${outcome.removed.length} merged worktrees`
     } (branch kept): ${names}.`,
   );
+}
+
+/** Whether a bash command can move a ref (merge, pull, rebase, cherry-pick, worktree, reset). */
+function bashMayHaveMerged(event: PiToolResultEvent): boolean {
+  const command =
+    typeof event.input === "object" && event.input !== null
+      ? String((event.input as { command?: unknown }).command ?? "")
+      : "";
+  return /\b(merge|pull|rebase|cherry-pick|worktree|reset)\b/.test(command);
 }
 
 /** Whether a bash call looks like it created a worktree; the scan is cheap but not free. */

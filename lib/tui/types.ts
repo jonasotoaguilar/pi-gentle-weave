@@ -154,13 +154,10 @@ export interface CleanupActionResult extends ActionResult {
 
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
-  createWorkspace(input: { name: string | null; base: string | null }): Promise<ActionResult>;
-  rename(workspaceId: string, displayName: string): Promise<ActionResult>;
   /** Restore an archived workspace from its recorded branch and revision. */
   restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
-  newConversation(workspaceId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
   deleteSession(sessionId: string): Promise<ActionResult>;
   previewCleanup(scope: CleanupScope, mode?: CleanupMode): Promise<CleanupActionResult>;
