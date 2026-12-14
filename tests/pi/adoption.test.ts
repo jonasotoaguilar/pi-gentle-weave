@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -184,7 +184,8 @@ describe("adoption by effect through the extension (I6)", () => {
       { type: "tool_call", toolName: "write", toolCallId: "call-1", input },
       ctx,
     );
-    expect(state.pendingMove).not.toBeNull();
+    // No move is pending: the ODD write only redirected and registered its worktree.
+    expect(state.pendingMove).toBeNull();
     const oddWorkspace = fixture.registry.workspaces.list({ provenance: "manual" })[0];
     if (!oddWorkspace) throw new Error("no odd workspace");
     await mkdir(dirname(input.path as string), { recursive: true });
@@ -212,17 +213,7 @@ describe("adoption by effect through the extension (I6)", () => {
       ),
     ).toBe(true);
 
-    // ...and the pending move still happened: exactly one switch into the ODD workspace.
-    expect(ctx.switches).toHaveLength(1);
-    expect(ctx.switches[0]?.cancelled).toBe(false);
-    const header = JSON.parse(
-      readFileSync(ctx.switches[0]?.file as string, "utf8").split("\n")[0] ?? "{}",
-    ) as { cwd: string };
-    expect(header.cwd).toBe(oddWorkspace.path);
-    const live = installed?.state();
-    if (!live) throw new Error("no live state");
-    expect(live.binding.kind).toBe("managed");
-    if (live.binding.kind === "managed") expect(live.binding.workspace.id).toBe(oddWorkspace.id);
-    expect(live.pendingMove).toBeNull();
+    // ...and nothing moved: the session stayed in the primary checkout.
+    expect(ctx.switches).toHaveLength(0);
   });
 });

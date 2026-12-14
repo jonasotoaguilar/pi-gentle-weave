@@ -103,7 +103,7 @@ async function fireSettled(pi: FakePi, ctx: FakeContext): Promise<void> {
 }
 
 describe("pending move (I4, I5)", () => {
-  it("gates other calls with terminate, then moves once on agent_settled with history, notices, and clears the gate", async () => {
+  it("an ODD write redirects and registers the worktree without moving the session", async () => {
     const sessionFile = sessionFileFor(fixture.repo);
     await writeParentSession(sessionFile, fixture.repo);
     const { pi, ctx } = await startSession(fixture.repo, sessionFile);
@@ -115,68 +115,32 @@ describe("pending move (I4, I5)", () => {
       path: "odd/tasks/move-odd.md",
       content: "# Move odd\n",
     };
-    const originResult = await pi.fire(
+    const result = await pi.fire(
       "tool_call",
       { type: "tool_call", toolName: "write", toolCallId: "call-1", input },
       ctx,
     );
-    expect(originResult).toBeUndefined();
+    expect(result).toBeUndefined();
     const workspace = fixture.registry.workspaces.list()[0] as WorkspaceRecord;
-    expect(state.pendingMove).toMatchObject({ workspaceId: workspace.id, toolCallId: "call-1" });
-    await mkdir(dirname(input.path as string), { recursive: true });
-    await writeFile(input.path as string, "# Move odd\n");
+    // The write went to the worktree; the session stayed where it was, with no pending move.
+    expect(input.path).toBe(join(workspace.path, "odd/tasks/move-odd.md"));
+    expect(state.pendingMove).toBeNull();
+    expect(state.toolNotes.get("call-1")).toContain("ODD worktree ready at");
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      workspace.id,
+    );
 
-    const gated = (await pi.fire(
+    // The next call is not gated: nothing is in flight.
+    const next = await pi.fire(
       "tool_call",
       { type: "tool_call", toolName: "read", toolCallId: "call-2", input: { path: "x" } },
       ctx,
-    )) as { block?: boolean; reason?: string; terminate?: boolean } | undefined;
-    expect(gated).toMatchObject({ block: true, terminate: true });
-    expect(gated?.reason).toContain(workspace.path);
-    expect(gated?.reason).not.toContain("\n");
+    );
+    expect(next).toBeUndefined();
 
     await fireSettled(pi, ctx);
-    await fireSettled(pi, ctx);
-
-    expect(ctx.switches).toHaveLength(1);
-    expect(ctx.switches[0]?.cancelled).toBe(false);
-    const file = ctx.switches[0]?.file as string;
-    const header = headerOf(file);
-    expect(header.cwd).toBe(workspace.path);
-    expect(header.parentSession).toBe(sessionFile);
-    expect(readFileSync(file, "utf8")).toContain("carried-history-marker");
-
-    const live = installed?.state();
-    if (live === null || live === undefined) throw new Error("no live state");
-    expect(live.binding.kind).toBe("managed");
-    if (live.binding.kind === "managed") expect(live.binding.workspace.id).toBe(workspace.id);
-    expect(live.pendingMove).toBeNull();
-    expect(live.leases.get(workspace.id)).toBeDefined();
-    expect(getLease(workspace.id, { dbPath: registryDb() })?.ownerSessionId).toBe(header.id);
-    expect(fixture.registry.associations.currentWorkspaceForSession(header.id)).toBe(workspace.id);
-
-    const movedNotices = pi.live.notifications.filter((n) => n.message.includes("moved to"));
-    expect(movedNotices).toHaveLength(1);
-    expect(movedNotices[0]?.kind).toBe("info");
-    expect(movedNotices[0]?.message).toContain(
-      `moved to ${workspace.displayName} (${workspace.path}) on branch ${workspace.branch ?? ""} for odd/tasks/move-odd.md`,
-    );
-
-    const messages = pi.sentMessages.filter((m) => m.customType === "pi-workspaces/moved");
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.display).toBe(true);
-    expect(messages[0]?.options).toEqual({ triggerTurn: false });
-    expect(messages[0]?.content).toContain(workspace.path);
-    expect(messages[0]?.content).toContain(workspace.branch ?? "");
-    expect(messages[0]?.content).toContain("odd/tasks/move-odd.md");
-    expect(messages[0]?.content).toContain("stale");
-
-    const after = await pi.fire(
-      "tool_call",
-      { type: "tool_call", toolName: "read", toolCallId: "call-3", input: { path: "x" } },
-      pi.live,
-    );
-    expect(after).toBeUndefined();
+    expect(ctx.switches).toHaveLength(0);
+    expect(state.binding.kind).toBe("primary");
   });
 
   it("a cancelled switch keeps the old binding, clears the pending move, and notifies with the cause", async () => {
@@ -185,15 +149,15 @@ describe("pending move (I4, I5)", () => {
     const { pi, ctx } = await startSession(fixture.repo, sessionFile);
     const state = installed?.state();
     if (!state) throw new Error("no state");
-    const input: Record<string, unknown> = { path: "odd/tasks/move-odd.md", content: "# x\n" };
-    await pi.fire(
-      "tool_call",
-      { type: "tool_call", toolName: "write", toolCallId: "call-1", input },
-      ctx,
-    );
-    const workspace = fixture.registry.workspaces.list()[0] as WorkspaceRecord;
-    await mkdir(dirname(input.path as string), { recursive: true });
-    await writeFile(input.path as string, "# x\n");
+    // A move is only pending when something asked for it: the panel's conversation switch does.
+    const workspace = await createRootWorkspace(fixture.context());
+    state.pendingMove = {
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/move-odd.md",
+      kind: "resume",
+      toolCallId: "call-1",
+      at: 1,
+    };
 
     ctx.answers.switchCancelled = true;
     await fireSettled(pi, ctx);
