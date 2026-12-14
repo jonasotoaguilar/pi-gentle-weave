@@ -101,6 +101,21 @@ async function fireSettled(pi: FakePi, ctx: FakeContext): Promise<void> {
 }
 
 describe("adoption by effect through the extension (I6)", () => {
+  it("stays silent in a session outside any Git repository", async () => {
+    // A session that is not in a repository has no registry and no workspaces: nothing to adopt.
+    const plain = join(fixture.root, "not-a-repo");
+    await mkdir(plain, { recursive: true });
+    const { pi, ctx } = await startSession(plain);
+
+    await fireBash(pi, ctx);
+    await pi.fire("agent_settled", { type: "agent_settled" }, ctx);
+    await pi.settle();
+
+    expect(
+      ctx.notifications.some((notice) => notice.message.includes("adoption scan skipped")),
+    ).toBe(false);
+  });
+
   it("registers a worktree created by bash at the tool result and says so in the output", async () => {
     const sessionFile = sessionFileFor(fixture.repo);
     await writeParentSession(sessionFile, fixture.repo);
