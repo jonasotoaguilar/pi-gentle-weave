@@ -139,7 +139,7 @@ function changeLine(theme: ManagerTheme, changes: NonNullable<WorkspaceRow["chan
   if (changes.added > 0) parts.push(paint(theme, "success", `+${changes.added}`));
   if (changes.removed > 0) parts.push(paint(theme, "error", `-${changes.removed}`));
   if (changes.ahead > 0) parts.push(paint(theme, "accent", `↑${changes.ahead}`));
-  if (changes.behind > 0) parts.push(paint(theme, "warning", `⬇${changes.behind}`));
+  if (changes.behind > 0) parts.push(paint(theme, "warning", `↓${changes.behind}`));
   return parts.join(paint(theme, "dim", " · "));
 }
 

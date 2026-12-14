@@ -297,7 +297,7 @@ describe("/workspace manager key bindings", () => {
     expect(rendered).toContain("+12");
     expect(rendered).toContain("-3");
     expect(rendered).toContain("↑2");
-    expect(rendered).toContain("⬇1");
+    expect(rendered).toContain("↓1");
     expect(rendered).not.toContain("uncommitted changes");
     expect(rendered).toContain("another session is writing here");
     expect(rendered).not.toContain("session-other");
