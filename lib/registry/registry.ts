@@ -224,6 +224,11 @@ export interface Registry {
     listForSession(sessionId: SessionId): SessionAssociation[];
     listForWorkspace(workspaceId: WorkspaceId): SessionAssociation[];
     currentWorkspaceForSession(sessionId: SessionId): WorkspaceId | null;
+    /**
+     * Drop every association pointing at a workspace, used when that worktree goes away. A session
+     * left with no association at all belongs to the project's primary checkout again.
+     */
+    removeForWorkspace(workspaceId: WorkspaceId): number;
   };
   delegations: {
     create(input: DelegationInput): DelegationRecord;
@@ -872,6 +877,14 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         [workspaceId],
         mapAssociation,
       );
+    },
+    removeForWorkspace(workspaceId) {
+      return withTransaction(db, () => {
+        const result = db
+          .prepare("DELETE FROM session_workspaces WHERE workspace_id = ?")
+          .run(workspaceId);
+        return Number(result.changes);
+      });
     },
     currentWorkspaceForSession(sessionId) {
       const row = query(

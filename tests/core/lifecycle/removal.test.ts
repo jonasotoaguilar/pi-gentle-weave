@@ -85,7 +85,10 @@ describe("removeWorkspace", () => {
     expect(existsSync(workspace.path)).toBe(false);
     expect(result.branch).toBe(branch);
     expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
-    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    // The conversation survives; its association to the removed worktree does not, so it falls
+    // back to the project's primary checkout row.
+    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(0);
+    expect(h.registry.associations.currentWorkspaceForSession(session.id)).toBeNull();
     expect(h.registry.sessions.get(session.id)?.name).toBe("Kept conversation");
     expect(await tryGit(h.repo, ["rev-parse", "--verify", `refs/heads/${branch}`])).not.toBeNull();
     expect(h.registry.journal.list({ operation: "workspace_tombstone" })).toHaveLength(1);
