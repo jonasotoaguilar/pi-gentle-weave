@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import type { PiCommandContext, PiNotice } from "../../lib/api.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
-import { getLease } from "../../lib/registry/index.ts";
+import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import { performPendingMove } from "../../lib/routing.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
@@ -354,6 +354,79 @@ describe("pending move (I4, I5)", () => {
     expect(sent[0]?.customType).toBe("pi-workspaces/moved");
     expect(sent[0]?.options).toEqual({ triggerTurn: false });
     expect(ctx.switches).toHaveLength(0);
+  });
+
+  it("accepts a target lease the replacement session already took, even when the state it reads is the old one", async () => {
+    // Real Pi builds a new runtime for the switched session: its session_start bootstraps first and
+    // takes the target lease as the NEW session id. The callback then still sees the old state, and
+    // asking for the same lease again with the old id used to fail against the session just born.
+    const home = await createRootWorkspace(fixture.context());
+    const target = await createRootWorkspace(fixture.context());
+    const sessionFile = sessionFileFor(home.path);
+    await writeParentSession(sessionFile, home.path);
+    await startSession(home.path, sessionFile);
+    const state = installed?.state();
+    if (!state) throw new Error("no state");
+    state.pendingMove = {
+      workspaceId: target.id,
+      oddPath: "odd/tasks/t.md",
+      kind: "created",
+      toolCallId: "t-1",
+      at: 1,
+    };
+
+    const notices: PiNotice[] = [];
+    const ui = {
+      notify: (message: string, kind?: PiNotice["kind"]) =>
+        notices.push({ message, kind: kind ?? "info" }),
+      confirm: async () => true,
+      select: async () => undefined,
+      input: async () => undefined,
+    };
+    const stub = {
+      cwd: home.path,
+      hasUI: true,
+      ui,
+      sessionManager: {
+        getSessionId: () => state.sessionId,
+        getCwd: () => home.path,
+        getSessionFile: () => sessionFile,
+        getSessionName: () => null,
+      },
+      async switchSession(file: string, opts?: { withSession?: (c: unknown) => Promise<void> }) {
+        // The replacement runtime's own bootstrap, under the routed session's id, same process.
+        acquireLease(
+          target.id,
+          {
+            sessionId: headerOf(file).id,
+            pid: process.pid,
+            startMarker: processStartMarker(process.pid),
+          },
+          { dbPath: registryDb() },
+        );
+        await opts?.withSession?.({
+          cwd: target.path,
+          hasUI: true,
+          ui,
+          sessionManager: {
+            getSessionId: () => headerOf(file).id,
+            getCwd: () => target.path,
+            getSessionFile: () => file,
+            getSessionName: () => null,
+          },
+          sendUserMessage: async () => undefined,
+          sendMessage: () => undefined,
+        });
+        return { cancelled: false };
+      },
+      newSession: async () => ({ cancelled: false }),
+    } as unknown as PiCommandContext;
+
+    const outcome = await performPendingMove({ state, ctx: stub });
+
+    expect(notices.filter((n) => n.kind === "error")).toEqual([]);
+    expect(outcome).toEqual({ ok: true, moved: true, message: "" });
+    expect(notices.filter((n) => n.message.includes("moved to"))).toHaveLength(1);
   });
 
   it("missing binding and disabled config clear the pending move without switching", async () => {

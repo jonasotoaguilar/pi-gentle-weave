@@ -532,12 +532,19 @@ export async function performPendingMove(
         const live = input.getState?.() ?? null;
         const targetState = live ?? state;
         if (targetState !== state) targetState.pendingMove = null;
+        // The replacement runtime bootstraps before this callback and takes the target lease under
+        // the routed session's own id. The state read here can still be the previous session's, so
+        // asking again with that id would fail against the session that was just born.
+        const replacementHolds =
+          getLease(workspace.id, { dbPath: registry.dbPath })?.ownerSessionId === sessionId;
+        const takeLease = (target: RuntimeState): { ok: boolean; reason?: string } =>
+          replacementHolds ? { ok: true } : acquireExtraLease(target, workspace.id);
 
         if (targetState === state) {
           // No replacement session bootstrapped: rebuild the binding minimally on this state.
-          const acquired = acquireExtraLease(state, workspace.id);
+          const acquired = takeLease(state);
           if (!acquired.ok) {
-            leaseFailure = acquired.reason;
+            leaseFailure = acquired.reason ?? "unknown";
           } else {
             if (previousHome !== null && previousHome.id !== workspace.id) {
               const generation = state.leases.get(previousHome.id);
@@ -556,8 +563,8 @@ export async function performPendingMove(
           // The replacement `session_start` bootstrapped this state: it already classified the
           // target cwd and took its lease. Top up a missing lease and binding if it could not.
           if (homeLease(targetState) === null) {
-            const acquired = acquireExtraLease(targetState, workspace.id);
-            if (!acquired.ok) leaseFailure = acquired.reason;
+            const acquired = takeLease(targetState);
+            if (!acquired.ok) leaseFailure = acquired.reason ?? "unknown";
           }
           if (
             targetState.binding.kind !== "managed" ||
