@@ -127,6 +127,14 @@ describe("/workspace manager layout and empty states", () => {
 });
 
 describe("/workspace manager focus and action bar", () => {
+  it("separates the two columns with a thin vertical rule", () => {
+    const rendered = harness({ data: managerData({ workspaces: [ACTIVE] }) }).render();
+    // A body row carries the divider between the rail and the detail.
+    expect(rendered).toMatch(/│.* │ .*│/);
+    // The project's checkout caption is gone: the row is already called primary checkout.
+    expect(rendered).not.toContain("work here is not isolated");
+  });
+
   it("changes the legend with focus", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 

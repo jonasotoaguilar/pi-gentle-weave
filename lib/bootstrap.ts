@@ -227,6 +227,20 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     pathExists: existsSync,
   });
 
+  // A session in the primary checkout is recorded too, so the panel lists it under its project
+  // and marks it as the current conversation. It is never overwritten if already known.
+  if (binding.kind === "primary" && registry !== null && repository !== null) {
+    if (registry.sessions.get(sessionId) === null) {
+      registry.sessions.upsert({
+        id: sessionId,
+        repositoryId: repository.id,
+        file: input.ctx.sessionManager.getSessionFile(),
+        name: input.ctx.sessionManager.getSessionName(),
+        meaningful: false,
+      });
+    }
+  }
+
   const state: RuntimeState = {
     config: input.config,
     adapter: input.adapter,

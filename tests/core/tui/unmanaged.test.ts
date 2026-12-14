@@ -69,7 +69,11 @@ describe("unmanaged worktrees in the panel loader", () => {
     });
 
     expect(data.workspaces.some((workspace) => workspace.path.endsWith("gone"))).toBe(false);
-    // Only the project's own checkout row is there.
+    // Only the project's own checkout row is there, and it names its real branch: 'detached'
+    // means a detached HEAD, not a branch we never read.
     expect(data.workspaces.map((workspace) => workspace.displayName)).toEqual(["primary checkout"]);
+    const primary = data.workspaces[0];
+    expect(primary?.isPrimaryCheckout).toBe(true);
+    expect(primary?.branch).toBe("main");
   });
 });

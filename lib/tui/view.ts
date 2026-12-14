@@ -24,7 +24,7 @@ import type {
 
 export const NARROW_WIDTH = 60;
 export const DEFAULT_VIEWPORT = 8;
-const COLUMN_GAP = "   ";
+const COLUMN_GAP = " │ ";
 
 export type ManagerEntry =
   | { kind: "project"; project: { id: string; name: string }; count: number; expanded: boolean }
@@ -357,6 +357,8 @@ export interface RenderInput {
   confirm?: { message: string } | null;
   notice?: { ok: boolean; message: string } | null;
   busy?: boolean;
+  /** Reading the other projects for the all-projects view. */
+  loading?: boolean;
 }
 
 type Role = Parameters<ManagerTheme["fg"]>[0];
@@ -476,16 +478,19 @@ export function renderManager(input: RenderInput): string[] {
     const rightWidth = Math.max(10, width - leftWidth - COLUMN_GAP.length);
     const left = fitRows(workspaceColumn(input, list, focused, leftWidth), bodyRows);
     const right = fitRows(sessionColumn(input, focused, rightWidth), bodyRows);
+    const rule = paint(theme, "border", COLUMN_GAP);
     for (let row = 0; row < bodyRows; row += 1) {
       lines.push(
-        `${pad(left[row] ?? "", leftWidth)}${COLUMN_GAP}${truncateToWidth(right[row] ?? "", rightWidth, "…")}`,
+        `${pad(left[row] ?? "", leftWidth)}${rule}${truncateToWidth(right[row] ?? "", rightWidth, "…")}`,
       );
     }
   }
 
   lines.push(paint(theme, "border", "─".repeat(width)));
   lines.push(...footerLines(input, focused));
-  if (input.busy === true) lines.push(paint(theme, "dim", "working…"));
+  if (input.busy === true && input.loading !== true) {
+    lines.push(paint(theme, "dim", "working…"));
+  }
   return finish(lines, width);
 }
 
@@ -517,9 +522,9 @@ function listRow(theme: ManagerTheme, width: number, row: EntryRow, selected: bo
   const name = clip(row.name, Math.max(1, room - 2 - tailWidth - visibleWidth(mark)));
   const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tail));
   const glyph = paint(theme, row.role, row.glyph);
-  const labelRole = row.current === true ? "accent" : "text";
+  // The name never changes colour: the glyph's colour is what says whether a session is there.
   const label = `${
-    selected ? theme.bold(paint(theme, labelRole, name)) : paint(theme, labelRole, name)
+    selected ? theme.bold(paint(theme, "text", name)) : paint(theme, "text", name)
   }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}`;
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
@@ -589,6 +594,11 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const { theme, view, now } = input;
   const viewport = input.viewport ?? DEFAULT_VIEWPORT;
   const lines: string[] = [];
+  if (input.loading === true) {
+    // In the panel body, not the footer: the load is about the workspaces the panel shows.
+    lines.push(paint(theme, "accent", "◐ loading workspaces and worktrees…"));
+    return lines;
+  }
   if (focused?.kind === "integration") {
     lines.push(
       paint(
@@ -611,9 +621,8 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const state = workspaceGlyph(workspace);
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
   if (workspace.isPrimaryCheckout === true) {
-    lines.push(
-      `${paint(theme, "muted", "⌂")} ${paint(theme, "dim", "the project's own checkout: work here is not isolated and no lease is held")}`,
-    );
+    // No caption: the row is called primary checkout, and a sentence repeated on every project
+    // was just noise above the facts.
   } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
   } else if (workspace.changes !== undefined && workspace.status !== "archived") {
