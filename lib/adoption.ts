@@ -184,6 +184,11 @@ export async function scanForAdoptedWorktrees(
     return { adopted, notices, errors };
   }
 
+  // A directory that no longer exists (project moved or renamed mid-session) is not a scan
+  // failure worth a warning: there is nothing to adopt there.
+  if (!existsSync(cwd)) {
+    return { adopted, notices, errors };
+  }
   let entries: WorktreeInfo[];
   try {
     entries = await listWorktrees(cwd);

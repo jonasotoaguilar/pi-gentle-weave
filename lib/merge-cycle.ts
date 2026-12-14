@@ -44,6 +44,8 @@ export interface RunMergeCycleInput {
   state: RuntimeState;
   /** Skip the per-project TTL window. */
   force?: boolean;
+  /** Contact the remote (fetch) before comparing. The start check runs without it. */
+  fetch?: boolean;
   now?: () => number;
 }
 
@@ -67,7 +69,7 @@ export async function maybeRunMergeCycle(
   if (window.inflight !== null) return await window.inflight;
   if (input.force !== true && now() - window.lastCheck < TTL_MS) return null;
   window.lastCheck = now();
-  const run = runMergeCycle(state).finally(() => {
+  const run = runMergeCycle(state, input.fetch !== false).finally(() => {
     window.inflight = null;
   });
   window.inflight = run;
@@ -82,15 +84,17 @@ export function releaseMergeCycle(repositoryPath: string, sessionId: string): vo
   if (window.sessions.size === 0) windows.delete(repositoryPath);
 }
 
-async function runMergeCycle(state: RuntimeState): Promise<MergeCycleOutcome> {
+async function runMergeCycle(state: RuntimeState, fetch: boolean): Promise<MergeCycleOutcome> {
   const repository = state.repository;
   const registry = state.registry;
   const outcome: MergeCycleOutcome = { fetched: false, fastForwarded: false, removed: [] };
   if (repository === null || registry === null) return outcome;
   const primary = repository.primaryPath;
 
-  const fetched = await runGit(primary, ["fetch", "--prune"], { allowFailure: true });
-  outcome.fetched = fetched.code === 0;
+  if (fetch) {
+    const fetched = await runGit(primary, ["fetch", "--prune"], { allowFailure: true });
+    outcome.fetched = fetched.code === 0;
+  }
 
   const base = await defaultBranchRef(primary, state.config).catch(() => null);
   if (base === null) return outcome;
