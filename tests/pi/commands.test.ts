@@ -194,7 +194,8 @@ describe("panel actions", () => {
     const preview = await actionsOf(extension).previewCleanup("project");
 
     expect(preview.ok, preview.message).toBe(true);
-    expect(preview.message).toContain("subagent-worktrees=0/0");
+    expect(preview.message).toContain("Nothing to clean in this project");
+    expect(preview.message).toContain("never touched");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
     expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
   });

@@ -222,7 +222,9 @@ async function loadWorkspace(
     path: workspace.path,
     directoryExists: existsSync(workspace.path),
     dirty,
-    lease: lease === null ? null : `held by ${lease.ownerSessionId}`,
+    // A lease this session holds itself is not a fact worth a row; only a foreign one changes
+    // what the user can do here (the takeover, and why a write is refused).
+    lease: lease !== null && lease.ownerSessionId !== input.sessionId ? "another session" : null,
     lastActivityAt: workspace.lastActivityAt,
     sessionCount: sessions.length,
     pendingMove: workspace.pendingMove?.toPath ?? null,

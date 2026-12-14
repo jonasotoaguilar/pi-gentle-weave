@@ -18,9 +18,6 @@ const WORKSPACE = workspaceRow({
   sessionCount: 1,
 });
 
-const UNAVAILABLE_PI =
-  "resuming a conversation needs Pi's native session switch, which this build does not provide";
-
 const PRIMARY = workspaceRow({
   id: "primary:repo",
   displayName: "primary checkout",
@@ -98,8 +95,8 @@ describe("/workspace manager key bindings", () => {
   it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
     const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
 
-    // Nothing about the checkout can be renamed, suspended or archived: the keys say so and act not.
-    for (const key of ["R", "S", "D"]) {
+    // Suspending or archiving the checkout is refused by name: it is not a managed worktree.
+    for (const key of ["S", "D"]) {
       view.input(key);
       await view.settle();
       expect(view.render()).toContain("the primary checkout is not a managed worktree");
@@ -159,18 +156,6 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("suspendOrResume:ws-1");
   });
 
-  it("R renames the selected workspace after an inline prompt", async () => {
-    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
-
-    view.input("R");
-    expect(view.render()).toContain("Rename workspace");
-    for (const char of "renamed") view.input(char);
-    view.input(KEY.enter);
-    await view.settle();
-
-    expect(view.calls).toContain("rename:ws-1:renamed");
-  });
-
   it("D requires explicit confirmation before archiving", async () => {
     const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
 
@@ -227,37 +212,6 @@ describe("/workspace manager key bindings", () => {
     await view.settle();
     expect(view.calls).toContain("executeCleanup:global:token");
     expect(view.render()).toContain("removed=1");
-  });
-
-  it("keeps session-pane actions readable when the Pi API is unavailable", async () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [WORKSPACE],
-        sessionId: "s-1",
-      }),
-      actionResults: {
-        resumeSession: { ok: false, message: UNAVAILABLE_PI },
-        newConversation: { ok: false, message: UNAVAILABLE_PI },
-        renameSession: { ok: false, message: UNAVAILABLE_PI },
-      },
-    });
-
-    view.input(KEY.tab);
-    view.input("N");
-    await view.settle();
-    expect(view.calls).toContain("newConversation:ws-1");
-    expect(view.render()).toContain(UNAVAILABLE_PI);
-
-    view.input("R");
-    for (const char of "renamed") view.input(char);
-    view.input(KEY.enter);
-    await view.settle();
-    expect(view.calls).toContain("renameSession:s-1:renamed");
-
-    view.input(KEY.enter);
-    await view.settle();
-    expect(view.calls).toContain("resumeSession:s-1");
-    expect(view.render()).toContain(UNAVAILABLE_PI);
   });
 
   it("shows recoverable errors instead of throwing and keeps the manager open", async () => {
@@ -367,8 +321,10 @@ describe("/workspace manager key bindings", () => {
 
     const rendered = view.render();
     expect(rendered).toMatch(/branch\s+workspace\/detailed/);
-    expect(rendered).toContain("dirty");
-    expect(rendered).toMatch(/lease\s+held by session-other/);
+    // The facts that change a decision are stated as words, not as raw state codes or ids.
+    expect(rendered).toContain("uncommitted changes");
+    expect(rendered).toContain("another session is writing here");
+    expect(rendered).not.toContain("session-other");
     expect(rendered).toMatch(/Sessions\s+2/);
     expect(rendered).toContain("pending move: /tmp/next");
     expect(rendered).toMatch(/activity\s+/);

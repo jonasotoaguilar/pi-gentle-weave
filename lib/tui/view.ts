@@ -517,20 +517,6 @@ function listRow(
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
 }
 
-/** Top edge of a project card: its name on the left, the count on the right. */
-function cardTop(theme: ManagerTheme, width: number, title: { name: string; count: number }) {
-  const count = String(title.count);
-  const name = clip(title.name, Math.max(1, width - visibleWidth(count) - 8));
-  const dashes = "─".repeat(Math.max(1, width - visibleWidth(name) - visibleWidth(count) - 8));
-  return (
-    paint(theme, "border", "╭─ ") +
-    theme.bold(paint(theme, "text", name)) +
-    paint(theme, "border", ` ${dashes} `) +
-    paint(theme, "dim", count) +
-    paint(theme, "border", " ─╮")
-  );
-}
-
 function workspaceColumn(
   input: RenderInput,
   list: EntryList,
@@ -611,7 +597,9 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   }
 
   const state = workspaceGlyph(workspace);
-  const dirty = workspace.dirty === null ? "state unknown" : workspace.dirty ? "dirty" : "clean";
+  // Only the states that change a decision: a clean tree and an unreadable one say nothing the
+  // user acts on, and silence is cheaper than `clean` on every workspace.
+  const dirty = workspace.dirty === true ? "uncommitted changes" : null;
   const stateWord = workspace.agentState ?? workspace.status;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
   if (workspace.isPrimaryCheckout === true) {
@@ -623,7 +611,9 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   } else if (workspace.status !== "archived") {
     // An archived workspace has no live directory: the header already says what it is.
     lines.push(
-      `${paint(theme, state.role, state.glyph)} ${stateWord} ${paint(theme, "dim", `· ${dirty}`)}`,
+      `${paint(theme, state.role, state.glyph)} ${stateWord}${
+        dirty === null ? "" : paint(theme, "warning", ` · ${dirty}`)
+      }`,
     );
   }
   if ((workspace.delegationCount ?? 0) > 0) {
@@ -633,7 +623,19 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     );
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
-  if (workspace.lease !== null) lines.push(fact(theme, "lease", workspace.lease, width));
+  if (workspace.lease !== null) {
+    // The holder is named by what it means, not by a raw id: who owns the write and what you can
+    // do about it, in one line.
+    lines.push(
+      paint(
+        theme,
+        "warning",
+        workspace.takeoverIdle === true
+          ? "another session is writing here and looks idle · Enter takes the lease over"
+          : "another session is writing here; writes and archive stay blocked until it finishes",
+      ),
+    );
+  }
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.pendingMove !== null) {
@@ -700,10 +702,9 @@ function sessionLine(
       glyph: session.isCurrent ? "●" : "·",
       role: session.isCurrent ? "success" : "dim",
       name,
-      tail:
-        session.odd.kind === "current"
-          ? `${formatAge(now, session.lastActivityAt)} · ODD ${session.odd.text}`
-          : formatAge(now, session.lastActivityAt),
+      // The ODD belongs to the worktree and the header already states it: repeating it on every
+      // conversation inside that worktree says the same fact N times.
+      tail: formatAge(now, session.lastActivityAt),
     },
     selected,
   );
@@ -721,7 +722,7 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
     const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
     const remove = selected !== null && !selected.isCurrent ? ["X delete"] : [];
-    return [[...resume, ...remove, "N new", "R rename", "Tab back"].join(" · ")];
+    return [[...resume, ...remove, "N new", "Tab back"].join(" · ")];
   }
   const general = [
     "N new",
@@ -737,7 +738,6 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     if (workspace.isPrimaryCheckout === true) return ["Enter sessions"];
     return [
       workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
-      "R rename",
       `S ${workspace.status === "suspended" ? "activate" : "suspend"}`,
       "D archive",
     ];

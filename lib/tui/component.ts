@@ -54,9 +54,7 @@ const NOTICE_TIMEOUT_MS = 5000;
 
 type PromptState =
   | { kind: "new-name"; label: string; value: string }
-  | { kind: "search"; label: string; value: string }
-  | { kind: "rename"; label: string; value: string; workspaceId: string }
-  | { kind: "rename-session"; label: string; value: string; sessionId: string };
+  | { kind: "search"; label: string; value: string };
 
 interface ConfirmState {
   message: string;
@@ -310,26 +308,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         startSwitch(() => actions.createWorkspace({ name, base: null }));
         return;
       }
-      case "rename": {
-        const displayName = current.value.trim();
-        if (displayName === "") {
-          changed();
-          return;
-        }
-        void runAction(() => actions.rename(current.workspaceId, displayName));
-        return;
-      }
-      case "rename-session": {
-        const displayName = current.value.trim();
-        if (displayName === "") {
-          changed();
-          return;
-        }
-        void runAction(() => actions.renameSession(current.sessionId, displayName), {
-          reload: false,
-        });
-        return;
-      }
     }
   }
 
@@ -341,7 +319,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (current.kind === "search") {
         view.search = "";
       } else {
-        setNotice({ ok: false, message: "cancelled; nothing was modified." });
       }
       changed();
       return;
@@ -372,17 +349,14 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function cancelOverlay(): boolean {
     if (prompt !== null) {
       prompt = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     if (choice !== null) {
       choice = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     if (confirm !== null) {
       confirm = null;
-      say(false, "cancelled; nothing was modified.");
       return true;
     }
     return false;
@@ -429,19 +403,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     );
   }
 
-  function renameAction(entry: ManagerEntry): void {
-    if (entry.kind !== "managed") {
-      say(false, "only managed root workspaces can be renamed; nothing was modified.");
-      return;
-    }
-    openPrompt({
-      kind: "rename",
-      label: `Rename workspace ${entry.workspace.displayName} (empty cancels)`,
-      value: "",
-      workspaceId: entry.workspace.id,
-    });
-  }
-
   /**
    * Restore an archived workspace. A directory that no longer exists is recreated from the
    * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
@@ -449,7 +410,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
    */
   function restoreAction(entry: ManagerEntry): void {
     if (entry.kind !== "recovery") {
-      say(false, "no archived workspace is selected; nothing was modified.");
       return;
     }
     const workspace = entry.workspace;
@@ -550,7 +510,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (pressedLetter(input, "S")) {
       if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
         return;
       }
       if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
@@ -560,21 +519,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       destroyAction(entry);
       return;
     }
-    if (pressedLetter(input, "R")) {
-      if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      renameAction(entry);
-      return;
-    }
     if (pressedLetter(input, "D")) {
       if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
         return;
       }
       if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
@@ -598,7 +544,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
-        say(false, "no workspace is selected; nothing was modified.");
         return;
       }
       if (entry.kind === "recovery") {
@@ -678,24 +623,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       startSwitch(() => actions.newConversation(workspace.id));
       return;
     }
-    if (pressedLetter(input, "R")) {
-      const session = selectedSession();
-      if (session === null) {
-        say(false, "no conversation is selected; nothing was modified.");
-        return;
-      }
-      openPrompt({
-        kind: "rename-session",
-        label: `Rename conversation ${session.name} (empty cancels)`,
-        value: "",
-        sessionId: session.id,
-      });
-      return;
-    }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       const session = selectedSession();
       if (session === null) {
-        say(false, "no conversation is selected; nothing was modified.");
         return;
       }
       if (session.isCurrent) {
@@ -708,7 +638,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (pressedLetter(input, "X")) {
       const session = selectedSession();
       if (session === null) {
-        say(false, "no conversation is selected; nothing was modified.");
         return;
       }
       if (session.isCurrent) {
@@ -732,7 +661,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (choice !== null) {
       if (matchKey(input, "escape")) {
         choice = null;
-        say(false, "cancelled; nothing was modified.");
         return;
       }
       if (matchKey(input, "enter") || matchKey(input, "return")) {
