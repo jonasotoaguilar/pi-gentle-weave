@@ -6,6 +6,7 @@
  * does not expose, so they degrade to a readable message instead of pretending to work.
  */
 
+import { rm } from "node:fs/promises";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
 import {
@@ -258,23 +259,6 @@ export function createManagerActions(
       return { ok: outcome.ok, message: outcome.message };
     },
 
-    async openWorkspace(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      if (workspaceId === currentWorkspaceId) {
-        return { ok: false, message: "pi-workspaces: you are already in that workspace." };
-      }
-      const workspace = registry.workspaces.get(workspaceId);
-      if (workspace === null) {
-        return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-      }
-      const data = await load();
-      const latest = data.workspaces.find((row) => row.id === workspaceId)?.sessions[0];
-      if (latest !== undefined) return await actions.resumeSession(latest.id);
-      return await actions.newConversation(workspaceId);
-    },
-
     /**
      * Takeover: the panel offers it only for a row another session holds and that session's
      * agent-status reports `idle`, and it never deletes a lease behind a live process. The
@@ -397,6 +381,40 @@ export function createManagerActions(
 
     async renameSession() {
       return { ok: false, message: SESSION_RENAME_UNAVAILABLE };
+    },
+
+    /**
+     * Delete one conversation the way Pi's own session list does: its file first, then its record,
+     * so a failure to remove the file leaves the registry untouched and the row still listed. The
+     * conversation this session is running in is never a candidate, and nothing else is touched:
+     * no workspace, no branch, no lease, no other conversation.
+     */
+    async deleteSession(sessionId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      if (sessionId === state.sessionId) {
+        return {
+          ok: false,
+          message: "pi-workspaces: that is the conversation you are in; it cannot be deleted here.",
+        };
+      }
+      const session = registry.sessions.get(sessionId);
+      if (session === null) {
+        return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
+      }
+      if (session.file !== null) {
+        try {
+          await rm(session.file, { force: true });
+        } catch (error) {
+          return { ok: false, message: message(error) };
+        }
+      }
+      registry.sessions.removeMany([sessionId]);
+      return {
+        ok: true,
+        message: `pi-workspaces: deleted conversation ${session.name ?? sessionId}; its file and its record are gone.`,
+      };
     },
 
     async previewCleanup(scope): Promise<CleanupActionResult> {

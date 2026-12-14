@@ -34,6 +34,67 @@ const PRIMARY = workspaceRow({
 });
 
 describe("/workspace manager key bindings", () => {
+  it("moves between the columns with the arrows, without a legend entry", async () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+
+    view.input("\u001b[C");
+    expect(view.state().pane).toBe("sessions");
+    view.input("\u001b[D");
+    expect(view.state().pane).toBe("workspaces");
+
+    // The legend keeps naming Tab only: the arrows are an accelerator, not a new fact to learn.
+    expect(view.render()).not.toContain("[←]");
+    expect(view.render()).not.toContain("[→]");
+  });
+
+  it("X deletes the selected conversation after a confirmation that names it", async () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-1",
+            sessions: [
+              sessionRow({ id: "s-1", name: "First conversation" }),
+              sessionRow({ id: "s-2", name: "Second conversation" }),
+            ],
+            sessionCount: 2,
+          }),
+        ],
+      }),
+    });
+    view.input(KEY.tab);
+    expect(view.state().pane).toBe("sessions");
+
+    view.input("X");
+    expect(view.render()).toContain("Delete conversation First conversation?");
+    expect(view.calls).toEqual([]);
+
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls.filter((call) => call.startsWith("deleteSession"))).toEqual([
+      "deleteSession:s-1",
+    ]);
+  });
+
+  it("refuses to delete the conversation the session is running in", async () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-1",
+            sessions: [sessionRow({ id: "s-current", name: "This one", isCurrent: true })],
+            sessionCount: 1,
+          }),
+        ],
+      }),
+    });
+    view.input(KEY.tab);
+
+    view.input("X");
+    expect(view.render()).toContain("it cannot be deleted here");
+    expect(view.calls).toEqual([]);
+  });
+
   it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
     const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
 
@@ -122,16 +183,25 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toContain("archive:ws-1");
   });
 
-  it("Enter opens the selected workspace and closes the panel to switch into it", async () => {
-    const target = workspaceRow({ id: "ws-2", displayName: "target", status: "active" });
+  it("Enter on a workspace row moves the focus to its sessions, even when it has just one", async () => {
+    const target = workspaceRow({
+      id: "ws-2",
+      displayName: "target",
+      status: "active",
+      sessions: [sessionRow({ id: "only-one", name: "The only conversation" })],
+      sessionCount: 1,
+    });
     const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
 
     view.input(KEY.down);
     view.input(KEY.enter);
     await view.settle();
 
-    expect(view.calls).toContain("openWorkspace:ws-2");
-    expect(view.closed()).toBe(true);
+    expect(view.state().pane).toBe("sessions");
+    expect(view.render()).toContain("The only conversation");
+    // Nothing was resumed and nothing was switched: the conversation choice is the next Enter.
+    expect(view.calls).toEqual([]);
+    expect(view.closed()).toBe(false);
   });
 
   it("C asks for a cleanup scope, previews, then confirms before executing", async () => {

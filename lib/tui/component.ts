@@ -45,7 +45,12 @@ export interface ManagerComponentOptions {
   now?: () => number;
   viewport?: number;
   initial?: Partial<ManagerViewState>;
+  /** How long a notice stays on screen; tests set it explicitly. */
+  noticeTimeoutMs?: number;
 }
+
+/** A notice is a glance: long enough to read once, short enough never to become furniture. */
+const NOTICE_TIMEOUT_MS = 5000;
 
 type PromptState =
   | { kind: "new-name"; label: string; value: string }
@@ -96,6 +101,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let choice: ChoiceState | null = null;
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
   let cache: { width: number; revision: number; lines: string[] } | null = null;
@@ -121,9 +127,30 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     options.requestRender();
   }
 
-  function say(ok: boolean, message: string): void {
-    notice = { ok, message };
+  /**
+   * A notice is a glance, not a permanent fixture: it clears itself after a few seconds so a stale
+   * refusal never sits under a panel that already moved on. The timer is replaced by the next
+   * notice and cleared with the panel.
+   */
+  function setNotice(next: NoticeState | null): void {
+    notice = next;
+    if (noticeTimer !== null) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    if (next !== null) {
+      noticeTimer = setTimeout(() => {
+        noticeTimer = null;
+        notice = null;
+        changed();
+      }, options.noticeTimeoutMs ?? NOTICE_TIMEOUT_MS);
+      (noticeTimer as { unref?: () => void }).unref?.();
+    }
     changed();
+  }
+
+  function say(ok: boolean, message: string): void {
+    setNotice({ ok, message });
   }
 
   function clampSelection(): void {
@@ -169,7 +196,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       try {
         await work();
       } catch (error) {
-        notice = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+        setNotice({ ok: false, message: `pi-workspaces: ${errorMessage(error)}` });
       } finally {
         busy = false;
         changed();
@@ -190,7 +217,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
-      notice = { ok: result.ok, message: result.message };
+      setNotice({ ok: result.ok, message: result.message });
       const shouldReload = options.reloadAlways === true || (result.ok && options.reload !== false);
       if (shouldReload) await reload();
     });
@@ -314,7 +341,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (current.kind === "search") {
         view.search = "";
       } else {
-        notice = { ok: false, message: "cancelled; nothing was modified." };
+        setNotice({ ok: false, message: "cancelled; nothing was modified." });
       }
       changed();
       return;
@@ -464,7 +491,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       );
       return;
     }
-    startSwitch(() => actions.openWorkspace(workspace.id));
+    // One column, one verb: the rail opens the detail, it never picks a conversation for you.
+    focusPane("sessions");
   }
 
   function cleanupAction(): void {
@@ -486,7 +514,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
       if (!preview.ok) {
-        notice = { ok: false, message: preview.message };
+        setNotice({ ok: false, message: preview.message });
         return;
       }
       const token = preview.token;
@@ -599,7 +627,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
-      notice = { ok: result.ok, message: result.message };
+      setNotice({ ok: result.ok, message: result.message });
       changed();
       if (result.ok) options.done();
     });
@@ -675,6 +703,22 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         return;
       }
       startSwitch(() => actions.resumeSession(session.id));
+      return;
+    }
+    if (pressedLetter(input, "X")) {
+      const session = selectedSession();
+      if (session === null) {
+        say(false, "no conversation is selected; nothing was modified.");
+        return;
+      }
+      if (session.isCurrent) {
+        say(false, "this is the conversation you are in; it cannot be deleted here.");
+        return;
+      }
+      startConfirm(
+        `Delete conversation ${session.name}? Its file and its record are removed; this cannot be undone.`,
+        () => actions.deleteSession(session.id),
+      );
     }
   }
 
@@ -726,6 +770,16 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "tab")) {
       focusPane(view.pane === "workspaces" ? "sessions" : "workspaces");
+      return;
+    }
+    // The arrows follow the columns: right enters the conversations, left goes back. Tab does the
+    // same and is the only one the legend names, so the hints stay short.
+    if (matchKey(input, "right")) {
+      if (view.pane !== "sessions") focusPane("sessions");
+      return;
+    }
+    if (matchKey(input, "left")) {
+      if (view.pane !== "workspaces") focusPane("workspaces");
       return;
     }
     if (matchKey(input, "up")) {

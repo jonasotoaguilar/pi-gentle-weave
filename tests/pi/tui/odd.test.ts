@@ -225,7 +225,7 @@ describe("manager data loading", () => {
 
     const rendered = harness({ data, initial: { showInactive: true } }).render();
     expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("1 active · 1 hidden");
+    expect(rendered).toContain("1 active · H 1 hidden");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {

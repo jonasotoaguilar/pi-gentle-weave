@@ -148,10 +148,10 @@ export interface ManagerActions {
   /** Restore an archived workspace from its recorded branch and revision. */
   restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
-  openWorkspace(workspaceId: string): Promise<ActionResult>;
   resumeSession(sessionId: string): Promise<ActionResult>;
   newConversation(workspaceId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
+  deleteSession(sessionId: string): Promise<ActionResult>;
   previewCleanup(scope: CleanupScope): Promise<CleanupActionResult>;
   executeCleanup(scope: CleanupScope, token: unknown): Promise<ActionResult>;
   /** What integrating or discarding this retained result would do, with the changed files. */

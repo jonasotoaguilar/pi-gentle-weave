@@ -55,7 +55,7 @@ describe("/workspace manager layout and empty states", () => {
 
     expect(view.state().showInactive).toBe(false);
     const rendered = view.render();
-    expect(rendered).toContain("0 active · 1 hidden");
+    expect(rendered).toContain("0 active · H 1 hidden");
     expect(rendered).toContain("no active workspaces");
     expect(rendered).not.toContain(SUSPENDED.displayName);
   });

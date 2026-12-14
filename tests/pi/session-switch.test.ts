@@ -301,7 +301,7 @@ describe("the switch and the writer lease", () => {
       if (kind === "error") throw new Error("the context is stale");
       shown.push(message);
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
     expect(ctx.switches.at(-1)?.cancelled).toBe(true);
@@ -397,7 +397,7 @@ describe("/workspace end to end", () => {
       });
       throw new Error("late switch failure");
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 
@@ -411,7 +411,7 @@ describe("/workspace end to end", () => {
 
   it("Enter on a workspace without conversations starts one there and switches", async () => {
     const { pi, ctx } = await startSession();
-    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
 
     await pi.submit("/workspace", ctx);
 
@@ -443,7 +443,7 @@ describe("/workspace end to end", () => {
       };
       return outcome;
     };
-    typeIntoPanel(ctx, ["\u001b[B", "\r"]);
+    typeIntoPanel(ctx, ["\u001b[B", "\r", "N"]);
 
     await expect(pi.submit("/workspace", ctx)).resolves.toEqual({ handled: true });
 

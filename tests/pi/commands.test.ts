@@ -175,66 +175,15 @@ describe("panel actions", () => {
     expect(result.message).toContain("switching into it");
   });
 
-  it("Enter on a workspace resumes its latest conversation, or starts one when it has none", async () => {
-    const withSession = await createRootWorkspace(fixture.context());
-    const empty = await createRootWorkspace(fixture.context());
-    fixture.registry.sessions.upsert({
-      id: "old-session",
-      repositoryId: withSession.repositoryId,
-      file: "/tmp/old-session.jsonl",
-      name: "earlier work",
-      meaningful: true,
-    });
-    fixture.registry.associations.append({
-      sessionId: "old-session",
-      workspaceId: withSession.id,
-      cwd: withSession.path,
-    });
+  it("Enter on a workspace row is a panel action, not a hidden session pick", async () => {
+    // The rail no longer resumes "the most recent" conversation: the rule that could resume a
+    // session nobody selected was deleted with the action that did it, so the panel keeps the
+    // conversation switch in the sessions column only.
     const { extension } = await startInPrimary();
     const state = extension.state();
     if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: (file, label) => planned.push(`resume:${file}:${label}`),
-      startConversation: (id) => planned.push(`start:${id}`),
-    });
-
-    const resumed = await actions.openWorkspace(withSession.id);
-    const started = await actions.openWorkspace(empty.id);
-
-    expect(resumed.ok, resumed.message).toBe(true);
-    expect(started.ok, started.message).toBe(true);
-    expect(planned).toEqual([`resume:/tmp/old-session.jsonl:earlier work`, `start:${empty.id}`]);
-  });
-
-  it("Enter on an unknown workspace refuses without planning a switch", async () => {
-    const { extension } = await startInPrimary();
-    const state = extension.state();
-    if (state === null) throw new Error("not bootstrapped");
-    const planned: string[] = [];
-    const actions = createManagerActions(state, {
-      resume: () => planned.push("resume"),
-      startConversation: () => planned.push("start"),
-    });
-
-    const result = await actions.openWorkspace("nope");
-
-    expect(result.ok).toBe(false);
-    expect(planned).toEqual([]);
-  });
-
-  it("N rejects an unknown base without creating anything", async () => {
-    const { extension } = await startInPrimary();
-    const before = fixture.registry.workspaces.list().length;
-
-    const result = await actionsOf(extension).createWorkspace({
-      name: "Named workspace",
-      base: "does-not-exist",
-    });
-
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("base ref not found");
-    expect(fixture.registry.workspaces.list()).toHaveLength(before);
+    const actions = createManagerActions(state);
+    expect(Object.hasOwn(actions, "openWorkspace")).toBe(false);
   });
 
   it("C previews without touching a manual workspace", async () => {

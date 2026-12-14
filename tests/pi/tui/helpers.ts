@@ -98,6 +98,10 @@ export function fakeActions(
       calls.push(`suspendOrResume:${id}`);
       return pick("suspendOrResume");
     },
+    async deleteSession(id) {
+      calls.push(`deleteSession:${id}`);
+      return pick("deleteSession");
+    },
     async inspectIntegration(id) {
       calls.push(`inspectIntegration:${id}`);
       return pick("inspectIntegration");
@@ -121,10 +125,6 @@ export function fakeActions(
     async restoreWorkspace(id) {
       calls.push(`restoreWorkspace:${id}`);
       return pick("restoreWorkspace");
-    },
-    async openWorkspace(id) {
-      calls.push(`openWorkspace:${id}`);
-      return pick("openWorkspace");
     },
     async resumeSession(id) {
       calls.push(`resumeSession:${id}`);

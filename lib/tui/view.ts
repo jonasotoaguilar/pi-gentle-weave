@@ -46,7 +46,10 @@ export interface EntryLine {
   /** Index into the entry list, or null for a heading/hint line. */
   index: number | null;
   /** Part of a project section drawn as a card (all-projects scope). */
-  box?: "top" | "row" | "bottom";
+  /** A one-row section header (`▾ name  count`) instead of a framed group. */
+  section?: { name: string; count: number };
+  /** A row under a section header, inset by two columns so the hierarchy reads. */
+  indented?: boolean;
   /** Section title, on the top line of a card. */
   title?: { name: string; count: number };
 }
@@ -190,13 +193,15 @@ export function visibleEntries(
     entry: ManagerEntry,
     text: string,
     row?: EntryRow,
-    box?: EntryLine["box"],
+    section?: EntryLine["section"],
+    indented?: boolean,
   ): void => {
     lines.push({
       text,
       index: entries.length,
       ...(row === undefined ? {} : { row }),
-      ...(box === undefined ? {} : { box }),
+      ...(section === undefined ? {} : { section }),
+      ...(indented === true ? { indented: true } : {}),
     });
     entries.push(entry);
   };
@@ -236,13 +241,17 @@ export function visibleEntries(
       lines.push({
         text: project.name,
         index: null,
-        box: "top",
-        title: { name: project.name, count: own.length },
+        section: { name: project.name, count: own.length },
       });
       for (const workspace of own) {
-        push(entryFor(workspace), workspaceSummary(workspace, now), row(workspace), "row");
+        push(
+          entryFor(workspace),
+          workspaceSummary(workspace, now),
+          row(workspace),
+          undefined,
+          true,
+        );
       }
-      lines.push({ text: "", index: null, box: "bottom" });
     }
   } else {
     for (const workspace of ordered(members)) {
@@ -415,10 +424,13 @@ function headerLine(
     theme.bold(paint(theme, "text", scope)) +
     paint(theme, "dim", " · ") +
     paint(theme, "muted", `${counts.shown} active`) +
+    // The key sits where its fact is: a hidden count with no way to reach it is a dead end.
     (counts.hidden === 0
       ? ""
-      : `${paint(theme, "dim", " · ")}${paint(theme, "muted", `${counts.hidden} hidden`)}`) +
-    (view.showInactive ? paint(theme, "dim", " · H back to active") : "");
+      : `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", `${counts.hidden} hidden`)}`) +
+    (view.showInactive && counts.hidden > 0
+      ? `${paint(theme, "dim", " · ")}${paint(theme, "accent", "H")} ${paint(theme, "muted", "back to active")}`
+      : "");
   const leave = "esc close";
   const room = width - visibleWidth(left);
   if (room <= leave.length + 2) return clip(left, width);
@@ -528,22 +540,20 @@ function workspaceColumn(
   const { theme, view } = input;
   // The list owns the whole height of the body: the right column spends its extra rows on details.
   const viewport = workspaceWindow(input.viewport ?? DEFAULT_VIEWPORT);
-  // A card sits one column in from each edge, so sections read as separate blocks.
-  const card = Math.max(12, width - 2);
-  const edge = paint(theme, "border", "│");
   const content = list.lines.map((line) => {
-    if (line.box === "top" && line.title !== undefined) {
-      return ` ${cardTop(theme, card, line.title)}`;
-    }
-    if (line.box === "bottom") {
-      return ` ${paint(theme, "border", `╰${"─".repeat(card - 2)}╯`)}`;
+    if (line.section !== undefined) {
+      const count = String(line.section.count);
+      const room = Math.max(1, width - visibleWidth(count) - 4);
+      const name = clip(line.section.name, room);
+      const fill = " ".repeat(Math.max(1, width - visibleWidth(name) - visibleWidth(count) - 4));
+      return `${paint(theme, "dim", "▾ ")}${paint(theme, "muted", name)}${fill}${paint(theme, "dim", count)} `;
     }
     if (line.index === null) return paint(theme, "muted", line.text);
     const entry = list.entries[line.index];
     const selected = entry === focused && view.pane === "workspaces";
     const row = line.row ?? { glyph: "·", role: "dim" as const, name: line.text, tail: "" };
-    if (line.box === "row") {
-      return ` ${edge} ${listRow(theme, card - 4, row, selected)} ${edge}`;
+    if (line.indented === true) {
+      return `  ${listRow(theme, Math.max(8, width - 2), row, selected)}`;
     }
     return listRow(theme, width, row, selected);
   });
@@ -710,7 +720,8 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
     const resume = selected !== null && !selected.isCurrent ? ["Enter resume"] : [];
-    return [[...resume, "N new", "R rename", "Tab back"].join(" · ")];
+    const remove = selected !== null && !selected.isCurrent ? ["X delete"] : [];
+    return [[...resume, ...remove, "N new", "R rename", "Tab back"].join(" · ")];
   }
   const general = [
     "N new",
