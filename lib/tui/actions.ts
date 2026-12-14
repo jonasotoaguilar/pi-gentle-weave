@@ -28,13 +28,7 @@ import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 import { loadManagerData } from "./loader.ts";
-import type {
-  ActionResult,
-  CleanupActionResult,
-  CleanupMode,
-  CleanupScope,
-  ManagerActions,
-} from "./types.ts";
+import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
 
 export const SESSION_SWITCH_UNAVAILABLE =
   "resuming a conversation needs Pi's native session switch, which this build does not provide; start Pi in the workspace directory and use /resume, or open /workspace again there.";
