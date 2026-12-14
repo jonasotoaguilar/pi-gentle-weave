@@ -1,7 +1,14 @@
+/**
+ * `/workspace-status` says what is wrong and what needs a decision, and nothing else: the writer
+ * lease of the bound workspace, retained results waiting for a decision, operations that never
+ * finished, and the reasons delegation or writes are unavailable. Configuration, the capability
+ * matrix and paths the user did not ask about are not reported.
+ */
+
 import { describe, expect, it } from "vitest";
 import type { DiscoveryResult } from "../../../lib/adapter/index.ts";
-import { GENTLE_SHELL_CONTINUE_TOOL, GENTLE_SHELL_RUN_TOOL } from "../../../lib/adapter/index.ts";
-import { defaultConfig, type WorkspaceConfig } from "../../../lib/config.ts";
+import { GENTLE_SHELL_RUN_TOOL } from "../../../lib/adapter/index.ts";
+import { defaultConfig } from "../../../lib/config.ts";
 import { collectDiagnostics, renderDiagnostics } from "../../../lib/diagnostics/index.ts";
 import {
   diagnosticsDeps,
@@ -14,15 +21,15 @@ import {
   fixtureWorkspace,
 } from "./helpers.ts";
 
-const SUPPORTED_DISCOVERY: DiscoveryResult = {
+const ALL_SUPPORTED: DiscoveryResult = {
   present: true,
   capabilities: {
     toolCallMutation: "supported",
     backgroundMode: "supported",
-    nestedDelegation: "unsupported",
+    nestedDelegation: "supported",
     continuation: "supported",
     batchLaunch: "supported",
-    completionHook: "unsupported",
+    completionHook: "supported",
   },
   tools: [
     {
@@ -34,155 +41,106 @@ const SUPPORTED_DISCOVERY: DiscoveryResult = {
   agents: {},
 };
 
-describe("collectDiagnostics", () => {
-  it("reports the adapter, every discovered capability and the pinned targets", () => {
-    const report = collectDiagnostics(
-      diagnosticsDeps({ adapter: fixtureAdapter({ discovery: SUPPORTED_DISCOVERY }) }),
-    );
+const PARTIAL: DiscoveryResult = {
+  ...ALL_SUPPORTED,
+  capabilities: {
+    ...ALL_SUPPORTED.capabilities,
+    nestedDelegation: "unsupported",
+    completionHook: "unsupported",
+  },
+};
 
-    expect(report.adapter.name).toBe("gentle-shell");
-    expect(report.adapter.version).toBe("5.3.0");
-    expect(report.adapter.discovered).toBe(true);
-    expect(report.adapter.capabilities).toEqual([
-      { name: "toolCallMutation", verdict: "supported" },
-      { name: "backgroundMode", verdict: "supported" },
-      { name: "nestedDelegation", verdict: "unsupported" },
-      { name: "continuation", verdict: "supported" },
-      { name: "batchLaunch", verdict: "supported" },
-      { name: "completionHook", verdict: "unsupported" },
+function healthy(overrides: Parameters<typeof diagnosticsDeps>[0] = {}) {
+  return diagnosticsDeps({
+    adapter: fixtureAdapter({ discovery: ALL_SUPPORTED }),
+    repository: fixtureRepository(),
+    session: fixtureSession(),
+    workspaces: [fixtureWorkspace()],
+    lease: fixtureLease(),
+    ...overrides,
+  });
+}
+
+describe("status report", () => {
+  it("is two lines when everything is fine: the lease and no problems", () => {
+    expect(renderDiagnostics(collectDiagnostics(healthy()))).toEqual([
+      "writer lease: held by this session (generation 3)",
+      "problems: none",
     ]);
-    expect(report.targets).toEqual({ pi: "1.10.0", gentleShell: "5.3.0" });
-    expect(renderDiagnostics(report)).toEqual(
-      expect.arrayContaining([
-        "adapter.name: gentle-shell",
-        "adapter.version: 5.3.0",
-        "adapter.discovered: yes",
-        "adapter.capability.toolCallMutation: supported",
-        "adapter.capability.nestedDelegation: unsupported",
-        "target.pi: 1.10.0",
-        "target.gentleShell: 5.3.0",
-      ]),
+  });
+
+  it("names who holds the lease when it is not this session, and says when nobody does", () => {
+    const other = collectDiagnostics(
+      healthy({ lease: fixtureLease({ ownerSessionId: "sess-2", ownerPid: 99 }) }),
     );
+    expect(renderDiagnostics(other)[0]).toBe("writer lease: held by session sess-2 (pid 99)");
+
+    const none = collectDiagnostics(healthy({ lease: null }));
+    expect(renderDiagnostics(none)[0]).toBe("writer lease: not held");
   });
 
-  it("marks every capability unknown before discovery and says why the adapter is unavailable", () => {
-    const report = collectDiagnostics(diagnosticsDeps());
-    expect(report.adapter.discovered).toBe(false);
-    expect(report.adapter.capabilities.map((entry) => entry.verdict)).toEqual([
-      "unknown",
-      "unknown",
-      "unknown",
-      "unknown",
-      "unknown",
-      "unknown",
-    ]);
-    expect(report.unavailable).toContainEqual({
-      id: "delegation",
-      reason:
-        "the delegation adapter has not been discovered yet, so no launch is intercepted or isolated",
-    });
-    expect(renderDiagnostics(report)).toContain("adapter.capability.continuation: unknown");
-  });
-
-  it("lists unsupported capabilities and write-capable paths as unavailable with their reason", () => {
+  it("does not talk about a lease when the session is bound to no workspace", () => {
     const report = collectDiagnostics(
-      diagnosticsDeps({ adapter: fixtureAdapter({ discovery: SUPPORTED_DISCOVERY }) }),
+      healthy({ session: fixtureSession({ workspaceId: null }), lease: null }),
     );
-    const ids = report.unavailable.map((entry) => entry.id);
-    expect(ids).toContain("capability:nestedDelegation");
-    expect(ids).toContain("capability:completionHook");
-    expect(ids).toContain(`${GENTLE_SHELL_RUN_TOOL}.repository_root`);
-    expect(ids).toContain(`${GENTLE_SHELL_RUN_TOOL}.nested`);
-    expect(ids).not.toContain("capability:toolCallMutation");
-    // The continuation tool was discovered, so continuing is not reported as unavailable.
-    expect(ids).not.toContain(GENTLE_SHELL_CONTINUE_TOOL);
-    const nested = report.unavailable.find((entry) => entry.id === "capability:nestedDelegation");
-    expect(nested?.reason).toBe(
-      "a delegated agent could launch an unisolated writer, so nested delegation is refused",
-    );
+    expect(renderDiagnostics(report).join("\n")).not.toContain("writer lease");
   });
 
-  it("maps the workspace bound to the current session with its lease", () => {
+  it("reports an unusable bound workspace as a problem and blocked writes", () => {
     const report = collectDiagnostics(
-      diagnosticsDeps({
-        repository: fixtureRepository(),
-        session: fixtureSession(),
-        workspaces: [fixtureWorkspace()],
-        lease: fixtureLease(),
+      healthy({
+        workspaces: [fixtureWorkspace({ lifecycle: "archived" })],
+        pathExists: (path) => path !== "/fixtures/feature",
       }),
     );
-
-    expect(report.session).toEqual({
-      id: "sess-1",
-      cwd: "/fixtures/feature",
-      mapping: "bound",
-      primaryCheckout: false,
-    });
-    expect(report.workspace).toEqual({
-      workspaceId: "ws-1",
-      displayName: "feature",
-      path: "/fixtures/feature",
-      branch: "workspace/feature",
-      lifecycle: "active",
-      provenance: "manual",
-      kind: "root",
-      pathExists: true,
-      lease: { generation: 3, ownerSessionId: "sess-1", ownerPid: 4242 },
-    });
-    const lines = renderDiagnostics(report);
-    expect(lines).toEqual(
-      expect.arrayContaining([
-        "session.mapping: bound",
-        "session.primaryCheckout: no",
-        "workspace.id: ws-1",
-        "workspace.lifecycle: active",
-        "workspace.provenance: manual",
-        "workspace.lease: generation=3 session=sess-1 pid=4242",
-      ]),
-    );
-  });
-
-  it("reports a missing bound workspace as blocked writes without guessing another checkout", () => {
-    const deps = diagnosticsDeps({
-      repository: fixtureRepository(),
-      session: fixtureSession(),
-      workspaces: [fixtureWorkspace({ lifecycle: "archived" })],
-      pathExists: (path) => path !== "/fixtures/feature",
-    });
-    const report = collectDiagnostics(deps);
-
-    expect(report.session?.mapping).toBe("missing");
-    expect(report.workspace?.pathExists).toBe(false);
     expect(report.unavailable).toContainEqual({
       id: "workspace-writes",
       reason:
         "the workspace recorded for this conversation is unusable (the registry lifecycle is archived; its directory no longer exists); writes stay blocked until it is restored",
     });
-    const lines = renderDiagnostics(report);
-    expect(lines).toContain("session.mapping: missing");
-    expect(lines).toContain("workspace.pathExists: no");
+    expect(renderDiagnostics(report)).toContain(
+      "  workspace-writes: the workspace recorded for this conversation is unusable (the registry lifecycle is archived; its directory no longer exists); writes stay blocked until it is restored",
+    );
   });
 
-  it("flags a session that started in the protected primary checkout", () => {
+  it("lists only what is unsupported, with the reason, never the supported capabilities", () => {
+    const lines = renderDiagnostics(
+      collectDiagnostics(healthy({ adapter: fixtureAdapter({ discovery: PARTIAL }) })),
+    );
+    expect(lines).toContain("problems:");
+    expect(lines.join("\n")).toContain(
+      "capability:nestedDelegation: a delegated agent could launch an unisolated writer, so nested delegation is refused",
+    );
+    expect(lines.join("\n")).toContain("capability:completionHook");
+    expect(lines.join("\n")).not.toContain("toolCallMutation");
+    expect(lines.join("\n")).not.toContain("supported");
+  });
+
+  it("does not count a separate repository_root as a problem: it is how the tool works", () => {
+    const report = collectDiagnostics(healthy());
+    expect(report.unavailable).toEqual([]);
+  });
+
+  it("says why delegation is unavailable before discovery, when isolation is off and when no repository resolved", () => {
     const report = collectDiagnostics(
       diagnosticsDeps({
-        repository: fixtureRepository(),
-        session: fixtureSession({ cwd: "/fixtures/repo", workspaceId: null }),
+        config: { ...defaultConfig, enabled: false, adapter: "off" },
+        adapter: fixtureAdapter(),
       }),
     );
-    expect(report.session).toEqual({
-      id: "sess-1",
-      cwd: "/fixtures/repo",
-      mapping: "unbound",
-      primaryCheckout: true,
-    });
-    expect(report.workspace).toBeNull();
-    expect(renderDiagnostics(report)).toContain("session.primaryCheckout: yes");
+    expect(report.unavailable.map((entry) => entry.id)).toEqual([
+      "isolation",
+      "delegation",
+      "primary-guard",
+    ]);
+    expect(report.unavailable[0]?.reason).toBe(
+      "workspace isolation is disabled by configuration, so write-capable launches are not isolated",
+    );
   });
 
-  it("lists pending integrations with their status and the recovery action", () => {
+  it("lists retained results that wait for a decision, and ignores settled ones", () => {
     const report = collectDiagnostics(
-      diagnosticsDeps({
+      healthy({
         delegations: [
           fixtureDelegation({ id: "deleg-pending", integrationStatus: "pending" }),
           fixtureDelegation({ id: "deleg-merged", integrationStatus: "merged" }),
@@ -192,277 +150,51 @@ describe("collectDiagnostics", () => {
             childWorkspaceId: null,
             role: "verify",
             integrationStatus: "conflict",
-            executionStatus: "succeeded",
           }),
         ],
       }),
     );
-
-    expect(report.pendingIntegrations).toEqual([
-      {
-        delegationId: "deleg-pending",
-        workspaceId: "ws-child",
-        role: "worker",
-        executionStatus: "succeeded",
-        integrationStatus: "pending",
-        recovery:
-          "decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
-      },
-      {
-        delegationId: "deleg-conflict",
-        workspaceId: null,
-        role: "verify",
-        executionStatus: "succeeded",
-        integrationStatus: "conflict",
-        recovery: "resolve the conflicting paths, then retry or discard the changeset",
-      },
+    expect(report.pendingIntegrations.map((entry) => entry.delegationId)).toEqual([
+      "deleg-pending",
+      "deleg-conflict",
     ]);
     const lines = renderDiagnostics(report);
-    expect(lines).toContain("integration.count: 2");
+    expect(lines).toContain("pending integrations: 2");
     expect(lines).toContain(
-      "integration: deleg-pending workspace=ws-child role=worker execution=succeeded integration=pending recovery=decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
+      "  deleg-pending (worker, pending): decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
     );
-    expect(lines).not.toContain(expect.stringContaining("deleg-merged"));
+    expect(lines).toContain(
+      "  deleg-conflict (verify, conflict): resolve the conflicting paths, then retry or discard the changeset",
+    );
+    expect(lines.join("\n")).not.toContain("deleg-merged");
   });
 
-  it("lists unresolved journal entries with their recovery action and ignores finished ones", () => {
+  it("lists operations that never finished with the way to recover, and ignores finished ones", () => {
     const report = collectDiagnostics(
-      diagnosticsDeps({
+      healthy({
         journal: [
-          fixtureJournalEntry({
-            id: 7,
-            scope: "reconcile",
-            operation: "publish",
-            state: "started",
-          }),
-          fixtureJournalEntry({
-            id: 8,
-            scope: "repo:repo-1",
-            operation: "workspace_create",
-            state: "started",
-          }),
-          fixtureJournalEntry({
-            id: 9,
-            scope: "ws-1",
-            operation: "workspace_relocate",
-            state: "started",
-          }),
-          fixtureJournalEntry({ id: 10, scope: "ws-1", operation: "mystery_op", state: "started" }),
-          fixtureJournalEntry({
-            id: 11,
-            scope: "ws-1",
-            operation: "workspace_remove",
-            state: "completed",
-          }),
-          fixtureJournalEntry({
-            id: 12,
-            scope: "ws-1",
-            operation: "workspace_remove",
-            state: "failed",
-          }),
+          fixtureJournalEntry({ id: 7, scope: "reconcile", operation: "publish" }),
+          fixtureJournalEntry({ id: 8, scope: "ws-1", operation: "mystery_op" }),
+          fixtureJournalEntry({ id: 9, operation: "workspace_remove", state: "completed" }),
+          fixtureJournalEntry({ id: 10, operation: "workspace_remove", state: "failed" }),
         ],
       }),
     );
-
-    expect(report.unresolvedJournal).toEqual([
-      {
-        id: 7,
-        scope: "reconcile",
-        operation: "publish",
-        state: "started",
-        recovery: "replay a complete publication or roll back a partial one",
-      },
-      {
-        id: 8,
-        scope: "repo:repo-1",
-        operation: "workspace_create",
-        state: "started",
-        recovery: "confirm or clean up the interrupted workspace creation",
-      },
-      {
-        id: 9,
-        scope: "ws-1",
-        operation: "workspace_relocate",
-        state: "started",
-        recovery: "confirm or revert the pending physical relocation",
-      },
-      {
-        id: 10,
-        scope: "ws-1",
-        operation: "mystery_op",
-        state: "started",
-        recovery: "inspect the journal entry before retrying the operation",
-      },
-    ]);
     const lines = renderDiagnostics(report);
-    expect(lines).toContain("journal.count: 4");
+    expect(lines).toContain("unfinished operations: 2");
     expect(lines).toContain(
-      "journal: #7 reconcile/publish state=started recovery=replay a complete publication or roll back a partial one",
+      "  #7 reconcile/publish: replay a complete publication or roll back a partial one",
     );
-  });
-
-  it("summarizes the configuration without ever reporting hook commands", () => {
-    const config: WorkspaceConfig = {
-      ...defaultConfig,
-      strict: false,
-      adapter: "off",
-      debug: true,
-      provisioning: { allowlist: ["dist/**", "*.tsbuildinfo"], nodeModules: "clone" },
-      retention: { keepChangesets: false, maxConcurrentChildren: 2 },
-      hooks: {
-        before_workspace_create: [
-          { command: "curl -Ss -H 'Authorization: Bearer sk-live-SECRET' https://example.test" },
-          { command: "echo second", onFailure: "warn" },
-        ],
-        after_reconcile: [{ command: "make verify" }],
-      },
-    };
-    const report = collectDiagnostics(diagnosticsDeps({ config, session: fixtureSession() }));
-
-    expect(report.config).toEqual({
-      enabled: true,
-      rolePolicies: defaultConfig.rolePolicies,
-      strict: false,
-      adapter: "off",
-      layout: defaultConfig.layout,
-      naming: defaultConfig.naming,
-      relocation: defaultConfig.relocation,
-      provisioning: { allowlist: ["dist/**", "*.tsbuildinfo"], nodeModules: "clone" },
-      hooks: { before_workspace_create: 2, after_reconcile: 1 },
-      retention: { keepChangesets: false, maxConcurrentChildren: 2 },
-      debug: true,
-    });
-
-    const lines = renderDiagnostics(report);
-    expect(lines).toEqual(
-      expect.arrayContaining([
-        "config.enabled: yes",
-        "config.strict: no",
-        "config.adapter: off",
-        "config.debug: yes",
-        "config.rolePolicy.worker: isolated_write",
-        "config.rolePolicy.unknown: untouched",
-        "config.naming.baseRef: <none>",
-        "config.provisioning.allowlist: dist/**",
-        "config.provisioning.allowlist: *.tsbuildinfo",
-        "config.provisioning.nodeModules: clone",
-        "config.hooks.count: 2",
-        "config.hook.before_workspace_create: 2",
-        "config.hook.after_reconcile: 1",
-        "config.retention.keepChangesets: no",
-        "config.retention.maxConcurrentChildren: 2",
-      ]),
+    expect(lines).toContain(
+      "  #8 ws-1/mystery_op: inspect the journal entry before retrying the operation",
     );
-    expect(lines.some((line) => line.includes("sk-live-SECRET"))).toBe(false);
-    expect(lines.some((line) => line.includes("Authorization"))).toBe(false);
-    expect(lines.some((line) => line.includes("make verify"))).toBe(false);
-  });
-
-  it("reports an adapter turned off and isolation disabled as unavailable capabilities", () => {
-    const report = collectDiagnostics(
-      diagnosticsDeps({
-        config: { ...defaultConfig, enabled: false, adapter: "off" },
-        adapter: fixtureAdapter(),
-      }),
-    );
-    const ids = report.unavailable.map((entry) => entry.id);
-    expect(ids).toEqual(["isolation", "delegation", "primary-guard"]);
-    expect(report.unavailable[0]?.reason).toBe(
-      "workspace isolation is disabled by configuration, so write-capable launches are not isolated",
-    );
-    expect(report.session).toBeNull();
-    expect(renderDiagnostics(report)).toContain("session.mapping: none");
-  });
-
-  it("renders a complete report as stable greppable lines in a fixed order", () => {
-    const report = collectDiagnostics(diagnosticsDeps());
-
-    expect(renderDiagnostics(report)).toEqual([
-      "adapter.name: gentle-shell",
-      "adapter.version: 5.3.0",
-      "adapter.discovered: no",
-      "adapter.capability.toolCallMutation: unknown",
-      "adapter.capability.backgroundMode: unknown",
-      "adapter.capability.nestedDelegation: unknown",
-      "adapter.capability.continuation: unknown",
-      "adapter.capability.batchLaunch: unknown",
-      "adapter.capability.completionHook: unknown",
-      "target.pi: 1.10.0",
-      "target.gentleShell: 5.3.0",
-      "repository.id: <none>",
-      "repository.primary: <none>",
-      "repository.commonDir: <none>",
-      "state.dir: /tmp/pi-ws-state",
-      "state.registry: /tmp/pi-ws-state/registry.db",
-      "session.id: <none>",
-      "session.cwd: <none>",
-      "session.mapping: none",
-      "session.primaryCheckout: no",
-      "workspace.id: <none>",
-      "workspace.name: <none>",
-      "workspace.path: <none>",
-      "workspace.branch: <none>",
-      "workspace.lifecycle: <none>",
-      "workspace.provenance: <none>",
-      "workspace.kind: <none>",
-      "workspace.pathExists: no",
-      "workspace.lease: <none>",
-      "integration.count: 0",
-      "journal.count: 0",
-      "config.enabled: yes",
-      "config.rolePolicy.worker: isolated_write",
-      "config.rolePolicy.verify: isolated_verify",
-      "config.rolePolicy.explore: untouched",
-      "config.rolePolicy.unknown: untouched",
-      "config.strict: yes",
-      "config.adapter: auto",
-      "config.layout.root: .pi-worktrees",
-      "config.naming.baseRef: <none>",
-      "config.relocation.deferred: yes",
-      "config.provisioning.allowlist: <none>",
-      "config.provisioning.nodeModules: private",
-      "config.hooks.count: 0",
-      "config.retention.keepChangesets: yes",
-      "config.retention.maxConcurrentChildren: 4",
-      "config.debug: no",
-      "unavailable.count: 2",
-      "unavailable: delegation: the delegation adapter has not been discovered yet, so no launch is intercepted or isolated",
-      "unavailable: primary-guard: no protected primary checkout was resolved, so the primary-checkout write guard is inactive",
-    ]);
-  });
-
-  it("reports repository identity and the state directory layout", () => {
-    const report = collectDiagnostics(
-      diagnosticsDeps({
-        repository: fixtureRepository(),
-        registryPath: "/var/state/registry.db",
-        stateDir: "/var/state",
-      }),
-    );
-    expect(report.repository).toEqual({
-      id: "repo-1",
-      primaryPath: "/fixtures/repo",
-      commonDir: "/fixtures/repo/.git",
-    });
-    expect(report.state).toEqual({ dir: "/var/state", registryPath: "/var/state/registry.db" });
-    const lines = renderDiagnostics(report);
-    expect(lines).toEqual(
-      expect.arrayContaining([
-        "repository.id: repo-1",
-        "repository.primary: /fixtures/repo",
-        "repository.commonDir: /fixtures/repo/.git",
-        "state.dir: /var/state",
-        "state.registry: /var/state/registry.db",
-      ]),
-    );
-    expect(lines).not.toContain(
-      "unavailable: primary-guard: no protected primary checkout was resolved, so the primary-checkout write guard is inactive",
-    );
+    expect(lines.join("\n")).not.toContain("#9");
+    expect(lines.join("\n")).not.toContain("#10");
   });
 
   it("never renders journal payloads or credentials", () => {
     const report = collectDiagnostics(
-      diagnosticsDeps({
+      healthy({
         journal: [
           fixtureJournalEntry({
             id: 3,
@@ -473,11 +205,18 @@ describe("collectDiagnostics", () => {
         ],
       }),
     );
-    const lines = renderDiagnostics(report);
-    expect(lines.some((line) => line.includes("sk-journal-SECRET"))).toBe(false);
-    expect(lines.some((line) => line.includes("file contents marker"))).toBe(false);
-    expect(lines).toContain(
-      "journal: #3 session:sess-1/session_identity state=started recovery=complete or discard the interrupted session naming",
+    const text = renderDiagnostics(report).join("\n");
+    expect(text).not.toContain("sk-journal-SECRET");
+    expect(text).not.toContain("file contents marker");
+    expect(text).toContain(
+      "#3 session:sess-1/session_identity: complete or discard the interrupted session naming",
     );
+  });
+
+  it("does not report configuration, adapter versions, targets or state paths", () => {
+    const text = renderDiagnostics(collectDiagnostics(healthy())).join("\n");
+    for (const noise of ["config.", "adapter.", "target.", "state.", "repository.", "session."]) {
+      expect(text).not.toContain(noise);
+    }
   });
 });

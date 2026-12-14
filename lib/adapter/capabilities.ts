@@ -32,7 +32,8 @@ export interface InvestigatedSurface {
 }
 
 /**
- * Investigated Gentle Shell surfaces (PRD section 5), consumed by the diagnostics command.
+ * Investigated Gentle Shell surfaces (PRD section 5). Reference data only: nothing reports it at
+ * runtime since `/workspace-status` stopped printing the pinned targets.
  * The pinned versions describe what was validated, not a guarantee about other revisions.
  */
 export const GENTLE_SHELL_TARGETS = {

@@ -11,7 +11,7 @@ import type { PiContext } from "./api.ts";
 import { collectDiagnostics, renderDiagnostics } from "./diagnostics/index.ts";
 import { externalWorktrees } from "./lifecycle/index.ts";
 import { getLease } from "./registry/index.ts";
-import type { DiscoveryState, RuntimeState, SessionBinding } from "./runtime.ts";
+import type { RuntimeState, SessionBinding } from "./runtime.ts";
 import {
   createManagerActions,
   createManagerComponent,
@@ -206,9 +206,15 @@ function describeBinding(binding: SessionBinding): string {
 }
 
 /** One stable line for the startup discovery outcome, including why it could not run. */
-function describeDiscovery(discovery: DiscoveryState): string {
-  if (discovery.unavailable !== null) return `unavailable (${discovery.unavailable})`;
-  return `sessionDir=${discovery.sessionDir} source=${discovery.source} imported=${discovery.imported} skipped=${discovery.skipped}`;
+/** Startup recovery in one line, only when it found something wrong; nothing when it was clean. */
+function describeStartupRecovery(reconcile: RuntimeState["reconcile"]): string[] {
+  if (reconcile === null) return ["startup recovery: not run for this session"];
+  const found = [
+    reconcile.failed.length > 0 ? `${reconcile.failed.length} failed` : null,
+    reconcile.missing.length > 0 ? `${reconcile.missing.length} missing` : null,
+    reconcile.moved.length > 0 ? `${reconcile.moved.length} moved` : null,
+  ].filter((part): part is string => part !== null);
+  return found.length === 0 ? [] : [`startup recovery: ${found.join(", ")}`];
 }
 
 /**
@@ -230,7 +236,7 @@ export function diagnosticsLines(state: RuntimeState): string[] {
 
   const report = collectDiagnostics({
     config,
-    adapter: { name: adapter.name, version: adapter.version, discovery: adapter.discovery },
+    adapter: { discovery: adapter.discovery },
     repository:
       repository === null
         ? null
@@ -240,11 +246,8 @@ export function diagnosticsLines(state: RuntimeState): string[] {
             primaryPath: repository.primaryPath,
             createdAt: 0,
           },
-    stateDir: state.stateDir,
-    registryPath: registry?.dbPath ?? `${state.stateDir}/registry.db`,
     session: {
       id: state.sessionId,
-      cwd: state.binding.kind === "managed" ? state.binding.workspace.path : null,
       workspaceId: boundWorkspaceId,
     },
     workspaces,
@@ -261,13 +264,10 @@ export function diagnosticsLines(state: RuntimeState): string[] {
   return [
     "pi-workspaces status",
     `binding: ${describeBinding(state.binding)}`,
-    `recovery: ${
-      state.reconcile === null
-        ? "reconciliation was not run for this session"
-        : `finished=${state.reconcile.finished.length} failed=${state.reconcile.failed.length} missing=${state.reconcile.missing.length} moved=${state.reconcile.moved.length} external=${state.reconcile.external.length}`
-    }`,
-    `discovery: ${describeDiscovery(state.discovery)}`,
+    ...describeStartupRecovery(state.reconcile),
+    ...(state.discovery.unavailable === null
+      ? []
+      : [`session import: unavailable (${state.discovery.unavailable})`]),
     ...renderDiagnostics(report),
-    "recovery actions: /workspace (alt+e) opens the manager, where N creates a workspace and switches into it, Enter opens one, Enter on a recovery row restores it and C previews the scoped cleanup.",
   ];
 }

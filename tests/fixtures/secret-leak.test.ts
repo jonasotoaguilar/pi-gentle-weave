@@ -197,11 +197,9 @@ describe("diagnostics never leak file contents, journal payloads or environment 
         ...structuredClone(defaultConfig),
         provisioning: { allowlist: [".env"], nodeModules: "private" },
       },
-      adapter: { name: "gentle-shell", version: "5.3.0", discovery: null },
+      adapter: { discovery: null },
       repository,
-      stateDir: "/tmp/pi-ws-state",
-      registryPath: "/tmp/pi-ws-state/registry.db",
-      session: { id: "sess-1", cwd: workspace.path, workspaceId: workspace.id },
+      session: { id: "sess-1", workspaceId: workspace.id },
       workspaces: [workspace],
       lease: null,
       delegations: [],
@@ -210,18 +208,18 @@ describe("diagnostics never leak file contents, journal payloads or environment 
     };
   }
 
-  it("reports the allowlist path but no value or file content from it", () => {
+  it("reports neither the provisioning configuration nor any value or file content", () => {
     const report = collectDiagnostics(deps());
     const lines = renderDiagnostics(report);
     const rendered = lines.join("\n");
 
-    expect(lines).toContain("config.provisioning.allowlist: .env");
+    expect(rendered).not.toContain("allowlist");
     expect(rendered).not.toContain(DUMMY);
     expect(rendered).not.toContain("PI_TEST_API_TOKEN");
     expect(JSON.stringify(report)).not.toContain(DUMMY);
     expect(JSON.stringify(report)).not.toContain("PI_TEST_API_TOKEN");
     expect(rendered).toContain(
-      "journal: #7 workspace:ws-child/workspace_create state=started recovery=confirm or clean up the interrupted workspace creation",
+      "#7 workspace:ws-child/workspace_create: confirm or clean up the interrupted workspace creation",
     );
   });
 });
