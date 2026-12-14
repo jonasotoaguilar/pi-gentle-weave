@@ -36,6 +36,11 @@ import {
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
+import {
+  type MergeCycleOutcome,
+  maybeRunMergeCycle,
+  releaseMergeCycle,
+} from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
@@ -125,6 +130,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   function closeState(): void {
     if (state === null) return;
+    if (state.repository !== null) {
+      releaseMergeCycle(state.repository.primaryPath, state.sessionId);
+    }
     // releaseAllLeases reports failures instead of throwing: a fenced or already released
     // lease must not throw during shutdown.
     releaseAllLeases(state);
@@ -155,6 +163,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (state.requirements?.degraded === true) {
         warnGentleShellMissing(ctx, state.requirements);
       }
+      // One shared check per project: fetch, fast-forward the base when it is clean, and retire
+      // the worktrees whose work already landed. Awaited here so no git work overlaps the
+      // user's first action of the session.
+      const initialCycle = await maybeRunMergeCycle({ state, force: true }).catch(() => null);
+      notifyMergeCycle(state, initialCycle, (message) => ctx.ui.notify(message, "info"));
     } catch (error) {
       closeState();
       ctx.ui.notify(
@@ -268,13 +281,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return blocked ?? undefined;
   });
 
-  host.on("tool_result", async (event) => {
+  host.on("tool_result", async (event, ctx) => {
     if (state === null) return undefined;
     // A bash call can create a worktree (`git worktree add`). Catch it at the tool result, register
     // it for this session through Gentle Shell, and say so in the output so the model knows it
     // does not have to register it by hand.
-    if (event.toolName === "bash" && bashMayHaveAddedWorktree(event)) {
-      await adoptWorktreesFromBash(state, host, event.toolCallId);
+    if (event.toolName === "bash") {
+      if (bashMayHaveAddedWorktree(event)) {
+        await adoptWorktreesFromBash(state, host, event.toolCallId);
+      }
+      // A bash call is where a merge usually happens; the cycle runs at most once per project TTL.
+      const outcome = await maybeRunMergeCycle({ state }).catch(() => null);
+      notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
     }
     const report = await correlateCompletion({
       state,
@@ -350,6 +368,26 @@ function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
     ...oddWriteHost(host),
     notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
+}
+
+/** Run the project's merge cycle without blocking the caller and tell the user once if it removed. */
+function notifyMergeCycle(
+  state: RuntimeState,
+  outcome: MergeCycleOutcome | null,
+  notify: (message: string) => void,
+): void {
+  if (outcome === null || outcome.removed.length === 0) return;
+  const names = outcome.removed.join(", ");
+  const key = `merge-cycle:${names}`;
+  if (state.notified.has(key)) return;
+  state.notified.add(key);
+  notify(
+    `pi-workspaces: cleaned ${
+      outcome.removed.length === 1
+        ? "1 merged worktree"
+        : `${outcome.removed.length} merged worktrees`
+    } (branch kept): ${names}.`,
+  );
 }
 
 /** Whether a bash call looks like it created a worktree; the scan is cheap but not free. */
