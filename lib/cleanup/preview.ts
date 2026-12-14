@@ -55,6 +55,8 @@ export interface CleanupPreviewInput extends CleanupContext {
   scope: CleanupScope;
   /** `clean` removes only worktrees with nothing uncommitted; `force` also removes dirty ones. */
   mode?: CleanupMode | undefined;
+  /** Restrict the plan to one workspace (managed id or `unmanaged:<path>`). */
+  only?: readonly string[] | undefined;
   /** Repository to clean when the scope is `project`. */
   repoPath?: string;
   /** Workspace bound to the current session; never a candidate. */
@@ -73,6 +75,7 @@ export async function repositoryGroup(
   repository: RepositoryRecord,
   currentWorkspaceId: WorkspaceId | null,
   mode: CleanupMode = "clean",
+  only?: readonly string[],
 ): Promise<CleanupRepositoryGroup> {
   const invalid = await invalidIdentity(env, repository);
   if (invalid !== null) return skippedGroup(repository, invalid);
@@ -91,6 +94,7 @@ export async function repositoryGroup(
     primaryPath: repository.primaryPath,
     currentWorkspaceId,
     mode,
+    only,
   });
   return {
     repositoryId: repository.id,

@@ -51,6 +51,8 @@ export interface WorkspacePlansInput {
   primaryPath?: string | undefined;
   currentWorkspaceId: WorkspaceId | null;
   mode: CleanupMode;
+  /** Restrict the plan to these workspace ids (managed id or `unmanaged:<path>`). */
+  only?: readonly string[] | undefined;
 }
 
 /** Root worktrees of one repository, each with its removal verdict for the chosen mode. */
@@ -61,7 +63,9 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
     .filter((workspace) => workspace.lifecycle !== "archived" && workspace.lifecycle !== "missing")
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 
+  const wanted = input.only === undefined ? null : new Set(input.only);
   for (const workspace of workspaces) {
+    if (wanted !== null && !wanted.has(workspace.id)) continue;
     if (!existsSync(workspace.path)) continue;
     const reasons: string[] = [];
     const lease =
@@ -113,6 +117,7 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       const path = await canonicalPath(worktree.path);
       if (known.has(path) || worktree.adminDir === null) continue;
       if (path === (await canonicalPath(input.primaryPath))) continue;
+      if (wanted !== null && !wanted.has(`unmanaged:${path}`)) continue;
       const reasons: string[] = [];
       let dirty = false;
       let uncommitted: WorkspacePlan["uncommitted"] = null;

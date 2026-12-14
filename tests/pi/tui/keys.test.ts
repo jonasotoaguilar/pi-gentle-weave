@@ -171,6 +171,48 @@ describe("/workspace manager key bindings", () => {
     expect(view.closed()).toBe(false);
   });
 
+  it("X on a worktree row asks to delete that worktree with its own warning", async () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({ id: "ws-1", displayName: "feature-x", status: "active" }),
+          workspaceRow({
+            id: "primary:repo",
+            displayName: "primary checkout",
+            isPrimaryCheckout: true,
+            provenance: "primary",
+          }),
+        ],
+      }),
+      actionResults: {
+        previewWorktreeRemoval: {
+          ok: true,
+          message:
+            "Cleanup: remove 1 worktree, losing 2 lines of uncommitted changes (+1 −1). Frees 12 MB.",
+        },
+        deleteWorktree: { ok: true, message: "pi-workspaces: removed worktree /tmp/ws-1" },
+      },
+    });
+
+    // The checkout leads the rail; the worktree is right under it.
+    view.input("\u001b[B");
+    view.input("X");
+    await view.settle();
+    expect(view.calls).toContain("previewWorktreeRemoval:ws-1");
+    expect(view.render()).toContain("Cleanup: remove 1 worktree");
+    expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
+
+    view.input("\r");
+    await view.settle();
+    expect(view.calls).toContain("deleteWorktree:ws-1:token");
+
+    // The project's own checkout is not a worktree and the key refuses it.
+    view.input("\u001b[A");
+    view.input("X");
+    await view.settle();
+    expect(view.render()).toContain("the primary checkout is not a worktree");
+  });
+
   it("hides archived rows until H and offers only restore on them", async () => {
     const archived = workspaceRow({
       id: "ws-old",

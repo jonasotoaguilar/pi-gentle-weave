@@ -65,9 +65,51 @@ describe("panel scope (S9)", () => {
     expect(rendered).not.toContain("other-project");
   });
 
-  it("A folds every project and Enter opens the focused one", () => {
+  it("marks a folded project when one of its worktrees has a session open, and hides it opened", () => {
+    const live = workspaceRow({
+      id: "o1",
+      displayName: "other-one",
+      repositoryId: "repo-other",
+      open: true,
+    });
+    const view = harness({
+      data: data({ workspaces: [mine, live] }),
+      initial: { allProjects: true },
+    });
+    // Folded: the circle sits right after the project name.
+    expect(view.render()).toMatch(/▸ other-project ●\s/);
+    // Opened: the project row no longer carries it; the worktree shows its own circle.
+    view.input("\u001b[B");
+    view.input("\r");
+    const opened = view.render();
+    expect(opened).not.toMatch(/▾ other-project ●/);
+    expect(opened).toMatch(/● other-one/);
+  });
+
+  it("A fetches the other projects on demand, once, instead of loading them at open", async () => {
+    const view = harness({ data: data(), reloadData: data() });
+
+    view.input("a");
+    expect(view.state().allProjects).toBe(true);
+    // The loading line is on screen while the other projects are read.
+    expect(view.render()).toContain("working…");
+    await view.settle();
+
+    expect(view.calls.filter((call) => call === "reload:all")).toHaveLength(1);
+    expect(view.render()).toContain("other-project");
+    expect(view.render()).not.toContain("working…");
+
+    // Folding and reopening the all-projects view reuses what was loaded.
+    view.input("a");
+    view.input("a");
+    await view.settle();
+    expect(view.calls.filter((call) => call === "reload:all")).toHaveLength(1);
+  });
+
+  it("A folds every project and Enter opens the focused one", async () => {
     const view = harness({ data: data() });
     view.input("a");
+    await view.settle();
     expect(view.state().allProjects).toBe(true);
     const folded = view.render();
     expect(folded).toContain("this-project");
@@ -105,9 +147,10 @@ describe("panel scope (S9)", () => {
     expect(lines.filter((line) => /\s╰─+╯/.test(line))).toHaveLength(0);
   });
 
-  it("never lists a project that has nothing in the open list", () => {
+  it("never lists a project that has nothing in the open list", async () => {
     const view = harness({ data: data({ workspaces: [mine, foreignPaused] }) });
     view.input("a");
+    await view.settle();
     view.input("H");
     expect(view.render()).not.toContain("this-project");
   });
@@ -165,7 +208,7 @@ describe("hidden workspaces (S7)", () => {
     }
   });
 
-  it("A keeps hidden mode and changes which project's hidden rows appear", () => {
+  it("A keeps hidden mode and changes which project's hidden rows appear", async () => {
     const view = harness({ data: data(), initial: { showInactive: true } });
     expect(view.state().allProjects).toBe(false);
     const mineOnly = view.render();
@@ -175,6 +218,7 @@ describe("hidden workspaces (S7)", () => {
     expect(mineOnly).not.toContain("elsewhere-paused");
 
     view.input("a");
+    await view.settle();
     expect(view.state().showInactive).toBe(true);
     expect(view.state().allProjects).toBe(true);
     // Open this-project, walk past its three hidden rows to the other header, open that one too.

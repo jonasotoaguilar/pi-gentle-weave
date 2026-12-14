@@ -122,14 +122,22 @@ export function fakeActions(
       calls.push(`previewCleanup:${scope}:${mode ?? "clean"}`);
       return { ...pick("previewCleanup"), token: { scope } };
     },
+    async previewWorktreeRemoval(target) {
+      calls.push(`previewWorktreeRemoval:${target}`);
+      return { ...pick("previewWorktreeRemoval"), token: { preview: null, mode: "clean" } };
+    },
+    async deleteWorktree(target, token) {
+      calls.push(`deleteWorktree:${target}:${token === undefined ? "none" : "token"}`);
+      return pick("deleteWorktree");
+    },
     async executeCleanup(scope, token, mode) {
       calls.push(
         `executeCleanup:${scope}:${token === undefined ? "none" : "token"}:${mode ?? "clean"}`,
       );
       return pick("executeCleanup");
     },
-    async reload() {
-      calls.push("reload");
+    async reload(allProjects) {
+      calls.push(allProjects === true ? "reload:all" : "reload");
       return options.reloadData ?? managerData();
     },
   };
@@ -160,7 +168,9 @@ export function harness(options: HarnessOptions = {}): Harness {
     options.actions ??
     fakeActions({
       ...(options.actionResults === undefined ? {} : { results: options.actionResults }),
-      ...(options.reloadData === undefined ? {} : { reloadData: options.reloadData }),
+      // A reload without explicit data returns what the panel already shows, like the real one
+      // does for a project re-read with nothing changed.
+      reloadData: options.reloadData ?? options.data ?? managerData(),
     });
   let closed = false;
   const component = createManagerComponent({

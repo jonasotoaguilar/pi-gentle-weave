@@ -162,6 +162,9 @@ export interface ManagerActions {
   deleteSession(sessionId: string): Promise<ActionResult>;
   previewCleanup(scope: CleanupScope, mode?: CleanupMode): Promise<CleanupActionResult>;
   executeCleanup(scope: CleanupScope, token: unknown, mode?: CleanupMode): Promise<ActionResult>;
+  /** Preview removing exactly one worktree row (managed id or `unmanaged:<path>`). */
+  previewWorktreeRemoval(target: string): Promise<CleanupActionResult>;
+  deleteWorktree(target: string, token: unknown): Promise<ActionResult>;
   /** What integrating or discarding this retained result would do, with the changed files. */
   inspectIntegration(integrationId: string): Promise<ActionResult>;
   /** Apply the retained change to its parent worktree. Never commits. */
@@ -174,7 +177,7 @@ export interface ManagerActions {
    * the owner is still alive. Optional so partial hosts keep compiling.
    */
   takeoverLease?(workspaceId: string): Promise<ActionResult>;
-  reload(): Promise<ManagerData>;
+  reload(allProjects?: boolean): Promise<ManagerData>;
 }
 
 /** Foreground theme tokens the manager uses. */

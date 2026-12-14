@@ -24,6 +24,8 @@ export type { CleanupMode, CleanupPreview, CleanupScope, CleanupSummary };
 export interface CleanupRequest {
   scope: CleanupScope;
   mode?: CleanupMode | undefined;
+  /** Restrict to one workspace: managed id or `unmanaged:<path>`. */
+  only?: readonly string[] | undefined;
   repoPath: string;
   registry: Registry;
   config: WorkspaceConfig;
@@ -42,6 +44,7 @@ const cleanupEngine: CleanupEngine = {
     return await previewCleanup({
       scope: request.scope,
       mode: request.mode ?? "clean",
+      only: request.only,
       repoPath: request.repoPath,
       registry: request.registry,
       config: request.config,

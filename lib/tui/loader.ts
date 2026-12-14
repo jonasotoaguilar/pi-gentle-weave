@@ -36,6 +36,8 @@ export interface LoadManagerInput {
   now: () => number;
   /** Read Git dirty state for each workspace. Off in tests; on in a real session. */
   probeGit?: boolean;
+  /** Load every registered project. Off by default: opening the panel reads only this project. */
+  allProjects?: boolean;
   /**
    * Gentle Shell agent-status entries keyed by cwd realpath. Injected by tests; otherwise read
    * from the resolved config home at load time.
@@ -76,13 +78,17 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
   const live = liveSessionsIndex(statuses);
   const repositories = registry.repositories.list();
-  const ordered = [
-    ...repositories.filter((repository) => repository.id === repositoryId),
-    ...repositories.filter((repository) => repository.id !== repositoryId),
-  ];
+  const currentProject = repositories.filter((repository) => repository.id === repositoryId);
+  // Opening the panel costs one project, not every project the registry has ever seen: the rest
+  // are read when the all-projects view asks for them.
+  const ordered =
+    input.allProjects === true
+      ? [...currentProject, ...repositories.filter((repository) => repository.id !== repositoryId)]
+      : currentProject;
   const workspaces: WorkspaceRow[] = [];
   const projects: ProjectRow[] = [];
   for (const repository of ordered) {
+    const baseRef = await defaultBranchRef(repository.primaryPath).catch(() => null);
     const roots = registry.workspaces
       .list({ repositoryId: repository.id, kind: "root" })
       .filter((workspace) => workspace.creationState === "created")
@@ -90,19 +96,11 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
       rows.push(
-        await loadWorkspace(
-          input,
-          registry,
-          workspace,
-          repository.id,
-          statuses,
-          live,
-          repository.primaryPath,
-        ),
+        await loadWorkspace(input, registry, workspace, repository.id, statuses, live, baseRef),
       );
     }
     rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
-    rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses)));
+    rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses, baseRef)));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -180,7 +178,7 @@ function loadPrimaryCheckout(
       isCurrent: session.id === input.sessionId,
     });
   }
-  sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  sortSessions(sessions);
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
   return {
     id: `primary:${repository.id}`,
@@ -230,6 +228,7 @@ async function loadUnmanagedWorktrees(
   repository: { id: string; primaryPath: string },
   registered: readonly WorkspaceRecord[],
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  baseRef: string | null,
 ): Promise<WorkspaceRow[]> {
   if (input.probeGit === false) return [];
   const known = new Set(registered.map((workspace) => workspace.path));
@@ -244,7 +243,7 @@ async function loadUnmanagedWorktrees(
   const flush = async (exists = true): Promise<void> => {
     if (!exists || path === null || known.has(path)) return;
     if (!existsSync(path)) return;
-    const odd = await detectOddInWorktree(path, repository.primaryPath);
+    const odd = await detectOddInWorktree(path, baseRef);
     const entry = statuses.get(realpathOrSelf(path));
     rows.push({
       id: `unmanaged:${path}`,
@@ -267,7 +266,8 @@ async function loadUnmanagedWorktrees(
       lastActivityAt: await lastActivityOf(path),
       sessionCount: 0,
       pendingMove: null,
-      odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "current" }],
+      // Only the path is known about a foreign worktree's ODD: no source to name, no progress to show.
+      odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "unknown" }],
       sessions: [],
       isCurrent: false,
     });
@@ -315,9 +315,8 @@ async function lastActivityOf(path: string): Promise<number> {
 /** The ODD a foreign worktree is working on, read from the files it changed against the base. */
 async function detectOddInWorktree(
   worktreePath: string,
-  primaryPath: string,
+  base: string | null,
 ): Promise<{ path: string; title: string } | null> {
-  const base = await defaultBranchRef(primaryPath).catch(() => null);
   if (base === null) return null;
   const names = new Set<string>();
   const diff = await runGit(worktreePath, ["diff", "--name-only", `${base}...HEAD`], {
@@ -360,13 +359,13 @@ async function loadWorkspace(
   repositoryId: string,
   statuses: ReadonlyMap<string, AgentStatusEntry>,
   live: ReadonlyMap<string, AgentStatusEntry>,
-  primaryPath: string | null,
+  baseRef: string | null,
 ): Promise<WorkspaceRow> {
   const status = workspaceStatus(workspace);
   const isCurrent = workspace.id === input.currentWorkspaceId;
   const odds = await loadOddRows(workspace);
   const sessions = loadSessions(input, registry, workspace, isCurrent, odds, live);
-  const gitFacts = await readGitFacts(input, workspace, primaryPath);
+  const gitFacts = await readGitFacts(input, workspace, baseRef);
   const dirty = gitFacts.dirty;
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
@@ -458,6 +457,15 @@ function liveFacts(
   };
 }
 
+/**
+ * The conversations that are running or open come first (the blue current one and the orange ones
+ * with a live Pi), then the rest by most recent activity.
+ */
+function sortSessions(sessions: SessionRow[]): void {
+  const active = (row: SessionRow): number => (row.isCurrent || row.open === true ? 1 : 0);
+  sessions.sort((a, b) => active(b) - active(a) || b.lastActivityAt - a.lastActivityAt);
+}
+
 function loadSessions(
   input: LoadManagerInput,
   registry: Registry,
@@ -496,7 +504,7 @@ function loadSessions(
 async function readGitFacts(
   input: LoadManagerInput,
   workspace: WorkspaceRecord,
-  primaryPath: string | null,
+  baseRef: string | null,
 ): Promise<{ dirty: boolean | null; changes: WorkspaceRow["changes"] }> {
   if (input.probeGit === false) return { dirty: null, changes: undefined };
   if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") {
@@ -505,7 +513,7 @@ async function readGitFacts(
   try {
     const facts = await statusFacts(workspace.path);
     const dirty = facts.dirty || facts.untracked || facts.conflicted;
-    return { dirty, changes: await readChanges(workspace, primaryPath) };
+    return { dirty, changes: await readChanges(workspace, baseRef) };
   } catch {
     return { dirty: null, changes: undefined };
   }
@@ -514,7 +522,7 @@ async function readGitFacts(
 /** Uncommitted line counts and commits ahead of and behind the base ref, when readable. */
 async function readChanges(
   workspace: WorkspaceRecord,
-  primaryPath: string | null,
+  baseRef: string | null,
 ): Promise<WorkspaceRow["changes"]> {
   let added = 0;
   let removed = 0;
@@ -533,7 +541,7 @@ async function readChanges(
   }
   let ahead = 0;
   let behind = 0;
-  const base = primaryPath === null ? null : await defaultBranchRef(primaryPath).catch(() => null);
+  const base = baseRef;
   if (base !== null) {
     const count = await runGit(
       workspace.path,

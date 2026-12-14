@@ -41,6 +41,8 @@ export interface EntryRow {
   tail: string;
   /** The current row: marked by the accent colour, never by a word at the end of its name. */
   current?: boolean;
+  /** A small live marker right after the name (a folded project holding an open session). */
+  mark?: { glyph: string; role: Parameters<ManagerTheme["fg"]>[0] };
 }
 
 export interface EntryLine {
@@ -104,16 +106,19 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
  * rows loaded before agent state existed fall back to the lifecycle glyph.
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
+  // The colour is the only thing state changes; the glyph keeps naming what kind of row it is.
+  const role: EntryRow["role"] =
+    workspace.isCurrent === true ? "accent" : workspace.open === true ? "warning" : "muted";
   // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
-  if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: "accent" };
+  if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role };
   // A worktree nobody registered: listed like any other, marked as outside the plugin's records.
-  if (workspace.unmanaged === true) return { glyph: "◇", role: "muted" };
+  if (workspace.unmanaged === true) return { glyph: "◇", role };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
-  // One fact, not a state machine: a live Pi has it open (orange accent) or nobody does.
-  if (workspace.open === true) return { glyph: "●", role: "accent" };
-  return { glyph: "○", role: "muted" };
+  return workspace.open === true || workspace.isCurrent === true
+    ? { glyph: "●", role }
+    : { glyph: "○", role };
 }
 
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
@@ -261,13 +266,21 @@ export function visibleEntries(
       const own = ordered(members.filter((w) => projectIdOf(data, w) === project.id));
       if (own.length === 0) continue;
       const open = expanded.includes(project.id);
+      // A folded project says at a glance that a session is open somewhere inside it; open, the
+      // circle moves to the worktree that holds it.
+      const currentInside = own.some((workspace) => workspace.isCurrent === true);
+      const live = currentInside || own.some((workspace) => workspace.open === true);
       // Folded projects stay one selectable row each: you pick the one to open, you do not scroll
-      // a list of every workspace in every project.
+      // a list of every workspace in every project. Folded, it carries the live circle right after
+      // its name; opened, the circle moves to the worktree that holds the session.
       push({ kind: "project", project, count: own.length, expanded: open }, project.name, {
         glyph: open ? "▾" : "▸",
         role: "muted",
         name: project.name,
         tail: String(own.length),
+        ...(live && !open
+          ? { mark: { glyph: "●", role: currentInside ? "accent" : "warning" } }
+          : {}),
       });
       if (!open) continue;
       for (const workspace of own) {
@@ -520,25 +533,23 @@ function clip(text: string, width: number, ellipsis = "…"): string {
   return truncateToWidth(text, width, ellipsis).replace(/\x1b\[[0-9;]*m/g, "");
 }
 
-function listRow(
-  theme: ManagerTheme,
-  width: number,
-  row: { glyph: string; role: Role; name: string; tail: string; current?: boolean },
-  selected: boolean,
-): string {
+function listRow(theme: ManagerTheme, width: number, row: EntryRow, selected: boolean): string {
   const room = Math.max(1, width - 2);
   const tail = row.tail === "" ? "" : clip(row.tail, Math.max(0, room - 6), "");
   const tailWidth = tail === "" ? 0 : visibleWidth(tail) + 1;
-  const name = clip(row.name, Math.max(1, room - 2 - tailWidth));
-  const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(tail));
+  const mark = row.mark === undefined ? "" : ` ${row.mark.glyph}`;
+  const name = clip(row.name, Math.max(1, room - 2 - tailWidth - visibleWidth(mark)));
+  const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tail));
   const glyph = paint(theme, row.role, row.glyph);
   const labelRole = row.current === true ? "accent" : "text";
-  const label = selected
-    ? theme.bold(paint(theme, labelRole, name))
-    : paint(theme, labelRole, name);
+  const label = `${
+    selected ? theme.bold(paint(theme, labelRole, name)) : paint(theme, labelRole, name)
+  }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}`;
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
-  const fill = " ".repeat(Math.max(0, width - 4 - visibleWidth(name) - gap - visibleWidth(tail)));
+  const fill = " ".repeat(
+    Math.max(0, width - 4 - visibleWidth(name) - visibleWidth(mark) - gap - visibleWidth(tail)),
+  );
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
 }
 
@@ -764,7 +775,7 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
       return ["Enter sessions"];
     }
     // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
-    return [workspace.takeoverIdle === true ? "Enter take over" : "Enter open"];
+    return [workspace.takeoverIdle === true ? "Enter take over" : "Enter open", "X delete"];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }
