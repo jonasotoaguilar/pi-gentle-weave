@@ -15,6 +15,7 @@ import {
   renameWorkspace,
   resumeWorkspace,
   suspendWorkspace,
+  WorkspaceBlockedError,
 } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import {
@@ -27,6 +28,14 @@ import {
 import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
+
+function subjectOf(
+  registry: { workspaces: { get(id: string): { displayName: string } | null } } | null,
+  workspaceId: string,
+): string {
+  return registry?.workspaces.get(workspaceId)?.displayName ?? "that workspace";
+}
+
 import { loadManagerData } from "./loader.ts";
 import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
 
@@ -38,6 +47,26 @@ export const SESSION_RENAME_UNAVAILABLE =
 
 function message(error: unknown): string {
   return `pi-workspaces: ${errorMessage(error)}`;
+}
+
+/** Plain words for a refused workspace operation, naming the workspace by its name. */
+const BLOCKER_WORDS: Readonly<Record<string, string>> = {
+  "active-lease": "another live session is working in it",
+  "unknown-process-state": "its writer lease belongs to a process that cannot be verified",
+  "active-children": "it still has delegated work running",
+  "pending-integration": "a retained worker result is waiting for your decision",
+  "pending-move": "a session move is still in flight",
+  "unresolved-reconciliation": "a worktree move needs your confirmation first",
+  "provenance:external": "it was created outside this extension",
+  "unknown-worktree": "Git no longer lists it as a worktree",
+  "unknown-work-state": "its working state could not be read",
+  "primary-checkout": "the primary checkout is protected",
+};
+
+function blockedMessage(error: unknown, subject: string, verb: string): string | null {
+  if (!(error instanceof WorkspaceBlockedError)) return null;
+  const reasons = error.blockers.map((blocker) => BLOCKER_WORDS[blocker.code] ?? blocker.detail);
+  return `pi-workspaces: cannot ${verb} ${subject}: ${reasons.join("; ")}.`;
 }
 
 function scopeLabel(scope: CleanupScope): string {
@@ -218,7 +247,12 @@ export function createManagerActions(
           message: `suspended workspace ${suspended.displayName}; files, sessions, branch and identity are preserved.`,
         };
       } catch (error) {
-        return { ok: false, message: message(error) };
+        return {
+          ok: false,
+          message:
+            blockedMessage(error, subjectOf(registry, workspaceId), "suspend or activate") ??
+            message(error),
+        };
       }
     },
 
@@ -260,7 +294,11 @@ export function createManagerActions(
           message: `archived workspace ${archived.displayName}; sessions, branch, files and ODD progress are preserved and it stays listed for recovery.`,
         };
       } catch (error) {
-        return { ok: false, message: message(error) };
+        return {
+          ok: false,
+          message:
+            blockedMessage(error, subjectOf(registry, workspaceId), "archive") ?? message(error),
+        };
       }
     },
 
