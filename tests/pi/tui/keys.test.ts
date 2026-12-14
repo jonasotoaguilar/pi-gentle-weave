@@ -21,7 +21,35 @@ const WORKSPACE = workspaceRow({
 const UNAVAILABLE_PI =
   "resuming a conversation needs Pi's native session switch, which this build does not provide";
 
+const PRIMARY = workspaceRow({
+  id: "primary:repo",
+  displayName: "primary checkout",
+  isPrimaryCheckout: true,
+  status: "active",
+  provenance: "primary",
+  path: "/repo",
+  branch: null,
+  sessions: [sessionRow({ id: "s-old", name: "before the plugin" })],
+  sessionCount: 1,
+});
+
 describe("/workspace manager key bindings", () => {
+  it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
+    const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
+
+    // Nothing about the checkout can be renamed, suspended or archived: the keys say so and act not.
+    for (const key of ["R", "S", "D"]) {
+      view.input(key);
+      await view.settle();
+      expect(view.render()).toContain("the primary checkout is not a managed worktree");
+    }
+    expect(view.calls).toEqual([]);
+
+    view.input(KEY.enter);
+    expect(view.state().pane).toBe("sessions");
+    expect(view.render()).toContain("before the plugin");
+  });
+
   it("N opens one name prompt, creates the workspace and closes the panel to switch into it", async () => {
     const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
 

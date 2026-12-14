@@ -104,6 +104,8 @@ const AGENT_GLYPH: Record<string, { glyph: string; role: EntryRow["role"] }> = {
  * rows loaded before agent state existed fall back to the lifecycle glyph.
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
+  // The project's own checkout is not a worktree: it carries the checkout glyph, not an agent state.
+  if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: "accent" };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
@@ -602,7 +604,11 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   const dirty = workspace.dirty === null ? "state unknown" : workspace.dirty ? "dirty" : "clean";
   const stateWord = workspace.agentState ?? workspace.status;
   lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
-  if (workspace.status === "missing") {
+  if (workspace.isPrimaryCheckout === true) {
+    lines.push(
+      `${paint(theme, "muted", "⌂")} ${paint(theme, "dim", "the project's own checkout: work here is not isolated and no lease is held")}`,
+    );
+  } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
   } else if (workspace.status !== "archived") {
     // An archived workspace has no live directory: the header already says what it is.
@@ -717,6 +723,7 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     if (focused.kind === "integration") return ["I integrate", "X discard"];
     if (focused.kind === "recovery") return ["Enter restore"];
     const { workspace } = focused;
+    if (workspace.isPrimaryCheckout === true) return ["Enter sessions"];
     return [
       workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
       "R rename",

@@ -87,6 +87,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     for (const workspace of roots) {
       rows.push(await loadWorkspace(input, registry, workspace, repository.id, statuses));
     }
+    rows.push(loadPrimaryCheckout(input, registry, repository, statuses));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -132,6 +133,62 @@ function loadIntegrations(registry: Registry, repositoryId: string): PendingInte
     });
   }
   return rows;
+}
+
+/**
+ * The project's primary checkout as a row: the conversations recorded there that belong to no
+ * managed workspace, which is where every session from before this extension existed lives. Its
+ * directory is the checkout itself, so it never carries a lease, a lifecycle or an ODD of its own.
+ */
+function loadPrimaryCheckout(
+  input: LoadManagerInput,
+  registry: Registry,
+  repository: { id: string; primaryPath: string; createdAt: number },
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): WorkspaceRow {
+  const sessions: SessionRow[] = [];
+  for (const session of registry.sessions.list({ repositoryId: repository.id })) {
+    if (registry.associations.currentWorkspaceForSession(session.id) !== null) continue;
+    sessions.push({
+      id: session.id,
+      name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      lastActivityAt: session.lastActivityAt,
+      odd: sessionOddView({
+        sessionId: session.id,
+        currentSessionId: input.sessionId,
+        isBoundWorkspace: false,
+        activeOdd: null,
+        odds: [],
+      }),
+      isCurrent: session.id === input.sessionId,
+    });
+  }
+  sessions.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
+  return {
+    id: `primary:${repository.id}`,
+    displayName: "primary checkout",
+    isPrimaryCheckout: true,
+    repositoryId: repository.id,
+    oddTitle: null,
+    delegationCount: 0,
+    agentState: statuses.get(realpathOrSelf(repository.primaryPath))?.state ?? "idle",
+    leaseOwnerSessionId: null,
+    takeoverIdle: false,
+    status: "active",
+    provenance: "primary",
+    branch: null,
+    path: repository.primaryPath,
+    directoryExists: true,
+    dirty: null,
+    lease: null,
+    lastActivityAt,
+    sessionCount: sessions.length,
+    pendingMove: null,
+    odds: [],
+    sessions,
+    isCurrent: input.currentWorkspaceId === null,
+  };
 }
 
 async function loadWorkspace(

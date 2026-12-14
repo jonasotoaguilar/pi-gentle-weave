@@ -102,7 +102,8 @@ describe("panel loader ODD rows", () => {
       oddContent: ODD_MD,
     });
     const data = await load();
-    expect(data.workspaces).toHaveLength(1);
+    // The managed row plus the project's own checkout, which is always one row.
+    expect(data.workspaces).toHaveLength(2);
     expect(data.workspaces[0]?.id).toBe(root.id);
     expect(data.workspaces[0]?.oddTitle).toBe("Panel rows for ODDs");
     expect(data.workspaces[0]?.displayName).toBe("panel-fix");
@@ -133,14 +134,15 @@ describe("panel loader ODD rows", () => {
       parentWorkspaceId: root.id,
     });
     const data = await load();
-    expect(data.workspaces.map((w) => w.displayName)).toEqual(["panel-fix"]);
+    // The project's own checkout is a row too; the delegated children are not.
+    expect(data.workspaces.map((w) => w.displayName)).toEqual(["panel-fix", "primary checkout"]);
     expect(data.workspaces[0]?.delegationCount).toBe(2);
   });
 
   it("keeps an adopted workspace without an ODD as its own row with today's label data", async () => {
     makeWorkspace({ name: "hand-made", provenance: "adopted" });
     const data = await load();
-    expect(data.workspaces).toHaveLength(1);
+    expect(data.workspaces).toHaveLength(2);
     expect(data.workspaces[0]?.displayName).toBe("hand-made");
     expect(data.workspaces[0]?.oddTitle ?? null).toBeNull();
     expect(data.workspaces[0]?.delegationCount).toBe(0);

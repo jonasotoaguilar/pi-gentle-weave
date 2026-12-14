@@ -444,6 +444,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       return;
     }
     const workspace = entry.workspace;
+    if (workspace.isPrimaryCheckout === true) {
+      // The checkout is not a workspace: opening it means reading its conversations, nothing else.
+      view.pane = "sessions";
+      changed();
+      return;
+    }
     if (workspace.takeoverIdle === true) {
       const takeover = actions.takeoverLease;
       startConfirm(
@@ -519,6 +525,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "no workspace is selected; nothing was modified.");
         return;
       }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
+        return;
+      }
       destroyAction(entry);
       return;
     }
@@ -527,12 +537,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "no workspace is selected; nothing was modified.");
         return;
       }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
+        return;
+      }
       renameAction(entry);
       return;
     }
     if (pressedLetter(input, "D")) {
       if (entry === null) {
         say(false, "no workspace is selected; nothing was modified.");
+        return;
+      }
+      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
+        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
         return;
       }
       archiveAction(entry);

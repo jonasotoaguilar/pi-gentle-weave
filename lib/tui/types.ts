@@ -45,6 +45,11 @@ export interface SessionRow {
 export interface WorkspaceRow {
   id: string;
   displayName: string;
+  /**
+   * The project's own checkout, drawn as a row so its conversations stay reachable. It is not a
+   * managed worktree: nothing is renamed, suspended, archived or cleaned from it.
+   */
+  isPrimaryCheckout?: boolean;
   /** Repository (project) the workspace belongs to; grouped by the panel (S11). */
   repositoryId?: string;
   /** ODD title the row is labelled with, or null when the workspace owns no ODD. */

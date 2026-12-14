@@ -225,7 +225,7 @@ describe("manager data loading", () => {
 
     const rendered = harness({ data, initial: { showInactive: true } }).render();
     expect(rendered).toContain("odd/tasks/old.md 2/3 tasks (snapshot)");
-    expect(rendered).toContain("0 active · 1 hidden");
+    expect(rendered).toContain("1 active · 1 hidden");
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {
@@ -291,7 +291,40 @@ describe("manager data loading", () => {
       probeGit: false,
     });
 
-    expect(data.workspaces.map((entry) => entry.displayName)).toEqual(["root-work"]);
+    // The project's own checkout is a row of its own; delegated children are never rows.
+    expect(data.workspaces.map((entry) => entry.displayName)).toEqual([
+      "root-work",
+      "primary checkout",
+    ]);
+  });
+
+  it("lists the conversations recorded in the project's primary checkout", async () => {
+    const root = await workspace({ name: "root-work", lifecycle: "active" });
+    // A conversation from before this extension existed: recorded, associated with nothing.
+    registry.sessions.upsert({
+      id: "s-old",
+      repositoryId,
+      name: "before the plugin",
+      file: null,
+      meaningful: true,
+    });
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-current",
+      currentWorkspaceId: root.id,
+      now: () => now,
+      probeGit: false,
+    });
+
+    const primary = data.workspaces.find((entry) => entry.isPrimaryCheckout === true);
+    expect(primary?.displayName).toBe("primary checkout");
+    expect(primary?.status).toBe("active");
+    expect(primary?.sessions.map((session) => session.name)).toEqual(["before the plugin"]);
+    // The conversation belongs to the checkout, not to the managed worktree next to it.
+    const managed = data.workspaces.find((entry) => entry.id === root.id);
+    expect(managed?.sessions.map((session) => session.name)).not.toContain("before the plugin");
   });
 
   it("reports an unavailable manager instead of throwing when the registry is missing", async () => {
