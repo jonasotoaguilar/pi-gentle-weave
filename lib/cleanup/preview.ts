@@ -88,6 +88,7 @@ export async function repositoryGroup(
     registry: env.registry,
     git: env.git,
     repositoryId: repository.id,
+    primaryPath: repository.primaryPath,
     currentWorkspaceId,
     mode,
   });

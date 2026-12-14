@@ -55,6 +55,8 @@ async function preview() {
     config: fixture.config,
     repoPath: fixture.repo,
     scope: "project",
+    // The parent is the bound workspace here: these tests are about its children.
+    currentWorkspaceId: parent.id,
   });
 }
 

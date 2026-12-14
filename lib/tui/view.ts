@@ -106,6 +106,8 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
   // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
   if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: "accent" };
+  // A worktree nobody registered: listed like any other, marked as outside the plugin's records.
+  if (workspace.unmanaged === true) return { glyph: "◇", role: "muted" };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
@@ -758,12 +760,11 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     }
     if (focused.kind === "recovery") return ["Enter restore"];
     const { workspace } = focused;
-    if (workspace.isPrimaryCheckout === true) return ["Enter sessions"];
-    return [
-      workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
-      `S ${workspace.status === "suspended" ? "activate" : "suspend"}`,
-      "D archive",
-    ];
+    if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
+      return ["Enter sessions"];
+    }
+    // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
+    return [workspace.takeoverIdle === true ? "Enter take over" : "Enter open"];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }

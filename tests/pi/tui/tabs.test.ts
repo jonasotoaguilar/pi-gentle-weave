@@ -220,23 +220,20 @@ describe("panel legend follows the selected row (S7)", () => {
 
   it("offers on a live workspace only what it can do, plus the few general keys", () => {
     const text = legend(harness({ data: data() }));
-    for (const key of [
-      "[Enter] open",
-      "[S] suspend",
-      "[D] archive",
-      "[N] new",
-      "[A] all projects",
-    ]) {
+    for (const key of ["[Enter] open", "[N] new", "[A] all projects"]) {
       expect(text).toContain(key);
     }
+    // Suspend and archive left the panel: a worktree ends when its work is merged.
+    expect(text).not.toContain("[S] suspend");
+    expect(text).not.toContain("[D] archive");
     expect(text).not.toContain("F filter");
     expect(text).not.toContain("externals");
   });
 
-  it("offers activate, not suspend, on a suspended workspace", () => {
+  it("offers no lifecycle key on a suspended workspace either", () => {
     const text = legend(harness({ data: data(), initial: { showInactive: true } }));
-    expect(text).toContain("[S] activate");
-    expect(text).not.toContain("[S] suspend");
+    expect(text).not.toContain("[S]");
+    expect(text).not.toContain("[D]");
   });
 
   it("offers only restore on an archived or missing row", () => {
@@ -245,7 +242,7 @@ describe("panel legend follows the selected row (S7)", () => {
     view.input("\x1b[B");
     const text = legend(view);
     expect(text).toContain("[Enter] restore");
-    for (const key of ["[S] suspend", "[D] archive", "[R] rename"]) expect(text).not.toContain(key);
+    for (const key of ["[S]", "[D]", "[R]"]) expect(text).not.toContain(key);
   });
 
   it("says what A does next: all projects, then this project only", () => {

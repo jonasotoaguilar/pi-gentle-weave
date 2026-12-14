@@ -94,10 +94,6 @@ export function fakeActions(
       calls.push(`createWorkspace:${input.name ?? ""}:${input.base ?? ""}`);
       return pick("createWorkspace");
     },
-    async suspendOrResume(id) {
-      calls.push(`suspendOrResume:${id}`);
-      return pick("suspendOrResume");
-    },
     async deleteSession(id) {
       calls.push(`deleteSession:${id}`);
       return pick("deleteSession");
@@ -117,10 +113,6 @@ export function fakeActions(
     async rename(id, name) {
       calls.push(`rename:${id}:${name}`);
       return pick("rename");
-    },
-    async archive(id) {
-      calls.push(`archive:${id}`);
-      return pick("archive");
     },
     async restoreWorkspace(id) {
       calls.push(`restoreWorkspace:${id}`);

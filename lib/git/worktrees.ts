@@ -87,8 +87,17 @@ export async function createWorktree(options: CreateWorktreeOptions): Promise<vo
 }
 
 /** Remove a worktree without force; a dirty worktree makes git refuse. */
-export async function removeWorktree(repoPath: string, path: string): Promise<void> {
-  await runGit(repoPath, ["worktree", "remove", path]);
+export async function removeWorktree(
+  repoPath: string,
+  path: string,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  await runGit(repoPath, [
+    "worktree",
+    "remove",
+    ...(options.force === true ? ["--force"] : []),
+    path,
+  ]);
 }
 
 /** Move a registered worktree to a new path. */

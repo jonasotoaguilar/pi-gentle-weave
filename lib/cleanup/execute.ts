@@ -53,7 +53,7 @@ export async function executeCleanup(input: ExecuteCleanupInput): Promise<Cleanu
   };
   for (const group of input.plan.groups) {
     await runChildren(env, input, group.repositoryId, group.children, summary);
-    await runWorkspaces(env, input, group.repositoryId, group.workspaces, summary);
+    await runWorkspaces(env, input, group, summary);
   }
   return summary;
 }
@@ -142,11 +142,12 @@ async function runChildren(
 async function runWorkspaces(
   env: CleanupEnv,
   input: ExecuteCleanupInput,
-  repositoryId: RepositoryId,
-  planned: readonly WorkspacePlan[],
+  group: ExecuteCleanupInput["plan"]["groups"][number],
   summary: CleanupSummary,
 ): Promise<void> {
-  for (const plan of planned) {
+  const repositoryId = group.repositoryId;
+  const repoPath = group.repoPath ?? env.config.layout.root;
+  for (const plan of group.workspaces) {
     if (!plan.removable) continue;
     // Revalidation: the workspace this session is bound to is never a candidate, even if the
     // preview was taken before the binding changed.
@@ -157,6 +158,21 @@ async function runWorkspaces(
     }
     let lock: LockHandle | null = null;
     try {
+      // A worktree with no registry record is removed through Git directly; the rest go through
+      // the guarded lifecycle removal. Both keep the branch and release nothing else.
+      if (plan.unmanaged === true) {
+        const journalId = env.registry.journal.start(`repo:${repositoryId}`, "workspace_cleanup", {
+          workspaceId: plan.workspaceId,
+          path: plan.path,
+          mode: input.mode ?? "clean",
+        });
+        await env.git.removeWorktree(repoPath, plan.path, {
+          force: (input.mode ?? "clean") === "force",
+        });
+        env.registry.journal.complete(journalId, { path: plan.path });
+        summary.removedWorkspaces.push(plan.workspaceId);
+        continue;
+      }
       lock = env.workspaceLock(plan.workspaceId);
       const journalId = env.registry.journal.start(`repo:${repositoryId}`, "workspace_cleanup", {
         workspaceId: plan.workspaceId,

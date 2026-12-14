@@ -18,10 +18,14 @@ import { collectWorkState } from "../lifecycle/workstate.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isOwnerAlive } from "../registry/index.ts";
 import type { WorkspaceId } from "../types.ts";
+import { canonicalPath } from "./env.ts";
+import { measureWorkspaceBytes } from "./measure.ts";
 
 export type CleanupMode = "clean" | "force";
 
 export interface WorkspacePlan {
+  /** A Git worktree with no registry record: created outside the plugin by the agent or by hand. */
+  unmanaged?: boolean;
   workspaceId: WorkspaceId;
   displayName: string;
   path: string;
@@ -31,6 +35,8 @@ export interface WorkspacePlan {
   dirty: boolean;
   /** Paths a `force` removal would discard, for the confirmation. */
   uncommitted: { modified: number; untracked: number } | null;
+  /** Bytes on disk the removal would release, when measurable. */
+  reclaimableBytes?: number | null;
   removable: boolean;
   reasons: string[];
 }
@@ -39,6 +45,8 @@ export interface WorkspacePlansInput {
   registry: Registry;
   git: GitOps;
   repositoryId: string;
+  /** Primary checkout path of the repository, for listing its worktrees. */
+  primaryPath?: string | undefined;
   currentWorkspaceId: WorkspaceId | null;
   mode: CleanupMode;
 }
@@ -78,9 +86,56 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       lifecycle: workspace.lifecycle,
       dirty,
       uncommitted,
+      reclaimableBytes: reasons.length === 0 ? await measureWorkspaceBytes(workspace.path) : null,
       removable: reasons.length === 0,
       reasons,
     });
+  }
+  // Every worktree Git knows is a candidate, ours or not: a worktree created by the agent with
+  // bash has no registry record and still takes disk and attention.
+  // Every registered workspace counts, children included: an unregistered worktree row is only for
+  // the ones Git knows that no record covers.
+  const registeredPaths = new Set(
+    input.registry.workspaces.list({ repositoryId: input.repositoryId }).map((w) => w.path),
+  );
+  if (input.primaryPath !== undefined) {
+    const known = new Set([...registeredPaths, await canonicalPath(input.primaryPath)]);
+    let listed: Awaited<ReturnType<GitOps["listWorktrees"]>> = [];
+    try {
+      listed = await input.git.listWorktrees(input.primaryPath);
+    } catch {
+      listed = [];
+    }
+    for (const worktree of listed) {
+      const path = await canonicalPath(worktree.path);
+      if (known.has(path) || worktree.adminDir === null) continue;
+      if (path === (await canonicalPath(input.primaryPath))) continue;
+      const reasons: string[] = [];
+      let dirty = false;
+      let uncommitted: WorkspacePlan["uncommitted"] = null;
+      try {
+        const state = await collectWorkState(input.git, path, null);
+        dirty = state.dirty || state.untracked || state.conflicted;
+        uncommitted = { modified: state.paths.length, untracked: state.untracked ? 1 : 0 };
+      } catch {
+        reasons.push("work state unknown");
+      }
+      if (dirty && input.mode === "clean") reasons.push("uncommitted changes");
+      const reclaimableBytes = reasons.length === 0 ? await measureWorkspaceBytes(path) : null;
+      plans.push({
+        unmanaged: true,
+        workspaceId: `unmanaged:${path}`,
+        displayName: worktree.branch ?? path,
+        path,
+        branch: worktree.branch ?? null,
+        lifecycle: "active",
+        dirty,
+        uncommitted,
+        reclaimableBytes,
+        removable: reasons.length === 0,
+        reasons,
+      });
+    }
   }
   return plans;
 }
@@ -107,6 +162,8 @@ export interface WorkspaceTotals {
   /** Uncommitted paths the removal would discard. */
   modified: number;
   untracked: number;
+  /** Bytes on disk the removal would release, when measurable. */
+  reclaimableBytes: number;
 }
 
 export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotals {
@@ -117,5 +174,6 @@ export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotal
     lossy: removable.filter((plan) => plan.dirty).length,
     modified: removable.reduce((sum, plan) => sum + (plan.uncommitted?.modified ?? 0), 0),
     untracked: removable.reduce((sum, plan) => sum + (plan.uncommitted?.untracked ?? 0), 0),
+    reclaimableBytes: removable.reduce((sum, plan) => sum + (plan.reclaimableBytes ?? 0), 0),
   };
 }

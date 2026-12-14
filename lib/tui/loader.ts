@@ -101,6 +101,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       );
     }
     rows.push(loadPrimaryCheckout(input, registry, repository, statuses, live));
+    rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses)));
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -216,6 +217,102 @@ function liveEntry(
   if (entry === undefined) return null;
   if (entry.pid !== null && !isProcessAlive(entry.pid)) return null;
   return entry;
+}
+
+/**
+ * Worktrees Git knows that the registry has no record of: created outside this extension, by the
+ * agent through bash or by hand. They are listed like any other worktree; their ODD is read from
+ * their own changes, because that is the only place it exists for them.
+ */
+async function loadUnmanagedWorktrees(
+  input: LoadManagerInput,
+  repository: { id: string; primaryPath: string },
+  registered: readonly WorkspaceRecord[],
+  statuses: ReadonlyMap<string, AgentStatusEntry>,
+): Promise<WorkspaceRow[]> {
+  if (input.probeGit === false) return [];
+  const known = new Set(registered.map((workspace) => workspace.path));
+  known.add(realpathOrSelf(repository.primaryPath));
+  const out = await runGit(repository.primaryPath, ["worktree", "list", "--porcelain"], {
+    allowFailure: true,
+  });
+  if (out.code !== 0) return [];
+  const rows: WorkspaceRow[] = [];
+  let path: string | null = null;
+  let branch: string | null = null;
+  const flush = async (): Promise<void> => {
+    if (path === null || known.has(path)) return;
+    const odd = await detectOddInWorktree(path, repository.primaryPath);
+    const entry = statuses.get(realpathOrSelf(path));
+    rows.push({
+      id: `unmanaged:${path}`,
+      displayName: branch ?? basename(path),
+      unmanaged: true,
+      repositoryId: repository.id,
+      oddTitle: odd?.title ?? null,
+      delegationCount: 0,
+      agentState: entry?.state ?? "idle",
+      open: entry !== undefined && (entry.pid === null || isProcessAlive(entry.pid)),
+      leaseOwnerSessionId: null,
+      takeoverIdle: false,
+      status: "active",
+      provenance: "external",
+      branch,
+      path,
+      directoryExists: true,
+      dirty: null,
+      lease: null,
+      lastActivityAt: 0,
+      sessionCount: 0,
+      pendingMove: null,
+      odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "current" }],
+      sessions: [],
+      isCurrent: false,
+    });
+  };
+  for (const line of out.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      await flush();
+      path = line.slice("worktree ".length).trim();
+      branch = null;
+    } else if (line.startsWith("branch refs/heads/")) {
+      branch = line.slice("branch refs/heads/".length).trim();
+    } else if (line.trim() === "") {
+      await flush();
+      path = null;
+      branch = null;
+    }
+  }
+  await flush();
+  return rows;
+}
+
+/** The ODD a foreign worktree is working on, read from the files it changed against the base. */
+async function detectOddInWorktree(
+  worktreePath: string,
+  primaryPath: string,
+): Promise<{ path: string; title: string } | null> {
+  const base = await defaultBranchRef(primaryPath).catch(() => null);
+  if (base === null) return null;
+  const names = new Set<string>();
+  const diff = await runGit(worktreePath, ["diff", "--name-only", `${base}...HEAD`], {
+    allowFailure: true,
+  });
+  if (diff.code === 0)
+    for (const line of diff.stdout.split("\n")) if (line.trim() !== "") names.add(line.trim());
+  const status = await runGit(worktreePath, ["status", "--porcelain"], { allowFailure: true });
+  if (status.code === 0) {
+    for (const line of status.stdout.split("\n")) {
+      const file = line.slice(3).trim();
+      if (file !== "") names.add(file);
+    }
+  }
+  for (const name of names) {
+    if (!/^odd\/tasks\/[^/]+\.md$/.test(name)) continue;
+    const stem = name.slice("odd/tasks/".length, -".md".length);
+    return { path: name, title: stem };
+  }
+  return null;
 }
 
 /** Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. */

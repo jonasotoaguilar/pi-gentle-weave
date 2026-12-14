@@ -29,7 +29,7 @@ export interface GitOps {
   resolveRepository(cwd: string): Promise<RepositoryInfo>;
   listWorktrees(cwd: string): Promise<WorktreeInfo[]>;
   createWorktree(options: CreateWorktreeOptions): Promise<void>;
-  removeWorktree(repoPath: string, path: string): Promise<void>;
+  removeWorktree(repoPath: string, path: string, options?: { force?: boolean }): Promise<void>;
   moveWorktree(repoPath: string, from: string, to: string): Promise<void>;
   statusFacts(workspacePath: string): Promise<StatusFacts>;
   hasUniqueCommits(workspacePath: string, ref: string): Promise<boolean>;

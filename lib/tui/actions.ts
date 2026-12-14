@@ -9,14 +9,7 @@
 import { rm } from "node:fs/promises";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
-import {
-  archiveWorkspace,
-  createRootWorkspace,
-  renameWorkspace,
-  resumeWorkspace,
-  suspendWorkspace,
-  WorkspaceBlockedError,
-} from "../lifecycle/index.ts";
+import { createRootWorkspace, renameWorkspace, WorkspaceBlockedError } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import {
   getLease,
@@ -29,7 +22,7 @@ import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 
-function subjectOf(
+function _subjectOf(
   registry: { workspaces: { get(id: string): { displayName: string } | null } } | null,
   workspaceId: string,
 ): string {
@@ -63,7 +56,7 @@ const BLOCKER_WORDS: Readonly<Record<string, string>> = {
   "primary-checkout": "the primary checkout is protected",
 };
 
-function blockedMessage(error: unknown, subject: string, verb: string): string | null {
+function _blockedMessage(error: unknown, subject: string, verb: string): string | null {
   if (!(error instanceof WorkspaceBlockedError)) return null;
   const reasons = error.blockers.map((blocker) => BLOCKER_WORDS[blocker.code] ?? blocker.detail);
   return `pi-workspaces: cannot ${verb} ${subject}: ${reasons.join("; ")}.`;
@@ -215,47 +208,6 @@ export function createManagerActions(
       }
     },
 
-    async suspendOrResume(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const workspace = registry.workspaces.get(workspaceId);
-        if (workspace === null) {
-          return { ok: false, message: `pi-workspaces: workspace ${workspaceId} is unknown.` };
-        }
-        if (workspace.lifecycle === "suspended") {
-          const resumed = await resumeWorkspace({
-            registry,
-            config,
-            lockDir: state.stateDir,
-            workspaceId,
-          });
-          return {
-            ok: true,
-            message: `activated workspace ${resumed.displayName} (${resumed.lifecycle}); files, sessions and identity are preserved.`,
-          };
-        }
-        const suspended = await suspendWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-        });
-        return {
-          ok: true,
-          message: `suspended workspace ${suspended.displayName}; files, sessions, branch and identity are preserved.`,
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          message:
-            blockedMessage(error, subjectOf(registry, workspaceId), "suspend or activate") ??
-            message(error),
-        };
-      }
-    },
-
     async rename(workspaceId, displayName) {
       const missing = unavailable();
       if (missing !== null) return missing;
@@ -274,31 +226,6 @@ export function createManagerActions(
         };
       } catch (error) {
         return { ok: false, message: message(error) };
-      }
-    },
-
-    async archive(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      if (registry === null) return missing ?? UNAVAILABLE;
-      try {
-        const archived = await archiveWorkspace({
-          registry,
-          config,
-          lockDir: state.stateDir,
-          workspaceId,
-          reason: "archived from /workspace",
-        });
-        return {
-          ok: true,
-          message: `archived workspace ${archived.displayName}; sessions, branch, files and ODD progress are preserved and it stays listed for recovery.`,
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          message:
-            blockedMessage(error, subjectOf(registry, workspaceId), "archive") ?? message(error),
-        };
       }
     },
 

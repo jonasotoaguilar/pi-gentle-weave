@@ -150,7 +150,7 @@ describe("/workspace manager focus and action bar", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 
     const workspacesBar = view.render();
-    for (const hint of ["[Enter] open", "[S] suspend", "[D] archive", "[N] new", "[C] cleanup"]) {
+    for (const hint of ["[Enter] open", "[N] new", "[C] cleanup"]) {
       expect(workspacesBar).toContain(hint);
     }
 
@@ -161,7 +161,6 @@ describe("/workspace manager focus and action bar", () => {
     expect(sessionsBar).toContain("[Enter] resume");
     expect(sessionsBar).toContain("[X] delete");
     expect(sessionsBar).not.toContain("[C] cleanup");
-    expect(sessionsBar).not.toContain("[D] archive");
   });
 
   it("marks the focused pane and the selected row", () => {

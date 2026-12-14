@@ -101,6 +101,49 @@ async function fireSettled(pi: FakePi, ctx: FakeContext): Promise<void> {
 }
 
 describe("adoption by effect through the extension (I6)", () => {
+  it("registers a worktree created by bash at the tool result and says so in the output", async () => {
+    const sessionFile = sessionFileFor(fixture.repo);
+    await writeParentSession(sessionFile, fixture.repo);
+    const { pi, ctx } = await startSession(fixture.repo, sessionFile);
+    const path = await addWorktree("bash-made", "bash-branch");
+
+    await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "bash-add",
+        input: { command: "git worktree add -b bash-branch ../bash-made" },
+      },
+      ctx,
+    );
+    const result = (await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: "bash-add",
+        input: { command: "git worktree add -b bash-branch ../bash-made" },
+        content: [{ type: "text", text: "Preparing worktree" }],
+        isError: false,
+      },
+      ctx,
+    )) as { content?: Array<{ text?: string }> } | undefined;
+
+    const adopted = fixture.registry.workspaces.list({ provenance: "adopted" });
+    expect(adopted.map((workspace) => workspace.path)).toEqual([path]);
+    expect(
+      pi.entries.some(
+        (entry) =>
+          entry.type === "gentle-pi.session-worktree/v1" &&
+          (entry.data as { root?: unknown }).root === path,
+      ),
+    ).toBe(true);
+    const text = (result?.content ?? []).map((item) => item.text ?? "").join("\n");
+    expect(text).toContain("worktree registered in this session");
+    expect(text).toContain(path);
+  });
+
   it("does not scan without bash activity, then adopts in place once after a bash call settles", async () => {
     const { pi, ctx } = await startSession(fixture.repo);
     const state = installed?.state();

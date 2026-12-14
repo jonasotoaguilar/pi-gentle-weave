@@ -71,6 +71,8 @@ export interface WorkspaceRow {
   takeoverIdle?: boolean;
   status: ManagerStatus;
   provenance: string;
+  /** A worktree Git knows that this registry has no record of (created outside the plugin). */
+  unmanaged?: boolean;
   branch: string | null;
   path: string;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
@@ -153,9 +155,7 @@ export interface CleanupActionResult extends ActionResult {
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
   createWorkspace(input: { name: string | null; base: string | null }): Promise<ActionResult>;
-  suspendOrResume(workspaceId: string): Promise<ActionResult>;
   rename(workspaceId: string, displayName: string): Promise<ActionResult>;
-  archive(workspaceId: string): Promise<ActionResult>;
   /** Restore an archived workspace from its recorded branch and revision. */
   restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */

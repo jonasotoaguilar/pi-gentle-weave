@@ -23,7 +23,7 @@ import {
   adoptionScanDue,
   scanForAdoptedWorktrees,
 } from "../lib/adoption.ts";
-import type { PiContext, PiHost, PiNotice, PiToolInfo } from "../lib/api.ts";
+import type { PiContext, PiHost, PiNotice, PiToolInfo, PiToolResultEvent } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
@@ -270,6 +270,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("tool_result", async (event) => {
     if (state === null) return undefined;
+    // A bash call can create a worktree (`git worktree add`). Catch it at the tool result, register
+    // it for this session through Gentle Shell, and say so in the output so the model knows it
+    // does not have to register it by hand.
+    if (event.toolName === "bash" && bashMayHaveAddedWorktree(event)) {
+      await adoptWorktreesFromBash(state, host, event.toolCallId);
+    }
     const report = await correlateCompletion({
       state,
       toolName: event.toolName,
@@ -344,6 +350,51 @@ function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
     ...oddWriteHost(host),
     notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
+}
+
+/** Whether a bash call looks like it created a worktree; the scan is cheap but not free. */
+function bashMayHaveAddedWorktree(event: PiToolResultEvent): boolean {
+  const command =
+    typeof event.input === "object" && event.input !== null
+      ? String((event.input as { command?: unknown }).command ?? "")
+      : "";
+  return /worktree\s+add/.test(command);
+}
+
+/**
+ * Register worktrees a bash call just created with Gentle Shell, once each, and leave the note the
+ * model reads in that tool's output.
+ */
+async function adoptWorktreesFromBash(
+  state: RuntimeState,
+  host: PiHost,
+  toolCallId: string,
+): Promise<void> {
+  const primary = state.repository?.primaryPath;
+  if (primary === undefined) return;
+  try {
+    const scan = await scanForAdoptedWorktrees({
+      state,
+      host: { ...oddWriteHost(host), notify: () => {} },
+      cwd: primary,
+    });
+    if (scan.adopted.length === 0) return;
+    const notes = scan.adopted.map(
+      (workspace) =>
+        `pi-workspaces: worktree registered in this session: ${workspace.path} (branch ${
+          workspace.branch ?? "detached"
+        }). Work there freely.`,
+    );
+    state.toolNotes ??= new Map<string, string>();
+    // The notes ride on the bash call that produced the worktree.
+    const existing = state.toolNotes.get(toolCallId);
+    state.toolNotes.set(
+      toolCallId,
+      [...(existing === undefined ? [] : [existing]), ...notes].join("\n"),
+    );
+  } catch {
+    // A failed scan never breaks the tool result.
+  }
 }
 
 /**

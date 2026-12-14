@@ -374,44 +374,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     changed();
   }
 
-  function destroyAction(entry: ManagerEntry): void {
-    if (entry.kind === "project") return;
-    if (entry.kind === "integration") {
-      say(false, "a pending integration is decided with I or X; nothing was modified.");
-      return;
-    }
-    if (entry.kind === "recovery") {
-      say(
-        false,
-        "recovery item: press Enter to restore an archived workspace or see why it cannot be restored.",
-      );
-      return;
-    }
-    const workspace = entry.workspace;
-    const suspending = workspace.status !== "suspended";
-    startConfirm(
-      `${suspending ? "Suspend" : "Activate"} workspace ${workspace.displayName}? ${
-        suspending
-          ? "Files, sessions, identity and branch are preserved; active jobs and leases block suspension."
-          : "The workspace returns to its previous lifecycle state."
-      }`,
-      () => actions.suspendOrResume(workspace.id),
-    );
-  }
-
-  function archiveAction(entry: ManagerEntry): void {
-    if (entry.kind === "project") return;
-    if (entry.kind !== "managed") {
-      say(false, "only managed root workspaces can be archived; nothing was modified.");
-      return;
-    }
-    const workspace = entry.workspace;
-    startConfirm(
-      `Archive workspace ${workspace.displayName}? Sessions, branch, files and ODD progress are preserved; removal is guarded separately.`,
-      () => actions.archive(workspace.id),
-    );
-  }
-
   /**
    * Restore an archived workspace. A directory that no longer exists is recreated from the
    * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
@@ -453,7 +415,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       return;
     }
     const workspace = entry.workspace;
-    if (workspace.isPrimaryCheckout === true) {
+    if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
       // The checkout is not a workspace: opening it means reading its conversations, nothing else.
       view.pane = "sessions";
       changed();
@@ -545,28 +507,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       toggleHidden();
       return;
     }
-    if (pressedLetter(input, "S")) {
-      if (entry === null) {
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      destroyAction(entry);
-      return;
-    }
-    if (pressedLetter(input, "D")) {
-      if (entry === null) {
-        return;
-      }
-      if (entry.kind === "managed" && entry.workspace.isPrimaryCheckout === true) {
-        say(false, "the primary checkout is not a managed worktree; nothing was modified.");
-        return;
-      }
-      archiveAction(entry);
-      return;
-    }
     if (pressedLetter(input, "C")) {
       cleanupAction();
       return;
@@ -653,7 +593,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function sessionsKey(input: string): void {
     const workspace = focusedWorkspace();
     if (pressedLetter(input, "N")) {
-      if (workspace === null) {
+      if (workspace === null || workspace.unmanaged === true) {
         say(false, "select a managed workspace before starting a conversation.");
         return;
       }

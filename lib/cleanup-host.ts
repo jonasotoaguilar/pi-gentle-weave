@@ -70,6 +70,12 @@ export function loadCleanupEngine(): CleanupEngine {
  * how many delegated worktrees would be removed and what is never touched, because the count is the
  * only thing the confirmation is about.
  */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
 export function describePreview(preview: CleanupPreview): string {
   const { totals } = preview;
   const scope =
@@ -99,5 +105,9 @@ export function describePreview(preview: CleanupPreview): string {
     workspaces.lossy > 0
       ? "The branch is kept, sessions are kept, and the listed uncommitted changes are discarded."
       : "Branches and sessions are kept and nothing uncommitted is discarded.";
-  return `${head} ${tail}`;
+  const space =
+    workspaces.reclaimableBytes > 0
+      ? ` It would reclaim ${formatBytes(workspaces.reclaimableBytes)} on disk.`
+      : "";
+  return `${head} ${tail}${space}`;
 }

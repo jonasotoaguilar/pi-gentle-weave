@@ -95,12 +95,6 @@ describe("/workspace manager key bindings", () => {
   it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
     const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
 
-    // Suspending or archiving the checkout is refused by name: it is not a managed worktree.
-    for (const key of ["S", "D"]) {
-      view.input(key);
-      await view.settle();
-      expect(view.render()).toContain("the primary checkout is not a managed worktree");
-    }
     expect(view.calls).toEqual([]);
 
     view.input(KEY.enter);
@@ -138,34 +132,6 @@ describe("/workspace manager key bindings", () => {
     await view.settle();
 
     expect(view.calls[0]).toBe("createWorkspace:ain:");
-  });
-
-  it("S confirms before suspending or reactivating", async () => {
-    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
-
-    view.input("S");
-    expect(view.render()).toContain("Suspend workspace identified-work");
-    expect(view.calls).toEqual([]);
-
-    view.input("n");
-    expect(view.calls).toEqual([]);
-
-    view.input("S");
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("suspendOrResume:ws-1");
-  });
-
-  it("D requires explicit confirmation before archiving", async () => {
-    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
-
-    view.input("D");
-    expect(view.render()).toContain("Archive workspace");
-    expect(view.calls).toEqual([]);
-
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("archive:ws-1");
   });
 
   it("Enter on a workspace row moves the focus to its sessions, even when it has just one", async () => {
@@ -221,17 +187,20 @@ describe("/workspace manager key bindings", () => {
     const view = harness({
       data: managerData({ workspaces: [WORKSPACE] }),
       actionResults: {
-        suspendOrResume: { ok: false, message: "workspace ws-1 is leased by another session" },
+        deleteSession: {
+          ok: false,
+          message: "pi-workspaces: another Pi has that conversation open",
+        },
       },
     });
 
-    view.input("S");
-    view.input("y");
+    view.input("\t");
+    view.input("X");
+    view.input("\r");
     await view.settle();
 
-    expect(view.render()).toContain("leased by another session");
+    expect(view.render()).toContain("another Pi has that conversation open");
     expect(view.closed()).toBe(false);
-    expect(view.calls).toContain("suspendOrResume:ws-1");
   });
 
   it("hides archived rows until H and offers only restore on them", async () => {
@@ -249,13 +218,11 @@ describe("/workspace manager key bindings", () => {
     view.input("H");
     expect(view.render()).toContain("[Enter] restore");
 
+    // No lifecycle key exists any more: only Enter restores.
     view.input("S");
-    await view.settle();
-    expect(view.calls.filter((call) => call.startsWith("suspendOrResume"))).toEqual([]);
-
     view.input("D");
     await view.settle();
-    expect(view.calls.filter((call) => call.startsWith("archive"))).toEqual([]);
+    expect(view.calls).toEqual([]);
 
     view.input(KEY.enter);
     await view.settle();
