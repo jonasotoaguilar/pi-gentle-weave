@@ -198,14 +198,12 @@ single line can never exceed the cap. Each file is capped at 64 KiB and rotates 
 A write failure is swallowed, because the log must never fail the operation being diagnosed. With
 `debug: false` the log is a no-op: no file is created and no directory is touched.
 
-## Inspecting the effective configuration
+## Inspecting the session
 
-The `/workspace` panel's diagnostics (`V`) report whether the extension is enabled, the resolved `strict` and `adapter`
-values, the pinned versions and the detected adapter capabilities, together with the session
-mapping, leases, pending integrations and incomplete journal entries.
+`/workspace-status` prints a short read-only report, as `key: value` lines: the writer lease of the
+workspace this session is bound to, the pending integrations, the unfinished journal operations
+with their recovery action, and a closing `problems:` that lists what needs attention or says
+`none`. It does not echo the configuration; read the settings file for that.
 
-`lib/diagnostics/index.ts` produces a structured report of the effective configuration
-(including every field above, with hook definitions reduced to their count so commands are never
-printed) plus the workspace mapping, pending integrations, unresolved journal entries with their
-recovery actions and the list of unavailable capabilities. `renderDiagnostics(report)` returns the
-same information as stable `key: value` lines.
+`lib/diagnostics/index.ts` builds the report and `renderDiagnostics(report)` renders it as stable
+lines.
