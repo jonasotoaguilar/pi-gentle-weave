@@ -236,9 +236,15 @@ export function visibleEntries(
     ...(workspace.status === "missing" ? { tail: "missing" } : {}),
   });
   // ODD rows first, then the rest (loader order within each part).
+  // The project's own checkout leads its project; after it the ODD worktrees, then the rest.
   const ordered = (list: WorkspaceRow[]): WorkspaceRow[] => [
-    ...list.filter((w) => (w.oddTitle ?? null) !== null || w.odds.length > 0),
-    ...list.filter((w) => (w.oddTitle ?? null) === null && w.odds.length === 0),
+    ...list.filter((w) => w.isPrimaryCheckout === true),
+    ...list.filter(
+      (w) => w.isPrimaryCheckout !== true && ((w.oddTitle ?? null) !== null || w.odds.length > 0),
+    ),
+    ...list.filter(
+      (w) => w.isPrimaryCheckout !== true && (w.oddTitle ?? null) === null && w.odds.length === 0,
+    ),
   ];
 
   if (members.length === 0) {
@@ -357,8 +363,6 @@ type Role = Parameters<ManagerTheme["fg"]>[0];
 
 /** Rows the body adds around the list viewport (detail block of the right column). */
 export const BODY_EXTRA_ROWS = 10;
-const DETAIL_ROWS = 7;
-const MIN_BODY_ROWS = 7;
 
 /** Rows the workspace list shows: the whole body minus one scroll hint. */
 export const workspaceWindow = (viewport: number): number => viewport + BODY_EXTRA_ROWS - 1;
@@ -417,16 +421,13 @@ function fitRows(lines: string[], rows: number): string[] {
  * Body height: what the open tab needs, between a floor and the room the host gave, computed from
  * the data alone so the panel does not change height as the selection moves.
  */
-function bodyHeight(input: RenderInput, list: EntryList): number {
-  const ceiling = (input.viewport ?? DEFAULT_VIEWPORT) + BODY_EXTRA_ROWS;
-  const sessions = Math.max(
-    0,
-    ...list.entries.map((entry) =>
-      entry.kind === "managed" || entry.kind === "recovery" ? entry.workspace.sessions.length : 0,
-    ),
-  );
-  const needed = Math.max(list.lines.length, DETAIL_ROWS + sessions + 1);
-  return Math.min(ceiling, Math.max(MIN_BODY_ROWS, needed));
+/**
+ * The panel is always the same size: the body fills the whole height the terminal leaves, no
+ * matter how many rows the list has. A box that grows and shrinks with its content jumps around
+ * and makes the eye re-find everything.
+ */
+function bodyHeight(input: RenderInput): number {
+  return (input.viewport ?? DEFAULT_VIEWPORT) + BODY_EXTRA_ROWS;
 }
 
 /**
@@ -470,7 +471,7 @@ export function renderManager(input: RenderInput): string[] {
     return finish(lines, width);
   }
 
-  const bodyRows = bodyHeight(input, list);
+  const bodyRows = bodyHeight(input);
   lines.push(headerLine(input, width, listCounts(data, view)));
   if (width < NARROW_WIDTH) {
     lines.push(
