@@ -24,7 +24,7 @@ import { getLease, isOwnerAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 /** How long one project's check is reused before another session may run it again. */
-const TTL_MS = 60_000;
+const TTL_MS = 5 * 60_000;
 
 interface ProjectWindow {
   lastCheck: number;

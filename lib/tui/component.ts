@@ -97,6 +97,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     search: "",
     ...options.initial,
   };
+  // Open on the workspace this session is in, even when the project's checkout leads the rail.
+  const startIndex = visibleEntries(data, view, now()).entries.findIndex(
+    (entry) => (entry.kind === "managed" || entry.kind === "recovery") && entry.workspace.isCurrent,
+  );
+  if (options.initial?.workspaceIndex === undefined && startIndex > 0) {
+    view.workspaceIndex = startIndex;
+  }
   const offsets = { workspaces: 0, sessions: 0 };
   let prompt: PromptState | null = null;
   let choice: ChoiceState | null = null;

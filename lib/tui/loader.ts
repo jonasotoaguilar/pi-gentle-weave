@@ -7,6 +7,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { type AgentStatusEntry, readAgentStatus } from "../agent-status.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
@@ -240,8 +241,9 @@ async function loadUnmanagedWorktrees(
   const rows: WorkspaceRow[] = [];
   let path: string | null = null;
   let branch: string | null = null;
-  const flush = async (): Promise<void> => {
-    if (path === null || known.has(path)) return;
+  const flush = async (exists = true): Promise<void> => {
+    if (!exists || path === null || known.has(path)) return;
+    if (!existsSync(path)) return;
     const odd = await detectOddInWorktree(path, repository.primaryPath);
     const entry = statuses.get(realpathOrSelf(path));
     rows.push({
@@ -262,7 +264,7 @@ async function loadUnmanagedWorktrees(
       directoryExists: true,
       dirty: null,
       lease: null,
-      lastActivityAt: 0,
+      lastActivityAt: await lastActivityOf(path),
       sessionCount: 0,
       pendingMove: null,
       odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "current" }],
@@ -270,21 +272,44 @@ async function loadUnmanagedWorktrees(
       isCurrent: false,
     });
   };
+  let prunable = false;
   for (const line of out.stdout.split("\n")) {
     if (line.startsWith("worktree ")) {
       await flush();
       path = line.slice("worktree ".length).trim();
       branch = null;
+      prunable = false;
     } else if (line.startsWith("branch refs/heads/")) {
       branch = line.slice("branch refs/heads/".length).trim();
+    } else if (line.startsWith("prunable")) {
+      // Git still remembers a worktree whose directory is gone; it is not a row.
+      prunable = true;
     } else if (line.trim() === "") {
-      await flush();
+      await flush(!prunable);
       path = null;
       branch = null;
+      prunable = false;
     }
   }
   await flush();
   return rows;
+}
+
+/**
+ * When a foreign worktree was last touched: its newest commit, or the directory's own modification
+ * time when it has none. A row never shows "never": every worktree has a directory with a time.
+ */
+async function lastActivityOf(path: string): Promise<number> {
+  const log = await runGit(path, ["log", "-1", "--format=%ct"], { allowFailure: true });
+  if (log.code === 0) {
+    const seconds = Number(log.stdout.trim());
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+  }
+  try {
+    return Math.round((await stat(path)).mtimeMs);
+  } catch {
+    return Date.now();
+  }
 }
 
 /** The ODD a foreign worktree is working on, read from the files it changed against the base. */
