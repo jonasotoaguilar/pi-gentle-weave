@@ -15,10 +15,6 @@ export {
   createChildWorkspace,
   createRootWorkspace,
 } from "./create.ts";
-export {
-  eligibilityForProvisionalCleanup,
-  emptyWorkspaceCleanupCandidates,
-} from "./eligibility.ts";
 export type { LifecycleEnv } from "./env.ts";
 export { directoryExists, directoryExistsSync, lifecycleEnv, livenessReasons } from "./env.ts";
 export type { WorkspaceBlocker } from "./errors.ts";
@@ -64,11 +60,7 @@ export type {
   ApplyPendingMovesResult,
   ArchiveOptions,
   ChildWorkspaceOptions,
-  CleanupCandidate,
-  CleanupCandidatesContext,
-  CleanupEligibility,
   DiscardedState,
-  EligibilityContext,
   ExternalWorktree,
   ExternalWorktreeOptions,
   LifecycleContext,

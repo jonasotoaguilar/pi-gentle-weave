@@ -63,7 +63,8 @@ export function loadCleanupEngine(): CleanupEngine {
 /** One-line summary of a preview, shown before confirmation. */
 export function describePreview(preview: CleanupPreview): string {
   const { totals } = preview;
-  const bytes = totals.reclaimableBytes === null ? "unknown" : `${totals.reclaimableBytes} bytes`;
   const subagents = totals.subagents;
-  return `scope=${preview.scope} repositories=${totals.repositories} eligible=${totals.eligible} protected=${totals.protected} retire=${totals.retirable} archive=${totals.archivable} sessions=${totals.sessions} subagent-worktrees=${subagents.removable}/${subagents.total} (protected ${subagents.protected}, orphans ${subagents.orphan}) reclaimable=${bytes}`;
+  const bytes =
+    subagents.reclaimableBytes === null ? "unknown" : `${subagents.reclaimableBytes} bytes`;
+  return `scope=${preview.scope} repositories=${totals.repositories} subagent-worktrees=${subagents.removable}/${subagents.total} (protected ${subagents.protected}, orphans ${subagents.orphan}) reclaimable=${bytes}`;
 }

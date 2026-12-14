@@ -196,21 +196,3 @@ export interface TombstoneRecord {
   reason: string | null;
   discarded: DiscardedState | null;
 }
-
-export interface CleanupEligibility {
-  eligible: boolean;
-  reasons: string[];
-}
-
-export interface CleanupCandidate extends CleanupEligibility {
-  workspace: WorkspaceRecord;
-}
-
-export interface EligibilityContext extends LifecycleContext {
-  /** Session-bound workspace that must never be cleaned while bound. */
-  currentWorkspaceId?: WorkspaceId | null;
-}
-
-export interface CleanupCandidatesContext extends EligibilityContext {
-  repositoryId?: RepositoryId;
-}

@@ -237,7 +237,7 @@ describe("panel actions", () => {
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
   });
 
-  it("C previews and protects a manual workspace", async () => {
+  it("C previews without touching a manual workspace", async () => {
     await createRootWorkspace(fixture.context());
     const { extension } = await startInPrimary();
     const before = fixture.registry.workspaces.list().length;
@@ -245,7 +245,7 @@ describe("panel actions", () => {
     const preview = await actionsOf(extension).previewCleanup("project");
 
     expect(preview.ok, preview.message).toBe(true);
-    expect(preview.message).toContain("protected=1");
+    expect(preview.message).toContain("subagent-worktrees=0/0");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
     expect(fixture.registry.workspaces.list().every((w) => w.lifecycle !== "archived")).toBe(true);
   });

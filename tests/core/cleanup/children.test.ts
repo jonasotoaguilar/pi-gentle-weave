@@ -94,12 +94,6 @@ describe("subagent worktree cascade", () => {
       const plan = plans.find((row) => row.workspaceId === blocked.id);
       expect(plan?.removable).toBe(false);
       expect(plan?.reasons.join(" ")).toContain(integration);
-
-      // The cascade fails closed upwards: the parent stays while the child is unresolved.
-      const shown = await preview();
-      const parentPlan = shown.groups[0]?.workspaces.find((row) => row.id === parent.id);
-      expect(parentPlan?.eligible).toBe(false);
-      expect(parentPlan?.reasons.join(" ")).toContain("subagent worktree");
     },
   );
 
@@ -155,7 +149,6 @@ describe("executing the cascade", () => {
     expect(summary.removedSubagents).toEqual([settled.id]);
     expect(existsSync(settled.path)).toBe(false);
     expect(existsSync(blocked.path)).toBe(true);
-    expect(summary.sessionDeletions).toBe(0);
     expect(fixture.registry.workspaces.get(settled.id)?.lifecycle).toBe("archived");
   });
 
@@ -176,6 +169,25 @@ describe("executing the cascade", () => {
 
     expect(summary.removedSubagents).toEqual([]);
     expect(summary.failed.map((entry) => entry.workspaceId)).toEqual([settled.id]);
+    expect(existsSync(settled.path)).toBe(true);
+  });
+
+  it("stops before acting when the signal is already aborted", async () => {
+    const settled = await child({ integration: "merged" });
+    const shown = await preview();
+    const controller = new AbortController();
+    controller.abort();
+
+    const summary = await executeCleanup({
+      registry: fixture.registry,
+      config: fixture.config,
+      plan: shown,
+      cancel: controller.signal,
+      currentWorkspaceId: null,
+    });
+
+    expect(summary.cancelled).toBe(true);
+    expect(summary.removedSubagents).toEqual([]);
     expect(existsSync(settled.path)).toBe(true);
   });
 });

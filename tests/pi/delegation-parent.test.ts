@@ -15,7 +15,6 @@ import {
   adoptExternalWorktree,
   archiveWorkspace,
   createRootWorkspace,
-  emptyWorkspaceCleanupCandidates,
   removeWorkspace,
 } from "../../lib/lifecycle/index.ts";
 import { retainWorkerResult } from "../../lib/reconcile/index.ts";
@@ -564,8 +563,6 @@ describe("delegation parent", () => {
     expect(first[WORKSPACE_FIELD]).not.toBe(second[WORKSPACE_FIELD]);
     expect(first[WORKSPACE_FIELD]).not.toBe(path);
 
-    const candidates = await emptyWorkspaceCleanupCandidates(h.context());
-    expect(candidates.map((candidate) => candidate.workspace.id)).not.toContain(external.id);
     const refusal = await blockerCodes(
       removeWorkspace({ ...h.context(), workspaceId: external.id, discardDirty: true }),
     );

@@ -1,205 +1,35 @@
 import { link, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { measureWorkspaceBytes, previewCleanup } from "../../../lib/cleanup/index.ts";
-import { acquireLease, processStartMarker } from "../../../lib/registry/index.ts";
+import { previewCleanup } from "../../../lib/cleanup/index.ts";
+import { measureWorkspaceBytes } from "../../../lib/cleanup/measure.ts";
+import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { git } from "../git/helpers.ts";
-import { dirtyWorkspace, setupCleanup } from "./helpers.ts";
+import { type CleanupFixture, setupCleanup } from "./helpers.ts";
+
+/** A settled delegated worktree of `parent`: its result was merged, so cleanup may remove it. */
+async function settledChild(
+  fixture: CleanupFixture,
+  parent: WorkspaceRecord,
+  name: string,
+): Promise<WorkspaceRecord> {
+  const workspace = await fixture.addWorkspace({
+    displayName: name,
+    kind: "worker",
+    parentWorkspaceId: parent.id,
+    provenance: "delegated",
+  });
+  fixture.registry.delegations.create({
+    role: "worker",
+    parentWorkspaceId: parent.id,
+    childWorkspaceId: workspace.id,
+    executionStatus: "succeeded",
+    integrationStatus: "merged",
+  });
+  return workspace;
+}
 
 describe("previewCleanup: project scope", () => {
-  it("previews an empty provisional workspace for retirement", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const workspace = await fixture.addWorkspace({ displayName: "empty-ws" });
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        lockDir: fixture.stateDir,
-      });
-
-      const group = preview.groups[0];
-      expect(group?.repositoryId).toBe(fixture.repository.id);
-      expect(group?.repoPath).toBe(fixture.repo);
-      expect(group?.skippedRepos).toEqual([]);
-      const plan = group?.workspaces[0];
-      expect(plan?.id).toBe(workspace.id);
-      expect(plan?.eligible).toBe(true);
-      expect(plan?.reasons).toEqual([]);
-      expect(plan?.action).toBe("retire");
-      expect(plan?.sessions).toBe(0);
-      expect(plan?.reclaimableBytes).toBe(100_000);
-      expect(preview.totals).toMatchObject({
-        repositories: 1,
-        workspaces: 1,
-        eligible: 1,
-        protected: 0,
-        sessions: 0,
-        retirable: 1,
-        archivable: 0,
-        reclaimableBytes: 100_000,
-      });
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("archives a clean eligible workspace that has a meaningful conversation", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const workspace = await fixture.addWorkspace({ displayName: "used-ws" });
-      fixture.addSession(workspace.id, { meaningful: true, name: "kept conversation" });
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        lockDir: fixture.stateDir,
-      });
-
-      const plan = preview.groups[0]?.workspaces[0];
-      expect(plan?.eligible).toBe(true);
-      expect(plan?.action).toBe("archive");
-      expect(plan?.sessions).toBe(1);
-      expect(plan?.meaningfulSessions).toBe(1);
-      expect(plan?.reclaimableBytes).toBeNull();
-      expect(preview.totals.archivable).toBe(1);
-      expect(preview.totals.sessions).toBe(1);
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("protects manual, external, identified and primary workspaces", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const manual = await fixture.addWorkspace({
-        displayName: "manual-ws",
-        provenance: "manual",
-        namingSource: "manual",
-      });
-      const external = await fixture.addWorkspace({
-        displayName: "external-ws",
-        provenance: "external",
-        namingSource: "manual",
-      });
-      const identified = await fixture.addWorkspace({ displayName: "identified-ws" });
-      fixture.registry.workspaces.setOdd(identified.id, {
-        primaryOdd: { path: "odd/tasks/feature.md", aliases: [] },
-      });
-      const primary = await fixture.addWorkspace({
-        displayName: "primary-claim",
-        path: fixture.repo,
-        worktree: false,
-      });
-
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        lockDir: fixture.stateDir,
-      });
-      const byId = new Map(preview.groups[0]?.workspaces.map((plan) => [plan.id, plan]));
-      expect(byId.get(manual.id)?.eligible).toBe(false);
-      expect(byId.get(manual.id)?.reasons).toContain("provenance:manual");
-      expect(byId.get(manual.id)?.action).toBe("none");
-      expect(byId.get(external.id)?.reasons).toContain("provenance:external");
-      expect(byId.get(identified.id)?.reasons).toContain("identity:identified");
-      expect(byId.get(primary.id)?.reasons).toContain("primary-checkout");
-      expect(preview.totals.protected).toBe(4);
-      expect(preview.totals.eligible).toBe(0);
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("never offers worker and verify workspaces for bulk cleanup", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const parent = await fixture.addWorkspace({ displayName: "parent-ws" });
-      await fixture.addWorkspace({
-        displayName: "child-ws",
-        kind: "worker",
-        provenance: "delegated",
-        parentWorkspaceId: parent.id,
-      });
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        lockDir: fixture.stateDir,
-      });
-      const ids = preview.groups[0]?.workspaces.map((plan) => plan.id) ?? [];
-      expect(ids).toHaveLength(1);
-      expect(ids[0]).toBe(parent.id);
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("protects workspaces with uncommitted work or unique commits", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const dirty = await fixture.addWorkspace({ displayName: "dirty-ws" });
-      await dirtyWorkspace(dirty.path);
-      const ahead = await fixture.addWorkspace({ displayName: "ahead-ws" });
-      await git(ahead.path, ["commit", "-q", "--allow-empty", "-m", "local only"]);
-
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        lockDir: fixture.stateDir,
-      });
-      const byId = new Map(preview.groups[0]?.workspaces.map((plan) => [plan.id, plan]));
-      expect(byId.get(dirty.id)?.reasons).toContain("uncommitted-work");
-      expect(byId.get(ahead.id)?.reasons).toContain("unique-commits");
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
-  it("excludes the current bound workspace, active leases and pending moves", async () => {
-    const fixture = await setupCleanup();
-    try {
-      const current = await fixture.addWorkspace({ displayName: "current-ws" });
-      const leased = await fixture.addWorkspace({ displayName: "leased-ws" });
-      const moving = await fixture.addWorkspace({ displayName: "moving-ws" });
-      acquireLease(
-        leased.id,
-        {
-          sessionId: "live-session",
-          pid: process.pid,
-          startMarker: processStartMarker(process.pid),
-        },
-        { dbPath: fixture.registry.dbPath },
-      );
-      fixture.registry.workspaces.setPendingMove(moving.id, {
-        toPath: join(fixture.root, "moved-away"),
-        toBranch: null,
-      });
-
-      const preview = await previewCleanup({
-        scope: "project",
-        repoPath: fixture.repo,
-        registry: fixture.registry,
-        config: fixture.config,
-        currentWorkspaceId: current.id,
-        lockDir: fixture.stateDir,
-      });
-      const byId = new Map(preview.groups[0]?.workspaces.map((plan) => [plan.id, plan]));
-      expect(byId.get(current.id)?.reasons).toContain("current-workspace");
-      expect(byId.get(leased.id)?.reasons).toContain("active-lease");
-      expect(byId.get(moving.id)?.reasons).toContain("pending-move");
-    } finally {
-      await fixture.cleanup();
-    }
-  });
-
   it("skips a repository that is not registered", async () => {
     const fixture = await setupCleanup();
     try {
@@ -214,7 +44,7 @@ describe("previewCleanup: project scope", () => {
         lockDir: fixture.stateDir,
       });
       expect(preview.groups).toHaveLength(1);
-      expect(preview.groups[0]?.workspaces).toEqual([]);
+      expect(preview.groups[0]?.children).toEqual([]);
       expect(preview.groups[0]?.skippedRepos[0]?.reason).toContain("not registered");
     } finally {
       await fixture.cleanup();
@@ -239,7 +69,8 @@ describe("previewCleanup: global scope", () => {
   it("enumerates the durable registry and skips a missing repository", async () => {
     const fixture = await setupCleanup();
     try {
-      const workspace = await fixture.addWorkspace({ displayName: "good-ws" });
+      const parent = await fixture.addWorkspace({ displayName: "good-ws" });
+      const settled = await settledChild(fixture, parent, "good-child");
       const gone = join(fixture.root, "gone-repository");
       const missing = fixture.addRepository(gone, join(gone, ".git"));
 
@@ -252,12 +83,30 @@ describe("previewCleanup: global scope", () => {
 
       expect(preview.totals.repositories).toBe(2);
       const ok = preview.groups.find((group) => group.repositoryId === fixture.repository.id);
-      expect(ok?.workspaces.map((plan) => plan.id)).toEqual([workspace.id]);
+      expect(ok?.children.map((plan) => plan.workspaceId)).toEqual([settled.id]);
       expect(ok?.skippedRepos).toEqual([]);
       const skipped = preview.groups.find((group) => group.repositoryId === missing.id);
-      expect(skipped?.workspaces).toEqual([]);
+      expect(skipped?.children).toEqual([]);
       expect(skipped?.skippedRepos[0]?.repositoryId).toBe(missing.id);
       expect(skipped?.skippedRepos[0]?.reason).toContain("missing or inaccessible");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("never lists a workspace a person created, only delegated worktrees", async () => {
+    const fixture = await setupCleanup();
+    try {
+      await fixture.addWorkspace({ displayName: "manual-ws" });
+      const preview = await previewCleanup({
+        scope: "project",
+        repoPath: fixture.repo,
+        registry: fixture.registry,
+        config: fixture.config,
+        lockDir: fixture.stateDir,
+      });
+      expect(preview.groups[0]?.children).toEqual([]);
+      expect(preview.totals.subagents.total).toBe(0);
     } finally {
       await fixture.cleanup();
     }
@@ -285,8 +134,9 @@ describe("previewCleanup: global scope", () => {
   it("counts a shared file once per repository", async () => {
     const fixture = await setupCleanup();
     try {
-      const first = await fixture.addWorkspace({ displayName: "first-ws" });
-      const second = await fixture.addWorkspace({ displayName: "second-ws" });
+      const parent = await fixture.addWorkspace({ displayName: "parent-ws" });
+      const first = await settledChild(fixture, parent, "first-child");
+      const second = await settledChild(fixture, parent, "second-child");
       // Replace the checked-out copy with a hard link, so both worktrees share one inode.
       await unlink(join(second.path, "data.bin"));
       await link(join(first.path, "data.bin"), join(second.path, "data.bin"));
@@ -300,9 +150,9 @@ describe("previewCleanup: global scope", () => {
         config: fixture.config,
         lockDir: fixture.stateDir,
       });
-      const plans = preview.groups[0]?.workspaces ?? [];
-      expect(plans.every((plan) => plan.eligible)).toBe(true);
-      expect(preview.totals.reclaimableBytes).toBe(100_000);
+      const plans = preview.groups[0]?.children ?? [];
+      expect(plans.map((plan) => plan.removable)).toEqual([true, true]);
+      expect(preview.totals.subagents.reclaimableBytes).toBe(100_000);
     } finally {
       await fixture.cleanup();
     }
@@ -314,7 +164,8 @@ describe("previewCleanup: global scope", () => {
       { path: ".gitignore", content: "node_modules\n" },
     ]);
     try {
-      const workspace = await fixture.addWorkspace({ displayName: "linked-deps" });
+      const parent = await fixture.addWorkspace({ displayName: "parent-ws" });
+      const workspace = await settledChild(fixture, parent, "linked-deps");
       const shared = join(fixture.root, "shared-node-modules");
       await mkdir(join(shared, "package"), { recursive: true });
       await writeFile(join(shared, "package", "index.js"), "y".repeat(50_000));
@@ -327,10 +178,9 @@ describe("previewCleanup: global scope", () => {
         config: fixture.config,
         lockDir: fixture.stateDir,
       });
-      const plan = preview.groups[0]?.workspaces[0];
+      const plan = preview.groups[0]?.children[0];
       expect(plan?.reasons).toEqual([]);
-      expect(plan?.eligible).toBe(true);
-      expect(plan?.action).toBe("retire");
+      expect(plan?.removable).toBe(true);
       expect(plan?.reclaimableBytes).not.toBeNull();
       expect(plan?.reclaimableBytes ?? 0).toBeLessThan(150_000);
       expect(plan?.reclaimableBytes ?? 0).toBeGreaterThanOrEqual(100_000);

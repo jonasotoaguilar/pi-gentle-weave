@@ -7,8 +7,6 @@ import {
   adoptExternalWorktree,
   archiveWorkspace,
   createRootWorkspace,
-  eligibilityForProvisionalCleanup,
-  emptyWorkspaceCleanupCandidates,
   reconcileOnStartup,
   removeWorkspace,
   resolveDelegationParent,
@@ -256,17 +254,6 @@ describe("implicitly registered external worktrees", () => {
     if (resolved.kind !== "external") throw new Error("expected an external parent");
     return await adoptExternalWorktree({ ...h.context(), repoPath: h.repo, path: resolved.path });
   }
-
-  it("never enters the unused-workspace cleanup eligibility", async () => {
-    const external = await registeredExternal();
-
-    const eligibility = await eligibilityForProvisionalCleanup(external, h.context());
-    const candidates = await emptyWorkspaceCleanupCandidates(h.context());
-
-    expect(eligibility.eligible).toBe(false);
-    expect(eligibility.reasons).toContain("provenance:external");
-    expect(candidates.map((candidate) => candidate.workspace.id)).not.toContain(external.id);
-  });
 
   it("is refused by removal and archive", async () => {
     const external = await registeredExternal();
