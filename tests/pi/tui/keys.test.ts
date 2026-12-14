@@ -171,73 +171,46 @@ describe("/workspace manager key bindings", () => {
     expect(view.closed()).toBe(false);
   });
 
-  it("hides archived rows until H and offers only restore on them", async () => {
-    const archived = workspaceRow({
-      id: "ws-old",
-      displayName: "archived-work",
-      status: "archived",
-      provenance: "automatic",
-    });
+  it("X on a worktree row asks to delete that worktree with its own warning", async () => {
     const view = harness({
-      data: managerData({ workspaces: [WORKSPACE, archived] }),
+      data: managerData({
+        workspaces: [
+          workspaceRow({ id: "ws-1", displayName: "feature-x", status: "active" }),
+          workspaceRow({
+            id: "primary:repo",
+            displayName: "primary checkout",
+            isPrimaryCheckout: true,
+            provenance: "primary",
+          }),
+        ],
+      }),
+      actionResults: {
+        previewWorktreeRemoval: {
+          ok: true,
+          message:
+            "Cleanup: remove 1 worktree, losing 2 lines of uncommitted changes (+1 −1). Frees 12 MB.",
+        },
+        deleteWorktree: { ok: true, message: "pi-workspaces: removed worktree /tmp/ws-1" },
+      },
     });
 
-    expect(view.render()).not.toContain("archived-work");
-    view.input("H");
-    expect(view.render()).toContain("[Enter] restore");
-
-    // No lifecycle key exists any more: only Enter restores.
-    view.input("S");
-    view.input("D");
+    // The checkout leads the rail; the worktree is right under it.
+    view.input("\u001b[B");
+    view.input("X");
     await view.settle();
-    expect(view.calls).toEqual([]);
+    expect(view.calls).toContain("previewWorktreeRemoval:ws-1");
+    expect(view.render()).toContain("Cleanup: remove 1 worktree");
+    expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
 
-    view.input(KEY.enter);
+    view.input("\r");
     await view.settle();
-    expect(view.calls).toContain("restoreWorkspace:ws-old");
-    expect(view.calls).toContain("reload");
-  });
+    expect(view.calls).toContain("deleteWorktree:ws-1:token");
 
-  it("confirms before a restore that recreates a missing directory", async () => {
-    const archived = workspaceRow({
-      id: "ws-gone",
-      displayName: "removed-work",
-      status: "archived",
-      provenance: "automatic",
-      branch: "workspace/gone",
-      directoryExists: false,
-    });
-    const view = harness({ data: managerData({ workspaces: [archived] }) });
-
-    view.input("H");
-    view.input(KEY.enter);
-    expect(view.render()).toContain("Restore workspace removed-work");
-    expect(view.render()).toContain("nothing is deleted");
-    expect(view.calls).toEqual([]);
-
-    view.input("y");
+    // The project's own checkout is not a worktree and the key refuses it.
+    view.input("\u001b[A");
+    view.input("X");
     await view.settle();
-    expect(view.calls).toContain("restoreWorkspace:ws-gone");
-    expect(view.calls).toContain("reload");
-  });
-
-  it("restores an archived row whose directory is intact without a confirmation", async () => {
-    const archived = workspaceRow({
-      id: "ws-intact",
-      displayName: "intact-work",
-      status: "archived",
-      provenance: "automatic",
-      directoryExists: true,
-    });
-    const view = harness({ data: managerData({ workspaces: [archived] }) });
-
-    view.input("H");
-    view.input(KEY.enter);
-    await view.settle();
-
-    expect(view.calls).toContain("restoreWorkspace:ws-intact");
-    expect(view.calls).toContain("reload");
-    expect(view.render()).not.toContain("Restore workspace intact-work?");
+    expect(view.render()).toContain("the primary checkout is not a worktree");
   });
 
   it("renders branch, dirty, lease, activity, sessions and pending relocation details", () => {

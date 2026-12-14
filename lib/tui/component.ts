@@ -89,7 +89,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   let data = options.data;
   const view: ManagerViewState = {
-    showInactive: false,
     pane: "workspaces",
     workspaceIndex: 0,
     sessionIndex: 0,
@@ -99,7 +98,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   };
   // Open on the workspace this session is in, even when the project's checkout leads the rail.
   const startIndex = visibleEntries(data, view, now()).entries.findIndex(
-    (entry) => (entry.kind === "managed" || entry.kind === "recovery") && entry.workspace.isCurrent,
+    (entry) => entry.kind === "managed" && entry.workspace.isCurrent,
   );
   if (options.initial?.workspaceIndex === undefined && startIndex > 0) {
     view.workspaceIndex = startIndex;
@@ -110,6 +109,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   let confirm: ConfirmState | null = null;
   let notice: NoticeState | null = null;
   let cleanupScope: CleanupScope | null = null;
+  // Bumped whenever a dialog is cancelled, so an in-flight preview cannot reopen it.
+  let dialogEpoch = 0;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
@@ -233,7 +234,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   async function reload(): Promise<void> {
-    data = await actions.reload();
+    data = await actions.reload(view.allProjects);
     clampSelection();
     changed();
   }
@@ -248,17 +249,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     return match(input, lower) || match(input, `shift+${lower}`);
   }
 
-  /** Swap the live workspaces for the paused, archived and missing ones, or back. */
-  function toggleHidden(): void {
-    view.showInactive = !view.showInactive;
-    view.workspaceIndex = 0;
-    view.sessionIndex = 0;
-    offsets.workspaces = 0;
-    offsets.sessions = 0;
-    changed();
-  }
+  /**
+   * Switch between the session's project and every project. Opening the panel reads one project;
+   * the rest are fetched the first time this view asks for them, with a loading line on screen.
+   */
+  let loadedAllProjects = false;
 
-  /** Switch between the session's project and every project; the list stays where it is. */
   function toggleAllProjects(): void {
     view.allProjects = !view.allProjects;
     view.expandedProjects = [];
@@ -266,7 +262,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     view.sessionIndex = 0;
     offsets.workspaces = 0;
     offsets.sessions = 0;
-    changed();
+    if (!view.allProjects || loadedAllProjects) {
+      changed();
+      return;
+    }
+    void track(async () => {
+      try {
+        data = await actions.reload(true);
+        loadedAllProjects = true;
+      } catch (error) {
+        setNotice({ ok: false, message: `pi-workspaces: ${errorMessage(error)}` });
+      }
+      clampSelection();
+      changed();
+    });
   }
 
   function focusPane(pane: Pane): void {
@@ -354,6 +363,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function cancelOverlay(): boolean {
+    dialogEpoch += 1;
     if (prompt !== null) {
       prompt = null;
       return true;
@@ -372,28 +382,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function startConfirm(message: string, run: () => Promise<ActionResult>): void {
     confirm = { message, run };
     changed();
-  }
-
-  /**
-   * Restore an archived workspace. A directory that no longer exists is recreated from the
-   * recorded branch and revision, so that case is confirmed first; a refusal is shown as a
-   * message and never thrown.
-   */
-  function restoreAction(entry: ManagerEntry): void {
-    if (entry.kind !== "recovery") {
-      return;
-    }
-    const workspace = entry.workspace;
-    if (workspace.status !== "archived" || workspace.directoryExists) {
-      void runAction(() => actions.restoreWorkspace(workspace.id));
-      return;
-    }
-    startConfirm(
-      `Restore workspace ${workspace.displayName}? Its directory is recreated at ${workspace.path} from the recorded branch ${
-        workspace.branch ?? "detached"
-      } and revision; nothing is deleted and its sessions, ODD metadata and associations stay.`,
-      () => actions.restoreWorkspace(workspace.id),
-    );
   }
 
   function toggleProject(entry: Extract<ManagerEntry, { kind: "project" }>): void {
@@ -439,6 +427,40 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     focusPane("sessions");
   }
 
+  /**
+   * Remove one worktree, ours or foreign, with the same one-line warning a cleanup shows, but about
+   * that worktree alone. The checkout and the bound workspace are never candidates.
+   */
+  function deleteWorktreeAction(entry: ManagerEntry | null): void {
+    if (entry === null || entry.kind !== "managed") return;
+    const workspace = entry.workspace;
+    if (workspace.isPrimaryCheckout === true) {
+      say(false, "the primary checkout is not a worktree; nothing to remove.");
+      return;
+    }
+    const target = workspace.unmanaged === true ? workspace.id : workspace.id;
+    const epoch = ++dialogEpoch;
+    void track(async () => {
+      let preview: ActionResult & { token?: unknown };
+      try {
+        preview = await actions.previewWorktreeRemoval(target);
+      } catch (error) {
+        preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      if (epoch !== dialogEpoch) return;
+      if (!preview.ok) {
+        setNotice({ ok: false, message: preview.message });
+        return;
+      }
+      const token = preview.token;
+      confirm = {
+        message: preview.message,
+        run: () => actions.deleteWorktree(target, token),
+      };
+      changed();
+    });
+  }
+
   function cleanupAction(): void {
     choice = { title: "Cleanup scope", options: SCOPE_OPTIONS, index: 0 };
     changed();
@@ -452,6 +474,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function runCleanupPreview(scope: CleanupScope, mode: CleanupMode): void {
+    const epoch = ++dialogEpoch;
     void track(async () => {
       let preview: ActionResult & { token?: unknown };
       try {
@@ -459,6 +482,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       } catch (error) {
         preview = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }
+      // The user cancelled while the preview was measuring: nothing opens and nothing runs.
+      if (epoch !== dialogEpoch) return;
       if (!preview.ok) {
         setNotice({ ok: false, message: preview.message });
         return;
@@ -495,8 +520,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       toggleAllProjects();
       return;
     }
-    if (pressedLetter(input, "H")) {
-      toggleHidden();
+    if (pressedLetter(input, "X")) {
+      deleteWorktreeAction(entry);
       return;
     }
     if (pressedLetter(input, "C")) {
@@ -513,10 +538,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (matchKey(input, "enter") || matchKey(input, "return")) {
       if (entry === null) {
-        return;
-      }
-      if (entry.kind === "recovery") {
-        restoreAction(entry);
         return;
       }
       openAction(entry);
@@ -550,10 +571,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
-      return;
-    }
-    if (pressedLetter(input, "H")) {
-      toggleHidden();
       return;
     }
     if (pressedLetter(input, "C")) {
@@ -623,7 +640,21 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function handleInput(input: string): void {
-    if (busy) return;
+    if (busy) {
+      // An action in flight does not trap the keyboard: Esc closes the dialog or the panel at once
+      // instead of waiting for a preview that is measuring worktrees on disk.
+      if (matchKey(input, "escape")) {
+        if (confirm !== null || choice !== null) {
+          dialogEpoch += 1;
+          confirm = null;
+          choice = null;
+          changed();
+          return;
+        }
+        options.done();
+      }
+      return;
+    }
     if (prompt !== null) {
       promptKey(input);
       return;
@@ -631,7 +662,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
     if (choice !== null) {
       if (matchKey(input, "escape")) {
+        dialogEpoch += 1;
         choice = null;
+        changed();
         return;
       }
       if (matchKey(input, "enter") || matchKey(input, "return")) {

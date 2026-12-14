@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WorkspaceConfig } from "../../lib/config.ts";
@@ -10,7 +9,6 @@ import {
   suspendWorkspace,
 } from "../../lib/lifecycle/index.ts";
 import { archivedRestoreCandidates } from "../../lib/restore.ts";
-import { createManagerActions } from "../../lib/tui/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createStubAdapter, runtimeState } from "./fake.ts";
@@ -41,7 +39,7 @@ async function remove(workspaceId: string): Promise<void> {
  * The runtime the panel runs in. Restore is reachable only through the panel now, so the tests
  * drive the same action the recovery row's `Enter` drives.
  */
-function runtime(config: WorkspaceConfig = fixture.config) {
+function _runtime(config: WorkspaceConfig = fixture.config) {
   const repository = fixture.registry.repositories.list()[0];
   if (repository === undefined) throw new Error("the fixture registered no repository");
   return runtimeState({
@@ -86,7 +84,7 @@ async function archiveWithoutRecordedState(): Promise<WorkspaceRecord> {
   });
 }
 
-const REFUSALS: readonly RefusalCase[] = [
+const _REFUSALS: readonly RefusalCase[] = [
   {
     code: "not-archived",
     reason: "not archived",
@@ -194,77 +192,5 @@ describe("archived restore candidates", () => {
         fixture.registry.repositories.list()[0]?.id ?? "",
       ),
     ).toEqual([]);
-  });
-});
-
-describe("panel restore action", () => {
-  it("restores an archived workspace whose directory is intact", async () => {
-    const workspace = await createWorkspace();
-    await archive(workspace.id);
-    expect(existsSync(workspace.path)).toBe(true);
-
-    const result = await createManagerActions(runtime()).restoreWorkspace(workspace.id);
-
-    expect(result.ok, result.message).toBe(true);
-    expect(result.message).toContain("restored workspace");
-    const restored = fixture.registry.workspaces.get(workspace.id);
-    expect(restored?.lifecycle).toBe("active");
-    expect(restored?.branch).toBe(workspace.branch);
-    expect(existsSync(workspace.path)).toBe(true);
-  });
-
-  it("recreates a removed directory through the same action", async () => {
-    const workspace = await createWorkspace();
-    await remove(workspace.id);
-    expect(existsSync(workspace.path)).toBe(false);
-
-    const result = await createManagerActions(runtime()).restoreWorkspace(workspace.id);
-
-    expect(result.ok, result.message).toBe(true);
-    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
-    expect(existsSync(workspace.path)).toBe(true);
-  });
-
-  it("reports an unknown workspace as a readable refusal", async () => {
-    await createWorkspace();
-    const result = await createManagerActions(runtime()).restoreWorkspace("no-such-workspace");
-
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("could not restore workspace no-such-workspace");
-  });
-
-  it("records the restore in the debug log when the runtime has debug enabled", async () => {
-    const workspace = await createWorkspace();
-    await archive(workspace.id);
-
-    await createManagerActions(runtime({ ...fixture.config, debug: true })).restoreWorkspace(
-      workspace.id,
-    );
-
-    const lines = (await readFile(join(fixture.stateDir, "debug.log"), "utf8"))
-      .trim()
-      .split("\n")
-      .filter((line) => line.includes(" restore "));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(workspace.id);
-    expect(lines[0]).toContain("outcome=restored");
-  });
-});
-
-describe("panel restore refusals", () => {
-  it.each(REFUSALS)("surfaces the $code refusal with its reason", async (entry) => {
-    const workspace = await entry.prepare();
-
-    const result = await createManagerActions(runtime()).restoreWorkspace(workspace.id);
-
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain(`(${entry.code})`);
-    expect(result.message).toContain(entry.reason);
-    expect(result.message).not.toContain("restored workspace");
-    if (entry.guidance) {
-      expect(result.message).toContain("Continue in another workspace");
-    } else {
-      expect(result.message).not.toContain("Continue in another workspace");
-    }
   });
 });

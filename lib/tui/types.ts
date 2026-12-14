@@ -128,8 +128,6 @@ export interface ManagerData {
 }
 
 export interface ManagerViewState {
-  /** Show the paused, archived and missing workspaces instead of the live ones. */
-  showInactive: boolean;
   /** Projects opened in the all-projects view; every project starts folded. */
   expandedProjects?: readonly string[] | undefined;
   pane: Pane;
@@ -155,13 +153,15 @@ export interface CleanupActionResult extends ActionResult {
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
   /** Restore an archived workspace from its recorded branch and revision. */
-  restoreWorkspace(workspaceId: string): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;
   deleteSession(sessionId: string): Promise<ActionResult>;
   previewCleanup(scope: CleanupScope, mode?: CleanupMode): Promise<CleanupActionResult>;
   executeCleanup(scope: CleanupScope, token: unknown, mode?: CleanupMode): Promise<ActionResult>;
+  /** Preview removing exactly one worktree row (managed id or `unmanaged:<path>`). */
+  previewWorktreeRemoval(target: string): Promise<CleanupActionResult>;
+  deleteWorktree(target: string, token: unknown): Promise<ActionResult>;
   /** What integrating or discarding this retained result would do, with the changed files. */
   inspectIntegration(integrationId: string): Promise<ActionResult>;
   /** Apply the retained change to its parent worktree. Never commits. */
@@ -174,7 +174,7 @@ export interface ManagerActions {
    * the owner is still alive. Optional so partial hosts keep compiling.
    */
   takeoverLease?(workspaceId: string): Promise<ActionResult>;
-  reload(): Promise<ManagerData>;
+  reload(allProjects?: boolean): Promise<ManagerData>;
 }
 
 /** Foreground theme tokens the manager uses. */

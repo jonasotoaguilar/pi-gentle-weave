@@ -117,7 +117,7 @@ describe("/workspace manager wiring", () => {
     expect(closed).toBe(true);
   });
 
-  it("lists an automatic provisional workspace on first open", async () => {
+  it("lists an automatic workspace on first open", async () => {
     const workspacePath = join(stateDir, "worktrees/prov");
     await mkdir(workspacePath, { recursive: true });
     registry.workspaces.markCreated(
@@ -128,7 +128,7 @@ describe("/workspace manager wiring", () => {
         displayName: "provisional-1",
         path: workspacePath,
       }).id,
-      { lifecycle: "provisional" },
+      { lifecycle: "active" },
     );
     const ctx = createFakeContext();
     let rendered: string[] = [];

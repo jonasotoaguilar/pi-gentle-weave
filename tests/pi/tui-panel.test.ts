@@ -59,7 +59,6 @@ describe("panel ODD rows and agent state glyphs", () => {
   it("does not repeat the agent state in the footer legend", () => {
     const bar = actionBar(
       {
-        showInactive: false,
         pane: "workspaces",
         workspaceIndex: 0,
         sessionIndex: 0,
@@ -74,22 +73,6 @@ describe("panel ODD rows and agent state glyphs", () => {
 });
 
 describe("panel legend offers only usable keys", () => {
-  it("offers restore, not suspend/rename/archive, on a recovery row", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [
-          workspaceRow({}),
-          workspaceRow({ id: "ws-old", displayName: "archived-ws", status: "archived" }),
-        ],
-      }),
-      initial: { showInactive: true },
-    });
-    const rendered = view.render();
-    expect(rendered).toContain("[Enter] restore");
-    expect(rendered).not.toContain("[D] archive");
-    expect(rendered).not.toContain("[R] rename");
-  });
-
   it("offers takeover instead of open on an idle-held row", () => {
     const held = workspaceRow({
       id: "ws-held",

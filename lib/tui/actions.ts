@@ -18,7 +18,6 @@ import {
   releaseLease,
   takeLease,
 } from "../registry/index.ts";
-import { restoreWorkspace as restoreArchived } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 
@@ -30,7 +29,13 @@ function _subjectOf(
 }
 
 import { loadManagerData } from "./loader.ts";
-import type { ActionResult, CleanupActionResult, CleanupScope, ManagerActions } from "./types.ts";
+import type {
+  ActionResult,
+  CleanupActionResult,
+  CleanupMode,
+  CleanupScope,
+  ManagerActions,
+} from "./types.ts";
 
 export const SESSION_SWITCH_UNAVAILABLE =
   "resuming a conversation needs Pi's native session switch, which this build does not provide; start Pi in the workspace directory and use /resume, or open /workspace again there.";
@@ -95,12 +100,13 @@ export function createManagerActions(
   const config = state.config;
   const currentWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
 
-  async function load() {
+  async function load(allProjects = false) {
     return await loadManagerData({
       registry,
       repositoryId: repository?.id ?? null,
       sessionId: state.sessionId,
       currentWorkspaceId,
+      allProjects,
       now: () => Date.now(),
     });
   }
@@ -160,13 +166,6 @@ export function createManagerActions(
   }
 
   const actions: ManagerActions = {
-    async restoreWorkspace(workspaceId) {
-      const missing = unavailable();
-      if (missing !== null) return missing;
-      const outcome = await restoreArchived(state, workspaceId);
-      return { ok: outcome.ok, message: outcome.message };
-    },
-
     /**
      * Takeover: the panel offers it only for a row another session holds and that session's
      * agent-status reports `idle`, and it never deletes a lease behind a live process. The
@@ -365,6 +364,81 @@ export function createManagerActions(
       }
     },
 
+    async previewWorktreeRemoval(target): Promise<CleanupActionResult> {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
+      try {
+        const engine = loadCleanupEngine();
+        const request = {
+          scope: "project" as const,
+          // Force so the preview states the loss; the mode used is the one the plan turns out to need.
+          mode: "force" as const,
+          only: [target],
+          repoPath: repository.primaryPath,
+          registry,
+          config,
+          currentWorkspaceId,
+        };
+        const preview = await engine.preview(request);
+        const plan = preview.groups.flatMap((group) => group.workspaces)[0];
+        if (plan === undefined) {
+          return {
+            ok: false,
+            message: "pi-workspaces: that worktree is already gone; nothing to remove.",
+          };
+        }
+        if (!plan.removable) {
+          return {
+            ok: false,
+            message: `pi-workspaces: cannot remove ${plan.displayName}: ${plan.reasons.join("; ")}.`,
+          };
+        }
+        return {
+          ok: true,
+          message: describePreview(preview),
+          token: { preview, mode: plan.dirty ? "force" : "clean" },
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async deleteWorktree(target, token) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
+      try {
+        const engine = loadCleanupEngine();
+        const { preview, mode } = token as { preview: CleanupPreview; mode: CleanupMode };
+        const summary = await engine.execute(
+          {
+            scope: "project",
+            mode,
+            repoPath: repository.primaryPath,
+            registry,
+            config,
+            currentWorkspaceId,
+          },
+          preview,
+        );
+        const failed = summary.failed[0];
+        if (failed !== undefined) return { ok: false, message: message(failed.reason) };
+        if (summary.removedWorkspaces.length === 0) {
+          return {
+            ok: false,
+            message: "pi-workspaces: the worktree was not removed; nothing changed.",
+          };
+        }
+        return {
+          ok: true,
+          message: `pi-workspaces: removed worktree ${target.replace(/^unmanaged:/, "")}; its branch and conversations are kept.`,
+        };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
     async inspectIntegration(integrationId) {
       const missing = unavailable();
       if (missing !== null) return missing;
@@ -399,8 +473,8 @@ export function createManagerActions(
       return await decideIntegration(integrationId, "discard");
     },
 
-    async reload() {
-      return await load();
+    async reload(allProjects) {
+      return await load(allProjects === true);
     },
   };
   return actions;
