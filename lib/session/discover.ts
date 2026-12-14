@@ -225,10 +225,6 @@ async function registerRepository(input: DiscoverProjectSessionsInput): Promise<
   });
 }
 
-interface SessionFileFacts {
-  session: Omit<DiscoveredSession, "classification" | "workspaceId">;
-}
-
 interface SessionHeaderFacts {
   id: SessionId;
   cwd: string;
