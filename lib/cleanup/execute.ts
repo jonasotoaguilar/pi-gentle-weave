@@ -14,7 +14,7 @@ import type { RepositoryId, WorkspaceId } from "../types.ts";
 import { type ChildPlan, childPlans } from "./children.ts";
 import { type CleanupContext, type CleanupEnv, cleanupEnv, errorMessage } from "./env.ts";
 import type { CleanupPreview } from "./preview.ts";
-import type { CleanupMode, WorkspacePlan } from "./workspaces.ts";
+import type { CleanupMode } from "./workspaces.ts";
 
 export interface ExecuteCleanupInput extends CleanupContext {
   plan: CleanupPreview;

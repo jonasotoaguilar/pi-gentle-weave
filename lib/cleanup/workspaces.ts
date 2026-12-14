@@ -35,6 +35,8 @@ export interface WorkspacePlan {
   dirty: boolean;
   /** Paths a `force` removal would discard, for the confirmation. */
   uncommitted: { modified: number; untracked: number } | null;
+  /** Uncommitted line movement (sum of git numstat) that a force removal would discard. */
+  lines?: { added: number; removed: number } | undefined;
   /** Bytes on disk the removal would release, when measurable. */
   reclaimableBytes?: number | null;
   removable: boolean;
@@ -86,6 +88,7 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       lifecycle: workspace.lifecycle,
       dirty,
       uncommitted,
+      lines: await uncommittedLines(input.git, workspace.path),
       reclaimableBytes: reasons.length === 0 ? await measureWorkspaceBytes(workspace.path) : null,
       removable: reasons.length === 0,
       reasons,
@@ -113,10 +116,12 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       const reasons: string[] = [];
       let dirty = false;
       let uncommitted: WorkspacePlan["uncommitted"] = null;
+      let lines: WorkspacePlan["lines"];
       try {
         const state = await collectWorkState(input.git, path, null);
         dirty = state.dirty || state.untracked || state.conflicted;
         uncommitted = { modified: state.paths.length, untracked: state.untracked ? 1 : 0 };
+        lines = await uncommittedLines(input.git, path);
       } catch {
         reasons.push("work state unknown");
       }
@@ -131,6 +136,7 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
         lifecycle: "active",
         dirty,
         uncommitted,
+        lines,
         reclaimableBytes,
         removable: reasons.length === 0,
         reasons,
@@ -162,6 +168,9 @@ export interface WorkspaceTotals {
   /** Uncommitted paths the removal would discard. */
   modified: number;
   untracked: number;
+  /** Uncommitted lines a force removal would discard, summed over the removable dirty ones. */
+  added: number;
+  removed: number;
   /** Bytes on disk the removal would release, when measurable. */
   reclaimableBytes: number;
 }
@@ -174,6 +183,34 @@ export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotal
     lossy: removable.filter((plan) => plan.dirty).length,
     modified: removable.reduce((sum, plan) => sum + (plan.uncommitted?.modified ?? 0), 0),
     untracked: removable.reduce((sum, plan) => sum + (plan.uncommitted?.untracked ?? 0), 0),
+    added: removable.reduce((sum, plan) => sum + (plan.lines?.added ?? 0), 0),
+    removed: removable.reduce((sum, plan) => sum + (plan.lines?.removed ?? 0), 0),
     reclaimableBytes: removable.reduce((sum, plan) => sum + (plan.reclaimableBytes ?? 0), 0),
   };
+}
+
+/** Uncommitted line movement of one worktree: the sum of its tracked diff against HEAD. */
+async function uncommittedLines(
+  git: GitOps,
+  worktreePath: string,
+): Promise<{ added: number; removed: number } | undefined> {
+  try {
+    const result = await git.runGit(worktreePath, ["diff", "--numstat", "HEAD"], {
+      allowFailure: true,
+    });
+    if (result.code !== 0) return undefined;
+    let added = 0;
+    let removed = 0;
+    for (const line of result.stdout.split("\n")) {
+      const [a, r] = line.split("\t");
+      if (a === undefined || r === undefined) continue;
+      const plus = Number(a);
+      const minus = Number(r);
+      if (Number.isFinite(plus)) added += plus;
+      if (Number.isFinite(minus)) removed += minus;
+    }
+    return { added, removed };
+  } catch {
+    return undefined;
+  }
 }

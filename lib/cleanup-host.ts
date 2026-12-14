@@ -73,41 +73,40 @@ export function loadCleanupEngine(): CleanupEngine {
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
+/**
+ * The confirmation, short and only with the facts that apply: how many worktrees go, the lines a
+ * force removal would discard, how many projects are touched when the scope is every project, and
+ * the disk space that comes back. Nothing else.
+ */
 export function describePreview(preview: CleanupPreview): string {
   const { totals } = preview;
-  const scope =
-    preview.scope === "project" ? "this project" : `all ${totals.repositories} registered projects`;
   const workspaces = totals.workspaces;
   const subagents = totals.subagents;
-  const parts: string[] = [];
-  if (workspaces.removable > 0) {
-    const what = workspaces.removable === 1 ? "worktree" : `${workspaces.removable} worktrees`;
-    parts.push(
-      `${what} (${workspaces.removable - workspaces.lossy} clean${workspaces.lossy > 0 ? `, ${workspaces.lossy} with uncommitted changes` : ""})`,
-    );
-    if (workspaces.lossy > 0) {
-      parts.push(
-        `that discards ${workspaces.modified} modified and ${workspaces.untracked} untracked path(s)`,
-      );
-    }
+  const count = workspaces.removable + subagents.removable;
+  if (count === 0) {
+    return preview.scope === "project"
+      ? "Cleanup: nothing to remove in this project."
+      : "Cleanup: nothing to remove in any registered project.";
   }
-  if (subagents.removable > 0) {
-    parts.push(`${subagents.removable} delegated subagent worktree(s)`);
-  }
-  if (parts.length === 0) {
-    return `Nothing to clean in ${scope}: no managed worktree is removable under this mode. Sessions, branches and uncommitted work are never touched.`;
-  }
-  const head = `Clean up ${parts.join(" and ")} in ${scope}?`;
-  const tail =
-    workspaces.lossy > 0
-      ? "The branch is kept, sessions are kept, and the listed uncommitted changes are discarded."
-      : "Branches and sessions are kept and nothing uncommitted is discarded.";
-  const space =
-    workspaces.reclaimableBytes > 0
-      ? ` It would reclaim ${formatBytes(workspaces.reclaimableBytes)} on disk.`
+  const worktrees = count === 1 ? "1 worktree" : `${count} worktrees`;
+  const projects =
+    preview.scope === "global"
+      ? ` across ${totals.repositories} ${totals.repositories === 1 ? "project" : "projects"}`
       : "";
-  return `${head} ${tail}${space}`;
+  // Lines when Git can count them; an untracked file has no diff line, so it is named as a file.
+  const lineCount = workspaces.added + workspaces.removed;
+  const files = workspaces.modified;
+  const lines =
+    workspaces.lossy === 0
+      ? ""
+      : lineCount > 0
+        ? `, losing ${lineCount} lines of uncommitted changes (+${workspaces.added} −${workspaces.removed})`
+        : `, losing uncommitted changes in ${files} ${files === 1 ? "file" : "files"}`;
+  const bytes = workspaces.reclaimableBytes;
+  const space = bytes === undefined || bytes <= 0 ? "" : ` Frees ${formatBytes(bytes)}.`;
+  return `Cleanup: remove ${worktrees}${projects}${lines}.${space}`;
 }
