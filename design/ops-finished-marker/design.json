@@ -1,0 +1,28 @@
+{
+  "title": "Finished worktree marker in the Workspaces panel",
+  "brief": "Design where the finished marker for cleaned worktrees lives in the /workspace panel: beside the title, inside the data rows, or both; must stand out with color while keeping the terminal grid.",
+  "feature": "odd/tasks/followup-provisioning-cleanup.md",
+  "artboards": [
+    {
+      "file": "01-title-badge.html",
+      "title": "Badge beside the title",
+      "tradeoff": "Reads as status without touching facts rows; badge consumes horizontal room on long names.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-data-row.html",
+      "title": "Highlighted data row",
+      "tradeoff": "Fits the existing label/value grid; in the list finished is mainly a glyph/color cue.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-hybrid.html",
+      "title": "Hybrid badge + status row",
+      "tradeoff": "Strongest scannability and explains the action; adds one facts row that shrinks session height.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

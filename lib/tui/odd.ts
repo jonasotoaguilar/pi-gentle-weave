@@ -10,6 +10,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { runGit } from "../git/runner.ts";
 import { parseOddTaskFile } from "../odd/index.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import type { OddRow, SessionOddView } from "./types.ts";
@@ -50,17 +51,70 @@ export async function readOddProgress(
   }
 }
 
+export interface LoadOddRowsOptions {
+  /** Primary checkout path used as fallback when a closed worktree path is gone. */
+  repositoryPath?: string | null;
+  read?: OddFileReader;
+}
+
+function parseProgressContent(content: string, path: string): string {
+  try {
+    const parsed = parseOddTaskFile(content, path);
+    if (parsed.progress === "unavailable") return UNKNOWN_ODD;
+    return `${parsed.progress.done}/${parsed.progress.total}`;
+  } catch {
+    return UNKNOWN_ODD;
+  }
+}
+
+async function readOddContent(
+  workspace: WorkspaceRecord,
+  path: string,
+  options: LoadOddRowsOptions,
+): Promise<string | null> {
+  const read = options.read ?? ((target: string) => readFile(target, "utf8"));
+  try {
+    return await read(join(workspace.path, path));
+  } catch {
+    // Closed worktrees keep their ODD on the kept branch or in the primary checkout.
+  }
+  const repositoryPath = options.repositoryPath ?? null;
+  if (workspace.branch !== null && repositoryPath !== null) {
+    try {
+      const shown = await runGit(repositoryPath, ["show", `${workspace.branch}:${path}`], {
+        allowFailure: true,
+      });
+      if (shown.code === 0 && shown.stdout !== "") return shown.stdout;
+    } catch {
+      // Fall through to the primary checkout copy.
+    }
+  }
+  if (repositoryPath !== null) {
+    try {
+      return await read(join(repositoryPath, path));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function loadOddRows(
   workspace: WorkspaceRecord,
-  read?: OddFileReader,
+  optionsOrRead?: LoadOddRowsOptions | OddFileReader,
 ): Promise<OddRow[]> {
+  const options: LoadOddRowsOptions =
+    typeof optionsOrRead === "function" ? { read: optionsOrRead } : (optionsOrRead ?? {});
   const source =
-    workspace.lifecycle === "archived" || workspace.lifecycle === "missing"
+    workspace.lifecycle === "archived" ||
+    workspace.lifecycle === "missing" ||
+    workspace.closed === true
       ? "historical_snapshot"
       : "current";
   const rows: OddRow[] = [];
   for (const path of workspaceOddPaths(workspace)) {
-    const progress = await readOddProgress(workspace.path, path, read);
+    const content = await readOddContent(workspace, path, options);
+    const progress = content === null ? UNKNOWN_ODD : parseProgressContent(content, path);
     rows.push({
       path,
       progress: progressLabel(progress),

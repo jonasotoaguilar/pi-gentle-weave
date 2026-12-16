@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status tags — bracketed category chips</title>
+<style>
+  :root {
+    --canvas: #151a26; --panel: #1c2333; --panel-header: #202a3d; --border: #35405c;
+    --text: #d7deef; --muted: #8b95b0; --dim: #626d88; --accent: #6f95ff;
+    --warning: #e2a15f; --success: #79cf93; --tag-finished: #c7a2ff; --selected: #1f2d4d;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(1200px 700px at 78% -8%, #24304b 0%, transparent 60%), var(--canvas); color: var(--text); font-family: var(--mono); padding: 28px 36px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
+  h1 { font-size: 16px; margin: 0; }
+  .tagline { font-size: 11px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+  .terminal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 22px 60px rgba(0,0,0,.42); overflow: hidden; }
+  .term-title { display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: var(--panel-header); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
+  .panel { padding: 12px 16px 14px; font-size: 13px; line-height: 1.55; white-space: pre; overflow: hidden; }
+  .muted { color: var(--muted); } .dim { color: var(--dim); } .accent { color: var(--accent); }
+  .ok { color: var(--success); } .warn { color: var(--warning); } .fin { color: var(--tag-finished); font-weight: 700; }
+  .close { color: var(--warning); font-weight: 700; }
+  .bold { font-weight: 700; }
+  .footer { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .note { background: #1a2132; border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; font-size: 12px; line-height: 1.55; }
+  .note h2 { font-size: 12px; margin: 0 0 8px; color: var(--tag-finished); text-transform: uppercase; letter-spacing: .08em; }
+  .note p { margin: 0 0 10px; } .note ul { margin: 0 0 12px; padding-left: 18px; color: var(--muted); } .note li { margin-bottom: 6px; }
+  .tradeoff { color: var(--warning); }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Workspaces panel — status tags <span class="fin">✓ finished</span> <span class="close">× close</span></h1>
+    <span class="tagline">Direction 02 · bracketed category chips</span>
+  </header>
+  <div class="layout">
+    <section class="terminal" aria-label="Workspaces panel with bracketed status tags">
+      <div class="term-title"><span class="dot"></span><span class="dot"></span><span class="dot"></span> pi · /workspace</div>
+      <div class="panel">
+╭─ Workspaces ──────────────────────────────────────────────────────────────────────╮
+│ ✦ pi-workspaces · <span class="ok">4 active</span> · <span class="fin">2 finished</span> · <span class="close">1 close</span>                              <span class="accent bold">esc</span> │
+│                                                                                    │
+│   <span class="muted">⌂</span> primary checkout                                                <span class="dim">22m ago</span>   │
+│   <span class="accent">●</span> followup-provisioning-cleanup                                  <span class="dim">6m ago</span>   │
+│   <span class="muted">○</span> panel-and-delegation-fixes                                      <span class="dim">3h ago</span>   │
+│   <span class="muted">○</span> probe-refactor                                                  <span class="dim">4h ago</span>   │
+│   <span class="muted">○</span> image-studio-overhaul                                             <span class="dim">17h ago</span>  │
+│                                                                                    │
+│   <span class="bold">probe-refactor</span>                                   <span class="fin">[finished]</span> <span class="close">[close]</span> │
+│                                                                                    │
+│   <span class="dim">ODD</span>       odd/tasks/probe-refactor.md                                          │
+│   <span class="dim">tasks</span>     6/6                                                               │
+│   <span class="dim">branch</span>    probe-refactor                                                       │
+│   <span class="dim">activity</span>  4h ago                                                               │
+│   <span class="dim">path</span>      …me/jona/dev/projects/.pi-worktrees/pi-workspaces/probe-refactor-c09a  │
+│   <span class="dim">candidates</span> 3                                                                     │
+│   <span class="dim">Sessions</span>  1                                                                      │
+│   <span class="muted">  ○</span> Probe refactor                                                      <span class="dim">4h ago</span>   │
+│                                                                                    │
+│   <span class="accent">Enter</span> <span class="muted">restore the worktree · X closes a worktree after a loss warning</span>    │
+│                                                                                    │
+╰────────────────────────────────────────────────────────────────────────────────────╯
+<span class="footer">[Enter] restore · [X] close · [F] filter: active · [o] odd · [A] all projects · [/] search · [C] cleanup</span>
+      </div>
+    </section>
+    <aside class="note">
+      <h2>Direction 02</h2>
+      <p>Category chips are literal bracketed labels <b>[active]</b> <b>[finished]</b> <b>[close]</b> in role colors, right-aligned on the detail title. The brackets read as a category tag instead of a state dot.</p>
+      <ul>
+        <li>Unambiguous as a tag taxonomy; words only, no glyph ambiguity.</li>
+        <li>Header counts keep the same words/colors: <b>4 active · 2 finished · 1 close</b>.</li>
+        <li>Close = amber <b>[close]</b>, finished = violet <b>[finished]</b>, active = green <b>[active]</b> on normal rows.</li>
+        <li>List rows keep their existing session/open glyphs; only detail title carries the tag chips.</li>
+      </ul>
+      <p class="tradeoff">Tradeoff: wider than glyph chips and less visual echo with the list glyphs; brackets are closer to TUI chrome.</p>
+    </aside>
+  </div>
+</body>
+</html>

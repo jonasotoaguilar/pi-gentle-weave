@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -164,6 +164,46 @@ describe("/workspace manager wiring", () => {
     expect(rendered.at(-1)?.startsWith("╰")).toBe(true);
     expect(rendered.join("\n")).toContain("esc");
     expect(rendered.join("\n")).not.toContain("esc close");
+  });
+
+  it("o on a workspace row closes the panel and reports the ODD path to open", async () => {
+    const workspacePath = join(stateDir, "worktrees/odd-work");
+    await mkdir(join(workspacePath, "odd/tasks"), { recursive: true });
+    await writeFile(join(workspacePath, "odd/tasks/odd-work.md"), "# Odd work\n", "utf8");
+    const created = registry.workspaces.markCreated(
+      registry.workspaces.createIntent({
+        repositoryId,
+        kind: "root",
+        provenance: "manual",
+        displayName: "odd-work",
+        path: workspacePath,
+      }).id,
+      { lifecycle: "active" },
+    );
+    registry.workspaces.setOdd(created.id, {
+      primaryOdd: { path: "odd/tasks/odd-work.md", aliases: [] },
+      activeOdd: "odd/tasks/odd-work.md",
+    });
+
+    const ctx = createFakeContext();
+    let outcome = await createWorkspaceManager({ state: runtime(), ctx }).open();
+    expect(outcome.kind).toBe("unavailable");
+
+    (ctx.ui as unknown as Record<string, unknown>).custom = async (
+      factory: ManagerComponentFactory,
+    ): Promise<unknown> => {
+      const built = (await factory(fakeTui, plainTheme(), fakeKeys, () => {})) as ManagerComponent;
+      built.handleInput("\u001b[B");
+      built.handleInput("o");
+      await built.settled();
+      return undefined;
+    };
+
+    outcome = await createWorkspaceManager({ state: runtime(), ctx }).open();
+    expect(outcome).toEqual({
+      kind: "odd",
+      oddPath: join(workspacePath, "odd/tasks/odd-work.md"),
+    });
   });
 
   it("degrades to a readable message when the custom surface throws", async () => {

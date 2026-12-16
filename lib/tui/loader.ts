@@ -6,14 +6,14 @@
  * "unknown" instead of inventing a value, and no load path throws into the TUI.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { type AgentStatusEntry, listAgentStatusEntries, readAgentStatus } from "../agent-status.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
-import { parseOddTaskFile } from "../odd/index.ts";
+import { primaryTagState, readWorkspaceOdd, tagState, workspaceTags } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isProcessAlive } from "../registry/index.ts";
 import { sessionTitle } from "../session/title.ts";
@@ -99,22 +99,35 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       // Archived and missing records are tombstones of worktrees that left the panel; only the
       // ones that exist stay rows.
       .filter(
-        (workspace) => workspace.creationState === "created" && workspace.lifecycle === "active",
+        (workspace) =>
+          workspace.creationState === "created" &&
+          (workspace.lifecycle === "active" ||
+            (workspace.lifecycle === "archived" && workspace.closed === true)),
       )
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
       rows.push(
-        await loadWorkspace(input, registry, workspace, repository.id, statuses, live, baseRef),
+        await loadWorkspace(
+          input,
+          registry,
+          workspace,
+          repository,
+          statuses,
+          live,
+          liveEntries,
+          baseRef,
+        ),
       );
     }
-    rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live));
+    rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live, liveEntries));
     rows.push(
       ...(await loadUnmanagedWorktrees(
         input,
         repository,
         registry.workspaces.list({ repositoryId: repository.id }),
         statuses,
+        liveEntries,
         baseRef,
       )),
     );
@@ -176,9 +189,11 @@ async function loadPrimaryCheckout(
   repository: { id: string; primaryPath: string; createdAt: number },
   statuses: ReadonlyMap<string, AgentStatusEntry>,
   live: ReadonlyMap<string, AgentStatusEntry>,
+  liveEntries: readonly AgentStatusEntry[],
 ): Promise<WorkspaceRow> {
   const sessions: SessionRow[] = [];
   for (const session of registry.sessions.list({ repositoryId: repository.id })) {
+    // Sessions with no workspace/ODD association belong to the primary checkout (S13).
     if (registry.associations.currentWorkspaceForSession(session.id) !== null) continue;
     sessions.push({
       id: session.id,
@@ -197,6 +212,10 @@ async function loadPrimaryCheckout(
   }
   sortSessions(sessions);
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
+  const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
+  const open =
+    aliveEntriesAt(liveEntries, repository.primaryPath).length > 0 ||
+    sessions.some((session) => session.open === true && !session.isCurrent);
   return {
     id: `primary:${repository.id}`,
     displayName: "primary checkout",
@@ -204,8 +223,10 @@ async function loadPrimaryCheckout(
     repositoryId: repository.id,
     oddTitle: null,
     delegationCount: 0,
+    closed: false,
+    tags: primaryTagState(),
     agentState: statuses.get(realpathOrSelf(repository.primaryPath))?.state ?? "idle",
-    open: liveEntry(statuses, repository.primaryPath) !== null,
+    open,
     leaseOwnerSessionId: null,
     takeoverIdle: false,
     status: "active",
@@ -221,7 +242,7 @@ async function loadPrimaryCheckout(
     odds: [],
     sessions,
     // Current only when the session sits in the primary checkout of *this* project.
-    isCurrent: input.currentWorkspaceId === null && repository.id === input.repositoryId,
+    isCurrent: current,
   };
 }
 
@@ -233,15 +254,16 @@ async function checkedOutBranchOf(path: string): Promise<string | null> {
   return name === "" || name === "HEAD" ? null : name;
 }
 
-/** The Gentle Shell status entry for a directory when its Pi process is alive, or null. */
-function liveEntry(
-  statuses: ReadonlyMap<string, AgentStatusEntry>,
+/** Every live Gentle Shell status entry currently at a directory. */
+function aliveEntriesAt(
+  entries: readonly AgentStatusEntry[],
   directory: string,
-): AgentStatusEntry | null {
-  const entry = statuses.get(realpathOrSelf(directory));
-  if (entry === undefined) return null;
-  if (entry.pid !== null && !isProcessAlive(entry.pid)) return null;
-  return entry;
+): AgentStatusEntry[] {
+  const target = realpathOrSelf(directory);
+  return entries.filter(
+    (entry) =>
+      realpathOrSelf(entry.cwd) === target && (entry.pid === null || isProcessAlive(entry.pid)),
+  );
 }
 
 /**
@@ -254,6 +276,7 @@ async function loadUnmanagedWorktrees(
   repository: { id: string; primaryPath: string },
   registered: readonly WorkspaceRecord[],
   statuses: ReadonlyMap<string, AgentStatusEntry>,
+  liveEntries: readonly AgentStatusEntry[],
   baseRef: string | null,
 ): Promise<WorkspaceRow[]> {
   if (input.probeGit === false) return [];
@@ -283,8 +306,10 @@ async function loadUnmanagedWorktrees(
       repositoryId: repository.id,
       oddTitle: odd?.title ?? null,
       delegationCount: 0,
+      closed: false,
+      tags: tagState(false, false),
       agentState: entry?.state ?? "idle",
-      open: entry !== undefined && (entry.pid === null || isProcessAlive(entry.pid)),
+      open: aliveEntriesAt(liveEntries, path).length > 0,
       leaseOwnerSessionId: null,
       takeoverIdle: false,
       status: "active",
@@ -388,27 +413,42 @@ async function loadWorkspace(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
-  repositoryId: string,
+  repository: { id: string; primaryPath: string },
   statuses: ReadonlyMap<string, AgentStatusEntry>,
   live: ReadonlyMap<string, AgentStatusEntry>,
+  liveEntries: readonly AgentStatusEntry[],
   baseRef: string | null,
 ): Promise<WorkspaceRow> {
-  const status = workspaceStatus(workspace);
-  const isCurrent = workspace.id === input.currentWorkspaceId;
-  const odds = await loadOddRows(workspace);
-  const sessions = loadSessions(input, registry, workspace, isCurrent, odds, live);
+  const closed = workspace.closed === true;
+  const status = closed ? "active" : workspaceStatus(workspace);
+  const odds = await loadOddRows(workspace, { repositoryPath: repository.primaryPath });
+  const sessions = loadSessions(
+    input,
+    registry,
+    workspace,
+    input.currentWorkspaceId === workspace.id,
+    odds,
+    live,
+  );
+  const isCurrent =
+    workspace.id === input.currentWorkspaceId || sessions.some((session) => session.isCurrent);
+  const tags = await workspaceTags(workspace, { repositoryPath: repository.primaryPath });
   const gitFacts = await readGitFacts(input, workspace, baseRef);
   const dirty = gitFacts.dirty;
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
-  const open = liveEntry(statuses, workspace.path) !== null;
+  const open =
+    aliveEntriesAt(liveEntries, workspace.path).length > 0 ||
+    sessions.some((session) => session.open === true && !session.isCurrent);
 
   return {
     id: workspace.id,
     displayName: workspace.displayName,
-    repositoryId,
-    oddTitle: oddTitle(workspace),
+    repositoryId: repository.id,
+    oddTitle: await oddTitle(workspace, repository.primaryPath),
     delegationCount: delegationCount(registry, workspace),
+    closed,
+    tags,
     agentState,
     open,
     leaseOwnerSessionId: lease?.ownerSessionId ?? null,
@@ -469,12 +509,15 @@ function delegationCount(registry: Registry, workspace: WorkspaceRecord): number
  * falling back to the ODD path's file stem when the document cannot be read or has no title.
  * Workspaces without an ODD keep today's label (null here).
  */
-function oddTitle(workspace: WorkspaceRecord): string | null {
+async function oddTitle(
+  workspace: WorkspaceRecord,
+  repositoryPath: string,
+): Promise<string | null> {
   const [oddPath] = workspaceOddPaths(workspace);
   if (oddPath === undefined) return null;
   try {
-    const parsed = parseOddTaskFile(readFileSync(join(workspace.path, oddPath), "utf8"), oddPath);
-    if (parsed.title !== "") return parsed.title;
+    const parsed = await readWorkspaceOdd(workspace, { repositoryPath });
+    if (parsed !== null && parsed.title !== "") return parsed.title;
   } catch {
     // Fall through to the stem.
   }

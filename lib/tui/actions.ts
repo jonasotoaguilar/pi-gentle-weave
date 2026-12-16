@@ -7,6 +7,7 @@
  */
 
 import { rm } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
 import { WorkspaceBlockedError } from "../lifecycle/index.ts";
@@ -18,6 +19,7 @@ import {
   releaseLease,
   takeLease,
 } from "../registry/index.ts";
+import { restoreWorkspace as restoreWorkspaceWithRuntime } from "../restore.ts";
 import type { RuntimeState } from "../runtime.ts";
 import { errorMessage } from "./errors.ts";
 
@@ -67,6 +69,20 @@ function _blockedMessage(error: unknown, subject: string, verb: string): string 
   return `pi-workspaces: cannot ${verb} ${subject}: ${reasons.join("; ")}.`;
 }
 
+/**
+ * Absolute ODD file to focus: the workspace's own worktree copy (even when the worktree is
+ * closed and the file only lives on its kept branch), falling back to the primary checkout only
+ * when the workspace path is unknown. Never prefer an unrelated same-named primary file.
+ */
+export function resolveOddTarget(
+  oddPath: string,
+  workspacePath: string | null,
+  primaryPath: string,
+): string {
+  if (isAbsolute(oddPath)) return oddPath;
+  return workspacePath !== null ? join(workspacePath, oddPath) : join(primaryPath, oddPath);
+}
+
 function scopeLabel(scope: CleanupScope): string {
   return scope === "project" ? "the current project" : "all registered projects";
 }
@@ -84,6 +100,8 @@ const UNAVAILABLE: ActionResult = {
 export interface ManagerControls {
   resume(sessionFile: string, label: string): void;
   startConversation(workspaceId: string, displayName: string): void;
+  /** Record the ODD file to focus in `/odd` once the workspace panel closes. */
+  openOdd?(oddPath: string): void;
   /** False while a turn is running: the panel reads fine, switching conversations has to wait. */
   canSwitch?: (() => boolean) | undefined;
 }
@@ -245,16 +263,52 @@ export function createManagerActions(
       };
     },
 
+    async restoreWorkspace(workspaceId) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null) return missing ?? UNAVAILABLE;
+      try {
+        const outcome = await restoreWorkspaceWithRuntime(state, workspaceId);
+        return { ok: outcome.ok, message: outcome.message };
+      } catch (error) {
+        return { ok: false, message: message(error) };
+      }
+    },
+
+    async openOdd(oddPath, workspace) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (registry === null || repository === null) return missing ?? UNAVAILABLE;
+      if (controls?.openOdd === undefined) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: opening the ODD panel is unavailable in this host; nothing was changed.",
+        };
+      }
+      const resolved = resolveOddTarget(oddPath, workspace?.path ?? null, repository.primaryPath);
+      controls.openOdd(resolved);
+      return { ok: true, message: `opening ODD ${oddPath} in /odd.` };
+    },
+
     async resumeSession(sessionId) {
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
-      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
-      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       const session = registry.sessions.get(sessionId);
       if (session === null) {
         return { ok: false, message: `pi-workspaces: conversation ${sessionId} is unknown.` };
       }
+      const associatedId = registry.associations.currentWorkspaceForSession(sessionId);
+      const associated = associatedId === null ? null : registry.workspaces.get(associatedId);
+      if (associated?.closed === true) {
+        return {
+          ok: false,
+          message: `pi-workspaces: workspace ${associated.displayName} is closed; restore it from /workspace before resuming this conversation.`,
+        };
+      }
+      if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
+      if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       if (session.file === null) {
         return {
           ok: false,
@@ -397,7 +451,8 @@ export function createManagerActions(
         return {
           ok: true,
           message: describePreview(preview),
-          token: { preview, mode: plan.dirty ? "force" : "clean" },
+          // Panel close is always a force close: it warns about every loss, then cascades.
+          token: { preview, mode: "force" as const },
         };
       } catch (error) {
         return { ok: false, message: message(error) };
@@ -432,7 +487,7 @@ export function createManagerActions(
         }
         return {
           ok: true,
-          message: `pi-workspaces: removed worktree ${target.replace(/^unmanaged:/, "")}; its branch and conversations are kept.`,
+          message: `pi-workspaces: closed worktree ${target.replace(/^unmanaged:/, "")}; its branch, ODD record and conversations are kept.`,
         };
       } catch (error) {
         return { ok: false, message: message(error) };

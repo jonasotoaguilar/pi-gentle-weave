@@ -12,6 +12,13 @@
  */
 
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  countWorkspaceTags,
+  primaryTagState,
+  tagState,
+  type WorkspaceTagCounts,
+  type WorkspaceTagState,
+} from "../odd/index.ts";
 import type {
   ManagerData,
   ManagerStatus,
@@ -20,6 +27,7 @@ import type {
   PendingIntegrationRow,
   SessionRow,
   WorkspaceRow,
+  WorkspaceTagFilter,
 } from "./types.ts";
 
 export const NARROW_WIDTH = 60;
@@ -96,22 +104,43 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
   return workspace.displayName;
 }
 
+/** Tag state of a row: computed by the loader from core tags, active fallback for partial rows. */
+export function tagsOf(workspace: WorkspaceRow): WorkspaceTagState {
+  if (workspace.tags !== undefined) return workspace.tags;
+  if (workspace.isPrimaryCheckout === true) return primaryTagState();
+  const close =
+    workspace.closed === true || workspace.status === "archived" || workspace.status === "missing";
+  return tagState(close, false);
+}
+
 /**
  * State glyph of one row: archived/missing keep `×`; otherwise the Gentle Shell agent state for
  * the row's cwd drives it (`●` working, `◐` blocked, `○` idle — including no status file), and
  * rows loaded before agent state existed fall back to the lifecycle glyph.
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
+  const tags = tagsOf(workspace);
   // The colour is the only thing state changes; the glyph keeps naming what kind of row it is.
-  const role: EntryRow["role"] =
+  const liveRole: EntryRow["role"] =
     workspace.isCurrent === true ? "accent" : workspace.open === true ? "warning" : "muted";
+  const role: EntryRow["role"] = workspace.isCurrent
+    ? "accent"
+    : workspace.open
+      ? "warning"
+      : tags.close
+        ? "warning"
+        : tags.finished
+          ? "customMessageLabel"
+          : "muted";
   // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
-  if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role };
+  if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: liveRole };
   // A worktree nobody registered: listed like any other, marked as outside the plugin's records.
   if (workspace.unmanaged === true) return { glyph: "◇", role };
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
+  if (tags.close) return { glyph: "×", role };
+  if (tags.finished) return { glyph: "✓", role };
   return workspace.open === true || workspace.isCurrent === true
     ? { glyph: "●", role }
     : { glyph: "○", role };
@@ -181,12 +210,37 @@ export function currentProjectName(data: ManagerData): string | null {
   );
 }
 
-/** Counts the header states: what the list shows now and what is behind `H`. */
+const manageableRow = (workspace: WorkspaceRow): boolean =>
+  workspace.status === "active" || workspace.closed === true;
+
+function manageableRows(
+  data: ManagerData,
+  view: Pick<ManagerViewState, "allProjects">,
+): WorkspaceRow[] {
+  return inScope(data, view).filter(manageableRow);
+}
+
+function matchesTagFilter(workspace: WorkspaceRow, filter: WorkspaceTagFilter): boolean {
+  const tags = tagsOf(workspace);
+  switch (filter) {
+    case "active":
+      return tags.active;
+    case "finished":
+      return tags.finished;
+    case "close":
+      return tags.close;
+    case "all":
+      return true;
+  }
+}
+
+/** Counts the header states: the tag totals of the active scope (S18). */
 export function listCounts(
   data: ManagerData,
   view: Pick<ManagerViewState, "allProjects">,
-): { shown: number } {
-  return { shown: inScope(data, view).length };
+): { shown: number; tags: WorkspaceTagCounts } {
+  const rows = manageableRows(data, view);
+  return { shown: rows.length, tags: countWorkspaceTags(rows.map(tagsOf)) };
 }
 
 /**
@@ -195,7 +249,7 @@ export function listCounts(
  */
 export function visibleEntries(
   data: ManagerData,
-  view: Pick<ManagerViewState, "allProjects" | "search" | "expandedProjects">,
+  view: Pick<ManagerViewState, "allProjects" | "search" | "expandedProjects" | "tagFilter">,
   now: number,
 ): EntryList {
   const entries: ManagerEntry[] = [];
@@ -222,9 +276,11 @@ export function visibleEntries(
 
   const search = (view.search ?? "").trim();
 
-  // Archived and suspended records are tombstones, not rows: only live workspaces are listed.
-  const members = inScope(data, view).filter(
-    (workspace) => workspace.status === "active" && matchesSearch(workspace, search),
+  // Archived and suspended records are tombstones, not rows: only live and closed workspaces
+  // are listed, then filtered by the tag scope `F` cycles.
+  const tagFilter = view.tagFilter ?? "active";
+  const members = manageableRows(data, view).filter(
+    (workspace) => matchesSearch(workspace, search) && matchesTagFilter(workspace, tagFilter),
   );
   const entryFor = (workspace: WorkspaceRow): ManagerEntry => ({ kind: "managed", workspace });
   const row = (workspace: WorkspaceRow): EntryRow => ({
@@ -244,7 +300,13 @@ export function visibleEntries(
   ];
 
   if (members.length === 0) {
-    heading(search !== "" ? `no workspace matches "${search}"` : "no active workspaces");
+    heading(
+      search !== ""
+        ? `no workspace matches "${search}"`
+        : tagFilter === "active"
+          ? "no active workspaces"
+          : `no ${tagFilter} workspaces`,
+    );
   } else if (view.allProjects) {
     const expanded = view.expandedProjects ?? [];
     for (const project of projectsOf(data)) {
@@ -336,6 +398,27 @@ function windowLines(
   };
 }
 
+/** Fit as many lines as the remaining height allows, reserving rows for scroll hints. */
+function windowWithCapacity(
+  lines: readonly string[],
+  offset: number,
+  capacity: number,
+): { lines: string[]; above: number; below: number } {
+  if (lines.length <= capacity) {
+    return { lines: [...lines], above: 0, below: 0 };
+  }
+  let visible = Math.max(1, capacity - 2);
+  let win = windowLines(lines, offset, visible);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const hints = (win.above > 0 ? 1 : 0) + (win.below > 0 ? 1 : 0);
+    const next = Math.max(1, capacity - hints);
+    if (next === visible) break;
+    visible = next;
+    win = windowLines(lines, offset, visible);
+  }
+  return win;
+}
+
 function pad(line: string, width: number): string {
   const visible = visibleWidth(line);
   return visible >= width ? truncateToWidth(line, width, "…") : line + " ".repeat(width - visible);
@@ -367,8 +450,37 @@ export const BODY_EXTRA_ROWS = 10;
 /** Rows the workspace list shows: the whole body minus one scroll hint. */
 export const workspaceWindow = (viewport: number): number => viewport + BODY_EXTRA_ROWS - 1;
 
-/** Rows the conversation list shows: what the detail block leaves under it. */
-export const sessionWindow = (viewport: number): number => Math.max(1, viewport - 1);
+/** Lines the detail facts above the Sessions list occupy, used to size the session window. */
+export function detailHeadCount(workspace: WorkspaceRow | null): number {
+  if (workspace === null) return 1;
+  const tags = tagsOf(workspace);
+  let rows = 1; // detail title row
+  if (workspace.isPrimaryCheckout !== true) {
+    if (tags.close) rows += 1;
+    if (tags.finished) rows += 1;
+    if (!tags.close && !tags.finished) {
+      if (workspace.status === "missing") rows += 1;
+      else if (workspace.changes !== undefined && workspace.status !== "archived") rows += 1;
+    }
+  }
+  const shownOdds = Math.min(workspace.odds.length, 2);
+  rows += shownOdds * 2; // ODD path + tasks row for each shown ODD
+  if (workspace.odds.length > shownOdds) rows += 1;
+  rows += 1; // branch
+  if (workspace.lease !== null) rows += 1;
+  rows += 1; // activity
+  rows += 1; // path
+  if (workspace.pendingMove !== null) rows += 1;
+  if ((workspace.delegationCount ?? 0) > 0) rows += 1;
+  rows += 1; // Sessions heading
+  return rows;
+}
+
+/** Rows the conversation list shows: every body row the facts leave under them (S8/C5). */
+export const sessionWindow = (viewport: number, workspace?: WorkspaceRow | null): number => {
+  if (workspace === undefined || workspace === null) return Math.max(1, viewport - 1);
+  return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace));
+};
 
 const paint = (theme: ManagerTheme, role: Role, text: string): string => theme.fg(role, text);
 const keyCap = (theme: ManagerTheme, text: string): string => theme.bold(theme.fg("accent", text));
@@ -434,14 +546,23 @@ function bodyHeight(input: RenderInput): number {
  * The first line inside the frame: what the rail is, its scope, its counts and the way out. Said
  * once, so neither the frame title nor the legend repeats any of it.
  */
-function headerLine(input: RenderInput, width: number, counts: { shown: number }): string {
+function headerLine(
+  input: RenderInput,
+  width: number,
+  counts: { shown: number; tags: WorkspaceTagCounts },
+): string {
   const { theme, data, view } = input;
   const scope = view.allProjects ? "all projects" : (currentProjectName(data) ?? "this project");
+  const tagText = [
+    paint(theme, "success", `${counts.tags.active} active`),
+    paint(theme, "customMessageLabel", `${counts.tags.finished} finished`),
+    paint(theme, "warning", `${counts.tags.close} close`),
+  ].join(paint(theme, "dim", " · "));
   const left =
     paint(theme, "accent", "✦ ") +
     theme.bold(paint(theme, "text", scope)) +
     paint(theme, "dim", " · ") +
-    paint(theme, "muted", `${counts.shown} active`);
+    tagText;
   const leave = keyCap(theme, "esc");
   const leaveWidth = visibleWidth(leave);
   const room = width - visibleWidth(left);
@@ -468,7 +589,7 @@ export function renderManager(input: RenderInput): string[] {
       ...fitRows(
         view.pane === "workspaces"
           ? workspaceColumn(input, list, focused, width)
-          : sessionColumn(input, focused, width),
+          : sessionColumn(input, focused, width, bodyRows),
         bodyRows,
       ),
     );
@@ -476,7 +597,7 @@ export function renderManager(input: RenderInput): string[] {
     const leftWidth = Math.max(24, Math.floor((width - COLUMN_GAP.length) * 0.42));
     const rightWidth = Math.max(10, width - leftWidth - COLUMN_GAP.length);
     const left = fitRows(workspaceColumn(input, list, focused, leftWidth), bodyRows);
-    const right = fitRows(sessionColumn(input, focused, rightWidth), bodyRows);
+    const right = fitRows(sessionColumn(input, focused, rightWidth, bodyRows), bodyRows);
     const rule = paint(theme, "border", COLUMN_GAP);
     for (let row = 0; row < bodyRows; row += 1) {
       lines.push(
@@ -591,9 +712,32 @@ function tailPath(path: string, width: number): string {
   return `…${path.slice(path.length - Math.max(1, width - 1))}`;
 }
 
-function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: number): string[] {
+function tagChips(theme: ManagerTheme, tags: WorkspaceTagState): string {
+  const chips: string[] = [];
+  if (tags.finished) chips.push(paint(theme, "customMessageLabel", "✓ finished"));
+  if (tags.close) chips.push(paint(theme, "warning", "× close"));
+  if (tags.active) chips.push(paint(theme, "success", "● active"));
+  return chips.join(" ");
+}
+
+/** Detail title row: title left, status chips right-aligned; title truncates before chips. */
+function detailTitle(theme: ManagerTheme, workspace: WorkspaceRow, width: number): string {
+  const chips = tagChips(theme, tagsOf(workspace));
+  const chipsWidth = visibleWidth(chips);
+  const title = theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace)));
+  const room = Math.max(1, width - chipsWidth - 1);
+  const left = truncateToWidth(title, room, "…");
+  const gap = Math.max(1, width - visibleWidth(left) - chipsWidth);
+  return `${left}${" ".repeat(gap)}${chips}`;
+}
+
+function sessionColumn(
+  input: RenderInput,
+  focused: ManagerEntry | null,
+  width: number,
+  bodyRows: number,
+): string[] {
   const { theme, view, now } = input;
-  const viewport = input.viewport ?? DEFAULT_VIEWPORT;
   const lines: string[] = [];
   if (input.loading === true) {
     // In the panel body, not the footer: the load is about the workspaces the panel shows.
@@ -619,11 +763,25 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     return lines;
   }
 
+  const tags = tagsOf(workspace);
   const state = workspaceGlyph(workspace);
-  lines.push(theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace))));
+  lines.push(detailTitle(theme, workspace, width));
   if (workspace.isPrimaryCheckout === true) {
     // No caption: the row is called primary checkout, and a sentence repeated on every project
     // was just noise above the facts.
+  } else if (tags.close) {
+    lines.push(
+      paint(
+        theme,
+        "warning",
+        "× close — worktree path removed; Enter restores it from its kept branch",
+      ),
+    );
+    if (tags.finished) {
+      lines.push(paint(theme, "customMessageLabel", "✓ finished — all ODD tasks are done"));
+    }
+  } else if (tags.finished) {
+    lines.push(paint(theme, "customMessageLabel", "✓ finished — all ODD tasks are done"));
   } else if (workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
   } else if (workspace.changes !== undefined && workspace.status !== "archived") {
@@ -631,12 +789,16 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   }
   if (workspace.odds.length > 0) {
     const shown = workspace.odds.slice(0, 2);
-    for (const [index, odd] of shown.entries()) {
-      const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
-      // An unreadable ODD is still the ODD this worktree exists for: its path is the fact, and a
-      // progress word nobody can fill in is not.
-      const progress = odd.source === "unknown" ? "" : ` ${odd.progress} (${source})`;
-      lines.push(fact(theme, index === 0 ? "ODD" : "", `${odd.path}${progress}`, width));
+    for (const odd of shown) {
+      const historical = odd.source === "historical_snapshot" ? " (snapshot)" : "";
+      lines.push(fact(theme, "ODD", `${odd.path}${historical}`, width));
+      const progress =
+        odd.source === "unknown"
+          ? "unknown"
+          : odd.progress.endsWith(" tasks")
+            ? odd.progress.slice(0, -" tasks".length)
+            : odd.progress;
+      lines.push(fact(theme, "tasks", progress, width));
     }
     if (workspace.odds.length > shown.length) {
       lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));
@@ -665,7 +827,7 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   // Sessions; zero means no line at all.
   const isolatedCount = workspace.delegationCount ?? 0;
   if (isolatedCount > 0) {
-    lines.push(fact(theme, "isolated", String(isolatedCount), width));
+    lines.push(fact(theme, "candidates", String(isolatedCount), width));
   }
 
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;
@@ -680,17 +842,14 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
     workspace.sessions.length === 0
       ? [paint(theme, "dim", "  none yet")]
       : workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width));
-  const window = windowLines(
+  const capacity = Math.max(1, bodyRows - lines.length);
+  const scrollViewport = sessionLines.length > capacity ? Math.max(1, capacity - 2) : capacity;
+  const window = windowWithCapacity(
     sessionLines,
     view.pane === "sessions"
-      ? scrollOffset(
-          input.offsets.sessions,
-          view.sessionIndex,
-          sessionWindow(viewport),
-          sessionLines.length,
-        )
+      ? scrollOffset(input.offsets.sessions, view.sessionIndex, scrollViewport, sessionLines.length)
       : input.offsets.sessions,
-    sessionWindow(viewport),
+    capacity,
   );
   const block: string[] = [];
   if (window.above > 0) block.push(paint(theme, "dim", `  ↑ ${window.above} more above`));
@@ -742,6 +901,7 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     return [[...resume, ...remove, "Tab back"].join(" · ")];
   }
   const general = [
+    `F filter: ${view.tagFilter ?? "active"}`,
     view.allProjects ? "A this project" : "A all projects",
     "/ search",
     "C cleanup",
@@ -753,11 +913,20 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
       return [focused.expanded ? "Enter fold" : "Enter open"];
     }
     const { workspace } = focused;
+    const hasOdd = workspace.odds.length > 0 || (workspace.oddTitle ?? null) !== null;
+    const oddHint = hasOdd ? ["o odd"] : [];
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
-      return ["Enter sessions"];
+      return ["Enter sessions", ...oddHint];
+    }
+    if (tagsOf(workspace).close || workspace.closed === true) {
+      return ["Enter restore", ...oddHint, "X close"];
     }
     // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
-    return [workspace.takeoverIdle === true ? "Enter take over" : "Enter open", "X delete"];
+    return [
+      workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
+      ...oddHint,
+      "X close",
+    ];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }

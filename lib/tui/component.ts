@@ -30,6 +30,7 @@ import {
   scrollOffset,
   selectedEntry,
   sessionWindow,
+  tagsOf,
   visibleEntries,
   workspaceLabel,
   workspaceWindow,
@@ -93,6 +94,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     workspaceIndex: 0,
     sessionIndex: 0,
     allProjects: false,
+    tagFilter: "active",
     search: "",
     ...options.initial,
   };
@@ -190,10 +192,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   function revealSession(): void {
+    // The rendered window reserves up to two rows for its scroll hints, so the offset
+    // keeps the selection inside the data rows that remain visible.
+    const visible = Math.max(1, sessionWindow(viewport, focusedWorkspace()) - 2);
     offsets.sessions = scrollOffset(
       offsets.sessions,
       view.sessionIndex,
-      sessionWindow(viewport),
+      visible,
       sessions().length,
     );
   }
@@ -280,6 +285,24 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       clampSelection();
       changed();
     });
+  }
+
+  const TAG_FILTERS = ["active", "finished", "close", "all"] as const;
+
+  function cycleTagFilter(): void {
+    const current = view.tagFilter ?? "active";
+    const index = TAG_FILTERS.indexOf(current);
+    view.tagFilter = TAG_FILTERS[(index + 1) % TAG_FILTERS.length] ?? "active";
+    clampSelection();
+    revealWorkspace();
+    changed();
+  }
+
+  function isClosed(workspace: {
+    closed?: boolean;
+    tags?: Parameters<typeof tagsOf>[0]["tags"];
+  }): boolean {
+    return workspace.closed === true || (workspace.tags?.close ?? false);
   }
 
   function focusPane(pane: Pane): void {
@@ -413,6 +436,18 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       changed();
       return;
     }
+    if (workspace.closed === true || tagsOf(workspace).close) {
+      const restore = actions.restoreWorkspace;
+      if (restore === undefined) {
+        say(
+          false,
+          "restoring a closed workspace is unavailable in this host; nothing was changed.",
+        );
+        return;
+      }
+      void runAction(() => restore(workspace.id));
+      return;
+    }
     if (workspace.takeoverIdle === true) {
       const takeover = actions.takeoverLease;
       startConfirm(
@@ -439,7 +474,11 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (entry === null || entry.kind !== "managed") return;
     const workspace = entry.workspace;
     if (workspace.isPrimaryCheckout === true) {
-      say(false, "the primary checkout is not a worktree; nothing to remove.");
+      say(false, "the primary checkout is not a worktree; nothing to close.");
+      return;
+    }
+    if (workspace.closed === true || tagsOf(workspace).close) {
+      say(false, "that worktree is already closed; press Enter on its row to restore it.");
       return;
     }
     const target = workspace.unmanaged === true ? workspace.id : workspace.id;
@@ -514,14 +553,51 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     askCleanupMode(scope);
   }
 
+  function openOddAction(workspace: ManagerEntry & { kind: "managed" }): void {
+    const { workspace: row } = workspace;
+    const odd = row.odds[0];
+    if (odd === undefined) {
+      say(false, "this workspace has no associated ODD; nothing to open.");
+      return;
+    }
+    const open = actions.openOdd;
+    if (open === undefined) {
+      say(false, "opening the ODD panel is unavailable in this host; nothing was changed.");
+      return;
+    }
+    void track(async () => {
+      let result: ActionResult;
+      try {
+        result = await open(odd.path, row);
+      } catch (error) {
+        result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      setNotice({ ok: result.ok, message: result.message });
+      changed();
+      if (result.ok) options.done();
+    });
+  }
+
   function workspacesKey(input: string): void {
     const entry = focusedEntry();
+    if (pressedLetter(input, "F")) {
+      cycleTagFilter();
+      return;
+    }
     if (entry !== null && entry.kind === "integration") {
       integrationKey(entry.integration, input);
       return;
     }
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
+      return;
+    }
+    if (pressedLetter(input, "o")) {
+      if (entry !== null && entry.kind === "managed") {
+        openOddAction(entry);
+      } else {
+        say(false, "this row has no associated ODD; nothing to open.");
+      }
       return;
     }
     if (pressedLetter(input, "X")) {
@@ -611,6 +687,14 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       if (session.isCurrent) {
         say(false, "this is the conversation you are in; nothing to resume.");
+        return;
+      }
+      const workspace = focusedWorkspace();
+      if (workspace !== null && isClosed(workspace)) {
+        say(
+          false,
+          `workspace ${workspaceLabel(workspace)} is closed; restore it from its workspace row before resuming this conversation.`,
+        );
         return;
       }
       if (session.open === true) {

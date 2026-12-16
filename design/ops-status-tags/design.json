@@ -1,0 +1,28 @@
+{
+  "title": "Workspace status tags and header counts",
+  "brief": "Design status tags (active, finished, close) right of the detail title with header counts per scope and a filter key, terminal-expressible, distinct as a category and highlighted.",
+  "feature": "odd/tasks/followup-provisioning-cleanup.md",
+  "artboards": [
+    {
+      "file": "01-glyph-tags.html",
+      "title": "Glyph chips right of title",
+      "tradeoff": "Fast to scan and echoes row glyphs; consumes horizontal room on long titles.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-bracket-chips.html",
+      "title": "Bracketed category chips",
+      "tradeoff": "Reads unambiguously as a tag taxonomy; wider and less tied to list glyphs.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-divided-labels.html",
+      "title": "Divided underline labels",
+      "tradeoff": "Quietest and monochrome-safe; less distinct than chips as a category.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}
