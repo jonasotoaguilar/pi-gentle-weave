@@ -71,11 +71,18 @@ describe("registry migrations", () => {
     if (columns.some((column) => column.name === "launching_session_id")) {
       raw.exec("ALTER TABLE delegations DROP COLUMN launching_session_id");
     }
+    const workspaceColumns = raw.prepare("PRAGMA table_info(workspaces)").all() as Array<{
+      name: string;
+    }>;
+    if (workspaceColumns.some((column) => column.name === "closed")) {
+      raw.exec("ALTER TABLE workspaces DROP COLUMN closed");
+    }
     raw.exec("PRAGMA user_version = 1");
     raw.close();
 
     const migrated = openRegistry(dbPath);
     expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(must(migrated.workspaces.get("ws-old")).closed).toBe(false);
     const existing = must(migrated.delegations.get("delegation-old"));
     expect(existing.launchingSessionId).toBeNull();
     const created = migrated.delegations.create({

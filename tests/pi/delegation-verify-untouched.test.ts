@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import {
   createGentleShellAdapter,
+  GENTLE_SHELL_CONTINUE_TOOL,
   GENTLE_SHELL_RUN_TOOL,
   WORKSPACE_FIELD,
 } from "../../lib/adapter/index.ts";
@@ -310,8 +311,8 @@ describe("verify launches bypass every delegation guard", () => {
     expect(h.registry.integrations.listForWorkspace(child.id)).toHaveLength(1);
     expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
 
-    const tool = pi.tools.get("worker_reconcile");
-    if (tool === undefined) throw new Error("worker_reconcile is not registered");
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
     const executed = await tool.execute(
       `reconcile-${++counter}`,
       { action: "integrate", id: integration.id },
@@ -472,5 +473,61 @@ describe("worker handling stays isolated and guarded", () => {
     expect(result).toEqual({ block: true, reason: INACTIVE_ADAPTER_REASON });
     expect(h.registry.delegations.list()).toHaveLength(0);
     expect(childOf(parent.id)).toHaveLength(0);
+  });
+
+  it("leaves a repository_root worker launch untouched with no lease or an inactive adapter", async () => {
+    const parent = await managedParent();
+    const original = { agent: "worker", task: "other project", repository_root: "/elsewhere" };
+    for (const state of [
+      directState({ parent, leases: new Map() }),
+      directState({ parent, discovered: false }),
+    ]) {
+      const input: Record<string, unknown> = { ...original };
+      const result = await interceptDelegation({
+        state,
+        toolName: GENTLE_SHELL_RUN_TOOL,
+        toolInput: input,
+      });
+      expect(result).toBeNull();
+      expect(input).toEqual(original);
+    }
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(childOf(parent.id)).toHaveLength(0);
+  });
+
+  it("blocks a worker launch with a registry-unavailable reason when the registry is missing", async () => {
+    const parent = await managedParent();
+    const state = runtimeState({
+      adapter: directState({ parent }).adapter,
+      binding: { kind: "managed", workspace: parent },
+      registry: null,
+      repository,
+      config: { ...h.config, strict: true },
+      stateDir: h.stateDir,
+      leases: new Map([[parent.id, 1]]),
+    });
+    const input: Record<string, unknown> = { agent: "worker", task: "implement" };
+
+    const result = await interceptDelegation({
+      state,
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toMatch(/registry.*unavailable|no managed workspace/i);
+    expect(input).toEqual({ agent: "worker", task: "implement" });
+
+    // The same strict fail-closed applies to a continuation when the registry cannot prove the
+    // task's role; the call runs nothing and its arguments stay unchanged.
+    const continuation: Record<string, unknown> = { task_id: "task-unknown-role" };
+    const continued = await interceptDelegation({
+      state,
+      toolName: GENTLE_SHELL_CONTINUE_TOOL,
+      toolInput: continuation,
+    });
+    expect(continued?.block).toBe(true);
+    expect(continued?.reason).toMatch(/registry.*unavailable|no managed workspace/i);
+    expect(continuation).toEqual({ task_id: "task-unknown-role" });
   });
 });

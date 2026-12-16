@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { git } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
@@ -60,9 +61,10 @@ describe("extension ODD write interception (I3)", () => {
     );
     expect(announcement?.display).toBe(true);
     expect(announcement?.content).toContain("ODD worktree created and registered");
+    expect(announcement?.content).toContain("odd/tasks/ext-odd.md");
     expect(announcement?.content).toContain(workspace.path);
     expect(announcement?.content).toContain(workspace.branch ?? "");
-    expect(announcement?.content).toContain("Work on the ODD in that worktree.");
+    expect(announcement?.content).toContain("Work on the ODD there.");
     expect(announcement?.options).toEqual({ deliverAs: "steer", triggerTurn: true });
 
     // Subsequent real write of the fake pipeline at the rewritten path.
@@ -87,6 +89,40 @@ describe("extension ODD write interception (I3)", () => {
       ctx,
     );
     // Creation is announced as its own transcript block; the tool result is left untouched.
+    expect(result).toBeUndefined();
+  });
+
+  it("rule 3: a write inside an existing managed workspace gets no note and takes a lease", async () => {
+    const pi: FakePi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    const state = installed.state();
+    if (state === null) throw new Error("extension did not bootstrap");
+    const workspace = await createRootWorkspace({ ...fixture.context(), name: "existing" });
+    const target = join(workspace.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+    const callResult = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "edit", toolCallId: "existing-call", input },
+      ctx,
+    );
+    expect(callResult).toBeUndefined();
+    expect(input.path).toBe(target);
+    expect(state.toolNotes.size).toBe(0);
+    expect(state.leases.has(workspace.id)).toBe(true);
+    const result = await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "edit",
+        toolCallId: "existing-call",
+        input,
+        content: [{ type: "text", text: "Successfully edited" }],
+        isError: false,
+      },
+      ctx,
+    );
     expect(result).toBeUndefined();
   });
 

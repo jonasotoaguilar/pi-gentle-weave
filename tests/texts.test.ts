@@ -60,7 +60,7 @@ describe("texts name what exists", () => {
     const { commands } = await registered();
     const known = new Set(commands.map((name) => `/${name}`));
     // `/workspace-status`-style tokens only: a path such as `/workspace/` is not a command.
-    const unknown = mentions(/(?<![\w./-])\/workspace(?:-[a-z]+)?(?![\w/-])/g).filter(
+    const unknown = mentions(/(?<![\w./-])\/(?:workspace(?:-[a-z]+)?|odd)(?![\w/-])/g).filter(
       ({ match }) => !known.has(match),
     );
     expect(unknown).toEqual([]);
@@ -76,5 +76,13 @@ describe("texts name what exists", () => {
   it("does not send the user to a key that does not exist", () => {
     expect(mentions(/press V\b|`V` diagnostic/g)).toEqual([]);
     expect(mentions(/press N\b/g)).toEqual([]);
+  });
+
+  it("mentions no renamed reconciliation tool", () => {
+    expect(mentions(/worker_reconcile/g)).toEqual([]);
+  });
+
+  it("does not mention the removed inspect action in the candidate_changes surface", () => {
+    expect(mentions(/candidate_changes[^\n]*inspect|inspect[^\n]*candidate_changes/g)).toEqual([]);
   });
 });

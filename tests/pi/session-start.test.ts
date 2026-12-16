@@ -3,8 +3,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { createRootWorkspace, removeWorkspace } from "../../lib/lifecycle/index.ts";
 import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
+import { restoreArchivedWorkspace } from "../../lib/session/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { git } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
@@ -41,7 +42,7 @@ function installWith(settings: unknown = {}): Installed {
 }
 
 const GENTLE_SHELL_WARNING =
-  "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so this session is read-only for writes in the primary checkout. Install Gentle Shell or run Pi through the Gentle Shell launcher.";
+  "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so the ODD route and adoption are skipped and writes on the primary checkout's principal branch stay blocked. Install Gentle Shell or run Pi through the Gentle Shell launcher.";
 
 /** Strip the Gentle Shell surfaces from an installed fake host, as a plain-Pi host would look. */
 function withoutGentleShell(pi: FakePi): void {
@@ -141,8 +142,8 @@ describe("session_start classification", () => {
       ctx,
     )) as { block?: boolean; reason?: string } | undefined;
     expect(blocked?.block).toBe(true);
-    expect(blocked?.reason).toContain("cannot work directly on main");
-    expect(blocked?.reason).toContain("work in a worktree");
+    expect(blocked?.reason).toContain("the primary checkout has 'main' checked out");
+    expect(blocked?.reason).toContain("Write an ODD at odd/tasks/<feature>.md");
 
     // An ODD is the exception: it is never written in main, it gets its own worktree.
     const oddInput: Record<string, unknown> = { path: "odd/tasks/feature.md", content: "# F\n" };
@@ -184,6 +185,60 @@ describe("session_start classification", () => {
     const workspace = fixture.registry.workspaces.list()[0];
     if (!workspace) throw new Error("the ODD worktree was not created");
     expect(oddInput.path).toBe(join(workspace.path, "odd/tasks/other.md"));
+  });
+
+  it("blocks a closed workspace's session with a restore-first notice, and binds after restore", async () => {
+    const record = await managedWorkspace();
+    fixture.registry.sessions.upsert({
+      id: "session-1",
+      repositoryId: record.repositoryId,
+      name: "closed conversation",
+    });
+    fixture.registry.associations.append({
+      sessionId: "session-1",
+      workspaceId: record.id,
+      cwd: record.path,
+    });
+    await removeWorkspace({
+      ...fixture.context(),
+      workspaceId: record.id,
+      acknowledgeUniqueCommits: true,
+    });
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+
+    expect(extension.state()?.binding.kind).toBe("missing");
+    const notice = ctx.notifications.find((entry) =>
+      entry.message.includes("recorded for this conversation"),
+    );
+    expect(notice?.message).toContain("closed");
+    expect(notice?.message).toContain("restored");
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
+    const blocked = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-closed", input: {} },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(blocked?.block).toBe(true);
+
+    await installed?.close();
+    installed = null;
+    const restored = await restoreArchivedWorkspace({
+      workspaceId: record.id,
+      repoPath: fixture.repo,
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+    });
+    expect(restored.restored).toBe(true);
+
+    const again = installWith();
+    const resumeCtx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await again.pi.fire("session_start", { type: "session_start", reason: "resume" }, resumeCtx);
+    expect(again.extension.state()?.binding.kind).toBe("managed");
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
   it("reports the missing-workspace recovery notice and refuses to write", async () => {

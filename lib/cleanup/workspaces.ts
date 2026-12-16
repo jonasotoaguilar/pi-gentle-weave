@@ -2,22 +2,23 @@
  * Cleanup of managed root worktrees (S13).
  *
  * Two modes decide who may go:
- * - `clean` removes only a worktree with nothing uncommitted: the branch keeps every commit, so
- *   nothing a person wrote is lost on disk.
- * - `force` also removes a worktree with uncommitted changes, and the preview states what that
- *   would cost (modified and untracked paths).
+ * - `clean` removes only a worktree with nothing uncommitted and nothing protected by children or
+ *   pending integrations: the branch keeps every commit, so nothing a person wrote is lost.
+ * - `force` also removes a worktree with uncommitted changes, isolated children and pending
+ *   integrations, and the preview states exactly what that would cost.
  *
  * Sessions do not protect a worktree and are not deleted with it: the conversations keep their
- * records and fall back to the project's primary checkout. A live writer lease does protect it,
- * the bound workspace is never a candidate, and the branch is always kept.
+ * records and associations under the closed workspace. A live writer lease still protects it, the
+ * bound workspace is never a candidate, and the branch is always kept.
  */
 
 import { existsSync } from "node:fs";
 import type { GitOps } from "../lifecycle/index.ts";
+import { inspectWorkspaceLoss, type WorkspaceLossReport } from "../lifecycle/index.ts";
 import { collectWorkState } from "../lifecycle/workstate.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isOwnerAlive } from "../registry/index.ts";
-import type { WorkspaceId } from "../types.ts";
+import type { WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { canonicalPath } from "./env.ts";
 import { measureWorkspaceBytes } from "./measure.ts";
 
@@ -35,6 +36,18 @@ export interface WorkspacePlan {
   dirty: boolean;
   /** Paths a `force` removal would discard, for the confirmation. */
   uncommitted: { modified: number; untracked: number } | null;
+  /** Exact loss breakdown of this row (dirty/untracked, commits, children, integrations). */
+  loss: WorkspaceLossReport;
+  /** Count of paths that would be discarded, kept top-level for the confirmation. */
+  dirtyFiles: number;
+  /** Count of untracked paths that would be discarded. */
+  untrackedFiles: number;
+  /** Commits reachable from HEAD but not from the workspace base. */
+  uniqueCommits: number;
+  /** Isolated child workspaces this row would cascade-remove. */
+  isolatedChildren: number;
+  /** Retained integrations still pending/integrating/conflict/failed. */
+  pendingIntegrations: number;
   /** Uncommitted line movement (sum of git numstat) that a force removal would discard. */
   lines?: { added: number; removed: number } | undefined;
   /** Bytes on disk the removal would release, when measurable. */
@@ -55,6 +68,48 @@ export interface WorkspacePlansInput {
   only?: readonly string[] | undefined;
 }
 
+function hasUnresolvedReconciliation(registry: Registry, workspace: WorkspaceRecord): boolean {
+  if (registry.journal.listIncomplete(`workspace:${workspace.id}`).length > 0) return true;
+  return registry.journal.listIncomplete(`repo:${workspace.repositoryId}`).some((entry) => {
+    if (entry.operation !== "workspace_external_move") return false;
+    const payload = entry.payload as { workspaceId?: unknown } | null;
+    return payload?.workspaceId === workspace.id;
+  });
+}
+
+function emptyLoss(
+  workspaceId: WorkspaceId,
+  displayName: string,
+  path: string,
+  branch: string | null,
+): WorkspaceLossReport {
+  return {
+    workspaceId,
+    displayName,
+    path,
+    branch,
+    readable: true,
+    dirty: false,
+    untracked: false,
+    conflicted: false,
+    dirtyFiles: 0,
+    dirtyCount: 0,
+    untrackedFiles: 0,
+    untrackedCount: 0,
+    modifiedFiles: 0,
+    conflictedFiles: 0,
+    paths: [],
+    notBackedUpFiles: 0,
+    notBackedUp: [],
+    uniqueCommits: 0,
+    isolatedChildren: 0,
+    isolatedChildIds: [],
+    pendingIntegrations: 0,
+    pendingIntegrationIds: [],
+    hasLoss: false,
+  };
+}
+
 /** Root worktrees of one repository, each with its removal verdict for the chosen mode. */
 export async function workspacePlans(input: WorkspacePlansInput): Promise<WorkspacePlan[]> {
   const plans: WorkspacePlan[] = [];
@@ -67,36 +122,36 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
   for (const workspace of workspaces) {
     if (wanted !== null && !wanted.has(workspace.id)) continue;
     if (!existsSync(workspace.path)) continue;
-    const reasons: string[] = [];
-    const lease =
-      safeLease(input.registry, workspace.id) !== null && leaseAlive(input.registry, workspace.id);
-    if (workspace.id === input.currentWorkspaceId) reasons.push("current workspace");
-    if (lease) reasons.push("active lease");
+    const reasons = reasonsFor(workspace, input, null);
+    const loss = await inspectWorkspaceLoss({
+      registry: input.registry,
+      workspaceId: workspace.id,
+      git: input.git,
+    });
+    if (!loss.readable) reasons.push("work state unknown");
+    if (input.mode === "clean") reasons.push(...cleanupLossReasons(loss));
 
-    let dirty = false;
-    let uncommitted: WorkspacePlan["uncommitted"] = null;
-    try {
-      const state = await collectWorkState(input.git, workspace.path, workspace.baseRevision);
-      dirty = state.dirty || state.untracked || state.conflicted;
-      uncommitted = { modified: state.paths.length, untracked: state.untracked ? 1 : 0 };
-    } catch {
-      reasons.push("work state unknown");
-    }
-    if (dirty && input.mode === "clean") reasons.push("uncommitted changes");
-
-    plans.push({
+    const dirty = loss.dirty || loss.untracked || loss.conflicted;
+    const plan: WorkspacePlan = {
       workspaceId: workspace.id,
       displayName: workspace.displayName,
       path: workspace.path,
       branch: workspace.branch,
       lifecycle: workspace.lifecycle,
       dirty,
-      uncommitted,
+      uncommitted: { modified: loss.dirtyFiles, untracked: loss.untrackedFiles },
+      loss,
+      dirtyFiles: loss.dirtyFiles,
+      untrackedFiles: loss.untrackedFiles,
+      uniqueCommits: loss.uniqueCommits,
+      isolatedChildren: loss.isolatedChildren,
+      pendingIntegrations: loss.pendingIntegrations,
       lines: await uncommittedLines(input.git, workspace.path),
       reclaimableBytes: reasons.length === 0 ? await measureWorkspaceBytes(workspace.path) : null,
       removable: reasons.length === 0,
       reasons,
-    });
+    };
+    plans.push(plan);
   }
   // Every worktree Git knows is a candidate, ours or not: a worktree created by the agent with
   // bash has no registry record and still takes disk and attention.
@@ -122,15 +177,37 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       let dirty = false;
       let uncommitted: WorkspacePlan["uncommitted"] = null;
       let lines: WorkspacePlan["lines"];
+      const loss = emptyLoss(
+        `unmanaged:${path}`,
+        worktree.branch ?? path,
+        path,
+        worktree.branch ?? null,
+      );
       try {
         const state = await collectWorkState(input.git, path, null);
         dirty = state.dirty || state.untracked || state.conflicted;
         uncommitted = { modified: state.paths.length, untracked: state.untracked ? 1 : 0 };
         lines = await uncommittedLines(input.git, path);
+        loss.readable = true;
+        loss.dirty = state.dirty || state.untracked || state.conflicted;
+        loss.untracked = state.untracked;
+        loss.conflicted = state.conflicted;
+        loss.dirtyFiles = state.paths.length;
+        loss.dirtyCount = state.paths.length;
+        loss.modifiedFiles = state.paths.length;
+        loss.paths = state.paths;
+        loss.notBackedUp = state.notBackedUp;
+        loss.notBackedUpFiles = state.notBackedUp.length;
+        loss.uniqueCommits = Math.max(state.uniqueCommits, 0);
+        loss.hasLoss = dirty || state.notBackedUp.length > 0;
       } catch {
         reasons.push("work state unknown");
+        loss.readable = false;
       }
       if (dirty && input.mode === "clean") reasons.push("uncommitted changes");
+      if (input.mode === "clean" && loss.notBackedUpFiles > 0) {
+        reasons.push("ignored local artifacts not backed up");
+      }
       const reclaimableBytes = reasons.length === 0 ? await measureWorkspaceBytes(path) : null;
       plans.push({
         unmanaged: true,
@@ -141,6 +218,12 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
         lifecycle: "active",
         dirty,
         uncommitted,
+        loss,
+        dirtyFiles: loss.dirtyFiles,
+        untrackedFiles: loss.untrackedFiles,
+        uniqueCommits: loss.uniqueCommits,
+        isolatedChildren: 0,
+        pendingIntegrations: 0,
         lines,
         reclaimableBytes,
         removable: reasons.length === 0,
@@ -149,6 +232,34 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
     }
   }
   return plans;
+}
+
+function reasonsFor(
+  workspace: WorkspaceRecord,
+  input: WorkspacePlansInput,
+  loss: WorkspaceLossReport | null,
+): string[] {
+  const reasons: string[] = [];
+  if (workspace.id === input.currentWorkspaceId) reasons.push("current workspace");
+  if (leaseAlive(input.registry, workspace.id)) reasons.push("active lease");
+  if (workspace.provenance === "external") {
+    reasons.push("external worktree (created outside this plugin)");
+  }
+  if (workspace.pendingMove !== null) reasons.push("pending move");
+  if (hasUnresolvedReconciliation(input.registry, workspace)) {
+    reasons.push("unresolved reconciliation");
+  }
+  if (loss === null) return reasons;
+  return reasons;
+}
+
+function cleanupLossReasons(loss: WorkspaceLossReport): string[] {
+  const reasons: string[] = [];
+  if (loss.dirty || loss.untracked || loss.conflicted) reasons.push("uncommitted changes");
+  if (loss.notBackedUpFiles > 0) reasons.push("ignored local artifacts not backed up");
+  if (loss.isolatedChildren > 0) reasons.push("active child workspaces");
+  if (loss.pendingIntegrations > 0) reasons.push("pending integrations");
+  return reasons;
 }
 
 function safeLease(registry: Registry, workspaceId: WorkspaceId) {
@@ -178,6 +289,12 @@ export interface WorkspaceTotals {
   removed: number;
   /** Bytes on disk the removal would release, when measurable. */
   reclaimableBytes: number;
+  /** Unique commits on removable worktree branches (branches are kept). */
+  uniqueCommits: number;
+  /** Isolated children cascade-removed with removable workspaces. */
+  isolatedChildren: number;
+  /** Retained integrations discarded with removable workspaces. */
+  pendingIntegrations: number;
 }
 
 export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotals {
@@ -191,6 +308,9 @@ export function workspaceTotals(plans: readonly WorkspacePlan[]): WorkspaceTotal
     added: removable.reduce((sum, plan) => sum + (plan.lines?.added ?? 0), 0),
     removed: removable.reduce((sum, plan) => sum + (plan.lines?.removed ?? 0), 0),
     reclaimableBytes: removable.reduce((sum, plan) => sum + (plan.reclaimableBytes ?? 0), 0),
+    uniqueCommits: removable.reduce((sum, plan) => sum + plan.uniqueCommits, 0),
+    isolatedChildren: removable.reduce((sum, plan) => sum + plan.isolatedChildren, 0),
+    pendingIntegrations: removable.reduce((sum, plan) => sum + plan.pendingIntegrations, 0),
   };
 }
 

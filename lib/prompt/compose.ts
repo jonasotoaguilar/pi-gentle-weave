@@ -8,7 +8,7 @@
 
 import type { AgentRole } from "../types.ts";
 import { ANCHORS_V1, type AnchorSet } from "./anchors.ts";
-import { ORCHESTRATOR_BLOCK, VERIFY_BLOCK, WORKER_BLOCK } from "./blocks.ts";
+import { ORCHESTRATOR_BLOCK, WORKER_BLOCK } from "./blocks.ts";
 
 export type PromptRole = AgentRole | "orchestrator";
 
@@ -76,9 +76,8 @@ function roleBlock(role: PromptRole): string | null {
       return ORCHESTRATOR_BLOCK;
     case "worker":
       return WORKER_BLOCK;
-    case "verify":
-      return VERIFY_BLOCK;
     default:
+      // Verify is untouched like explore and every other non-worker agent.
       return null;
   }
 }

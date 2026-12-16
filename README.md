@@ -87,7 +87,7 @@ Workspaces live under one hidden directory per project, apart from the checkout 
 | Kind | Path |
 |---|---|
 | Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
-| Worker child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
+| Worker child | `<parent>/.pi-worktrees/<project>/.workers/<id>` |
 
 Provisioning defaults are `provisioning.allowlist: [".env", ".env.*"]` and
 `provisioning.nodeModules: "symlink"`; see [docs/configuration.md](docs/configuration.md#provisioning)

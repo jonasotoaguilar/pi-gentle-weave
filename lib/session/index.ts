@@ -20,6 +20,8 @@ export type {
   SessionImportSkipped,
 } from "./discover.ts";
 export { discoverProjectSessions } from "./discover.ts";
+export type { RepositorySessionGroups } from "./grouping.ts";
+export { groupRepositorySessions } from "./grouping.ts";
 export type {
   SessionIdentityApi,
   SessionIdentityInput,

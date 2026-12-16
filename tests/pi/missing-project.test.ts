@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { type MergeCycleOutcome, maybeRunMergeCycle } from "../../lib/merge-cycle.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
@@ -110,6 +111,18 @@ describe("a project directory that disappears mid-session", () => {
     expect(ctx.notifications.some((notice) => notice.message.includes("adoption scan"))).toBe(
       false,
     );
+  });
+
+  it("keeps a workspace whose directory already disappeared out of the startup merge cycle", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    await rm(workspace.path, { recursive: true, force: true });
+
+    const { ctx } = await startSession();
+
+    expect(
+      ctx.notifications.some((notice) => notice.message.includes("cleaned 1 merged worktree")),
+    ).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("missing");
   });
 });
 

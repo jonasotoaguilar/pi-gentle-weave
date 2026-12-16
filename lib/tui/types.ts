@@ -7,7 +7,7 @@
  */
 
 import type { AgentState } from "../agent-status.ts";
-import type { OddProgressSource } from "../odd/index.ts";
+import type { OddProgressSource, WorkspaceTagState } from "../odd/index.ts";
 
 export type { AgentState };
 
@@ -20,6 +20,9 @@ export type CleanupMode = "clean" | "force";
 
 /** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
+
+/** Tag filter scope cycled with `F` (S15). */
+export type WorkspaceTagFilter = "active" | "finished" | "close" | "all";
 
 /** ODD progress shown for a workspace: current shared progress or a retained snapshot. */
 export interface OddRow {
@@ -75,6 +78,10 @@ export interface WorkspaceRow {
   unmanaged?: boolean;
   branch: string | null;
   path: string;
+  /** Closed workspace: worktree path removed, record/ODD/sessions kept; Enter restores it. */
+  closed?: boolean;
+  /** Tag state computed by the core (S14): active, finished, close; close+finished may coexist. */
+  tags?: WorkspaceTagState;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
   directoryExists: boolean;
   /** null when Git state could not be read. */
@@ -93,7 +100,7 @@ export interface WorkspaceRow {
 
 /**
  * A retained worker result still waiting for the parent's decision (S12). Integrating and
- * discarding are the same two actions the `worker_reconcile` tool exposes.
+ * discarding are the same two actions the `candidate_changes` tool exposes.
  */
 export interface PendingIntegrationRow {
   id: string;
@@ -135,6 +142,8 @@ export interface ManagerViewState {
   sessionIndex: number;
   /** False lists the session's project only; true lists every project as its own section. */
   allProjects: boolean;
+  /** Tag filter scope cycled by `F`: active (default), finished, close, all. */
+  tagFilter?: WorkspaceTagFilter;
   /** Live search text; while it is non-empty it matches across every tab of the chosen scope. */
   search?: string;
 }
@@ -152,7 +161,10 @@ export interface CleanupActionResult extends ActionResult {
 
 /** Everything the manager can change. Every call is explicit; selection alone never calls one. */
 export interface ManagerActions {
-  /** Restore an archived workspace from its recorded branch and revision. */
+  /** Restore a closed/archived workspace from its recorded branch and revision. */
+  restoreWorkspace?(workspaceId: string): Promise<ActionResult>;
+  /** Open the focused workspace's ODD in the `/odd` panel. */
+  openOdd?(oddPath: string, workspace?: WorkspaceRow): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;

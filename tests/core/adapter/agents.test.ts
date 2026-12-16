@@ -36,12 +36,15 @@ describe("pinned Gentle Shell agents", () => {
     expect(adapter.capabilitiesFor({ agent: "worker" })).toEqual({});
   });
 
-  it("never classifies a name by substring", () => {
+  it("classifies any agent name containing worker, case-insensitively, as worker", () => {
     const adapter = shell();
 
-    expect(adapter.classify({ agent: "my-worker" })).toBe("unknown");
-    expect(adapter.classify({ agent: "worker-2" })).toBe("unknown");
-    expect(adapter.classify({ agent: "gentle-ai-worker-helper" })).toBe("unknown");
+    expect(adapter.classify({ agent: "my-worker" })).toBe("worker");
+    expect(adapter.classify({ agent: "worker-2" })).toBe("worker");
+    expect(adapter.classify({ agent: "frontend-worker" })).toBe("worker");
+    expect(adapter.classify({ agent: "Frontend-WORKER" })).toBe("worker");
+    expect(adapter.classify({ agent: "gentle-ai-worker-helper" })).toBe("worker");
+    expect(adapter.capabilitiesFor({ agent: "frontend-worker" })).toEqual({ write: true });
     expect(adapter.classify({ agent: "gentle-ai-verify-reviewer" })).toBe("unknown");
     expect(adapter.classify({ agent: "pre-gentle-ai-explore" })).toBe("unknown");
   });

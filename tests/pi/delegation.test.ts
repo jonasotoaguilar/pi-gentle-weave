@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DelegationAdapter } from "../../lib/adapter/index.ts";
-import { interceptDelegation } from "../../lib/delegation.ts";
+import { INACTIVE_ADAPTER_REASON, interceptDelegation } from "../../lib/delegation.ts";
 import { UNKNOWN_PRIMARY_BRANCH_REASON } from "../../lib/guard.ts";
 import { openRegistry, type Registry } from "../../lib/registry/index.ts";
 import type { SessionBinding } from "../../lib/runtime.ts";
@@ -168,6 +168,8 @@ describe("interceptDelegation", () => {
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("no child workspace available");
     expect(input).toEqual({ agent: "worker" });
+    expect(registry.delegations.list()).toHaveLength(0);
+    expect(registry.workspaces.list({ parentWorkspaceId: parent.id })).toHaveLength(0);
   });
 
   it("reports a degraded launch instead of failing silently when strict mode is off", async () => {
@@ -202,6 +204,8 @@ describe("interceptDelegation", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe("warning");
     expect(notices[0]?.message).toContain("strict mode would block");
+    expect(registry.delegations.list()).toHaveLength(0);
+    expect(registry.workspaces.list({ parentWorkspaceId: parent.id })).toHaveLength(0);
   });
 
   it("blocks a write-capable launch in strict mode when the adapter is inactive", async () => {
@@ -213,6 +217,31 @@ describe("interceptDelegation", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("adapter");
+  });
+
+  it("blocks a managed worker continuation in strict mode when the adapter is inactive", async () => {
+    const adapter = createStubAdapter({ present: false, tools: [] });
+    const delegation = registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    registry.delegations.attachTask(delegation.id, "task-continue-inactive");
+    const input: Record<string, unknown> = {
+      task_id: "task-continue-inactive",
+      prompt: "continue the work",
+    };
+
+    const result = await interceptDelegation({
+      state: state(adapter),
+      toolName: CONTINUE_TOOL,
+      toolInput: input,
+    });
+
+    expect(result).toEqual({ block: true, reason: INACTIVE_ADAPTER_REASON });
+    expect(input).toEqual({
+      task_id: "task-continue-inactive",
+      prompt: "continue the work",
+    });
   });
 
   it("leaves read-only exploration on the parent workspace", async () => {

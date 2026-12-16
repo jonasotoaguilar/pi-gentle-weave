@@ -14,7 +14,7 @@ import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "
 
 const RUN_TOOL = "subagent_run";
 const CONTINUE_TOOL = "subagent_continue";
-const TOOL = "worker_reconcile";
+const TOOL = "candidate_changes";
 
 const PI_TOOLS: PiToolInfo[] = SHELL_TOOLS.map((tool) => ({
   name: tool.name,
@@ -55,10 +55,10 @@ afterEach(async () => {
   await fixture.cleanup();
 });
 
-async function start(cwd = parent.path): Promise<void> {
+async function start(cwd = parent.path, sessionId = "session-1"): Promise<void> {
   pi = createFakePi({ settings: {}, tools: PI_TOOLS });
   installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
-  ctx = createFakeContext({ cwd, recordedCwd: cwd });
+  ctx = createFakeContext({ cwd, recordedCwd: cwd, sessionId });
   await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 }
 
@@ -199,26 +199,32 @@ async function noWriteFacts(input: {
   };
 }
 
-describe("worker_reconcile", () => {
-  it("is registered for the parent model with its three actions", async () => {
+describe("candidate_changes", () => {
+  it("is registered codemode-only with only integrate and discard", async () => {
     await start();
     const tool = definition();
-    expect(tool.description).toContain("never commit");
-    expect(tool.description).toMatch(/integrate and discard remove the isolated .*worktree/i);
-    expect(JSON.stringify(tool.parameters)).toContain("discard");
+    expect(tool.name).toBe("candidate_changes");
+    expect(tool.label).toBe("Candidate changes");
+    expect(tool.exposure).toBe("codemode");
+    expect(pi.activeTools.has("candidate_changes")).toBe(false);
+    expect(tool.description).toBe(
+      "Integrate or discard candidate changes retained in an isolated worker worktree. Actions: integrate (apply to the parent worktree, never commits), discard (drop them). Both remove the isolated worktree. Review the worktree path directly first. Parent only.",
+    );
+    const parameters = tool.parameters as { properties?: { action?: { enum?: string[] } } };
+    expect(parameters.properties?.action?.enum).toEqual(["integrate", "discard"]);
+    expect(JSON.stringify(tool.parameters)).not.toContain("inspect");
   });
 
-  it("inspect reports the retained change without touching the parent worktree", async () => {
+  it("rejects the removed inspect action cleanly without touching the parent worktree", async () => {
     await start();
     const worker = await retainedWorker();
-    const before = (await git(parent.path, ["rev-parse", "HEAD"])).trim();
+    const before = await parentFacts();
 
-    const text = await call({ action: "inspect", id: worker.integrationId });
+    await expect(call({ action: "inspect", id: worker.integrationId })).rejects.toThrow(
+      /action.*integrate, discard/,
+    );
 
-    expect(text).toContain(worker.childPath);
-    expect(text).toContain("feature.ts");
-    expect(text).toContain("pending");
-    expect((await git(parent.path, ["rev-parse", "HEAD"])).trim()).toBe(before);
+    expect(await parentFacts()).toEqual(before);
     expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
     expect(existsSync(worker.childPath)).toBe(true);
   });
@@ -269,13 +275,9 @@ describe("worker_reconcile", () => {
     expect(existsSync(worker.childPath)).toBe(true);
     expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
     expect(await refExists(`refs/pi-workspaces/changesets/${worker.integrationId}`)).toBe(true);
-
-    const inspected = await call({ action: "inspect", id: worker.integrationId });
-    expect(inspected).toContain(worker.childPath);
-    expect(inspected).toContain("pending");
   });
 
-  it("refuses a continuation while worker_reconcile holds the parent decision", async () => {
+  it("refuses a continuation while candidate_changes holds the parent decision", async () => {
     await start();
     const worker = await retainedWorker();
     const input: Record<string, unknown> = { task_id: "task-1", prompt: "fix the defect" };
@@ -326,7 +328,7 @@ describe("worker_reconcile", () => {
     await start(worker.childPath);
     expect(installed?.state()?.binding.kind).toBe("managed");
 
-    await expect(call({ action: "inspect", id: worker.integrationId })).rejects.toThrow(/root/);
+    await expect(call({ action: "integrate", id: worker.integrationId })).rejects.toThrow(/root/);
   });
 
   it("refuses an unknown action and a missing id", async () => {
@@ -334,6 +336,22 @@ describe("worker_reconcile", () => {
     const worker = await retainedWorker();
 
     await expect(call({ action: "apply", id: worker.integrationId })).rejects.toThrow(/action/);
-    await expect(call({ action: "inspect" })).rejects.toThrow(/id/);
+    await expect(call({ action: "integrate" })).rejects.toThrow(/id/);
+  });
+
+  it("refuses a managed root session deciding another workspace's integration", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const other = await createRootWorkspace({ ...fixture.context(), name: "other-parent" });
+    await start(other.path, "session-other");
+    const before = await parentFacts();
+
+    await expect(call({ action: "integrate", id: worker.integrationId })).rejects.toThrow(
+      /workspace|belongs|untouched/i,
+    );
+
+    expect(await parentFacts()).toEqual(before);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+    expect(existsSync(worker.childPath)).toBe(true);
   });
 });

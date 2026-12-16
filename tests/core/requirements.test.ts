@@ -38,7 +38,7 @@ describe("probeGentleShell", () => {
     // Each name says why the surface is needed, not just what it is called.
     expect(result.missing.join(" ")).toContain("session-worktree");
     expect(result.missing.join(" ")).toContain("delegation");
-    expect(result.missing.join(" ")).toContain("worker_reconcile");
+    expect(result.missing.join(" ")).toContain("candidate_changes");
   });
 
   it("names only the surfaces a partial host is missing", () => {

@@ -6,6 +6,7 @@
 // helpers instead of the source package's `libRequire` seam.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { isLiveGitRecord, notGitRepositoryLine } from "../lib/extension-support/checkouts.ts";
 import { toolCwd } from "../lib/extension-support/context.ts";
 import {
@@ -259,22 +260,63 @@ function filesCanonicalPath(value: string) {
   }
 }
 
+/** Child worktree paths recorded by the workspace registry (delegated workers/verify). */
+function filesWorkerChildPaths(): Set<string> {
+  const children = new Set<string>();
+  try {
+    const override = process.env.PI_WORKSPACES_STATE_DIR;
+    const stateDir =
+      override !== undefined && override !== ""
+        ? override
+        : path.join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".pi", "workspaces");
+    const dbPath = path.join(stateDir, "registry.db");
+    if (!fs.existsSync(dbPath)) return children;
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          "SELECT path FROM workspaces WHERE parent_workspace_id IS NOT NULL OR kind IN ('worker', 'verify')",
+        )
+        .all() as Array<{ path?: unknown }>;
+      for (const row of rows) {
+        if (typeof row.path === "string" && row.path.length > 0) {
+          children.add(filesCanonicalPath(row.path));
+        }
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    // A missing or older registry has no child identities: nothing is hidden by path name.
+  }
+  return children;
+}
+
 /**
  * Every worktree of the clone, minus its principal checkout — the list
- * `a` toggles to, and the ONLY row source that asks "which worktrees does Git
- * know", never "which did this session register". Discovered from Git's own
- * `git worktree list --porcelain` listing and kept by the SAME liveness rule the
- * default list uses, so a record whose directory is gone is never offered. The
- * root keeps Git's spelling, which is the spelling the default rows carry, so a
- * scope both lists hold is the same scope to the view's cursor.
+ * `a` toggles to. Root workspaces/worktrees are always included; isolated worker
+ * children only when registered in this session, so unregistered children stay
+ * out. Discovered from Git's own `git worktree list --porcelain` listing and kept
+ * by the SAME liveness rule the default list uses, so a record whose directory
+ * is gone is never offered.
  */
-function filesAllWorktrees(checkouts: FilesCheckouts): FilesScopeRow[] {
+function filesAllWorktrees(
+  checkouts: FilesCheckouts,
+  registeredRoots: readonly string[],
+): FilesScopeRow[] {
+  const registered = new Set(
+    registeredRoots
+      .filter((root): root is string => typeof root === "string" && root.length > 0)
+      .map(filesCanonicalPath),
+  );
+  const workerChildren = filesWorkerChildPaths();
   const seen = new Set([filesCanonicalPath(checkouts.mainRoot)]);
   const others: FilesScopeRow[] = [];
   for (const entry of checkouts.entries) {
     if (!isLiveGitRecord(entry, checkouts.repo.root)) continue;
     const canonical = filesCanonicalPath(entry.path);
     if (seen.has(canonical)) continue;
+    if (workerChildren.has(canonical) && !registered.has(canonical)) continue;
     seen.add(canonical);
     others.push({
       root: entry.path,
@@ -427,7 +469,7 @@ async function filesScopeLists(cwd: string, ctx: FilesCommandContext | null | un
     if (all !== null) return all;
     const scopes = await Promise.all([
       read({ root: checkouts.mainRoot, kind: "main", label: "main" }),
-      ...filesAllWorktrees(checkouts).map((scope) => read(scope)),
+      ...filesAllWorktrees(checkouts, registeredRoots).map((scope) => read(scope)),
     ]);
     all = scopes;
     return scopes;

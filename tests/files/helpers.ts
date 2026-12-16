@@ -1,3 +1,6 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { FilesUi } from "../../extensions/files.ts";
 import type { TestRepo } from "../core/git/helpers.ts";
 import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
@@ -184,4 +187,25 @@ export async function addPanelWorktree(
   await git(fixture.repo, ["worktree", "add", "-q", "-b", branch, target, base]);
   await writeFileAt(target, "x.js", "const y = 2;\n");
   return target;
+}
+
+/** Seed a temp workspace registry with the given worker child paths and point the extension at it. */
+export function seedWorkerChildren(fixture: TestRepo, childPaths: readonly string[]): void {
+  const stateDir = join(fixture.root, "registry-state");
+  mkdirSync(stateDir, { recursive: true });
+  const db = new DatabaseSync(join(stateDir, "registry.db"));
+  try {
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, path TEXT, parent_workspace_id TEXT, kind TEXT)",
+    );
+    const insert = db.prepare(
+      "INSERT OR REPLACE INTO workspaces (id, path, parent_workspace_id, kind) VALUES (?, ?, ?, ?)",
+    );
+    childPaths.forEach((child, index) => {
+      insert.run(`child-${index}`, child, "parent-1", "worker");
+    });
+  } finally {
+    db.close();
+  }
+  process.env.PI_WORKSPACES_STATE_DIR = stateDir;
 }

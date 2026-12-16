@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { evaluateWriteGuard } from "../../lib/guard.ts";
 import type { SessionBinding } from "../../lib/runtime.ts";
@@ -34,6 +37,55 @@ describe("evaluateWriteGuard decision matrix (decisions unchanged by the message
       const result = evaluateWriteGuard({ enabled: true, toolName: "write", binding, hasLease });
       const blocked = name === "primary" || name === "missing" || name === "managed without lease";
       expect(result?.block ?? null, name).toBe(blocked ? true : null);
+    }
+  });
+
+  it("allows writes whose targets resolve outside the repository roots, and blocks symlink escapes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "guard-scope-"));
+    try {
+      const repo = join(root, "repo");
+      const outside = join(root, "outside");
+      await mkdir(repo);
+      await mkdir(outside);
+      await symlink(repo, join(outside, "escape"));
+      const base = {
+        enabled: true,
+        toolName: "write",
+        binding: { kind: "primary", primaryPath: repo } as SessionBinding,
+        hasLease: false,
+        primaryBranch: "main",
+        principalBranch: "main",
+        cwd: repo,
+        protectedPaths: [repo],
+      };
+      // Foreign paths: not the guard's business.
+      expect(evaluateWriteGuard({ ...base, toolInput: { path: "/tmp/notes.md" } })).toBeNull();
+      expect(
+        evaluateWriteGuard({ ...base, toolInput: { path: join(outside, "notes.md") } }),
+      ).toBeNull();
+      expect(
+        evaluateWriteGuard({ ...base, toolInput: { path: "../outside/notes.md" } }),
+      ).toBeNull();
+      // Inside the primary checkout or through a symlink into it: blocked as before.
+      expect(
+        evaluateWriteGuard({ ...base, toolInput: { path: join(repo, "src.ts") } })?.block,
+      ).toBe(true);
+      expect(
+        evaluateWriteGuard({ ...base, toolInput: { path: join(outside, "escape", "src.ts") } })
+          ?.block,
+      ).toBe(true);
+      // Any protected target blocks; unknown targets fail closed.
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolInput: { paths: [join(outside, "a.md"), join(repo, "b.ts")] },
+        })?.block,
+      ).toBe(true);
+      expect(evaluateWriteGuard({ ...base, toolInput: { patch: "--- a\n+++ b\n" } })?.block).toBe(
+        true,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 

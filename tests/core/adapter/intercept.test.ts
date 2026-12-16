@@ -270,7 +270,6 @@ describe("agents the plugin does not manage", () => {
       "jd-judge-a",
       "jd-judge-b",
       "worker-verify-helper",
-      "my-worker",
       "an-agent-nobody-declared",
     ]) {
       const entry = {

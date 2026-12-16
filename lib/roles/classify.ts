@@ -3,7 +3,7 @@
  *
  * Classification is deterministic: the adapter-declared role token is matched exactly
  * against the declared role set, or through an explicit capability mapping supplied by the
- * adapter. Names, substrings and model inference are never used.
+ * adapter. A worker-containing agent name is handled by the adapter before this metadata step.
  */
 
 import type { AgentRole } from "../types.ts";
@@ -25,6 +25,11 @@ export interface AdapterRoleMetadata {
 
 /** Role tokens the adapter may declare directly. */
 export const ADAPTER_DECLARED_ROLES = ["worker", "verify", "explore"] as const;
+
+/** Whether an agent name identifies a worker across harnesses (case-insensitive). */
+export function isWorkerAgentName(name: string): boolean {
+  return name.trim().toLowerCase().includes("worker");
+}
 
 /** Explicit mapping for adapters whose role tokens differ from ours. Never inferred. */
 export type CapabilityMap = Readonly<Record<string, AgentRole>>;

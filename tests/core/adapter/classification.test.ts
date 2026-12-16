@@ -12,11 +12,12 @@ describe("gentle shell role classification", () => {
     expect(adapter.classify({ agent: "explore" })).toBe("explore");
   });
 
-  it("never classifies from a name substring", () => {
+  it("classifies worker-containing names unless declared metadata names another role", () => {
     // Declared role wins over the display name.
     expect(adapter.classify({ agent: "worker-verify-helper" })).toBe("explore");
-    // An undeclared agent whose name mentions a role stays unknown.
-    expect(adapter.classify({ agent: "verify-impl-worker" })).toBe("unknown");
+    // An undeclared agent whose name contains worker is a worker; other names stay unknown.
+    expect(adapter.classify({ agent: "verify-impl-worker" })).toBe("worker");
+    expect(adapter.classify({ agent: "frontend-worker" })).toBe("worker");
     expect(adapter.classify({ agent: "helper" })).toBe("unknown");
     expect(adapter.classify({ agent: "writer-of-verify-tasks" })).toBe("unknown");
   });
@@ -55,6 +56,6 @@ describe("gentle shell role classification", () => {
     const fresh = createGentleShellAdapter();
     expect(fresh.discovery.present).toBe(false);
     expect(fresh.classify({ agent: "worker" })).toBe("worker");
-    expect(fresh.classify({ agent: "worker-verify-helper" })).toBe("unknown");
+    expect(fresh.classify({ agent: "worker-verify-helper" })).toBe("worker");
   });
 });

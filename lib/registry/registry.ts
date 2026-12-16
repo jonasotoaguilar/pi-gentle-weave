@@ -62,6 +62,7 @@ export interface CreateWorkspaceIntent {
   baseRevision?: string | null;
   parentWorkspaceId?: WorkspaceId | null;
   lifecycle?: Lifecycle;
+  closed?: boolean;
 }
 
 export interface MarkCreatedPatch {
@@ -69,6 +70,7 @@ export interface MarkCreatedPatch {
   branch?: string | null;
   baseRevision?: string | null;
   lifecycle?: Lifecycle;
+  closed?: boolean;
 }
 
 export interface WorkspaceFilter {
@@ -79,6 +81,7 @@ export interface WorkspaceFilter {
   creationState?: CreationState;
   parentWorkspaceId?: WorkspaceId;
   activeOdd?: string;
+  closed?: boolean;
 }
 
 export interface OddPatch {
@@ -185,6 +188,7 @@ export interface Registry {
     /** Workspaces whose creation was announced but never confirmed. */
     listIncomplete(filter?: { repositoryId?: RepositoryId }): WorkspaceRecord[];
     setLifecycle(id: WorkspaceId, lifecycle: Lifecycle): WorkspaceRecord;
+    setClosed(id: WorkspaceId, closed: boolean): WorkspaceRecord;
     rename(id: WorkspaceId, displayName: string, namingSource?: NamingSource): WorkspaceRecord;
     updatePath(
       id: WorkspaceId,
@@ -328,6 +332,7 @@ function mapWorkspace(row: Row): WorkspaceRecord {
     kind: text(row.kind) as WorkspaceKind,
     provenance: text(row.provenance) as Provenance,
     lifecycle: text(row.lifecycle) as Lifecycle,
+    closed: flag(row.closed),
     creationState: text(row.creation_state) as CreationState,
     displayName: text(row.display_name),
     namingSource: text(row.naming_source) as NamingSource,
@@ -451,6 +456,7 @@ const WORKSPACE_COLUMNS = [
   "kind",
   "provenance",
   "lifecycle",
+  "closed",
   "creation_state",
   "display_name",
   "naming_source",
@@ -627,6 +633,10 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         params.push(...values);
       }
     }
+    if (filter.closed !== undefined) {
+      clauses.push("closed = ?");
+      params.push(filter.closed ? 1 : 0);
+    }
     return { where: clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`, params };
   }
 
@@ -644,6 +654,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
           input.kind,
           input.provenance,
           input.lifecycle ?? "active",
+          input.closed === true ? 1 : 0,
           "intent",
           input.displayName,
           input.namingSource ?? "manual",
@@ -673,6 +684,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
       if (patch.gitAdminDir !== undefined) fields.git_admin_dir = patch.gitAdminDir;
       if (patch.branch !== undefined) fields.branch = patch.branch;
       if (patch.baseRevision !== undefined) fields.base_revision = patch.baseRevision;
+      if (patch.closed !== undefined) fields.closed = patch.closed ? 1 : 0;
       return updateWorkspace(id, fields);
     },
     markFailed(id) {
@@ -694,6 +706,9 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
     },
     setLifecycle(id, lifecycle) {
       return updateWorkspace(id, { lifecycle });
+    },
+    setClosed(id, closed) {
+      return updateWorkspace(id, { closed: closed ? 1 : 0 });
     },
     rename(id, displayName, namingSource = "manual") {
       return updateWorkspace(id, { display_name: displayName, naming_source: namingSource });

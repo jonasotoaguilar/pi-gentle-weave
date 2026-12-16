@@ -154,7 +154,12 @@ export async function restoreArchivedWorkspace(
   // Idempotent: an active workspace that still holds its worktree is already restored.
   if (workspace.lifecycle === "active") {
     const state = await directoryState(git, repository, workspace);
-    if (state.kind === "own") return { restored: true, workspace };
+    if (state.kind === "own") {
+      const cleared = workspace.closed
+        ? input.registry.workspaces.setClosed(workspace.id, false)
+        : workspace;
+      return { restored: true, workspace: cleared };
+    }
     const detail = state.kind === "foreign" ? state.detail : "the directory is missing";
     return refuse(
       "unknown-state",
@@ -277,6 +282,7 @@ async function restoreLocked(
       gitAdminDir: adminDir,
       branch: source.branch,
       lifecycle: "active",
+      closed: false,
     });
     input.registry.journal.complete(journalId, {
       workspaceId: workspace.id,

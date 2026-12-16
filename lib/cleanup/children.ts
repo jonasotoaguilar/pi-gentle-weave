@@ -53,6 +53,8 @@ export interface ChildPlansInput {
   registry: Registry;
   repositoryId: string;
   currentWorkspaceId: WorkspaceId | null;
+  /** `force` also removes children whose changes/integration are still open. */
+  mode?: "clean" | "force" | undefined;
   /** Shared inode set of the repository, so a shared resource is never double-counted. */
   counted: Set<string> | null;
 }
@@ -74,6 +76,7 @@ export async function childPlans(input: ChildPlansInput): Promise<ChildPlan[]> {
 
 async function childPlan(input: ChildPlansInput, workspace: WorkspaceRecord): Promise<ChildPlan> {
   const { registry, currentWorkspaceId } = input;
+  const force = input.mode === "force";
   const delegation = registry.delegations.list({ childWorkspaceId: workspace.id }).at(-1) ?? null;
   const parentId = delegation?.parentWorkspaceId ?? workspace.parentWorkspaceId;
   const parent = parentId === null ? null : registry.workspaces.get(parentId);
@@ -90,23 +93,27 @@ async function childPlan(input: ChildPlansInput, workspace: WorkspaceRecord): Pr
   if (currentWorkspaceId !== null && workspace.id === currentWorkspaceId) {
     reasons.push("it is the workspace the current session is bound to");
   }
-  if (delegation === null) {
-    reasons.push(
-      "no delegation record names it, so its changes cannot be verified; inspect the directory and remove it by hand",
-    );
-  } else {
-    if (!SETTLED.includes(delegation.integrationStatus)) {
-      reasons.push(`its changes are ${delegation.integrationStatus}, so they are not resolved yet`);
+  if (!force) {
+    if (delegation === null) {
+      reasons.push(
+        "no delegation record names it, so its changes cannot be verified; inspect the directory and remove it by hand",
+      );
+    } else {
+      if (!SETTLED.includes(delegation.integrationStatus)) {
+        reasons.push(
+          `its changes are ${delegation.integrationStatus}, so they are not resolved yet`,
+        );
+      }
+      if (IN_FLIGHT.includes(delegation.executionStatus)) {
+        reasons.push(`its agent is still ${delegation.executionStatus}`);
+      }
     }
-    if (IN_FLIGHT.includes(delegation.executionStatus)) {
-      reasons.push(`its agent is still ${delegation.executionStatus}`);
+    const lease = getLease(workspace.id, { dbPath: registry.dbPath });
+    if (lease !== null) {
+      reasons.push(
+        `a writer lease is held by session ${lease.ownerSessionId} (pid ${lease.ownerPid})`,
+      );
     }
-  }
-  const lease = getLease(workspace.id, { dbPath: registry.dbPath });
-  if (lease !== null) {
-    reasons.push(
-      `a writer lease is held by session ${lease.ownerSessionId} (pid ${lease.ownerPid})`,
-    );
   }
 
   const removable = reasons.length === 0;

@@ -9,11 +9,13 @@ import {
   makePanelRepo,
   mountHost,
   scopeRowCount,
+  seedWorkerChildren,
   textOf,
   waitFor,
 } from "./helpers.ts";
 
 const harness = createHarness();
+const originalStateDir = process.env.PI_WORKSPACES_STATE_DIR;
 
 beforeEach(() => {
   setFilesTuiLoader(async () => helpers);
@@ -24,6 +26,8 @@ afterEach(async () => {
     highlightCode: (code: string) => code.split("\n"),
     getLanguageFromPath: () => undefined,
   }));
+  if (originalStateDir === undefined) delete process.env.PI_WORKSPACES_STATE_DIR;
+  else process.env.PI_WORKSPACES_STATE_DIR = originalStateDir;
   await harness.cleanup();
 });
 
@@ -116,6 +120,87 @@ describe("/files scope step", () => {
     expect(scopeRowCount(step, "main")).toBe(1);
     expect(textOf(step)).toContain("a registered");
 
+    step.handleInput("\u001b");
+    await running;
+  });
+
+  it("includes root worktrees in all but only session-registered worker children", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    await addPanelWorktree(fixture, "root-one", "feat/root");
+    const workerChild = await addPanelWorktree(fixture, ".workers/child-one", "feat/child");
+    const unregistered = await addPanelWorktree(fixture, ".workers/child-two", "feat/child-2");
+    expect(unregistered).toBeTruthy();
+    seedWorkerChildren(fixture, [workerChild, unregistered]);
+    const { commands } = loadFilesExtension();
+    const host = mountHost();
+    const running = commands
+      .get("files")
+      ?.handler("", ctxFor(repo, host.ui, { registeredRoots: [workerChild] }));
+
+    await waitFor(() => host.mounts.length >= 1, "the scope mount");
+    const step = host.mounts[0]?.component;
+    expect(step).toBeDefined();
+    if (!step) return;
+    expect(textOf(step)).toContain("child-one · feat/child");
+    expect(textOf(step)).not.toContain("child-two · feat/child-2");
+
+    step.handleInput("a");
+    await waitFor(() => textOf(step).includes("root-one · feat/root"), "the wider list");
+    expect(textOf(step)).toContain("root-one · feat/root");
+    expect(textOf(step)).toContain("child-one · feat/child");
+    expect(textOf(step)).not.toContain("child-two · feat/child-2");
+    step.handleInput("\u001b");
+    await running;
+  });
+
+  it("excludes an unregistered worker child and a deleted registered child from all", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    await addPanelWorktree(fixture, "root-keep", "feat/keep");
+    const deletedChild = await addPanelWorktree(fixture, ".workers/gone", "feat/gone");
+    const unregisteredChild = await addPanelWorktree(fixture, ".workers/hidden", "feat/hidden");
+    seedWorkerChildren(fixture, [deletedChild, unregisteredChild]);
+    const { rm } = await import("node:fs/promises");
+    await rm(deletedChild, { recursive: true, force: true });
+    const { commands } = loadFilesExtension();
+    const host = mountHost();
+    const running = commands
+      .get("files")
+      ?.handler("", ctxFor(repo, host.ui, { registeredRoots: [deletedChild] }));
+    await waitFor(() => host.mounts.length >= 1, "the scope mount");
+    const step = host.mounts[0]?.component;
+    if (!step) return;
+    step.handleInput("a");
+    await waitFor(() => textOf(step).includes("root-keep · feat/keep"), "the wider list");
+    const all = textOf(step);
+    expect(all).toContain("root-keep · feat/keep");
+    expect(all).not.toContain("gone · feat/gone");
+    expect(all).not.toContain("hidden · feat/hidden");
+    expect(unregisteredChild).toBeTruthy();
+    step.handleInput("\u001b");
+    await running;
+  });
+
+  it("keeps a manually created root under .workers (not a delegated child)", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    await addPanelWorktree(fixture, "ordinary-root", "feat/ordinary");
+    const manualRoot = await addPanelWorktree(fixture, ".workers/manual-root", "feat/manual");
+    expect(manualRoot).toBeTruthy();
+    // No delegated child rows: both manual roots are roots and both show in all.
+    seedWorkerChildren(fixture, []);
+    const { commands } = loadFilesExtension();
+    const host = mountHost();
+    const running = commands.get("files")?.handler("", ctxFor(repo, host.ui));
+    await waitFor(() => host.mounts.length >= 1, "the scope mount");
+    const step = host.mounts[0]?.component;
+    if (!step) return;
+    step.handleInput("a");
+    await waitFor(() => textOf(step).includes("ordinary-root · feat/ordinary"), "the wider list");
+    const all = textOf(step);
+    expect(all).toContain("ordinary-root · feat/ordinary");
+    expect(all).toContain("manual-root · feat/manual");
     step.handleInput("\u001b");
     await running;
   });

@@ -85,6 +85,29 @@ describe("real Gentle Shell agent names", () => {
     expect(records.every((record) => record.role === "worker")).toBe(true);
   });
 
+  it("isolates any agent whose name contains worker, case-insensitively", async () => {
+    const batch: Array<Record<string, unknown>> = [
+      { agent: "frontend-worker", task: "implement the change" },
+      { agent: "Worker", task: "implement another change" },
+    ];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result).toBeNull();
+    const children = await childOf(session.id);
+    expect(children).toHaveLength(2);
+    expect(children.map((child) => child.kind)).toEqual(["worker", "worker"]);
+    expect(batch[0]?.[WORKSPACE_FIELD]).toBe(children[0]?.path);
+    expect(batch[1]?.[WORKSPACE_FIELD]).toBe(children[1]?.path);
+    const records = h.registry.delegations.list();
+    expect(records).toHaveLength(2);
+    expect(records.every((record) => record.role === "worker")).toBe(true);
+  });
+
   it("keeps gentle-ai-verify untouched with no child workspace or delegation row", async () => {
     const input: Record<string, unknown> = {
       agent: "gentle-ai-verify",
@@ -112,7 +135,6 @@ describe("real Gentle Shell agent names", () => {
       "gentle-ai-review",
       "jd-judge-a",
       "jd-judge-b",
-      "my-worker",
       "an-agent-nobody-declared",
     ];
     for (const agent of agents) {

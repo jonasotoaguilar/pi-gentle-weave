@@ -1,32 +1,31 @@
 /**
- * `worker_reconcile`: the parent's decision surface for a finished worker's retained changes
- * (PRD 7 and 8, S12, S15, S16).
+ * `candidate_changes`: the parent's decision surface for a finished worker's retained changes
+ * (PRD 7 and 8, S20, S22, S26).
  *
- * A managed worker's changes are captured and retained in its own child worktree; nothing is ever
- * applied on its own. This tool is the one place the parent decides: `inspect` reports what is
- * retained, `integrate` applies it at a safe boundary and `discard` drops it. Neither action
- * commits: staging and committing stay the parent's own Git work (S15). Both integrate and discard
- * remove the isolated child worktree once the changeset is settled (S16, S21).
+ * A managed worker's changes are captured and retained in its own isolated child worktree;
+ * nothing is ever applied on its own. This codemode-only tool is the one place the parent decides:
+ * `integrate` applies the retained changes at a safe boundary and `discard` drops them. Neither
+ * action commits: staging and committing stay the parent's own Git work (S15). Both remove the
+ * isolated child worktree once the changeset is settled (S16, S21). The parent reviews the
+ * worktree path directly with ordinary tools.
  *
- * Root only: a session working in a worker or verify worktree is refused, because the decision
- * belongs to the session that owns the parent worktree.
+ * Root parent only: a session working in a worker or verify worktree is refused, and a managed
+ * root may decide only integrations that belong to its own workspace or that it launched.
  */
 
 import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
 import { canonicalPath } from "./lifecycle/env.ts";
 import {
   discardRetained,
-  inspectRetained,
   integrateRetained,
   type RetainedDecisionResult,
-  type RetainedInspection,
 } from "./reconcile/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
-export const RECONCILE_TOOL = "worker_reconcile";
+export const CANDIDATE_CHANGES_TOOL = "candidate_changes";
 
-const ACTIONS = ["inspect", "integrate", "discard"] as const;
-type ReconcileAction = (typeof ACTIONS)[number];
+const ACTIONS = ["integrate", "discard"] as const;
+type CandidateChangesAction = (typeof ACTIONS)[number];
 
 /** Paths named before the rest are summarised as a count. */
 const LISTED_PATHS = 10;
@@ -55,7 +54,7 @@ function requireState(deps: ReconcileToolDeps): RuntimeState {
   const state = deps.state();
   if (state === null) {
     throw new Error(
-      `${RECONCILE_TOOL} is not available: pi-workspaces is not active in this session.`,
+      `${CANDIDATE_CHANGES_TOOL} is not available: pi-workspaces is not active in this session.`,
     );
   }
   return state;
@@ -70,14 +69,36 @@ function requireState(deps: ReconcileToolDeps): RuntimeState {
 async function requireRootSession(state: RuntimeState, integrationId: string): Promise<void> {
   if (state.registry === null) {
     throw new Error(
-      `${RECONCILE_TOOL} needs the pi-workspaces registry, which is not open in this session.`,
+      `${CANDIDATE_CHANGES_TOOL} needs the pi-workspaces registry, which is not open in this session.`,
     );
   }
   if (state.binding.kind === "managed") {
-    if (state.binding.workspace.kind !== "root") {
+    const workspace = state.binding.workspace;
+    if (workspace.kind !== "root") {
       throw new Error(
-        `${RECONCILE_TOOL} is for the root parent only: this session works in a ${state.binding.workspace.kind} worktree (${state.binding.workspace.path}).`,
+        `${CANDIDATE_CHANGES_TOOL} is for the root parent only: this session works in a ${workspace.kind} worktree (${workspace.path}).`,
       );
+    }
+    const integration = state.registry.integrations.get(integrationId);
+    if (integration !== null) {
+      const child =
+        integration.workspaceId === workspace.id
+          ? null
+          : state.registry.workspaces.get(integration.workspaceId);
+      const delegation =
+        integration.delegationId === null
+          ? null
+          : state.registry.delegations.get(integration.delegationId);
+      const belongsToWorkspace =
+        integration.workspaceId === workspace.id ||
+        delegation?.parentWorkspaceId === workspace.id ||
+        child?.parentWorkspaceId === workspace.id;
+      const launchedBySession = delegation?.launchingSessionId === state.sessionId;
+      if (!belongsToWorkspace && !launchedBySession) {
+        throw new Error(
+          `${CANDIDATE_CHANGES_TOOL} belongs to the workspace that owns integration ${integrationId}; this session works in ${workspace.displayName} (${workspace.id}) and did not launch it, so the retained result was left untouched.`,
+        );
+      }
     }
     return;
   }
@@ -108,7 +129,7 @@ async function requireRootSession(state: RuntimeState, integrationId: string): P
     }
     if (delegation !== null) {
       throw new Error(
-        `${RECONCILE_TOOL} belongs to the session that launched this result${
+        `${CANDIDATE_CHANGES_TOOL} belongs to the session that launched this result${
           launchingSessionId === null
             ? " (no launching session was recorded)"
             : ` (${launchingSessionId})`
@@ -117,25 +138,25 @@ async function requireRootSession(state: RuntimeState, integrationId: string): P
     }
   }
   throw new Error(
-    `${RECONCILE_TOOL} runs in a managed root workspace only: this session is ${state.binding.kind}, so the parent decision belongs to the session that owns the worktree.`,
+    `${CANDIDATE_CHANGES_TOOL} runs in a managed root workspace only: this session is ${state.binding.kind}, so the parent decision belongs to the session that owns the worktree.`,
   );
 }
 
-function parseAction(params: Record<string, unknown>): ReconcileAction {
+function parseAction(params: Record<string, unknown>): CandidateChangesAction {
   const action = params.action;
-  if (typeof action !== "string" || !ACTIONS.includes(action as ReconcileAction)) {
+  if (typeof action !== "string" || !ACTIONS.includes(action as CandidateChangesAction)) {
     throw new Error(
-      `${RECONCILE_TOOL} needs an action of ${ACTIONS.join(", ")}; received ${JSON.stringify(action)}.`,
+      `${CANDIDATE_CHANGES_TOOL} needs an action of ${ACTIONS.join(", ")}; received ${JSON.stringify(action)}.`,
     );
   }
-  return action as ReconcileAction;
+  return action as CandidateChangesAction;
 }
 
 function parseId(params: Record<string, unknown>): string {
   const id = params.id;
   if (typeof id !== "string" || id.trim() === "") {
     throw new Error(
-      `${RECONCILE_TOOL} needs the id of the retained integration to decide, e.g. ${RECONCILE_TOOL}({ action: "inspect", id: "<integration id>" }).`,
+      `${CANDIDATE_CHANGES_TOOL} needs the id of the retained integration to decide, e.g. ${CANDIDATE_CHANGES_TOOL}({ action: "integrate", id: "<integration id>" }).`,
     );
   }
   return id.trim();
@@ -143,37 +164,9 @@ function parseId(params: Record<string, unknown>): string {
 
 function paramsOf(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${RECONCILE_TOOL} received no parameters.`);
+    throw new Error(`${CANDIDATE_CHANGES_TOOL} received no parameters.`);
   }
   return value as Record<string, unknown>;
-}
-
-function inspectReport(inspection: RetainedInspection): string {
-  const lines = [
-    `Integration ${inspection.integrationId}: status ${inspection.status}.`,
-    `Child worktree ${inspection.workspacePath ?? "unknown"}: ${inspection.workspacePresent ? "present" : "already removed"}.`,
-    `Changed files: ${pathList(inspection.files.changed, "none")}.`,
-  ];
-  if (inspection.files.conflicts.length > 0) {
-    lines.push(`Conflicting paths: ${pathList(inspection.files.conflicts, "none")}.`);
-  }
-  lines.push(
-    `Retained changeset: ${inspection.retained ? inspection.changesetPath : "no longer retained"}.`,
-    `Applied to the parent worktree: ${inspection.applied ? "yes" : "no"}.`,
-  );
-  if (inspection.recoveryActions.length > 0) {
-    lines.push(`Recovery actions: ${inspection.recoveryActions.join(", ")}.`);
-  }
-  if (
-    inspection.status === "pending" ||
-    inspection.status === "conflict" ||
-    inspection.status === "failed"
-  ) {
-    lines.push(
-      `Decide with ${RECONCILE_TOOL}({ action: "integrate", id: "${inspection.integrationId}" }) or ${RECONCILE_TOOL}({ action: "discard", id: "${inspection.integrationId}" }).`,
-    );
-  }
-  return lines.join("\n");
 }
 
 function decisionReport(decision: RetainedDecisionResult): string {
@@ -215,15 +208,16 @@ function decisionReport(decision: RetainedDecisionResult): string {
 }
 
 /** The tool definition `install()` registers. Kept separate so tests drive it without the host. */
-export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefinition {
+export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolDefinition {
   return {
-    name: RECONCILE_TOOL,
-    label: "Reconcile worker changes",
+    name: CANDIDATE_CHANGES_TOOL,
+    label: "Candidate changes",
     description:
-      "Decide what happens to a finished worker's retained changes. inspect reports the retained changeset, integrate applies it to the parent worktree and discard drops it; integrate never commits, and integrate and discard remove the isolated child worktree once settled. Root parent only.",
-    promptSnippet: "Inspect, integrate or discard a worker's retained changes (worker_reconcile)",
+      "Integrate or discard candidate changes retained in an isolated worker worktree. Actions: integrate (apply to the parent worktree, never commits), discard (drop them). Both remove the isolated worktree. Review the worktree path directly first. Parent only.",
+    exposure: "codemode",
+    promptSnippet: `Integrate or discard candidate changes (${CANDIDATE_CHANGES_TOOL})`,
     promptGuidelines: [
-      `Use ${RECONCILE_TOOL} to decide a finished worker's retained changes; it never commits.`,
+      `Use ${CANDIDATE_CHANGES_TOOL} to integrate or discard candidate changes; it never commits.`,
     ],
     parameters: {
       type: "object",
@@ -244,7 +238,7 @@ export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefiniti
       const integrationId = parseId(input);
       const registry = state.registry;
       if (registry === null) {
-        throw new Error(`${RECONCILE_TOOL} needs the pi-workspaces registry.`);
+        throw new Error(`${CANDIDATE_CHANGES_TOOL} needs the pi-workspaces registry.`);
       }
       await requireRootSession(state, integrationId);
       const options = {
@@ -254,15 +248,6 @@ export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefiniti
         stateDir: state.stateDir,
         lockDir: state.stateDir,
       };
-
-      if (action === "inspect") {
-        const inspection = await inspectRetained({
-          registry,
-          integrationId,
-          stateDir: state.stateDir,
-        });
-        return text(inspectReport(inspection), { integrationId, status: inspection.status });
-      }
 
       // `integrateRetained`/`discardRetained` never commit and never stage for a commit: they
       // publish the retained changeset into the parent worktree and settle the child worktree.

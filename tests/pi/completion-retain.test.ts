@@ -291,21 +291,19 @@ describe("completion retention", () => {
 
     const block = await complete("task-1", "completed");
 
-    expect(block).toContain("worker finished with execution status succeeded");
-    expect(block).toContain(parent.path);
-    expect(block).toContain(child.childPath);
-    expect(block).toContain("added.ts");
-    expect(block).toContain("src.ts");
-    expect(block).toContain("worker_reconcile");
-    expect(block).toContain("integrate never commits");
-    expect(block).toContain("integrate and discard remove the child worktree");
-    expect(block).not.toMatch(/automatic|automatically|safe parent boundary|queued for a safe/i);
-
     const integrations = await integrationFor(child.childWorkspaceId);
     expect(integrations).toHaveLength(1);
     expect(integrations[0]?.status).toBe("pending");
-    expect(block).toContain(integrations[0]?.id ?? "missing integration id");
-
+    const id = integrations[0]?.id ?? "missing integration id";
+    expect(block).toBe(
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+    );
+    expect(block).not.toContain("execution status");
+    expect(block).not.toContain(parent.path);
+    expect(block).not.toContain("added.ts");
+    expect(block).not.toContain("src.ts");
+    expect(block).not.toContain("inspect");
+    expect(block).not.toContain("worker_reconcile");
     const record = await loadChangesetRecord(fixture.stateDir, integrations[0]?.id ?? "");
     expect([...(record?.descriptor.changes.map((change) => change.path) ?? [])].sort()).toEqual([
       "added.ts",
@@ -325,15 +323,16 @@ describe("completion retention", () => {
 
     const content = await backgroundComplete("task-2", "completed", 1_700_000_000_000);
 
-    expect(content).toContain("Subagent worker finished.");
-    expect(content).toContain("worker finished with execution status succeeded");
-    expect(content).toContain(child.childPath);
-    expect(content).toContain("docs.md");
-    expect(content).toContain("worker_reconcile");
-
     const integrations = await integrationFor(child.childWorkspaceId);
     expect(integrations).toHaveLength(1);
     expect(integrations[0]?.status).toBe("pending");
+    const id = integrations[0]?.id ?? "missing integration id";
+    expect(content).toContain("Subagent worker finished.");
+    expect(content).toContain(
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+    );
+    expect(content).not.toContain("execution status");
+    expect(content).not.toContain("docs.md");
     expect(await parentFacts()).toEqual(before);
   });
 
@@ -347,8 +346,10 @@ describe("completion retention", () => {
 
       const block = await complete(`task-${status}`, status);
 
-      expect(block).toContain(`execution status ${status}`);
+      expect(block).toContain("pi-workspaces: candidate changes ");
       expect(block).toContain(child.childPath);
+      expect(block).toContain("candidate_changes");
+      expect(block).not.toContain("execution status");
       const integrations = await integrationFor(child.childWorkspaceId);
       expect(integrations).toHaveLength(1);
       expect(integrations[0]?.status).toBe("pending");
@@ -362,9 +363,10 @@ describe("completion retention", () => {
 
     const block = await complete("task-3", "completed");
 
-    expect(block).toContain("nothing to integrate");
+    expect(block).toContain("no changes to integrate");
     expect(block).toContain(parent.path);
     expect(block).not.toContain("worker_reconcile");
+    expect(block).not.toContain("candidate_changes");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(0);
     expect(existsSync(child.childPath)).toBe(false);
     expect(fixture.registry.workspaces.get(child.childWorkspaceId)?.lifecycle).toBe("archived");
@@ -471,7 +473,7 @@ describe("completion retention", () => {
 
     const block = await complete(`task-strict-${strict}`, "completed");
 
-    expect(block).toContain("worker_reconcile");
+    expect(block).toContain("candidate_changes");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(1);
   });
 });
@@ -495,7 +497,7 @@ describe("continuing a retained worker", () => {
     return { ...child, integrationId: pending.id, eventKey };
   }
 
-  /** The decision options the parent's `worker_reconcile` tool passes for one integration. */
+  /** The decision options the parent's `candidate_changes` tool passes for one integration. */
   function decisionOptions(integrationId: string) {
     return {
       registry: fixture.registry,
@@ -548,10 +550,10 @@ describe("continuing a retained worker", () => {
     return { input: toolInput, result };
   }
 
-  /** Run the `worker_reconcile` tool the way the parent model does. */
+  /** Run the `candidate_changes` tool the way the parent model does. */
   async function reconcile(params: Record<string, unknown>): Promise<string> {
-    const tool = pi.tools.get("worker_reconcile");
-    if (tool === undefined) throw new Error("worker_reconcile is not registered");
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
     const result = await tool.execute(`reconcile-${++counter}`, params, undefined, undefined, ctx);
     return result.content
       .map((item) =>
@@ -853,7 +855,7 @@ describe("continuing a retained worker", () => {
     expect(staleReason).toContain("may have been interrupted");
     expect(staleReason).toContain("nothing was changed");
     expect(staleReason).toContain("Repeat the continuation");
-    expect(staleReason).toContain("worker_reconcile");
+    expect(staleReason).toContain("candidate_changes");
     expect(staleReason).toContain("resolves the mark only when the retained data is still intact");
     expect(staleReason).toContain("child-changed");
     expect(staleReason).not.toContain("settles it");
@@ -1097,7 +1099,7 @@ describe("continuing a retained worker", () => {
     ).toEqual(snapshot);
   });
 
-  it("refuses a continuation whose retained result was discarded through worker_reconcile", async () => {
+  it("refuses a continuation whose retained result was discarded through candidate_changes", async () => {
     await start({ piWorkspaces: { strict: true } });
     const worker = await retainedWorker("task-35");
     const before = executionOf(worker.delegationId);
@@ -1249,7 +1251,7 @@ describe("continuing a retained worker", () => {
     expect(interruptedReason).toContain("may still be running");
     expect(interruptedReason).toContain("may have been interrupted");
     expect(interruptedReason).toContain("Repeat the continuation");
-    expect(interruptedReason).toContain("worker_reconcile");
+    expect(interruptedReason).toContain("candidate_changes");
     expect(interruptedReason).toContain(
       "resolves the mark only when the retained data is still intact",
     );

@@ -66,6 +66,8 @@ export interface WorkspaceRecord {
   kind: WorkspaceKind;
   provenance: Provenance;
   lifecycle: Lifecycle;
+  /** The worktree was closed/removed while its record, ODD and sessions stay listed. */
+  closed?: boolean;
   creationState: CreationState;
   /** Display name; "namingSource" tells where it came from. */
   displayName: string;
