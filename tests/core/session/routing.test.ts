@@ -1,7 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { routeSession } from "../../../lib/session/index.ts";
+import { restoreArchivedWorkspace, routeSession } from "../../../lib/session/index.ts";
 import { git } from "../git/helpers.ts";
 import { setupSession } from "./helpers.ts";
 
@@ -187,6 +187,57 @@ describe("routeSession", () => {
       expect(route.recovery?.kind).toBe("recovered-workspace");
       expect(route.recovery?.revision).toBe(fixture.base);
       expect(route.reason).toContain("archived");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("blocks resuming a closed workspace until it is restored, then binds after restore", async () => {
+    const fixture = await setupSession();
+    try {
+      const workspace = await fixture.addWorkspace({ displayName: "closed-ws" });
+      fixture.associate("session-closed", workspace.id, workspace.path);
+      const { removeWorkspace } = await import("../../../lib/lifecycle/index.ts");
+      await removeWorkspace({
+        workspaceId: workspace.id,
+        registry: fixture.registry,
+        config: fixture.config,
+        lockDir: fixture.stateDir,
+      });
+
+      const blocked = await routeSession({
+        sessionId: "session-closed",
+        sessionCwd: fixture.repo,
+        repoPath: fixture.repo,
+        registry: fixture.registry,
+        config: fixture.config,
+      });
+      expect(blocked.action).toBe("blocked");
+      expect(blocked.requiresConfirmation).toBe(true);
+      expect(blocked.reason).toContain("closed");
+      expect(blocked.reason).toContain("restore");
+      expect(fixture.registry.associations.currentWorkspaceForSession("session-closed")).toBe(
+        workspace.id,
+      );
+
+      const restored = await restoreArchivedWorkspace({
+        workspaceId: workspace.id,
+        repoPath: fixture.repo,
+        registry: fixture.registry,
+        config: fixture.config,
+        lockDir: fixture.stateDir,
+      });
+      expect(restored.restored).toBe(true);
+
+      const bound = await routeSession({
+        sessionId: "session-closed",
+        sessionCwd: fixture.repo,
+        repoPath: fixture.repo,
+        registry: fixture.registry,
+        config: fixture.config,
+      });
+      expect(bound.action).toBe("bound");
+      expect(bound.workspaceId).toBe(workspace.id);
     } finally {
       await fixture.cleanup();
     }

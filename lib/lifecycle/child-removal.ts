@@ -49,6 +49,12 @@ export interface RemoveChildWorkspaceOptions extends LifecycleContext {
    */
   expectedTreeHash?: string | null;
   reason?: string | null;
+  /** Force removal: discard dirty/candidate state even with live delegation/lease blockers. */
+  force?: boolean;
+  /** Explicit discard acknowledgement (combined with acknowledgeUniqueCommits means force). */
+  discardDirty?: boolean;
+  /** Explicit unique-commit acknowledgement (combined with discardDirty means force). */
+  acknowledgeUniqueCommits?: boolean;
 }
 
 export interface ChildRemovalResult {
@@ -66,6 +72,24 @@ export interface ChildRemovalResult {
 /** The private ref `createChildWorkspace` pins the child's base snapshot on. */
 export function childSnapshotRef(workspaceId: WorkspaceId): string {
   return `refs/pi-workspaces/snapshots/${workspaceId}`;
+}
+
+/** Mark every still-open retained integration of a force-removed child as discarded. */
+export function discardOutstandingIntegrations(
+  registry: LifecycleContext["registry"],
+  workspaceId: WorkspaceId,
+): void {
+  const open = new Set(["pending", "integrating", "conflict", "failed"]);
+  for (const integration of registry.integrations.listForWorkspace(workspaceId)) {
+    if (!open.has(integration.status)) continue;
+    registry.integrations.setStatus(integration.id, "discarded");
+    if (integration.delegationId !== null) {
+      const delegation = registry.delegations.get(integration.delegationId);
+      if (delegation !== null && open.has(delegation.integrationStatus)) {
+        registry.delegations.setIntegrationStatus(delegation.id, "discarded");
+      }
+    }
+  }
 }
 
 function associationsFor(env: LifecycleEnv, workspaceId: WorkspaceId): SessionAssociation[] {
@@ -205,19 +229,26 @@ export async function removeChildWorkspace(
   const repository = requireRepository(env, workspace.repositoryId);
   const locks = acquireLocks(env, parentWorkspaceId, repository.id);
   try {
-    return await removeChildLocked(env, repository, workspace, options);
+    return await removeChildWorkspaceLocked(env, repository, workspace, options);
   } finally {
     releaseAll(locks);
   }
 }
 
-async function removeChildLocked(
+/**
+ * Remove a child while the caller already holds the parent and repository locks. Used both by the
+ * public child removal and by force-closing a root workspace that cascades its children.
+ */
+export async function removeChildWorkspaceLocked(
   env: LifecycleEnv,
   repository: RepositoryRecord,
   workspace: WorkspaceRecord,
-  options: RemoveChildWorkspaceOptions,
+  options: Omit<RemoveChildWorkspaceOptions, keyof LifecycleContext>,
 ): Promise<ChildRemovalResult> {
   const started = env.now();
+  const force =
+    options.force === true ||
+    (options.discardDirty === true && options.acknowledgeUniqueCommits === true);
   const primaryPath = await canonicalPath(repository.primaryPath);
   const workspacePath = await canonicalPath(workspace.path);
   if (workspacePath === primaryPath) {
@@ -225,17 +256,21 @@ async function removeChildLocked(
   }
 
   const present = await pathExists(workspace.path);
-  const blockers: WorkspaceBlocker[] = [];
-  const lease = leaseBlocker(env, workspace.id);
-  if (lease !== null) blockers.push(lease);
-  blockers.push(...liveDelegationBlockers(env, workspace.id));
-  if (blockers.length > 0) throw new WorkspaceBlockedError(workspace.id, blockers);
+  if (!force) {
+    const blockers: WorkspaceBlocker[] = [];
+    const lease = leaseBlocker(env, workspace.id);
+    if (lease !== null) blockers.push(lease);
+    blockers.push(...liveDelegationBlockers(env, workspace.id));
+    if (blockers.length > 0) throw new WorkspaceBlockedError(workspace.id, blockers);
+  }
 
   let state: WorkState | null = null;
   if (present) {
-    const expected = await expectedTreeFor(env, workspace, options.expectedTreeHash ?? null);
-    const changed = await currentTreeBlockers(workspace, expected);
-    if (changed.length > 0) throw new WorkspaceBlockedError(workspace.id, changed);
+    if (!force) {
+      const expected = await expectedTreeFor(env, workspace, options.expectedTreeHash ?? null);
+      const changed = await currentTreeBlockers(workspace, expected);
+      if (changed.length > 0) throw new WorkspaceBlockedError(workspace.id, changed);
+    }
     state = await collectWorkState(env.git, workspace.path, workspace.baseRevision);
   }
 
@@ -288,11 +323,17 @@ async function removeChildLocked(
     let removedPath: string | null = null;
     if (present) {
       if (state !== null) await discardWorktreeState(env.git, workspace.path, state);
-      // Supported, non-force worktree removal; the worktree list is never pruned broadly.
-      await env.git.removeWorktree(repository.primaryPath, workspace.path);
+      // Force removes any remaining ignored/candidate files; the worktree list is never pruned.
+      await env.git.removeWorktree(
+        repository.primaryPath,
+        workspace.path,
+        force ? { force: true } : undefined,
+      );
       removedPath = workspace.path;
     }
     const deletedRef = await deleteSnapshotRef(env, repository, snapshotRef);
+    discardOutstandingIntegrations(env.registry, workspace.id);
+    env.registry.workspaces.setClosed(workspace.id, true);
     const archived = env.registry.workspaces.setLifecycle(workspace.id, "archived");
     env.registry.journal.complete(journalId, {
       workspaceId: workspace.id,

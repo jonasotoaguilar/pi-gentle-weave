@@ -131,6 +131,15 @@ describe("verify stays untouched", () => {
     expect(children).toHaveLength(1);
     expect(children[0]?.kind).toBe("worker");
     expect(workerInput.workspace_root).toBe(children[0]?.path);
+    // The isolated worker worktree is registered with Gentle Shell for this session.
+    expect(pi.entries).toContainEqual({
+      type: "gentle-pi.session-worktree/v1",
+      data: { sessionId: "session-1", root: children[0]?.path, evidence: "pi-workspaces" },
+    });
+    expect(pi.emitted).toContainEqual({
+      name: "gentle-pi:session-worktree-changed",
+      data: { sessionId: "session-1" },
+    });
   });
 
   it("forwards a worker child workspace_root untouched when verify names it", async () => {
@@ -264,7 +273,8 @@ describe("worker reuse of an existing isolated worktree", () => {
     await writeFileAt(child.path, "follow.ts", "follow-up change\n");
     const block = blockText(await complete("follow-worker", "task-follow", "completed"));
 
-    expect(block).toContain(`Work done in ${child.path}.`);
+    expect(block).toContain(`in isolated worktree ${child.path}`);
+    expect(block).toContain("candidate_changes");
     const integrations = h.registry.integrations.listForWorkspace(child.id);
     const own = integrations.filter(
       (integration) => integration.delegationId === followDelegation.id,
@@ -308,15 +318,14 @@ describe("mode-aware completion text", () => {
     expect(content[0]).toEqual({ type: "text", text: "Subagent finished." });
     expect(content.slice(0, -1)).toEqual([{ type: "text", text: "Subagent finished." }]);
     const block = blockText(result);
-    expect(block).toContain("pi-workspaces: the worker finished");
     const integration = h.registry.integrations.listForWorkspace(child.id)[0];
     const id = integration?.id ?? "missing integration id";
 
-    expect(block).toContain(
-      `Work done in ${child.path}. Review it with worker_reconcile inspect, then verify it and discard or integrate it with worker_reconcile id ${id}.`,
+    expect(block).toBe(
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
     );
-    expect(block).toContain("integrate never commits");
-    expect(block).toContain("integrate and discard remove the child worktree");
+    expect(block).not.toContain("inspect");
+    expect(block).not.toContain("Work done in");
   });
 
   it("puts the isolated-worker completion on the background gentle-agents.result message", async () => {
@@ -344,7 +353,7 @@ describe("mode-aware completion text", () => {
       ctx,
     );
     expect(blockText(ack)).toContain(`isolated worktree: ${child.path}`);
-    expect(blockText(ack)).not.toContain("Work done in");
+    expect(blockText(ack)).not.toContain("candidate changes");
 
     await writeFileAt(child.path, "src.ts", "background change\n");
     const result = await pi.fire(
@@ -368,9 +377,8 @@ describe("mode-aware completion text", () => {
 
     expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(
-      `Work done in ${child.path}. Review it with worker_reconcile inspect, then verify it and discard or integrate it with worker_reconcile id ${id}.`,
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
     );
-    expect(content).toContain("integrate never commits");
-    expect(content).toContain("integrate and discard remove the child worktree");
+    expect(content).not.toContain("inspect");
   });
 });

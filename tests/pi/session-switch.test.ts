@@ -3,7 +3,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { archiveWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import {
+  archiveWorkspace,
+  createRootWorkspace,
+  removeWorkspace,
+} from "../../lib/lifecycle/index.ts";
 import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import { resumeConversation, startConversationInWorkspace } from "../../lib/routing.ts";
 import type { RuntimeState } from "../../lib/runtime.ts";
@@ -142,6 +146,26 @@ describe("starting a conversation in a managed workspace", () => {
       reason: "test",
     });
     expect(archived.lifecycle).toBe("archived");
+    const refused = await startConversationInWorkspace({
+      state,
+      ctx,
+      workspaceId: target.id,
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toContain("restore it");
+    expect(ctx.switches).toEqual([]);
+  });
+
+  it("refuses to start a conversation in a closed workspace until it is restored", async () => {
+    const { ctx, state } = await startSession();
+    await removeWorkspace({
+      registry: fixture.registry,
+      config: state.config,
+      lockDir: fixture.stateDir,
+      workspaceId: target.id,
+    });
+    expect(fixture.registry.workspaces.get(target.id)?.closed).toBe(true);
+
     const refused = await startConversationInWorkspace({
       state,
       ctx,

@@ -7,9 +7,38 @@
  * condition.
  */
 
-export { leaseBlocker } from "./blockers.ts";
+export type {
+  WorkspaceOddReadOptions,
+  WorkspaceTag,
+  WorkspaceTagCounts,
+  WorkspaceTagOptions,
+  WorkspaceTagState,
+} from "../odd/index.ts";
+export {
+  allTasksDone,
+  computeWorkspaceTags,
+  countWorkspaceTags,
+  primaryTagState,
+  progressAllTasksDone,
+  readWorkspaceOdd,
+  tagState,
+  workspaceFinished,
+  workspaceOddPath,
+  workspaceTags,
+} from "../odd/index.ts";
+export type { BlockerOptions } from "./blockers.ts";
+export {
+  isActiveChild,
+  leaseBlocker,
+  structuralBlockers,
+  UNSETTLED_INTEGRATION_STATUSES,
+} from "./blockers.ts";
 export type { ChildRemovalResult, RemoveChildWorkspaceOptions } from "./child-removal.ts";
-export { childSnapshotRef, removeChildWorkspace } from "./child-removal.ts";
+export {
+  childSnapshotRef,
+  discardOutstandingIntegrations,
+  removeChildWorkspace,
+} from "./child-removal.ts";
 export type { ChildCapacity } from "./create.ts";
 export {
   childCapacity,
@@ -41,7 +70,22 @@ export {
   externalWorktrees,
   reconcileOnStartup,
 } from "./reconcile.ts";
-export { archiveWorkspace, removeWorkspace } from "./removal.ts";
+export type {
+  CloseWorkspaceResult,
+  InspectWorkspaceLossInput,
+  RemoveWorkspaceOptions,
+  WorkspaceLossReport,
+} from "./removal.ts";
+export {
+  archiveWorkspace,
+  closeWorkspace,
+  forceCloseWorkspace,
+  inspectWorkspaceLoss,
+  removeWorkspace,
+  workspaceLossReport,
+} from "./removal.ts";
+export type { ReopenPresentWorkspaceInput } from "./restore.ts";
+export { reopenPresentWorkspace } from "./restore.ts";
 export type { SubWorkspaceOptions } from "./sub-workspace.ts";
 export { carriesOdd, createSubWorkspace, subWorkspaceName } from "./sub-workspace.ts";
 // Short transition names used by the specification.

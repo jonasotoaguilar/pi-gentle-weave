@@ -91,8 +91,10 @@ describe("routeOddWrite from the primary checkout", () => {
     const note = result && "note" in result ? (result.note ?? "") : "";
     expect(note).toContain(join(workspace.path, "odd/tasks/my-feature.md"));
     expect(note).toContain("my-feature");
-    expect(note).toContain("ODD worktree ready at");
+    expect(note).toContain("ODD worktree created at");
     expect(note).toContain("work on the ODD in that worktree");
+    expect(state.leases.has(workspace.id)).toBe(true);
+    expect(getLease(workspace.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("session-1");
 
     await realWrite(input as { path: string; content?: string });
     expect(await readFile(join(workspace.path, "odd/tasks/my-feature.md"), "utf8")).toBe(
@@ -175,9 +177,67 @@ describe("routeOddWrite from the primary checkout", () => {
     // The session is not moved: the worktree joins its workspaces instead.
     expect(state.pendingMove).toBeNull();
     expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(workspace.id);
-    const note = state.toolNotes.get("call-4") ?? "";
-    expect(note).toContain(target);
-    expect(note).toContain("work on the ODD in that worktree");
+    // No redirect happened, so no note is emitted; the workspace gets a writer lease.
+    expect(state.toolNotes.get("call-4")).toBeUndefined();
+    expect(state.leases.has(workspace.id)).toBe(true);
+    expect(getLease(workspace.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("session-1");
+  });
+
+  it("rule 3: blocks a write into an archived managed workspace with a restore reason and takes no lease", async () => {
+    const workspace = await createRootWorkspace({ ...h.context(), name: "archived-work" });
+    h.registry.workspaces.setLifecycle(workspace.id, "archived");
+    const state = await primaryState();
+    const target = join(workspace.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-archived-enter",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("must be restored from /workspace");
+      expect(result.reason).toContain("archived");
+    }
+    expect(input.path).toBe(target);
+    expect(state.leases.has(workspace.id)).toBe(false);
+  });
+
+  it("rule 3: blocks a write into a managed workspace leased by another live session", async () => {
+    const workspace = await createRootWorkspace({ ...h.context(), name: "busy-work" });
+    acquireLease(
+      workspace.id,
+      {
+        sessionId: "holder-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    const state = await primaryState();
+    const target = join(workspace.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-busy-enter",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("holder-session");
+      expect(result.reason).toContain("being worked in another session");
+    }
+    expect(state.leases.has(workspace.id)).toBe(false);
   });
 
   it("rule 5: blocks when the target lease is held by another live session, naming the holder and never rewriting", async () => {
@@ -434,10 +494,77 @@ describe("routeOddWrite in a bound home workspace", () => {
     );
     expect(pi.entries).toHaveLength(1);
     expect(pi.entries[0]?.data).toMatchObject({ root: other.workspace.path });
-    const note = state.toolNotes.get("call-other") ?? "";
-    expect(note).toContain(target);
-    expect(note).toContain("registered");
-    expect(note).not.toContain("work on the ODD in that worktree");
+    expect(state.toolNotes.get("call-other")).toBeUndefined();
+  });
+
+  it("rule 4: a non-ODD write by absolute path into another managed workspace takes a lease and registers without a note", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const other = await createRootWorkspace({ ...h.context(), name: "other-work" });
+    const repo = await repository();
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home.workspace },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+    const pi = host();
+    const target = join(other.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-other-file",
+      cwd: home.workspace.path,
+      host: pi,
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(input.path).toBe(target);
+    expect(state.leases.has(other.id)).toBe(true);
+    expect(getLease(other.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("session-1");
+    expect(pi.entries).toHaveLength(1);
+    expect(pi.entries[0]?.data).toMatchObject({ root: other.path });
+    expect(state.toolNotes.get("call-other-file")).toBeUndefined();
+  });
+
+  it("rule 4: an archived workspace written from home blocks with a restore reason and takes no lease", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const other = await createRootWorkspace({ ...h.context(), name: "gone-work" });
+    h.registry.workspaces.setLifecycle(other.id, "archived");
+    const repo = await repository();
+    const state = runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home.workspace },
+      registry: h.registry,
+      repository: repo,
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[home.workspace.id, 1]]),
+    });
+    const target = join(other.path, "src", "file.ts");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-gone-file",
+      cwd: home.workspace.path,
+      host: host(),
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("must be restored from /workspace");
+    }
+    expect(state.leases.has(other.id)).toBe(false);
   });
 
   it("rules 4+5: an ODD owned by another workspace whose lease is live-held blocks naming the holder", async () => {

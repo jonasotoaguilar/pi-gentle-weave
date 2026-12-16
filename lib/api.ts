@@ -174,10 +174,21 @@ export interface PiBeforeAgentStartResult {
   };
 }
 
+export type PiToolExposure = "direct" | "model-only" | "codemode" | "deferred" | "hidden";
+
+export interface PiToolNamespace {
+  name: string;
+  aliases?: readonly string[];
+  description?: string;
+  instructions?: string;
+}
+
 export interface PiToolInfo {
   name: string;
   description?: string;
   parameters?: unknown;
+  exposure?: PiToolExposure;
+  namespace?: PiToolNamespace;
 }
 
 /** What a custom tool hands back to the model (docs/extensions.md#custom-tools). */
@@ -192,6 +203,10 @@ export interface PiToolDefinition {
   name: string;
   label?: string;
   description: string;
+  /** How the model reaches the tool (`codemode` keeps it out of top-level declarations). */
+  exposure?: PiToolExposure;
+  /** Optional namespace grouping for codemode tool listing. */
+  namespace?: PiToolNamespace;
   /** One-line entry in the default system prompt's `<tools>` section. */
   promptSnippet?: string;
   /** Bullets appended to `<rules>`; each one must name its tool. */

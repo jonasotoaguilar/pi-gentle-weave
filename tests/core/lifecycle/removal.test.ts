@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   archiveWorkspace,
@@ -7,7 +9,7 @@ import {
   removeWorkspace,
 } from "../../../lib/lifecycle/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "../../../lib/registry/index.ts";
-import { commitAll, tryGit, writeFileAt } from "../git/helpers.ts";
+import { commitAll, git, tryGit, writeFileAt } from "../git/helpers.ts";
 import { blockerCodes, type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -85,10 +87,11 @@ describe("removeWorkspace", () => {
     expect(existsSync(workspace.path)).toBe(false);
     expect(result.branch).toBe(branch);
     expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
-    // The conversation survives; its association to the removed worktree does not, so it falls
-    // back to the project's primary checkout row.
-    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(0);
-    expect(h.registry.associations.currentWorkspaceForSession(session.id)).toBeNull();
+    expect(h.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+    // The conversation and its association survive under the closed workspace; it never falls
+    // back to the primary checkout.
+    expect(h.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    expect(h.registry.associations.currentWorkspaceForSession(session.id)).toBe(workspace.id);
     expect(h.registry.sessions.get(session.id)?.name).toBe("Kept conversation");
     expect(await tryGit(h.repo, ["rev-parse", "--verify", `refs/heads/${branch}`])).not.toBeNull();
     expect(h.registry.journal.list({ operation: "workspace_tombstone" })).toHaveLength(1);
@@ -97,7 +100,7 @@ describe("removeWorkspace", () => {
     );
   });
 
-  it("drops only the removed worktree's association and leaves the rest of the session's alone", async () => {
+  it("preserves every session association when worktrees are removed", async () => {
     const first = await createRootWorkspace(h.context());
     const second = await createRootWorkspace(h.context());
     h.registry.sessions.upsert({
@@ -115,15 +118,16 @@ describe("removeWorkspace", () => {
 
     await removeWorkspace(h.context({ workspaceId: first.id }));
 
-    // The session still belongs to the other worktree: it is not sent back to the primary checkout.
-    expect(h.registry.associations.listForWorkspace(first.id)).toHaveLength(0);
+    expect(h.registry.associations.listForWorkspace(first.id)).toHaveLength(1);
     expect(h.registry.associations.listForWorkspace(second.id)).toHaveLength(1);
     expect(h.registry.associations.currentWorkspaceForSession("session-multi")).toBe(second.id);
 
     await removeWorkspace(h.context({ workspaceId: second.id }));
 
-    // With no worktree left, the conversation falls back to the project's primary checkout.
-    expect(h.registry.associations.currentWorkspaceForSession("session-multi")).toBeNull();
+    // Closing both worktrees never moves the conversation to the primary checkout.
+    expect(h.registry.associations.listForWorkspace(first.id)).toHaveLength(1);
+    expect(h.registry.associations.listForWorkspace(second.id)).toHaveLength(1);
+    expect(h.registry.associations.currentWorkspaceForSession("session-multi")).toBe(second.id);
     expect(h.registry.sessions.get("session-multi")).not.toBeNull();
   });
 
@@ -233,5 +237,104 @@ describe("removeWorkspace", () => {
     expect(first.removedPath).toBe(workspace.path);
     expect(second.removedPath).toBeNull();
     expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    expect(h.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+  });
+
+  it("refuses a moved/replaced root before cascading child removals", async () => {
+    const workspace = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+    });
+    const child = await createChildWorkspace(
+      h.context({ parentWorkspaceId: workspace.id, role: "worker", delegationId: delegation.id }),
+    );
+    if (child === null) throw new Error("child was not created");
+    await writeFileAt(child.path, "dirty.txt", "child work\n");
+
+    await git(h.repo, ["worktree", "move", workspace.path, `${workspace.path}-moved`]);
+    await mkdir(workspace.path, { recursive: true });
+
+    const codes = await blockerCodes(
+      removeWorkspace(
+        h.context({
+          workspaceId: workspace.id,
+          force: true,
+          discardDirty: true,
+          acknowledgeUniqueCommits: true,
+        }),
+      ),
+    );
+
+    expect(codes).toContain("unknown-worktree");
+    expect(existsSync(join(child.path, "dirty.txt"))).toBe(true);
+    expect(h.registry.workspaces.get(child.id)?.lifecycle).not.toBe("archived");
+    expect(h.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("refuses to force-close when the old path was replaced by a different linked worktree", async () => {
+    const workspace = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+    });
+    const child = await createChildWorkspace(
+      h.context({ parentWorkspaceId: workspace.id, role: "worker", delegationId: delegation.id }),
+    );
+    if (child === null) throw new Error("child was not created");
+    await writeFileAt(child.path, "dirty.txt", "child work\n");
+
+    await git(h.repo, ["worktree", "move", workspace.path, `${workspace.path}-moved`]);
+    await git(h.repo, ["worktree", "add", "-q", "-b", "replacement", workspace.path]);
+    await writeFileAt(workspace.path, "replacement.txt", "replacement\n");
+
+    const codes = await blockerCodes(
+      removeWorkspace(
+        h.context({
+          workspaceId: workspace.id,
+          force: true,
+          discardDirty: true,
+          acknowledgeUniqueCommits: true,
+        }),
+      ),
+    );
+
+    expect(codes).toContain("unknown-worktree");
+    expect(existsSync(join(workspace.path, "replacement.txt"))).toBe(true);
+    expect(existsSync(join(child.path, "dirty.txt"))).toBe(true);
+    expect(h.registry.workspaces.get(child.id)?.lifecycle).not.toBe("archived");
+    expect(h.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("force-closes a dirty workspace with active children and pending integrations", async () => {
+    const workspace = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+    });
+    const child = await createChildWorkspace(
+      h.context({ parentWorkspaceId: workspace.id, role: "worker", delegationId: delegation.id }),
+    );
+    if (child === null) throw new Error("child was not created");
+    h.registry.integrations.create({ workspaceId: child.id, status: "pending" });
+    await commitAll(workspace.path, "unique work");
+    await writeFileAt(workspace.path, "draft.txt", "uncommitted\n");
+    const branch = String(workspace.branch);
+
+    const result = await removeWorkspace(
+      h.context({
+        workspaceId: workspace.id,
+        force: true,
+        discardDirty: true,
+        acknowledgeUniqueCommits: true,
+      }),
+    );
+
+    expect(result.removedPath).toBe(workspace.path);
+    expect(result.removedChildren).toEqual([child.id]);
+    expect(result.workspace.closed).toBe(true);
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(existsSync(child.path)).toBe(false);
+    expect(await tryGit(h.repo, ["rev-parse", "--verify", `refs/heads/${branch}`])).not.toBeNull();
   });
 });

@@ -12,12 +12,18 @@ export function isActiveChild(workspace: WorkspaceRecord): boolean {
   );
 }
 
+/** Integration states that still hold a retained result or decision open. */
+export const UNSETTLED_INTEGRATION_STATUSES: ReadonlySet<string> = new Set([
+  "pending",
+  "integrating",
+  "conflict",
+  "failed",
+]);
+
 function pendingIntegrationCount(env: LifecycleEnv, workspaceId: WorkspaceId): number {
   return env.registry.integrations
     .listForWorkspace(workspaceId)
-    .filter(
-      (integration) => integration.status === "pending" || integration.status === "integrating",
-    ).length;
+    .filter((integration) => UNSETTLED_INTEGRATION_STATUSES.has(integration.status)).length;
 }
 
 /** Whether a live lease, or one whose liveness cannot be verified, owns the workspace. */
@@ -59,6 +65,10 @@ export function hasUnresolvedReconciliation(
 export interface BlockerOptions {
   /** Skip the workspace's own pending move (the relocation that resolves it). */
   ignorePendingMove?: boolean;
+  /** Force close cascades and force-removes the children instead of blocking on them. */
+  ignoreActiveChildren?: boolean;
+  /** Force close discards retained integrations instead of leaving them pending. */
+  ignorePendingIntegrations?: boolean;
 }
 
 /**
@@ -86,7 +96,7 @@ export function structuralBlockers(
   const children = env.registry.workspaces
     .list({ parentWorkspaceId: workspace.id })
     .filter(isActiveChild);
-  if (children.length > 0) {
+  if (!options.ignoreActiveChildren && children.length > 0) {
     blockers.push({
       code: "active-children",
       detail: `${children.length} active child workspace(s)`,
@@ -94,10 +104,10 @@ export function structuralBlockers(
   }
 
   const integrations = pendingIntegrationCount(env, workspace.id);
-  if (integrations > 0) {
+  if (!options.ignorePendingIntegrations && integrations > 0) {
     blockers.push({
       code: "pending-integration",
-      detail: `${integrations} pending or integrating integration(s)`,
+      detail: `${integrations} pending or undecided integration(s)`,
     });
   }
 

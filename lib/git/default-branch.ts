@@ -37,6 +37,33 @@ export async function principalBranchName(
   return name === "" ? null : name;
 }
 
+/** Whether a local branch ref exists. */
+async function localBranchExists(repoPath: string, branch: string): Promise<boolean> {
+  const result = await runGit(
+    repoPath,
+    ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+    { allowFailure: true },
+  );
+  return result.code === 0;
+}
+
+/**
+ * The local principal branch name: the default branch with any remote prefix stripped when that
+ * local branch exists, otherwise local `main`, then local `master`. Null when none exists, so a
+ * caller that requires local proof never falls back to a remote-only ref.
+ */
+export async function localPrincipalBranch(
+  repoPath: string,
+  config?: DefaultBranchConfig | null,
+): Promise<string | null> {
+  const principal = await principalBranchName(repoPath, config);
+  if (principal !== null && (await localBranchExists(repoPath, principal))) return principal;
+  for (const candidate of ["main", "master"] as const) {
+    if (await localBranchExists(repoPath, candidate)) return candidate;
+  }
+  return null;
+}
+
 /**
  * The ref a new ODD workspace is born from, in order: the configured
  * `naming.baseRef` when set, the branch `refs/remotes/origin/HEAD` points to

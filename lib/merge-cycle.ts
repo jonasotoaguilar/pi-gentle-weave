@@ -7,20 +7,27 @@
  * 1. `git fetch --prune` on the primary checkout, best effort.
  * 2. Fast-forward only: if the primary checkout is on its principal branch and clean, it is
  *    fast-forwarded to the fetched ref. A diverged or dirty checkout is left exactly as it is.
- * 3. Every active worktree of the project whose branch is contained in that ref (the only local
- *    proof a branch is merged) and whose tree is clean, with no live writer lease and not the bound
- *    workspace, is removed through the guarded lifecycle removal. Its branch and its conversations
- *    stay.
+ * 3. Every active root workspace of the project is considered for auto-close only when all hold:
+ *    its actual worktree HEAD changes are already in LOCAL `main` (ancestry or merge-tree tree
+ *    equality for squash/rebase merges), its associated ODD exists and has every task done, and
+ *    every safety guard passes (not bound/current, no live lease or agent-status, clean tree and no
+ *    unbacked ignored artifacts, no active children, no pending/integrating/conflict/failed
+ *    integrations, no pending move or reconciliation, provenance not external/unmanaged/primary).
  *
- * Nothing here guesses: a branch Git cannot prove merged is never retired, and elapsed time is
- * never used as evidence.
+ * Nothing here guesses: elapsed time is never evidence, and a close keeps the branch, the ODD
+ * record and all session associations.
  */
 
-import { defaultBranchRef } from "./git/default-branch.ts";
+import { type AgentStatusEntry, listAgentStatusEntries } from "./agent-status.ts";
+import { defaultBranchRef, localPrincipalBranch } from "./git/default-branch.ts";
 import { runGit } from "./git/runner.ts";
-import { statusFacts } from "./git/status.ts";
+import { isActiveChild, UNSETTLED_INTEGRATION_STATUSES } from "./lifecycle/blockers.ts";
+import { canonicalPath } from "./lifecycle/env.ts";
+import { defaultGitOps } from "./lifecycle/gitops.ts";
 import { removeWorkspace } from "./lifecycle/removal.ts";
-import { getLease, isOwnerAlive } from "./registry/index.ts";
+import { collectWorkState } from "./lifecycle/workstate.ts";
+import { workspaceFinished } from "./odd/index.ts";
+import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 /** How long one project's check is reused before another session may run it again. */
@@ -50,6 +57,10 @@ export interface RunMergeCycleInput {
   /** Contact the remote (fetch) before comparing. The start check runs without it. */
   fetch?: boolean;
   now?: () => number;
+  /** Injected agent-status entries; production reads the config home. */
+  agentStatus?: ReadonlyMap<string, AgentStatusEntry> | readonly AgentStatusEntry[];
+  /** Config home used when reading agent-status from disk. */
+  configHome?: string;
 }
 
 /** Run the cycle for this session's project, at most once per TTL across every session on it. */
@@ -72,7 +83,13 @@ export async function maybeRunMergeCycle(
   if (window.inflight !== null) return await window.inflight;
   if (input.force !== true && now() - window.lastCheck < TTL_MS) return null;
   window.lastCheck = now();
-  const run = runMergeCycle(state, input.fetch !== false).finally(() => {
+  const run = runMergeCycle(
+    state,
+    input.fetch !== false,
+    now(),
+    input.agentStatus,
+    input.configHome,
+  ).finally(() => {
     window.inflight = null;
   });
   window.inflight = run;
@@ -87,7 +104,13 @@ export function releaseMergeCycle(repositoryPath: string, sessionId: string): vo
   if (window.sessions.size === 0) windows.delete(repositoryPath);
 }
 
-async function runMergeCycle(state: RuntimeState, fetch: boolean): Promise<MergeCycleOutcome> {
+async function runMergeCycle(
+  state: RuntimeState,
+  fetch: boolean,
+  at: number,
+  injectedStatus: RunMergeCycleInput["agentStatus"],
+  configHome: string | undefined,
+): Promise<MergeCycleOutcome> {
   const repository = state.repository;
   const registry = state.registry;
   const outcome: MergeCycleOutcome = { fetched: false, fastForwarded: false, removed: [] };
@@ -99,40 +122,59 @@ async function runMergeCycle(state: RuntimeState, fetch: boolean): Promise<Merge
     outcome.fetched = fetched.code === 0;
   }
 
-  const base = await defaultBranchRef(primary, state.config).catch(() => null);
-  if (base === null) return outcome;
-  // The local branch name the base ref points at (`origin/main` and `main` are the same branch).
-  const principal = base.includes("/") ? base.slice(base.lastIndexOf("/") + 1) : base;
-
-  outcome.fastForwarded = await fastForwardPrimary(primary, principal, base);
+  const localMain = await localPrincipalBranch(primary, state.config).catch(() => null);
+  if (localMain === null) return outcome;
+  const baseRef = await defaultBranchRef(primary, state.config).catch(() => localMain);
+  outcome.fastForwarded = await fastForwardPrimary(primary, localMain, baseRef);
+  const localMainRef = `refs/heads/${localMain}`;
 
   const currentId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  const associatedId = registry.associations.currentWorkspaceForSession(state.sessionId);
+  const statusEntries =
+    injectedStatus === undefined
+      ? listAgentStatusEntries({
+          ...(configHome === undefined ? {} : { configHome }),
+          now: at,
+        })
+      : Array.isArray(injectedStatus)
+        ? injectedStatus
+        : [...injectedStatus.values()];
   const roots = registry.workspaces
     .list({ repositoryId: repository.id, kind: "root" })
-    .filter((workspace) => workspace.lifecycle === "active");
+    .filter(
+      (workspace) => workspace.creationState === "created" && workspace.lifecycle === "active",
+    );
 
   // The read-only probes run a few at a time: one git process after another added up to a
   // visible pause on a project with many worktrees. Removals stay serial, because each takes the
   // repository's lifecycle lock.
   const retired = await mapLimit(roots, PROBE_CONCURRENCY, async (workspace) => {
-    if (workspace.id === currentId) return null;
+    if (workspace.id === currentId || workspace.id === associatedId) return null;
+    if (workspace.provenance === "external") return null;
+    if ((await canonicalPath(workspace.path)) === (await canonicalPath(primary))) return null;
+    if (workspace.pendingMove !== null) return null;
     if (leaseIsAlive(workspace.id, registry.dbPath)) return null;
+    if (await agentStatusIsLive(workspace.path, statusEntries)) return null;
+    if (registry.workspaces.list({ parentWorkspaceId: workspace.id }).some(isActiveChild)) {
+      return null;
+    }
+    if (hasOutstandingIntegrations(registry, workspace)) return null;
     // A worktree born from the base and never worked in has its tip at the base commit: it is
     // trivially an ancestor of main and has no work to retire. Skip it.
     const head = await runGit(workspace.path, ["rev-parse", "HEAD"], { allowFailure: true });
     if (head.code !== 0) return null;
     if (workspace.baseRevision !== null && head.stdout.trim() === workspace.baseRevision)
       return null;
-    const merged = await runGit(workspace.path, ["merge-base", "--is-ancestor", "HEAD", base], {
-      allowFailure: true,
-    });
-    if (merged.code !== 0) return null;
     try {
-      const facts = await statusFacts(workspace.path);
-      if (facts.dirty || facts.untracked || facts.conflicted) return null;
+      const facts = await collectWorkState(defaultGitOps, workspace.path, workspace.baseRevision);
+      if (facts.dirty || facts.untracked || facts.conflicted || facts.notBackedUp.length > 0) {
+        return null;
+      }
     } catch {
       return null;
     }
+    if (!(await workspaceFinished(workspace, { repositoryPath: primary }))) return null;
+    if (!(await worktreeInLocalMain(workspace.path, localMainRef, primary))) return null;
     return workspace;
   });
 
@@ -154,6 +196,92 @@ async function runMergeCycle(state: RuntimeState, fetch: boolean): Promise<Merge
   return outcome;
 }
 
+/** Whether the workspace or any child still has a retained integration undecided. */
+function hasOutstandingIntegrations(
+  registry: NonNullable<RuntimeState["registry"]>,
+  workspace: { id: string; repositoryId: string },
+): boolean {
+  const ids = [
+    workspace.id,
+    ...registry.workspaces
+      .list({ repositoryId: workspace.repositoryId, parentWorkspaceId: workspace.id })
+      .map((child) => child.id),
+  ];
+  if (
+    registry.delegations
+      .list({ parentWorkspaceId: workspace.id })
+      .some((delegation) => UNSETTLED_INTEGRATION_STATUSES.has(delegation.integrationStatus))
+  ) {
+    return true;
+  }
+  return ids.some((id) =>
+    registry.integrations
+      .listForWorkspace(id)
+      .some((integration) => UNSETTLED_INTEGRATION_STATUSES.has(integration.status)),
+  );
+}
+
+/** Whether a live session's agent-status entry names this workspace directory. */
+async function agentStatusIsLive(
+  workspacePath: string,
+  entries: readonly AgentStatusEntry[],
+): Promise<boolean> {
+  const canonical = await canonicalPath(workspacePath);
+  for (const entry of entries) {
+    let entryPath = entry.cwd;
+    try {
+      entryPath = await canonicalPath(entry.cwd);
+    } catch {
+      entryPath = entry.cwd;
+    }
+    if (entryPath !== canonical) continue;
+    if (entry.pid === null || isProcessAlive(entry.pid)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the actual worktree HEAD is already contained in local main, either by ancestry or by
+ * squash/rebase equivalence: merging main with HEAD is a tree no-op equal to main's tree.
+ */
+export async function worktreeInLocalMain(
+  workspacePath: string,
+  localMainRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  const main = await runGit(primaryPath, ["rev-parse", "--verify", "--quiet", localMainRef], {
+    allowFailure: true,
+  });
+  if (main.code !== 0) return false;
+  const head = await runGit(workspacePath, ["rev-parse", "--verify", "HEAD"], {
+    allowFailure: true,
+  });
+  if (head.code !== 0) return false;
+  const headRevision = head.stdout.trim();
+  const mainRevision = main.stdout.trim();
+  if (headRevision === "" || mainRevision === "") return false;
+  if (headRevision === mainRevision) return true;
+  const ancestor = await runGit(
+    workspacePath,
+    ["merge-base", "--is-ancestor", headRevision, localMainRef],
+    { allowFailure: true },
+  );
+  if (ancestor.code === 0) return true;
+  const mainTree = await runGit(primaryPath, ["rev-parse", `${mainRevision}^{tree}`], {
+    allowFailure: true,
+  });
+  if (mainTree.code !== 0) return false;
+  const merged = await runGit(
+    primaryPath,
+    ["merge-tree", "--write-tree", localMainRef, headRevision],
+    { allowFailure: true },
+  );
+  if (merged.code !== 0) return false;
+  const resultTree = merged.stdout.trim().split("\n")[0]?.trim() ?? "";
+  if (!/^[0-9a-f]{40,64}$/.test(resultTree)) return false;
+  return resultTree === mainTree.stdout.trim();
+}
+
 /** Fast-forward the primary checkout to `base` only when it is on its principal branch and clean. */
 async function fastForwardPrimary(
   primary: string,
@@ -163,7 +291,7 @@ async function fastForwardPrimary(
   const head = await runGit(primary, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFailure: true });
   if (head.code !== 0 || head.stdout.trim() !== principal) return false;
   try {
-    const facts = await statusFacts(primary);
+    const facts = await collectWorkState(defaultGitOps, primary, null);
     if (facts.dirty || facts.untracked || facts.conflicted) return false;
   } catch {
     return false;

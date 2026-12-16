@@ -21,10 +21,11 @@ describe("orchestrator section (I12, ODD-first)", () => {
     expect(ORCHESTRATOR_BLOCK).toContain("odd/tasks/<feature>.md");
   });
 
-  it("teaches write-the-ODD-first and the move when the turn ends", () => {
+  it("teaches write-the-ODD-first, the write redirect and the session association", () => {
     expect(ORCHESTRATOR_BLOCK).toContain("before changing any source");
     expect(ORCHESTRATOR_BLOCK).toContain("creates the worktree and branch");
-    expect(ORCHESTRATOR_BLOCK).toContain("moves there when the turn ends");
+    expect(ORCHESTRATOR_BLOCK).toContain("redirects the write there");
+    expect(ORCHESTRATOR_BLOCK).toContain("associates this session with it");
   });
 
   it("says no worktree tool exists and forbids creating one with git worktree add", () => {
@@ -40,8 +41,8 @@ describe("orchestrator section (I12, ODD-first)", () => {
     expect(ORCHESTRATOR_BLOCK).toContain("names writing the ODD as the next step");
   });
 
-  it("covers delegation as a sub-workspace of the parent ODD", () => {
-    expect(ORCHESTRATOR_BLOCK).toContain("sub-workspace of that ODD");
+  it("covers delegation as a worker worktree of the parent ODD", () => {
+    expect(ORCHESTRATOR_BLOCK).toContain("worker worktree of that ODD");
     expect(ORCHESTRATOR_BLOCK).toContain("the child reads the ODD and returns its result");
   });
 
@@ -59,9 +60,9 @@ describe("orchestrator section (I12, ODD-first)", () => {
   it("states the facts in order: ODD, write-and-move, refusal, delegation, association, adoption", () => {
     const markers = [
       "odd/tasks/<feature>.md",
-      "moves there when the turn ends",
+      "redirects the write there",
       "refused until the ODD exists",
-      "sub-workspace of that ODD",
+      "worker worktree of that ODD",
       "associated, not moved to",
       "adopted in place",
     ];
@@ -78,12 +79,13 @@ describe("orchestrator section (I12, ODD-first)", () => {
     }
   });
 
-  it("names no tool this plugin does not register and does not re-teach worker_reconcile", () => {
+  it("names no tool this plugin does not register and does not re-teach candidate_changes", () => {
     const lower = `${ORCHESTRATOR_BLOCK}\n${ORCHESTRATOR_DEGRADED_BLOCK}`.toLowerCase();
     for (const name of FORBIDDEN_TOOL_NAMES) {
       expect(lower).not.toContain(name);
     }
     expect(lower).not.toContain("worker_reconcile");
+    expect(lower).not.toContain("candidate_changes");
   });
 
   it("mentions no plugin other than this one and Gentle Shell", () => {

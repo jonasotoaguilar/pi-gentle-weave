@@ -125,11 +125,13 @@ describe("restoreArchivedWorkspace", () => {
     await remove(workspace.id, true);
     expect(existsSync(workspace.path)).toBe(false);
 
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
     const result = await restoreArchivedWorkspace(options(workspace.id));
 
     expect(result.restored).toBe(true);
     if (!result.restored) throw new Error("the restore was refused");
     expect(result.workspace.lifecycle).toBe("active");
+    expect(result.workspace.closed).toBe(false);
     expect(existsSync(workspace.path)).toBe(true);
     expect((await git(workspace.path, ["rev-parse", "HEAD"])).trim()).toBe(revision);
     expect((await git(workspace.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
@@ -144,10 +146,10 @@ describe("restoreArchivedWorkspace", () => {
     );
 
     // Associations, session records and the branch are preserved; nothing is deleted.
-    // Removing the worktree released its conversations: they belong to the primary checkout
-    // again, and restoring the workspace does not pull them back.
-    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(0);
-    expect(fixture.registry.associations.currentWorkspaceForSession("session-recreate")).toBeNull();
+    expect(fixture.registry.associations.listForWorkspace(workspace.id)).toHaveLength(1);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-recreate")).toBe(
+      workspace.id,
+    );
     expect(fixture.registry.sessions.get("session-recreate")).not.toBeNull();
     // The branch is preserved: it is checked out in the restored worktree, never deleted.
     expect((await git(fixture.repo, ["branch", "--list", workspace.branch ?? ""])).trim()).toBe(

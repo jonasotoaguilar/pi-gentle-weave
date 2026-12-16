@@ -16,12 +16,14 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { acquireExtraLease } from "./lease-set.ts";
+import { leaseBlocker } from "./lifecycle/blockers.ts";
+import { directoryExistsSync, lifecycleEnv, livenessReasons } from "./lifecycle/env.ts";
 import { createOrReuseOddWorkspace } from "./lifecycle/odd-workspace.ts";
 import { canonicalOddPath, isOddTaskPath } from "./odd/index.ts";
-import { getLease, isOwnerAlive } from "./registry/index.ts";
+import { getLease } from "./registry/index.ts";
 import type { PendingMoveKind, RuntimeState } from "./runtime.ts";
 import { findOddOwner } from "./session/bind.ts";
-import type { LeaseRecord, WorkspaceRecord } from "./types.ts";
+import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host the route needs: Gentle Shell session-worktree registration (S10). */
 export interface OddWriteHostPort {
@@ -93,13 +95,8 @@ function relativeInside(root: string, target: string): string | null {
   return rel.split(sep).join("/");
 }
 
-function isUsableRoot(workspace: WorkspaceRecord): boolean {
-  return (
-    workspace.kind === "root" &&
-    workspace.creationState === "created" &&
-    workspace.lifecycle !== "archived" &&
-    workspace.lifecycle !== "missing"
-  );
+function isManagedRoot(workspace: WorkspaceRecord): boolean {
+  return workspace.kind === "root" && workspace.creationState === "created";
 }
 
 interface LocatedPath {
@@ -123,7 +120,7 @@ function locatePath(state: RuntimeState, cwd: string, rawPath: string): LocatedP
   let containingRoot = "";
   let containingRel: string | null = null;
   for (const workspace of workspaces) {
-    if (!isUsableRoot(workspace)) continue;
+    if (!isManagedRoot(workspace)) continue;
     const root = canonicalizeAbsolute(workspace.path);
     const rel = relativeInside(root, absolute);
     if (rel !== null && rel !== "" && root.length > containingRoot.length) {
@@ -145,39 +142,65 @@ function locatePath(state: RuntimeState, cwd: string, rawPath: string): LocatedP
   return { absolute, oddPath, containing, insidePrimary };
 }
 
-/** The target workspace's lease when a different live session holds it, else null. */
-function liveOtherLease(state: RuntimeState, workspaceId: string): LeaseRecord | null {
-  if (state.registry === null) return null;
-  const lease = getLease(workspaceId, { dbPath: state.registry.dbPath });
-  if (lease === null) return null;
-  if (lease.ownerSessionId === state.sessionId) return null;
-  if (!isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker })) return null;
-  return lease;
-}
-
-function leaseBlockReason(lease: LeaseRecord, oddPath: string | null, target: string): string {
-  const subject = oddPath ?? target;
+/** The target workspace's lease when another session's lease still blocks it. */
+function leaseBlockReason(
+  state: RuntimeState,
+  workspace: WorkspaceRecord,
+  subject: string,
+): string | null {
+  const registry = state.registry;
+  if (registry === null) return null;
+  const lease = getLease(workspace.id, { dbPath: registry.dbPath });
+  if (lease === null || lease.ownerSessionId === state.sessionId) return null;
+  const blocker = leaseBlocker(
+    lifecycleEnv({ registry, config: state.config, lockDir: state.stateDir }),
+    workspace.id,
+  );
+  if (blocker === null) return null;
   return (
     `pi-workspaces: ${subject} is being worked in another session ` +
-    `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}); ` +
-    `the ODD is being worked in another session, so this write is blocked. ` +
-    `Wait for that session to finish or open /workspace to choose another workspace.`
+    `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}; ${blocker.detail}), so this write is blocked. ` +
+    `Wait for that session to finish or open /workspace to choose another workspace. ` +
+    `Nothing was written; read-only tools keep working.`
   );
 }
 
-function restoreBlockReason(workspace: WorkspaceRecord, oddPath: string): string {
+function unavailableReason(workspace: WorkspaceRecord, subject: string): string | null {
+  const reasons = livenessReasons(workspace, () => directoryExistsSync(workspace.path));
+  if (reasons.length === 0) return null;
   return (
-    `pi-workspaces: ${oddPath} belongs to workspace ${workspace.displayName} (${workspace.path}), ` +
-    `whose ${workspace.lifecycle} workspace must be restored from /workspace before it can be written. ` +
-    `Restore it from /workspace (or run git worktree add for its branch), then retry the write.`
+    `pi-workspaces: ${subject} belongs to workspace ${workspace.displayName} (${workspace.path}), ` +
+    `which is not live (${reasons.join("; ")}); it must be restored from /workspace before it can be written. ` +
+    `Run /workspace to restore it (or git worktree add for its branch), then retry the write. ` +
+    `Nothing was written; read-only tools keep working.`
   );
+}
+
+/** Verify the target workspace is live and this session holds its writer lease. */
+function writableBlockReason(
+  state: RuntimeState,
+  workspace: WorkspaceRecord,
+  subject: string,
+): string | null {
+  const unavailable = unavailableReason(workspace, subject);
+  if (unavailable !== null) return unavailable;
+  const holder = leaseBlockReason(state, workspace, subject);
+  if (holder !== null) return holder;
+  const acquired = acquireExtraLease(state, workspace.id);
+  if (!acquired.ok) {
+    return (
+      `pi-workspaces: ${subject} could not be leased for this session (${acquired.reason}), ` +
+      `so this write is blocked. Nothing was written; read-only tools keep working.`
+    );
+  }
+  return null;
 }
 
 /**
  * Register a target root with Gentle Shell once per root per session, when the target is
  * outside the session cwd root. Failures are swallowed and returned for the caller to notice.
  */
-function registerTarget(
+export function registerWorktreeTarget(
   state: RuntimeState,
   host: OddWriteHostPort,
   cwd: string,
@@ -207,15 +230,21 @@ function registerTarget(
   return errors;
 }
 
-/**
- * The note the model reads after its write was redirected: where the file really went, which branch
- * holds it, and the one thing it has to know to keep working — that the ODD lives in that worktree.
- */
+/** The note for a newly created ODD worktree: where the file went and which branch holds it. */
+function createdNote(targetPath: string, workspace: WorkspaceRecord): string {
+  const branch = workspace.branch ?? workspace.displayName;
+  return (
+    `pi-workspaces: ODD worktree created at ${workspace.path} (branch ${branch}). ` +
+    `This write went to ${targetPath}; work on the ODD in that worktree.`
+  );
+}
+
+/** The note for a write redirected to an existing ODD worktree; never used when nothing moved. */
 function redirectedNote(targetPath: string, workspace: WorkspaceRecord): string {
   const branch = workspace.branch ?? workspace.displayName;
   return (
-    `pi-workspaces: ODD worktree ready at ${workspace.path} (branch ${branch}). ` +
-    `This write went to ${targetPath}; work on the ODD in that worktree.`
+    `pi-workspaces: this write was redirected to the ODD worktree ${workspace.path} ` +
+    `(branch ${branch}) at ${targetPath}. Work on the ODD in that worktree.`
   );
 }
 
@@ -230,13 +259,13 @@ function finishHandled(
   kind: PendingMoveKind,
   _oddPath: string | null,
   registrationErrors: string[],
-  note: string,
+  note?: string,
 ): OddWriteRouteHandled {
   const { state } = input;
-  // A freshly created ODD worktree is announced by the extension as its own transcript block
-  // (`pi-workspaces.odd-worktree`); only entering an already existing one still notes the tool
-  // result, because there the model is not the one that chose the path.
-  if (kind !== "created") {
+  // Only a redirected write carries a tool note. A created worktree is announced as its own
+  // transcript block, and entering/associating with a workspace whose path was already the target
+  // does not redirect anything, so it adds no noisy note.
+  if (kind === "resume" && note !== undefined) {
     state.toolNotes ??= new Map<string, string>();
     state.toolNotes.set(input.toolCallId, note);
   }
@@ -245,7 +274,7 @@ function finishHandled(
     handled: true,
     kind,
     workspaceId: workspace.id,
-    note,
+    ...(note === undefined ? {} : { note }),
     registrationErrors,
   };
 }
@@ -291,7 +320,10 @@ function redirectTo(
   oddPath: string,
   kind: PendingMoveKind,
 ): OddWriteRouteResult {
-  const registrationErrors = registerTarget(input.state, input.host, input.cwd, workspace);
+  const subject = oddPath;
+  const writable = writableBlockReason(input.state, workspace, subject);
+  if (writable !== null) return blocked(writable);
+  const registrationErrors = registerWorktreeTarget(input.state, input.host, input.cwd, workspace);
   const targetPath = join(canonicalizeAbsolute(workspace.path), ...oddPath.split("/"));
   toolInput.path = targetPath;
   return finishHandled(
@@ -300,7 +332,7 @@ function redirectTo(
     kind,
     oddPath,
     registrationErrors,
-    redirectedNote(targetPath, workspace),
+    kind === "created" ? createdNote(targetPath, workspace) : redirectedNote(targetPath, workspace),
   );
 }
 
@@ -345,31 +377,26 @@ async function routeFromPrimary(
       located.oddPath,
     );
     if (owner !== null) {
-      if (owner.lifecycle === "archived" || owner.lifecycle === "missing") {
-        return blocked(restoreBlockReason(owner, located.oddPath));
-      }
-      const holder = liveOtherLease(state, owner.id);
-      if (holder !== null)
-        return blocked(leaseBlockReason(holder, located.oddPath, located.absolute));
       return redirectTo(input, toolInput, owner, located.oddPath, "resume");
     }
     return createAndRedirect(input, toolInput, located.oddPath);
   }
 
   // Rule 3: any file by absolute path inside a managed root workspace of this repository.
+  // The path is already the target, so no rewrite or note happens; it still needs a live
+  // workspace and a writer lease before the write is allowed through.
   if (located.containing !== null) {
     const workspace = located.containing;
-    const holder = liveOtherLease(state, workspace.id);
-    if (holder !== null)
-      return blocked(leaseBlockReason(holder, located.oddPath, located.absolute));
-    const registrationErrors = registerTarget(state, input.host, input.cwd, workspace);
+    const subject = located.oddPath ?? located.absolute;
+    const writable = writableBlockReason(state, workspace, subject);
+    if (writable !== null) return blocked(writable);
+    const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
     return finishHandled(
       input,
       workspace,
       "enter",
       located.oddPath ?? workspace.primaryOdd?.path ?? null,
       registrationErrors,
-      redirectedNote(located.absolute, workspace),
     );
   }
 
@@ -384,6 +411,24 @@ async function routeFromHome(
   const { state } = input;
   if (state.binding.kind !== "managed") return undefined;
   const home = state.binding.workspace;
+
+  // A write into another managed root workspace (ODD or not): verify it is live, take an extra
+  // writer lease, and register it for this session. The session stays where it is and no note is
+  // emitted because the path was not rewritten.
+  if (located.containing !== null && located.containing.id !== home.id) {
+    const owner = located.containing;
+    const subject = located.oddPath ?? located.absolute;
+    const writable = writableBlockReason(state, owner, subject);
+    if (writable !== null) return blocked(writable);
+    const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, owner);
+    return {
+      handled: true,
+      kind: "associate",
+      workspaceId: owner.id,
+      registrationErrors,
+    };
+  }
+
   if (located.oddPath === null) return undefined;
 
   const owner = findOddOwner(
@@ -394,38 +439,8 @@ async function routeFromHome(
 
   // The home workspace already owns this ODD: nothing to do.
   if (owner !== null && owner.id === home.id) return undefined;
-
-  // Rule 4: an ODD owned by another workspace C. No move; a lease only when writing inside C.
-  if (owner !== null) {
-    const insideOther = located.containing !== null && located.containing.id === owner.id;
-    if (!insideOther) return undefined;
-    if (owner.lifecycle === "archived" || owner.lifecycle === "missing") {
-      return blocked(restoreBlockReason(owner, located.oddPath));
-    }
-    const acquired = acquireExtraLease(state, owner.id);
-    if (!acquired.ok) {
-      return blocked(
-        `pi-workspaces: ${acquired.reason}; the ODD is being worked in another session, ` +
-          `so this write is blocked. Wait for that session to finish or open /workspace to choose another workspace.`,
-      );
-    }
-    const registrationErrors = registerTarget(state, input.host, input.cwd, owner);
-    const branch = owner.branch ?? owner.displayName;
-    const note =
-      `pi-workspaces: the file was written in ${located.absolute} on branch ${branch} ` +
-      `in a worktree managed by pi-workspaces (${owner.path}). That worktree was registered ` +
-      `with Gentle Shell for this session and an extra writer lease was taken, so you may read ` +
-      `and edit there; the session stays in its current workspace and does not move.`;
-    state.toolNotes ??= new Map<string, string>();
-    state.toolNotes.set(input.toolCallId, note);
-    return {
-      handled: true,
-      kind: "associate",
-      workspaceId: owner.id,
-      note,
-      registrationErrors,
-    };
-  }
+  // An ODD owned elsewhere but not written inside that workspace stays untouched by the route.
+  if (owner !== null) return undefined;
 
   // Rule 4: an ODD created here (the file does not exist yet and no owner exists).
   const insideHome = located.containing !== null && located.containing.id === home.id;
@@ -457,11 +472,12 @@ async function createAndRedirect(
     );
   }
   if (result.needsRestore) {
-    return blocked(restoreBlockReason(result.workspace, oddPath));
+    return blocked(
+      unavailableReason(result.workspace, oddPath) ??
+        `pi-workspaces: ${oddPath} belongs to workspace ${result.workspace.displayName}, which must be restored from /workspace before it can be written.`,
+    );
   }
   if (!result.created) {
-    const holder = liveOtherLease(state, result.workspace.id);
-    if (holder !== null) return blocked(leaseBlockReason(holder, oddPath, result.workspace.path));
     return redirectTo(input, toolInput, result.workspace, oddPath, "resume");
   }
   return redirectTo(input, toolInput, result.workspace, oddPath, "created");

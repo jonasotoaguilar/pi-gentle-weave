@@ -47,6 +47,8 @@ export interface CleanupTotals {
 
 export interface CleanupPreview {
   scope: CleanupScope;
+  /** Mode the preview was computed for; force confirms discarding losses and cascades. */
+  mode: CleanupMode;
   groups: CleanupRepositoryGroup[];
   totals: CleanupTotals;
 }
@@ -66,7 +68,12 @@ export interface CleanupPreviewInput extends CleanupContext {
 export async function previewCleanup(input: CleanupPreviewInput): Promise<CleanupPreview> {
   const env = cleanupEnv(input);
   const groups = await scopeGroups(env, input);
-  return { scope: input.scope, groups, totals: totalsOf(groups) };
+  return {
+    scope: input.scope,
+    mode: input.mode ?? "clean",
+    groups,
+    totals: totalsOf(groups),
+  };
 }
 
 /** Repository group of one validated repository, or a skipped group with its explanation. */
@@ -81,12 +88,22 @@ export async function repositoryGroup(
   if (invalid !== null) return skippedGroup(repository, invalid);
 
   // One shared inode set per repository, so a shared resource is never double-counted.
-  const children = await childPlans({
+  const allChildren = await childPlans({
     registry: env.registry,
     repositoryId: repository.id,
     currentWorkspaceId,
+    mode,
     counted: new Set<string>(),
   });
+  const onlySet = only === undefined ? null : new Set(only);
+  const children =
+    onlySet === null
+      ? allChildren
+      : allChildren.filter(
+          (child) =>
+            onlySet.has(child.workspaceId) ||
+            (child.parentWorkspaceId !== null && onlySet.has(child.parentWorkspaceId)),
+        );
   const workspaces = await workspacePlans({
     registry: env.registry,
     git: env.git,
@@ -155,7 +172,15 @@ async function projectGroups(
       },
     ];
   }
-  return [await repositoryGroup(env, repository, input.currentWorkspaceId ?? null, input.mode)];
+  return [
+    await repositoryGroup(
+      env,
+      repository,
+      input.currentWorkspaceId ?? null,
+      input.mode,
+      input.only,
+    ),
+  ];
 }
 
 async function globalGroups(
@@ -179,7 +204,9 @@ async function globalGroups(
       groups.push(skippedGroup(record, failure));
       continue;
     }
-    groups.push(await repositoryGroup(env, record, input.currentWorkspaceId ?? null, input.mode));
+    groups.push(
+      await repositoryGroup(env, record, input.currentWorkspaceId ?? null, input.mode, input.only),
+    );
   }
   return groups;
 }

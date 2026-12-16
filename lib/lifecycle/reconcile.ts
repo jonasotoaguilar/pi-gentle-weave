@@ -16,6 +16,7 @@ import {
 } from "./env.ts";
 import { AdoptionRefusedError } from "./errors.ts";
 import { gitOps } from "./gitops.ts";
+import { reopenPresentWorkspace } from "./restore.ts";
 import { applyPendingMovesLocked } from "./transitions.ts";
 import type {
   AdoptOptions,
@@ -33,7 +34,12 @@ import type {
  * finished idempotently, externally moved worktrees are recorded as pending user confirmation and
  * every unmanaged checkout is reported separately. No unmanaged checkout is renamed or removed.
  */
-export async function reconcileOnStartup(options: ReconcileOptions): Promise<ReconcileResult> {
+export type ReconcileOutcome = ReconcileResult & {
+  /** Closed/missing workspaces whose worktree path reappeared and was re-activated. */
+  reopened: WorkspaceRecord[];
+};
+
+export async function reconcileOnStartup(options: ReconcileOptions): Promise<ReconcileOutcome> {
   const env = lifecycleEnv(options);
   const repository = await resolveRecordRepository(env, options.repoPath);
   const locks = acquireLocks(env, null, repository.id);
@@ -47,11 +53,11 @@ export async function reconcileOnStartup(options: ReconcileOptions): Promise<Rec
 async function reconcileLocked(
   env: LifecycleEnv,
   repository: RepositoryRecord,
-): Promise<ReconcileResult> {
+): Promise<ReconcileOutcome> {
   const journalId = env.registry.journal.start(repoScope(repository.id), "workspace_reconcile", {});
   const worktrees = await env.git.listWorktrees(repository.primaryPath);
   const workspaces = env.registry.workspaces.list({ repositoryId: repository.id });
-  const result: ReconcileResult = {
+  const result: ReconcileOutcome = {
     repositoryId: repository.id,
     finished: [],
     failed: [],
@@ -59,15 +65,31 @@ async function reconcileLocked(
     moved: [],
     external: [],
     relocations: [],
+    reopened: [],
   };
 
   for (const workspace of workspaces) {
-    if (workspace.lifecycle === "archived") continue;
     const workspacePath = await canonicalPath(workspace.path);
     const entry = worktrees.find(
       (candidate) => candidate.path === workspacePath || candidate.path === workspace.path,
     );
     const present = entry !== undefined && (await pathExists(workspace.path));
+
+    // A closed or missing workspace whose exact path holds a worktree again is re-activated
+    // automatically; clearing close needs no manual restore step.
+    if (
+      workspace.creationState === "created" &&
+      (workspace.closed || workspace.lifecycle === "missing") &&
+      present &&
+      entry !== undefined
+    ) {
+      const reopened = await reopenPresentWorkspace({ env, workspace, entry });
+      if (reopened !== null) {
+        result.reopened.push(reopened);
+        continue;
+      }
+    }
+    if (workspace.lifecycle === "archived") continue;
 
     if (workspace.creationState === "intent") {
       if (entry === undefined || !present) {
@@ -123,6 +145,7 @@ async function reconcileLocked(
     moved: result.moved.length,
     external: result.external.length,
     relocations: result.relocations.length,
+    reopened: result.reopened.length,
   });
   return result;
 }

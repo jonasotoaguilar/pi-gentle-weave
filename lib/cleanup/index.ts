@@ -6,6 +6,7 @@
  * around its own operation, journals independently, and reports removed/skipped/failed.
  */
 
+export type { WorkspaceLossReport } from "../lifecycle/index.ts";
 export type { ArchivedSessionInfo } from "./archived.ts";
 export { archivedSessions } from "./archived.ts";
 export type { CleanupContext, CleanupEnv } from "./env.ts";

@@ -178,4 +178,52 @@ describe("removeChildWorkspace", () => {
     expect(second.snapshotRef.deleted).toBe(true);
     expect(h.registry.workspaces.get(child.id)?.lifecycle).toBe("archived");
   });
+
+  it("preserves session associations of a removed child", async () => {
+    const { child } = await childOf();
+    const session = h.registry.sessions.upsert({
+      id: "session-child",
+      repositoryId: child.repositoryId,
+      name: "child conversation",
+    });
+    h.registry.associations.append({
+      sessionId: session.id,
+      workspaceId: child.id,
+      cwd: child.path,
+    });
+
+    await removeChildWorkspace(
+      h.context({ workspaceId: child.id, expectedTreeHash: await currentTree(child) }),
+    );
+
+    expect(h.registry.associations.listForWorkspace(child.id)).toHaveLength(1);
+    expect(h.registry.associations.currentWorkspaceForSession(session.id)).toBe(child.id);
+  });
+
+  it("force-removes a changed child even while its delegation and lease are live", async () => {
+    const { parent, child } = await childOf("worker", "running");
+    await writeFileAt(child.path, "notes.txt", "draft\n");
+    const lease = acquireLease(
+      child.id,
+      { sessionId: "session-1", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath: h.registry.dbPath },
+    );
+    try {
+      const result = await removeChildWorkspace(
+        h.context({
+          workspaceId: child.id,
+          force: true,
+          discardDirty: true,
+          acknowledgeUniqueCommits: true,
+        }),
+      );
+      expect(result.removedPath).toBe(child.path);
+      expect(existsSync(child.path)).toBe(false);
+      expect(existsSync(parent.path)).toBe(true);
+      expect(h.registry.workspaces.get(child.id)?.lifecycle).toBe("archived");
+      expect(h.registry.workspaces.get(child.id)?.closed).toBe(true);
+    } finally {
+      releaseLease(child.id, lease.generation, { dbPath: h.registry.dbPath });
+    }
+  });
 });

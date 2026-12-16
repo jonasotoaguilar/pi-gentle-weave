@@ -57,6 +57,7 @@ import {
   livenessReasons,
   resolveDelegationParent,
 } from "./lifecycle/index.ts";
+import { type OddWriteHostPort, registerWorktreeTarget } from "./odd-route.ts";
 import { discardChangeset, retainWorkerResult } from "./reconcile/index.ts";
 import {
   acquireParentLock,
@@ -150,6 +151,10 @@ export interface DelegationCallInput {
   principalBranch?: string | null;
   /** Report a degraded decision (non-strict mode) without blocking the launch. */
   report?: (notice: PiNotice) => void;
+  /** Host port for session worktree registration of created isolated worker worktrees. */
+  host?: OddWriteHostPort;
+  /** Session cwd used to skip registering a worktree the session already lives in. */
+  sessionCwd?: string;
   /**
    * Test seam: awaited once, after every blocking check of the call has passed and before the
    * continuations are claimed under the parent lock. A test uses it to interleave a decision with
@@ -166,6 +171,9 @@ export const NO_WRITER_LEASE_REASON =
 
 export const INACTIVE_ADAPTER_REASON =
   "pi-workspaces blocked this delegation launch: the delegation adapter could not be discovered, so strict mode refuses a launch that may write.";
+
+export const REGISTRY_UNAVAILABLE_REASON =
+  "pi-workspaces blocked this delegation launch: the workspace registry is unavailable in this session, so a write-capable agent would run unisolated. Run /workspace-status for the recorded state or restart the session; nothing was created.";
 
 /** Why a launch that names the protected primary checkout creates nothing. */
 export function primaryCheckoutRefusal(path: string): string {
@@ -201,12 +209,12 @@ function deadParentPathRefusal(path: string): string {
 
 /** Why a continuation cannot resume the child worktree recorded for its task id. */
 function deadContinuedChildRefusal(path: string, reasons: readonly string[]): string {
-  return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with worker_reconcile, or delegate a fresh worker.`;
+  return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Integrate or discard it with candidate_changes, or delegate a fresh worker.`;
 }
 
 /** Why a retained result can no longer be resumed: its child worktree is not registered at all. */
 function unregisteredContinuedChildRefusal(delegation: DelegationRecord): string {
-  return `pi-workspaces refused this continuation: the retained child worktree of delegation ${delegation.id} is no longer registered (its integration is ${delegation.integrationStatus}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect what is left with worker_reconcile, or delegate a fresh worker.`;
+  return `pi-workspaces refused this continuation: the retained child worktree of delegation ${delegation.id} is no longer registered (its integration is ${delegation.integrationStatus}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Decide what is left with candidate_changes (integrate or discard), or delegate a fresh worker.`;
 }
 
 /** What one launch entry gets: nothing, a parent to be isolated from, a resumed attempt, or a refusal. */
@@ -808,7 +816,7 @@ const UNSTARTED_EXECUTIONS: readonly ExecutionStatus[] = ["queued"];
  */
 function parentWorkspaceLockedRefusal(path: string | null): string {
   const workspace = path === null ? "the parent workspace" : `the parent workspace (${path})`;
-  return `pi-workspaces refused this continuation: ${workspace} is locked by another operation (a worker_reconcile decision, or a workspace lifecycle operation such as a creation, archive or removal), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Repeat the continuation once that operation has finished.`;
+  return `pi-workspaces refused this continuation: ${workspace} is locked by another operation (a candidate_changes decision, or a workspace lifecycle operation such as a creation, archive or removal), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Repeat the continuation once that operation has finished.`;
 }
 
 /**
@@ -825,7 +833,7 @@ function interruptedDecisionRefusal(integrationId: IntegrationId | null): string
     integrationId === null
       ? "an integration of this delegation is marked integrating"
       : `integration ${integrationId} of this delegation is marked integrating`;
-  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, inspect the retained result and the parent worktree; running worker_reconcile on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
+  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, review the retained result and the parent worktree; running candidate_changes on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
 }
 
 /**
@@ -1107,16 +1115,23 @@ function entriesHaveManagedRole(
   toolName: string,
 ): boolean {
   for (const entry of entries) {
+    // Another project is outside this plugin and never triggers a pre-decision guard.
+    if (nonEmptyString(entry[REPOSITORY_FIELD]) !== null) continue;
     if (toolName === GENTLE_SHELL_CONTINUE_TOOL) {
+      // Without a registry the continuation's role cannot be proven untouched; let the
+      // pre-decision guards below fail closed in strict mode instead of bypassing them.
+      if (state.registry === null) return true;
       const taskId = nonEmptyString(entry.task_id);
       if (taskId === null) continue;
-      const delegation = state.registry?.delegations.getByTaskId(taskId) ?? null;
+      const delegation = state.registry.delegations.getByTaskId(taskId) ?? null;
       if (delegation !== null && MANAGED_ROLES.includes(delegation.role)) return true;
       continue;
     }
     if (entry.agent === undefined) continue;
     const role = state.adapter.classify({ agent: entry.agent });
-    if (MANAGED_ROLES.includes(role)) return true;
+    if (!MANAGED_ROLES.includes(role)) continue;
+    if (resolvePolicy(role, state.config) === "untouched") continue;
+    return true;
   }
   return false;
 }
@@ -1137,26 +1152,26 @@ export async function interceptDelegation(
 
   const entries = launchEntries(input.toolInput);
   if (entries === null) return null;
-  // A call with no managed worker entry — verify, explore, review, judge, unknown, or a
-  // continuation of a task without a managed worker row — is not ours at all: every pre-role
+  // A call with no managed worker entry — verify, explore, review, judge, unknown, another
+  // project, or a continuation of a task without a managed worker row — is not ours at all: every
   // guard and intercept is bypassed and the input stays exactly as the model wrote it.
   if (!entriesHaveManagedRole(entries, state, toolName)) return null;
   const registry = state.registry;
   const adapter = state.adapter;
 
-  if (!adapter.discovery.present) {
-    if (state.config.strict && toolName === GENTLE_SHELL_RUN_TOOL) {
-      return { block: true, reason: INACTIVE_ADAPTER_REASON };
+  if (registry === null) {
+    if (!adapter.discovery.present) {
+      if (state.config.strict) return { block: true, reason: INACTIVE_ADAPTER_REASON };
+      return null;
     }
+    if (state.config.strict) return { block: true, reason: REGISTRY_UNAVAILABLE_REASON };
+    input.report?.({
+      kind: "warning",
+      message: `pi-workspaces: ${REGISTRY_UNAVAILABLE_REASON}`,
+    });
     return null;
   }
-  if (registry === null) return null;
 
-  // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
-  // worktree, like an explicit `workspace_root`, delegates without one.
-  if (state.binding.kind === "managed" && homeLease(state) === null) {
-    return { block: true, reason: NO_WRITER_LEASE_REASON };
-  }
   let sessionParent: Promise<SessionParentDecision> | null = null;
   let branchFacts: Promise<PrimaryBranchFacts> | null = null;
   const factsOf = () =>
@@ -1176,6 +1191,43 @@ export async function interceptDelegation(
         primaryFacts: factsOf,
       }),
     });
+  }
+
+  // Only an entry the plugin actually manages triggers the global guards: a preserved or
+  // untouched entry is never blocked by the adapter or lease state of the session. A managed
+  // worker continuation stays ours even when its plan is untouched, so an inactive adapter
+  // cannot leave it unguarded in strict mode.
+  const hasManagedContinuation =
+    toolName === GENTLE_SHELL_CONTINUE_TOOL &&
+    entries.some((entry) => {
+      const taskId = nonEmptyString(entry.task_id);
+      if (taskId === null) return false;
+      const row = registry.delegations.getByTaskId(taskId);
+      return row !== null && MANAGED_ROLES.includes(row.role);
+    });
+  if (
+    !hasManagedContinuation &&
+    !decisions.some(
+      ({ decision }) => decision.kind !== "untouched" && decision.kind !== "preserved",
+    )
+  ) {
+    return null;
+  }
+  if (!adapter.discovery.present) {
+    if (state.config.strict) return { block: true, reason: INACTIVE_ADAPTER_REASON };
+    return null;
+  }
+  // Only a session bound to a managed workspace must hold its writer lease; an unmanaged session
+  // worktree, like an explicit `workspace_root`, delegates without one.
+  if (
+    state.binding.kind === "managed" &&
+    homeLease(state) === null &&
+    decisions.some(
+      ({ decision }) =>
+        decision.kind === "prepare" || decision.kind === "reuse" || decision.kind === "resume",
+    )
+  ) {
+    return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
 
   const primaryRefusals = decisions
@@ -1263,6 +1315,7 @@ export async function interceptDelegation(
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
   const createdDelegationIds: DelegationId[] = [];
+  const preparedChildWorkspaceIds: WorkspaceId[] = [];
   const backgroundPaths: string[] = [];
   for (const { entry, decision } of decisions) {
     let preparedEntry = entry;
@@ -1293,6 +1346,7 @@ export async function interceptDelegation(
             workspaceId: decision.child.id,
             parentWorkspaceId: decision.parentWorkspaceId,
           });
+          preparedChildWorkspaceIds.push(decision.child.id);
           if (isBackgroundEntry(entry)) backgroundPaths.push(decision.child.path);
         } catch (error) {
           prepareReasons.push(error instanceof Error ? error.message : String(error));
@@ -1308,14 +1362,21 @@ export async function interceptDelegation(
         throw new Error(`unhandled launch decision: ${JSON.stringify(unhandled)}`);
       }
     }
+    const parent = registeredParent(decision.parent, adopted);
+    let delegation: DelegationRecord;
     try {
-      const parent = registeredParent(decision.parent, adopted);
-      const delegation = registry.delegations.create({
+      delegation = registry.delegations.create({
         role: decision.role,
         parentWorkspaceId: parent.id,
         launchingSessionId: state.sessionId,
       });
-      createdDelegationIds.push(delegation.id);
+    } catch (error) {
+      prepareReasons.push(error instanceof Error ? error.message : String(error));
+      preparedEntries.push(preparedEntry);
+      continue;
+    }
+    let prepared: PreparedLaunch;
+    try {
       // A parent that carries an ODD (its own, or one an explicit
       // `workspace_root` resolved to — the explicit root is the parent here,
       // so it still wins over the session's workspace) delegates into a
@@ -1328,7 +1389,7 @@ export async function interceptDelegation(
         carriesOdd(parent) &&
         decision.policy !== "blocked" &&
         advertiseIsolation(adapter.discovery.capabilities);
-      const prepared = deriveSubWorkspace
+      prepared = deriveSubWorkspace
         ? await prepareSubWorkspace({
             registry,
             config: state.config,
@@ -1347,28 +1408,42 @@ export async function interceptDelegation(
             delegationId: delegation.id,
             capabilities: decision.capabilities,
           });
-      if (prepared.decision === "blocked") {
-        prepareReasons.push(
-          prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,
-        );
-      } else if (prepared.workspaceId !== null) {
-        preparedEntry = attachLaunchPlan(entry, {
-          delegationId: delegation.id,
-          workspaceId: prepared.workspaceId,
-          parentWorkspaceId: parent.id,
-          ...(parent.kind === "root" ? {} : { nested: true }),
-        });
-        if (isBackgroundEntry(entry)) {
-          const childPath =
-            prepared.workspaceRoot ?? registry.workspaces.get(prepared.workspaceId)?.path ?? null;
-          if (childPath !== null) backgroundPaths.push(childPath);
-        }
-      }
     } catch (error) {
+      await rollbackDelegation(state, delegation.id).catch(() => false);
       prepareReasons.push(error instanceof Error ? error.message : String(error));
+      preparedEntries.push(preparedEntry);
+      continue;
+    }
+    if (prepared.decision === "blocked") {
+      await rollbackDelegation(state, delegation.id).catch(() => false);
+      prepareReasons.push(
+        prepared.reason ?? `no isolated workspace was prepared for role ${decision.role}`,
+      );
+      preparedEntries.push(preparedEntry);
+      continue;
+    }
+    createdDelegationIds.push(delegation.id);
+    if (prepared.workspaceId !== null) {
+      preparedEntry = attachLaunchPlan(entry, {
+        delegationId: delegation.id,
+        workspaceId: prepared.workspaceId,
+        parentWorkspaceId: parent.id,
+        ...(parent.kind === "root" ? {} : { nested: true }),
+      });
+      preparedChildWorkspaceIds.push(prepared.workspaceId);
+      if (isBackgroundEntry(entry)) {
+        const childPath =
+          prepared.workspaceRoot ?? registry.workspaces.get(prepared.workspaceId)?.path ?? null;
+        if (childPath !== null) backgroundPaths.push(childPath);
+      }
     }
     preparedEntries.push(preparedEntry);
   }
+
+  const rollbackCreated = async (): Promise<void> => {
+    const ids = createdDelegationIds.splice(0);
+    for (const id of ids) await rollbackDelegation(state, id).catch(() => false);
+  };
 
   const preparedInput: LaunchArgs | LaunchArgs[] = Array.isArray(input.toolInput)
     ? preparedEntries
@@ -1398,9 +1473,24 @@ export async function interceptDelegation(
         .filter((decision): decision is ResumeDecision => decision.kind === "resume"),
     );
     if (refusedContinuations.length > 0 && state.config.strict) {
+      await rollbackCreated();
       return { block: true, reason: [...reasons, ...refusedContinuations].join("; ") };
     }
     applyLaunchInput(input.toolInput, result.input);
+    if (input.host !== undefined) {
+      const cwd =
+        input.sessionCwd ??
+        state.repository?.primaryPath ??
+        (state.binding.kind === "managed" ? state.binding.workspace.path : undefined);
+      if (cwd !== undefined) {
+        for (const id of preparedChildWorkspaceIds) {
+          const workspace = registry.workspaces.get(id);
+          if (workspace !== null && workspace.kind !== "root") {
+            registerWorktreeTarget(state, input.host, cwd, workspace);
+          }
+        }
+      }
+    }
     if (
       input.toolCallId !== undefined &&
       input.toolCallId !== "" &&
@@ -1433,6 +1523,7 @@ export async function interceptDelegation(
     }
     return null;
   }
+  await rollbackCreated();
   return {
     block: true,
     reason: reasons.length === 0 ? INACTIVE_ADAPTER_REASON : reasons.join("; "),
@@ -1783,33 +1874,15 @@ async function retainCompletion(
 }
 
 function retainedBlock(retained: RetainedCompletion): string {
-  const role = retained.delegation.role;
-  const execution = retained.delegation.executionStatus;
-  const lines = [
-    `pi-workspaces: the ${role} finished with execution status ${execution} in isolated worktree ${retained.childPath}.`,
-  ];
   if (retained.empty) {
-    lines.push(
-      `Work done in ${retained.childPath}. There was nothing to integrate: the child worktree held no changes, so it was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`,
-    );
-    return lines.join("\n");
+    return `pi-workspaces: the ${retained.delegation.role} finished with no changes to integrate; the isolated worktree ${retained.childPath} was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`;
   }
-
-  const count = retained.changed.length;
-  lines.push(
-    `Work done in ${retained.childPath}. Review it with worker_reconcile inspect, then verify it and discard or integrate it with worker_reconcile id ${retained.integrationId}.`,
-    `${count} changed file${count === 1 ? "" : "s"} retained in the child worktree and NOT applied to the parent worktree (${retained.parentPath}): ${fileList(retained.changed)}.`,
-  );
+  const lines = [
+    `pi-workspaces: candidate changes ${retained.integrationId} in isolated worktree ${retained.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${retained.integrationId}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+  ];
   if (retained.protectedPaths.length > 0) {
-    lines.push(
-      `Role ${role} never reconciles its own ${retained.protectedPaths.length === 1 ? "change" : "changes"}, so ${fileList(retained.protectedPaths)} ${retained.protectedPaths.length === 1 ? "is" : "are"} retained for diagnosis only.`,
-    );
+    lines.push(`Retained for diagnosis: ${fileList(retained.protectedPaths)}.`);
   }
-  lines.push(
-    `Review the retained child worktree: ${retained.childPath}`,
-    `Integration: ${retained.integrationId}`,
-    `To integrate use the worker_reconcile tool with integration id ${retained.integrationId}: the parent decides with worker_reconcile({ action, id: "${retained.integrationId}" }): "inspect" reports the retained changes, "integrate" applies them to the parent worktree, "discard" drops them. integrate never commits. integrate and discard remove the child worktree.`,
-  );
   return lines.join("\n");
 }
 

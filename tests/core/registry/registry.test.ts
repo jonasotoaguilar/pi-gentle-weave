@@ -247,6 +247,7 @@ describe("workspace queries", () => {
     expect(workspace.pendingMove).toBeNull();
     expect(workspace.gitAdminDir).toBeNull();
     expect(workspace.recoveryRevision).toBeNull();
+    expect(workspace.closed).toBe(false);
   });
 
   it("links child workspaces to a parent workspace", () => {
@@ -275,6 +276,21 @@ describe("workspace updates", () => {
     expect(suspended.lifecycle).toBe("suspended");
     expect(suspended.updatedAt).toBe(clock.now());
     expect(registry.workspaces.setLifecycle("ws-life", "archived").lifecycle).toBe("archived");
+  });
+
+  it("persists and clears the distinct closed state", () => {
+    const repository = seedRepository();
+    seedWorkspace(repository.id, { id: "ws-closed" });
+
+    const closed = registry.workspaces.setClosed("ws-closed", true);
+    expect(closed.closed).toBe(true);
+    expect(closed.lifecycle).toBe("active");
+    expect(must(registry.workspaces.get("ws-closed")).closed).toBe(true);
+
+    expect(registry.workspaces.setClosed("ws-closed", false).closed).toBe(false);
+    expect(
+      registry.workspaces.markCreated("ws-closed", { lifecycle: "active", closed: false }).closed,
+    ).toBe(false);
   });
 
   it("renames with a naming source and leaves the previous name behind", () => {

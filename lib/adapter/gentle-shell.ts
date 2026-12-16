@@ -13,6 +13,7 @@ import {
   type AdapterCapabilities,
   type AdapterRoleMetadata,
   classifyRole,
+  isWorkerAgentName,
   resolvePolicy,
 } from "../roles/index.ts";
 import type { AgentRole } from "../types.ts";
@@ -88,9 +89,9 @@ function readCapabilities(value: unknown): AdapterCapabilities {
 /**
  * Resolve the agent of one delegation call from declared metadata.
  *
- * The agent name is only a lookup key into the metadata the adapter declared. When an agent is
- * not declared, nothing about its name is interpreted: an exact declared role token or an
- * explicit capability-map entry is required, and everything else stays `unknown`.
+ * Declared metadata wins. Without metadata, an exact declared role token is used first; an
+ * otherwise undeclared agent whose name contains `worker` (for example `frontend-worker` across
+ * harnesses) is a write-capable worker. Verify, explore, review and judge names stay untouched.
  */
 export function resolveAgent(args: ClassifyArgs, declared: AgentMetadataMap = {}): ResolvedAgent {
   const agents: AgentMetadataMap = args.agents ?? declared;
@@ -102,19 +103,26 @@ export function resolveAgent(args: ClassifyArgs, declared: AgentMetadataMap = {}
     const meta: AdapterRoleMetadata | undefined = Object.hasOwn(agents, name)
       ? agents[name]
       : undefined;
+    const declaredCapabilities = meta === undefined ? {} : readCapabilities(meta.capabilities);
     if (meta !== undefined) {
-      return {
-        name,
-        role: classifyRole(meta, args.capabilityMap),
-        capabilities: readCapabilities(meta.capabilities),
-      };
+      const role = classifyRole(meta, args.capabilityMap);
+      if (role !== "unknown") {
+        return { name, role, capabilities: declaredCapabilities };
+      }
     }
     // An exact declared role token is metadata, not a name substring.
-    return {
-      name,
-      role: classifyRole({ role: name }, args.capabilityMap),
-      capabilities: {},
-    };
+    const tokenRole = classifyRole({ role: name }, args.capabilityMap);
+    if (tokenRole !== "unknown") {
+      return { name, role: tokenRole, capabilities: declaredCapabilities };
+    }
+    if (isWorkerAgentName(name)) {
+      return {
+        name,
+        role: "worker",
+        capabilities: { ...declaredCapabilities, write: true },
+      };
+    }
+    return { name, role: "unknown", capabilities: declaredCapabilities };
   }
 
   if (isRecord(target)) {

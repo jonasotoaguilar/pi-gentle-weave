@@ -40,7 +40,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/prompt/` | Stable prompt blocks and additive composition |
 | `lib/diagnostics/` | Pure diagnostic report and its stable text rendering |
 | `lib/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
-| `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `worker_reconcile`, commands, `/workspace` TUI, prompt injection |
+| `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `candidate_changes`, commands, `/workspace` TUI, prompt injection |
 | `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions |
 | `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
 
@@ -111,7 +111,7 @@ Workspace directories (`<parent>` is the directory that contains the primary che
 | Kind | Path |
 |---|---|
 | Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
-| Worker child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
+| Worker child | `<parent>/.pi-worktrees/<project>/.workers/<id>` |
 
 ## Invariants
 

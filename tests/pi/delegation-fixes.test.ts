@@ -204,7 +204,7 @@ describe("primary-checkout delegation", () => {
     expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("feature worker edit\n");
   });
 
-  it("lets a primary session inspect and integrate its primary-parent result on the feature branch", async () => {
+  it("lets a primary session integrate its primary-parent result on the feature branch", async () => {
     await git(h.repo, ["checkout", "-q", "-b", "feature/primary-reconcile"]);
     await start(h.repo);
     const input: Record<string, unknown> = { agent: "worker", task: "implement", mode: "task" };
@@ -235,8 +235,8 @@ describe("primary-checkout delegation", () => {
     const integration = h.registry.integrations.listForWorkspace(child.id)[0];
     if (integration === undefined) throw new Error("expected retained integration");
 
-    const tool = pi.tools.get("worker_reconcile");
-    if (tool === undefined) throw new Error("worker_reconcile is not registered");
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
     const reconcile = async (params: unknown): Promise<string> => {
       const executed = await tool.execute(
         `reconcile-${++counter}`,
@@ -254,9 +254,6 @@ describe("primary-checkout delegation", () => {
         .join("\n");
     };
 
-    const inspected = await reconcile({ action: "inspect", id: integration.id });
-    expect(inspected).toContain(child.path);
-    expect(inspected).toContain("pending");
     const integrated = await reconcile({ action: "integrate", id: integration.id });
     expect(integrated).toContain("applied");
     expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("primary reconcile edit\n");
@@ -267,7 +264,7 @@ describe("primary-checkout delegation", () => {
     expect(existsSync(child.path)).toBe(false);
   });
 
-  it("refuses another primary session from inspecting, integrating or discarding a result it did not launch", async () => {
+  it("refuses another primary session from integrating or discarding a result it did not launch", async () => {
     await git(h.repo, ["checkout", "-q", "-b", "feature/other-session"]);
     await start(h.repo);
     const input: Record<string, unknown> = { agent: "worker", task: "implement", mode: "task" };
@@ -319,9 +316,9 @@ describe("primary-checkout delegation", () => {
     };
     try {
       await otherPi.fire("session_start", { type: "session_start", reason: "startup" }, otherCtx);
-      const tool = otherPi.tools.get("worker_reconcile");
-      if (tool === undefined) throw new Error("worker_reconcile is not registered");
-      for (const action of ["inspect", "integrate", "discard"] as const) {
+      const tool = otherPi.tools.get("candidate_changes");
+      if (tool === undefined) throw new Error("candidate_changes is not registered");
+      for (const action of ["integrate", "discard"] as const) {
         await expect(
           tool.execute(
             `other-${action}`,
@@ -382,8 +379,8 @@ describe("primary-checkout delegation", () => {
       head: (await git(h.repo, ["rev-parse", "HEAD"])).trim(),
       index: await readIndexBytes(h.repo),
     };
-    const tool = pi.tools.get("worker_reconcile");
-    if (tool === undefined) throw new Error("worker_reconcile is not registered");
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
     const executed = await tool.execute(
       `reconcile-${++counter}`,
       { action: "integrate", id: integration.id },
@@ -441,8 +438,8 @@ describe("primary-checkout delegation", () => {
     const beforeStatus = (await git(h.repo, ["status", "--porcelain=v2"])).trimEnd();
     const beforeHead = (await git(h.repo, ["rev-parse", "HEAD"])).trim();
     const beforeIndex = await readIndexBytes(h.repo);
-    const tool = pi.tools.get("worker_reconcile");
-    if (tool === undefined) throw new Error("worker_reconcile is not registered");
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
     const executed = await tool.execute(
       `reconcile-${++counter}`,
       { action: "integrate", id: integration.id },
@@ -569,11 +566,15 @@ describe("native task id retention", () => {
       const integrations = h.registry.integrations.listForWorkspace(launched.childId);
       expect(integrations).toHaveLength(1);
       expect(integrations[0]?.status).toBe("pending");
+      const id = integrations[0]?.id ?? "missing integration id";
       expect(block).toContain(launched.childPath);
       expect(block).toContain(`isolated worktree ${launched.childPath}`);
-      expect(block).toContain(integrations[0]?.id ?? "missing integration id");
-      expect(block).toContain("worker_reconcile");
-      expect(block).toContain("To integrate use the worker_reconcile tool");
+      expect(block).toContain(`candidate changes ${id} in isolated worktree ${launched.childPath}`);
+      expect(block).toContain('candidate_changes({ action: "integrate" | "discard"');
+      expect(block).toContain(
+        "Integrate never commits; integrate and discard remove the isolated worktree.",
+      );
+      expect(block).not.toContain("inspect");
       expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("base source\n");
     },
   );
@@ -826,8 +827,8 @@ describe("native task id retention", () => {
     expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(bgChild.path);
     expect(content).toContain(`isolated worktree ${bgChild.path}`);
-    expect(content).toContain("worker_reconcile");
-    expect(content).toContain("To integrate use the worker_reconcile tool");
+    expect(content).toContain('candidate_changes({ action: "integrate" | "discard"');
+    expect(content).not.toContain("inspect");
     expect(h.registry.delegations.get(bgDelegation.id)?.taskId).toBe("task-bg-1");
     expect(h.registry.delegations.get(bgDelegation.id)?.executionStatus).toBe("succeeded");
     const integrations = h.registry.integrations.listForWorkspace(bgChild.id);

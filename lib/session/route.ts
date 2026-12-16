@@ -90,11 +90,31 @@ export async function routeSession(input: SessionRouteInput): Promise<SessionRou
     };
   }
 
+  // A closed workspace keeps its record, ODD and sessions: resuming it is blocked until the
+  // worktree is restored, never silently missing or orphaned.
+  if (workspace.closed) {
+    return {
+      action: "blocked",
+      reason: `workspace ${workspace.displayName} (${workspace.id}) is closed; restore it from /workspace before resuming this conversation`,
+      requiresConfirmation: true,
+      previousWorkspaceId: workspace.id,
+    };
+  }
+
   // An archived workspace is history, not a live directory: recover a new workspace from it.
   if (workspace.lifecycle === "archived") {
     return recoverRoute(
       workspace,
       `workspace ${workspace.displayName} (${workspace.id}) is archived`,
+    );
+  }
+
+  // A missing workspace is never bound to a new directory just because one exists at its old
+  // path: recover from the recorded branch and revision like an archived one.
+  if (workspace.lifecycle === "missing") {
+    return recoverRoute(
+      workspace,
+      `workspace ${workspace.displayName} (${workspace.id}) is missing`,
     );
   }
 

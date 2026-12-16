@@ -34,6 +34,8 @@ export interface FakePi extends PiHost {
   readonly shortcuts: Map<string, { description: string; handler: (ctx: any) => void }>;
   /** Custom tools registered through `registerTool`, by name. */
   readonly tools: Map<string, PiToolDefinition>;
+  /** Top-level tools the model sees; `codemode`/`deferred`/`hidden` tools stay out. */
+  readonly activeTools: Set<string>;
   readonly notifications: PiNotice[];
   readonly sentMessages: Array<{
     customType: string;
@@ -74,6 +76,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
   const events = new Map<string, Handler[]>();
   const commands = new Map<string, PiCommandDefinition>();
   const tools = new Map<string, PiToolDefinition>();
+  const activeTools = new Set<string>();
   // biome-ignore lint/suspicious/noExplicitAny: the shortcut context is whatever the test passes
   const shortcuts = new Map<string, { description: string; handler: (ctx: any) => void }>();
   const sessionNames: string[] = [];
@@ -180,6 +183,12 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     },
     registerTool(definition: PiToolDefinition) {
       tools.set(definition.name, definition);
+      const exposure = definition.exposure ?? "direct";
+      if (exposure === "direct" || exposure === "model-only") {
+        activeTools.add(definition.name);
+      } else {
+        activeTools.delete(definition.name);
+      }
     },
     registerShortcut(
       key: string,
@@ -212,6 +221,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     events,
     commands,
     tools,
+    activeTools,
     shortcuts,
     sessionNames,
     notifications,

@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { createChildWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { maybeRunMergeCycle, releaseMergeCycle } from "../../lib/merge-cycle.ts";
+import { acquireLease, processStartMarker, releaseLease } from "../../lib/registry/index.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
 import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
@@ -33,9 +35,45 @@ async function startSession(): Promise<{ pi: FakePi; ctx: FakeContext }> {
 }
 
 /** One committed change on the workspace's branch, ready to be merged into main. */
-async function workOn(workspacePath: string): Promise<void> {
-  await writeFileAt(workspacePath, "feature.txt", "work\n");
+async function workOn(workspacePath: string, file = "feature.txt"): Promise<void> {
+  await writeFileAt(workspacePath, file, "work\n");
   await commitAll(workspacePath, "feature work");
+}
+
+const ODD_PATH = "odd/tasks/feature.md";
+
+function oddMarkdown(statuses: readonly string[]): string {
+  return [
+    "# Feature",
+    "",
+    "## Specs",
+    "",
+    "- S1: something",
+    "",
+    "## Tasks",
+    "",
+    "| ID | Specs | Work | Route | Status |",
+    "|---|---|---|---|---|",
+    ...statuses.map((status, index) => `| T${index + 1} | S1 | work | inline | ${status} |`),
+    "",
+  ].join("\n");
+}
+
+async function associateOdd(workspace: WorkspaceRecord, statuses: readonly string[]) {
+  fixture.registry.workspaces.setOdd(workspace.id, {
+    primaryOdd: { path: ODD_PATH, aliases: [] },
+    activeOdd: ODD_PATH,
+  });
+  await writeFileAt(workspace.path, ODD_PATH, oddMarkdown(statuses));
+  await commitAll(workspace.path, "record ODD progress");
+}
+
+/** A workspace with a committed change and a completed ODD, ready to be merged into main. */
+async function completedWork(): Promise<WorkspaceRecord> {
+  const workspace = await createRootWorkspace(fixture.context());
+  await associateOdd(workspace, ["done", "done"]);
+  await workOn(workspace.path);
+  return workspace;
 }
 
 /** The cycle for this session's project, forced so the test does not depend on the TTL window. */
@@ -46,10 +84,18 @@ async function runCycle(): Promise<Awaited<ReturnType<typeof maybeRunMergeCycle>
 }
 
 describe("merge cycle", () => {
-  it("retires a worktree whose branch is merged into main, keeping its branch", async () => {
-    const workspace = await createRootWorkspace(fixture.context());
-    await workOn(workspace.path);
-    // Merge outside the session, then let the cycle look at the project.
+  it("retires a worktree whose branch is merged into main and whose ODD is finished, keeping branch and sessions", async () => {
+    const workspace = await completedWork();
+    const session = fixture.registry.sessions.upsert({
+      id: "session-merge",
+      repositoryId: workspace.repositoryId,
+      name: "merged conversation",
+    });
+    fixture.registry.associations.append({
+      sessionId: session.id,
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
     await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
     const { ctx } = await startSession();
     await runCycle();
@@ -58,16 +104,20 @@ describe("merge cycle", () => {
     expect(
       ctx.notifications.some((notice) => notice.message.includes("cleaned 1 merged worktree")),
     ).toBe(true);
-    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    const record = fixture.registry.workspaces.get(workspace.id);
+    expect(record?.lifecycle).toBe("archived");
+    expect(record?.closed).toBe(true);
     // The branch survives the removal.
     expect((await git(fixture.repo, ["branch", "--list", workspace.branch ?? ""])).trim()).not.toBe(
       "",
     );
+    // Session associations and the ODD record remain under the closed workspace.
+    expect(fixture.registry.associations.currentWorkspaceForSession(session.id)).toBe(workspace.id);
+    expect(record?.primaryOdd?.path).toBe(ODD_PATH);
   });
 
   it("does not hold session_start on the merge cycle (detached on the next tick)", async () => {
-    const workspace = await createRootWorkspace(fixture.context());
-    await workOn(workspace.path);
+    const workspace = await completedWork();
     await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
 
     const { ctx } = await startSession();
@@ -86,6 +136,42 @@ describe("merge cycle", () => {
     ).toBe(true);
   });
 
+  it("detects squash-merged and rebased work as already in local main", async () => {
+    const squash = await completedWork();
+    await git(fixture.repo, ["merge", "--squash", squash.branch ?? ""]);
+    await commitAll(fixture.repo, "squash merge");
+    const { ctx } = await startSession();
+    await runCycle();
+    expect(existsSync(squash.path)).toBe(false);
+    expect(ctx.notifications.some((notice) => notice.message.includes("cleaned"))).toBe(true);
+
+    const rebased = await createRootWorkspace(fixture.context());
+    await associateOdd(rebased, ["done", "done"]);
+    await writeFileAt(rebased.path, "rebased.txt", "rebased work\n");
+    await commitAll(rebased.path, "rebased work");
+    // The same final content lands on main through a rewritten commit (no ancestry).
+    await writeFileAt(fixture.repo, "rebased.txt", "rebased work\n");
+    await commitAll(fixture.repo, "rebased work on main");
+    await runCycle();
+    expect(existsSync(rebased.path)).toBe(false);
+  });
+
+  it("compares against local main even when origin/HEAD exists", async () => {
+    const workspace = await completedWork();
+    const old = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", old]);
+    await git(fixture.repo, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+  });
+
   it("never retires a worktree that was born from main and has no work of its own", async () => {
     const workspace = await createRootWorkspace(fixture.context());
     await startSession();
@@ -95,9 +181,27 @@ describe("merge cycle", () => {
     expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
   });
 
+  it("does not auto-close a merged branch with no associated ODD or with pending ODD tasks", async () => {
+    const noOdd = await createRootWorkspace(fixture.context());
+    await workOn(noOdd.path);
+    await git(fixture.repo, ["merge", "--ff-only", noOdd.branch ?? ""]);
+
+    const pending = await createRootWorkspace(fixture.context());
+    await associateOdd(pending, ["done", "todo"]);
+    await workOn(pending.path);
+    await git(fixture.repo, ["merge", "--ff-only", pending.branch ?? ""]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(noOdd.path)).toBe(true);
+    expect(existsSync(pending.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(noOdd.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(pending.id)?.closed).toBe(false);
+  });
+
   it("keeps a merged worktree that still has uncommitted changes", async () => {
-    const workspace = await createRootWorkspace(fixture.context());
-    await workOn(workspace.path);
+    const workspace = await completedWork();
     await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
     await writeFileAt(workspace.path, "untracked.txt", "not committed\n");
     await startSession();
@@ -107,11 +211,60 @@ describe("merge cycle", () => {
     expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
   });
 
+  it("keeps a merged worktree with a live lease or active isolated child", async () => {
+    const leased = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", leased.branch ?? ""]);
+    const lease = acquireLease(
+      leased.id,
+      {
+        sessionId: "other-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+
+    const parent = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", parent.branch ?? ""]);
+    const delegation = fixture.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    const child = await createChildWorkspace(
+      fixture.context({
+        parentWorkspaceId: parent.id,
+        role: "worker",
+        delegationId: delegation.id,
+      }),
+    );
+    if (child === null) throw new Error("child was not created");
+
+    try {
+      await startSession();
+      await runCycle();
+
+      expect(existsSync(leased.path)).toBe(true);
+      expect(existsSync(parent.path)).toBe(true);
+    } finally {
+      releaseLease(leased.id, lease.generation, { dbPath: fixture.registry.dbPath });
+    }
+  });
+
+  it("keeps a merged worktree with a retained pending integration", async () => {
+    const workspace = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    fixture.registry.integrations.create({ workspaceId: workspace.id, status: "pending" });
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+  });
+
   it("keeps a worktree whose branch is not merged, and never touches a dirty primary checkout", async () => {
-    const workspace = await createRootWorkspace(fixture.context());
-    await workOn(workspace.path);
-    await writeFileAt(fixture.repo, "primary.txt", "dirty main\n");
+    const workspace = await completedWork();
     const headBefore = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await writeFileAt(fixture.repo, "primary.txt", "dirty main\n");
     await startSession();
 
     const outcome = await runCycle();

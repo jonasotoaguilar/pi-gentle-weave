@@ -41,7 +41,8 @@ describe("evaluateWriteGuard", () => {
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("primary checkout");
     expect(result?.reason).toContain("pi-workspaces");
-    expect(result?.reason).toContain("cannot work directly on main");
+    expect(result?.reason).toContain("the primary checkout has 'main' checked out");
+    expect(result?.reason).toContain("Nothing was written; read-only tools keep working.");
   });
 
   it("offers exactly the two ways out and asks for no ODD", () => {
@@ -55,9 +56,8 @@ describe("evaluateWriteGuard", () => {
         principalBranch: "main",
       });
       expect(result?.block).toBe(true);
-      expect(result?.reason).toContain("Switch to another branch");
-      expect(result?.reason).toContain("work in a worktree");
-      expect(result?.reason).toContain("odd/tasks/<feature>.md to get one");
+      expect(result?.reason).toContain("switch the primary checkout to another branch");
+      expect(result?.reason).toContain("Write an ODD at odd/tasks/<feature>.md");
       expect(result?.reason).not.toContain("create the ODD first");
       expect(result?.reason).not.toMatch(/warning/i);
     }
@@ -86,6 +86,9 @@ describe("evaluateWriteGuard", () => {
       principalBranch: "main",
     });
     expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain(
+      "Nothing was written; read-only tools keep working.",
+    );
   });
 
   it("keeps decisions unchanged for the existing blocked cases", () => {
@@ -253,8 +256,9 @@ describe("evaluateWriteGuard", () => {
     const reason = primaryCheckoutReason("main");
     expect(reason).toContain("primary checkout");
     expect(reason).toContain("odd/tasks/<feature>.md");
-    expect(reason).toContain("Switch to another branch");
-    expect(reason).toContain("work in a worktree");
+    expect(reason).toContain("switch the primary checkout to another branch");
+    expect(reason).toContain("that creates its worktree");
+    expect(reason).toContain("Nothing was written; read-only tools keep working.");
     expect(reason.split("\n").length).toBeLessThanOrEqual(2);
     expect(reason).not.toMatch(/warning/i);
     expect(reason).not.toContain("launcher");

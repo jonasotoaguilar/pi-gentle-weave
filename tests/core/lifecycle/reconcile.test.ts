@@ -17,6 +17,7 @@ import {
   createRootWorkspace,
   externalWorktrees,
   reconcileOnStartup,
+  removeWorkspace,
 } from "../../../lib/lifecycle/index.ts";
 
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
@@ -48,6 +49,38 @@ describe("reconcileOnStartup", () => {
 
     expect(result.missing.map((record) => record.id)).toEqual([workspace.id]);
     expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("missing");
+  });
+
+  it("clears close automatically when the same worktree path reappears on disk", async () => {
+    const workspace = await createRootWorkspace(h.context());
+    await removeWorkspace(h.context({ workspaceId: workspace.id }));
+    expect(h.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+    expect(existsSync(workspace.path)).toBe(false);
+
+    await createWorktree({
+      repoPath: h.repo,
+      path: workspace.path,
+      startPoint: String(workspace.branch),
+    });
+
+    const result = await reconcileOnStartup(h.context());
+    const reopened = h.registry.workspaces.get(workspace.id);
+    expect(result.reopened?.map((record) => record.id)).toEqual([workspace.id]);
+    expect(reopened?.closed).toBe(false);
+    expect(reopened?.lifecycle).toBe("active");
+    expect(existsSync(workspace.path)).toBe(true);
+  });
+
+  it("keeps a removed workspace listed as closed when its path stays absent", async () => {
+    const workspace = await createRootWorkspace(h.context());
+    await removeWorkspace(h.context({ workspaceId: workspace.id }));
+
+    const result = await reconcileOnStartup(h.context());
+
+    expect(result.missing.map((record) => record.id)).not.toContain(workspace.id);
+    const record = h.registry.workspaces.get(workspace.id);
+    expect(record?.closed).toBe(true);
+    expect(record?.lifecycle).toBe("archived");
   });
 
   it("records an externally moved worktree as pending confirmation without changing its path", async () => {

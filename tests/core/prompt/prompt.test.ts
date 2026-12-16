@@ -4,7 +4,6 @@ import {
   ANCHORS_V1,
   composeSystemPrompt,
   ORCHESTRATOR_BLOCK,
-  VERIFY_BLOCK,
   WORKER_BLOCK,
 } from "../../../lib/prompt/index.ts";
 
@@ -36,7 +35,7 @@ const BASE_PROMPT = [
 describe("prompt blocks (PRD section 11, verbatim)", () => {
   it("exposes the orchestrator block verbatim", () => {
     expect(ORCHESTRATOR_BLOCK).toBe(
-      "A workspace is an ODD, a Markdown file at odd/tasks/<feature>.md. Write or edit that file before changing any source: that write creates the worktree and branch named for the ODD, and this conversation moves there when the turn ends. Do not call a worktree tool — none exists — and do not create one with `git worktree add`. In the primary checkout, source writes are refused until the ODD exists; the refusal names writing the ODD as the next step. A delegation from a session carrying an ODD runs in a sub-workspace of that ODD: the child reads the ODD and returns its result. An ODD already owned by another workspace is associated, not moved to: read and edit there while this session stays where it is. A worktree that appears some other way is adopted in place, so reading and editing there is fine.",
+      "A workspace is an ODD, a Markdown file at odd/tasks/<feature>.md. Write or edit that file before changing any source: that write creates the worktree and branch named for the ODD, redirects the write there, and associates this session with it. Do not call a worktree tool — none exists — and do not create one with `git worktree add`. In the primary checkout, source writes are refused until the ODD exists; the refusal names writing the ODD as the next step. A delegation from a session carrying an ODD runs in a worker worktree of that ODD: the child reads the ODD and returns its result. An ODD already owned by another workspace is associated, not moved to: read and edit there while this session stays where it is. A worktree that appears some other way is adopted in place, so reading and editing there is fine.",
     );
   });
 
@@ -46,20 +45,9 @@ describe("prompt blocks (PRD section 11, verbatim)", () => {
     );
   });
 
-  it("exposes the verify block verbatim", () => {
-    expect(VERIFY_BLOCK).toBe(
-      "You are running in an isolated verification workspace initialized from the requested snapshot. Return verification evidence; any source edit you make is retained for the parent to inspect and is never applied on its own. Report the tested state and any unexpected source changes.",
-    );
-  });
-
   it("keeps the blocks stable: no dynamic ids, paths or placeholders", () => {
-    for (const block of [
-      ORCHESTRATOR_BLOCK,
-      ORCHESTRATOR_DEGRADED_BLOCK,
-      WORKER_BLOCK,
-      VERIFY_BLOCK,
-    ]) {
-      expect(block).not.toMatch(/workspace-[0-9a-z]{4}/i);
+    for (const block of [ORCHESTRATOR_BLOCK, ORCHESTRATOR_DEGRADED_BLOCK, WORKER_BLOCK]) {
+      expect(block).not.toMatch(/workspace-[0-9a-z]{4}\b/i);
       expect(block).not.toContain("/home/");
       expect(block).not.toContain("{{");
       expect(block).not.toContain("${");
@@ -177,22 +165,15 @@ describe("composeSystemPrompt", () => {
     expect(result.prompt.replace(inserted, "")).toBe(BASE_PROMPT);
   });
 
-  it("gives each role its own block", () => {
+  it("gives the worker its own block", () => {
     const worker = composeSystemPrompt(BASE_PROMPT, "worker");
     expect(worker.inserted).toBe(true);
     expect(worker.prompt).toContain(WORKER_BLOCK);
     expect(worker.prompt).not.toContain(ORCHESTRATOR_BLOCK);
-    expect(worker.prompt).not.toContain(VERIFY_BLOCK);
-
-    const verify = composeSystemPrompt(BASE_PROMPT, "verify");
-    expect(verify.inserted).toBe(true);
-    expect(verify.prompt).toContain(VERIFY_BLOCK);
-    expect(verify.prompt).not.toContain(WORKER_BLOCK);
-    expect(verify.prompt).not.toContain(ORCHESTRATOR_BLOCK);
   });
 
-  it("adds no block for explore or unknown roles", () => {
-    for (const role of ["explore", "unknown"] as const) {
+  it("adds no block for verify, explore or unknown roles (verify is untouched)", () => {
+    for (const role of ["verify", "explore", "unknown"] as const) {
       const result = composeSystemPrompt(BASE_PROMPT, role);
       expect(result).toEqual({ prompt: BASE_PROMPT, anchor: "none", inserted: false });
     }

@@ -79,8 +79,7 @@ const JOURNAL_RECOVERY_FALLBACK = "inspect the journal entry before retrying the
 const INTEGRATION_RECOVERY: Readonly<
   Partial<Record<DelegationRecord["integrationStatus"], string>>
 > = {
-  pending:
-    "decide with worker_reconcile: inspect the retained changeset, then integrate or discard it",
+  pending: "decide with candidate_changes: integrate or discard the retained changeset",
   integrating: "recover the interrupted integration before any other publication",
   conflict: "resolve the conflicting paths, then retry or discard the changeset",
   failed: "inspect the recorded failure, then retry or discard the changeset",

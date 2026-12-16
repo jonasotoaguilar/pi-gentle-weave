@@ -9,8 +9,8 @@
  *   outcome in the tool result (or in the replacement background message), never in the parent tree.
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace` (also `alt+e`) and the read-only `/workspace-status`.
- * - `registerTool`: `worker_reconcile`, the root parent's decision surface for a retained
- *   worker result (inspect / integrate / discard; it never commits).
+ * - `registerTool`: `candidate_changes`, the codemode-only root parent's decision surface for a
+ *   retained worker result (integrate / discard; it never commits).
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
  * path falls back silently to writing in the primary checkout.
@@ -60,7 +60,7 @@ import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
-import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
+import { candidateChangesToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
   /** Durable state directory; defaults to the registry state dir (`PI_WORKSPACES_STATE_DIR`). */
@@ -123,7 +123,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     notifyOnce(ctx, "gentle-shell-missing", {
       kind: "warning",
       message:
-        "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so this session is read-only for writes in the primary checkout. Install Gentle Shell or run Pi through the Gentle Shell launcher." +
+        "pi-workspaces: Gentle Shell was not detected; worktree registration and the agent-status panel are unavailable, so the ODD route and adoption are skipped and writes on the primary checkout's principal branch stay blocked. Install Gentle Shell or run Pi through the Gentle Shell launcher." +
         missing,
     });
   }
@@ -376,6 +376,15 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       state.binding.kind === "primary" && state.repository !== null
         ? await primaryBranchFacts(state.repository.primaryPath, state.config)
         : null;
+    const protectedPaths: string[] = [];
+    if (state.repository !== null) {
+      protectedPaths.push(state.repository.primaryPath);
+      for (const workspace of state.registry?.workspaces.list({
+        repositoryId: state.repository.id,
+      }) ?? []) {
+        protectedPaths.push(workspace.path);
+      }
+    }
     const guard = evaluateWriteGuard({
       enabled: true,
       toolName: event.toolName,
@@ -383,6 +392,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       hasLease: homeLease(state) !== null,
       primaryBranch: branchFacts?.primaryBranch ?? null,
       principalBranch: branchFacts?.principalBranch ?? null,
+      toolInput: event.input,
+      cwd: ctx.cwd,
+      protectedPaths,
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({
@@ -390,6 +402,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       toolName: event.toolName,
       toolInput: event.input,
       toolCallId: event.toolCallId,
+      host: oddWriteHost(host),
+      sessionCwd: ctx.cwd,
       ...(branchFacts === null
         ? {}
         : {
@@ -520,7 +534,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   registerWorkspaceCommands(host, { state: () => state });
-  host.registerTool(reconcileToolDefinition({ state: () => state }));
+  host.registerTool(candidateChangesToolDefinition({ state: () => state }));
 
   return {
     state: () => state,
@@ -572,23 +586,21 @@ function announceOddWorktree(
   const workspace = state.registry?.workspaces.get(routed.workspaceId) ?? null;
   const path = workspace?.path ?? "";
   const branch = workspace?.branch ?? workspace?.displayName ?? "";
-  const lines = [
-    "ODD worktree created and registered",
-    "",
-    `  path    ${path}`,
-    `  branch  ${branch}`,
-  ];
+  const oddPath = workspace?.primaryOdd?.path ?? workspace?.activeOdd ?? "";
+  const lines = ["ODD worktree created and registered", ""];
+  if (oddPath !== "") lines.push(`  odd     ${oddPath}`);
+  lines.push(`  path    ${path}`, `  branch  ${branch}`);
   if (routed.registrationErrors.length > 0) {
     lines.push("", `  registration warning: ${routed.registrationErrors.join("; ")}`);
   }
-  lines.push("", "Work on the ODD in that worktree.");
+  lines.push("", "Work on the ODD there.");
   try {
     host.sendMessage(
       {
         customType: "pi-workspaces.odd-worktree",
         content: lines.join("\n"),
         display: true,
-        details: { workspaceId: routed.workspaceId, path, branch },
+        details: { workspaceId: routed.workspaceId, oddPath, path, branch },
       },
       { deliverAs: "steer", triggerTurn: true },
     );
@@ -704,7 +716,10 @@ async function adoptWorktreesFromBash(
 
 const BACKGROUND_RESULT_TYPE = "gentle-agents.result";
 const INTEGRATION_MESSAGE_TYPE = "pi-workspaces.integration";
-const COMPLETION_BLOCK_MARKER = "pi-workspaces: the ";
+const COMPLETION_BLOCK_MARKERS = [
+  "pi-workspaces: candidate changes ",
+  "pi-workspaces: the ",
+] as const;
 
 /** All text carried by a message content value (string or content-block array). */
 function contentText(content: unknown): string {
@@ -723,7 +738,8 @@ function contentText(content: unknown): string {
 
 /** Whether a persisted result entry already carries a completion block (active-run path). */
 function contentHasCompletionBlock(content: unknown): boolean {
-  return contentText(content).includes(COMPLETION_BLOCK_MARKER);
+  const text = contentText(content);
+  return COMPLETION_BLOCK_MARKERS.some((marker) => text.includes(marker));
 }
 
 /** Whether a model-context message already carries this exact block. */
