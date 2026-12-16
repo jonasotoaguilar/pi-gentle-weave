@@ -58,7 +58,11 @@ describe("package layout", () => {
       bin?: unknown;
       pi?: { extensions?: string[] };
     };
-    expect(pkg.pi?.extensions).toEqual(["./extensions/pi-workspaces.ts", "./extensions/files.ts"]);
+    expect(pkg.pi?.extensions).toEqual([
+      "./extensions/pi-workspaces.ts",
+      "./extensions/files.ts",
+      "./extensions/odd.ts",
+    ]);
     expect(pkg.bin).toBeUndefined();
     expect(pkg.files).toEqual(["extensions", "lib", "README.md", "LICENSE"]);
   });
