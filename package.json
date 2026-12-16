@@ -30,7 +30,8 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/pi-workspaces.ts"
+      "./extensions/pi-workspaces.ts",
+      "./extensions/files.ts"
     ]
   },
   "scripts": {
