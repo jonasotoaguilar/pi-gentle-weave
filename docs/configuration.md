@@ -44,7 +44,7 @@ layers they read.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Master switch. When `false` nothing is created, nothing is blocked and every command explains the switch instead of acting |
-| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and letting it run. Only `worker` and `verify` launches are affected: an agent the plugin does not manage is never blocked |
+| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and letting it run. Only `worker` launches are affected: `verify`, `explore` and every other agent the plugin does not manage are never blocked |
 | `adapter` | `"auto"` \| `"off"` | `"auto"` | `auto` discovers the installed delegation tools; `off` leaves delegation untouched and isolation is not advertised |
 | `debug` | boolean | `false` | Opt-in debug log. `true` appends bounded lifecycle event lines to `<stateDir>/debug.log`; `false` touches no log file (see [Debug log](#debug-log)) |
 
@@ -53,29 +53,31 @@ layers they read.
 Isolation policy per classified role. Allowed values: `isolated_write`, `isolated_verify`,
 `untouched`, `blocked`.
 
-The plugin manages only `worker` and `verify` launches. Every other agent — `explore`, review and
+The plugin manages only `worker` launches. Every other agent — `verify`, `explore`, review and
 judge agents, and any agent it does not know — is left exactly as the model wrote it: no child
-worktree, no delegation row, no lease and no refusal, whatever `workspace_root` or
-`repository_root` it carries. `explore` and `unknown` therefore resolve to `untouched` whatever
-their entry says; only the `worker` and `verify` entries take effect.
+worktree, no delegation row, no lease, no guard and no refusal, whatever `workspace_root` or
+`repository_root` it carries. `verify`, `explore` and `unknown` therefore always resolve to
+`untouched` whatever their entry says; only the `worker` entry takes effect.
 
 | Key | Default |
 |---|---|
 | `rolePolicies.worker` | `"isolated_write"` |
-| `rolePolicies.verify` | `"isolated_verify"` |
+| `rolePolicies.verify` | `"untouched"` |
 | `rolePolicies.explore` | `"untouched"` |
 | `rolePolicies.unknown` | `"untouched"` |
 
 The former value `parent_readonly` is retired in favour of `untouched`. An older settings file that
 still carries it is ignored as an unknown enum value, so the layer below keeps its policy; nothing
-is downgraded and nothing is silently isolated. `untouched` is also accepted for `worker` or
-`verify`, which leaves those launches exactly as the model wrote them.
+is downgraded and nothing is silently isolated. `isolated_verify` is still accepted for backwards
+compatibility but is inert: configured entries for `verify`, `explore` and `unknown` have no effect.
+`untouched` is also accepted for `worker`, which leaves worker launches exactly as the model wrote
+them.
 
 ### `layout`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.children/<id>` for delegated worker and verify worktrees. Relative to the primary checkout's parent unless absolute |
+| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.children/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute |
 
 ### `naming`
 

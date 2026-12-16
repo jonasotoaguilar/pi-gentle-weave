@@ -36,7 +36,7 @@ interface Installed {
 
 function installWith(settings: unknown = {}): Installed {
   const pi = createFakePi({ settings });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   return { extension: installed, pi };
 }
 
@@ -402,7 +402,7 @@ describe("session_start classification", () => {
 
   it("probes nothing and notifies nothing when disabled, even on a throwing host", async () => {
     const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     let probes = 0;
     pi.getAllTools = () => {
       probes += 1;

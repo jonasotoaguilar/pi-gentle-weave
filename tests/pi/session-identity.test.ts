@@ -20,7 +20,7 @@ afterEach(async () => {
 
 async function startSession(sessionName?: string): Promise<{ pi: FakePi; ctx: FakeContext }> {
   const pi = createFakePi({ settings: {} });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({
     cwd: fixture.repo,
     recordedCwd: fixture.repo,

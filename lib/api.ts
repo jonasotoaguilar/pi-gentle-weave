@@ -21,12 +21,35 @@ export interface PiUi {
   input(title: string, placeholder?: string): Promise<string | undefined>;
 }
 
+/** One persisted session entry as returned by `sessionManager.getEntries()` (Pi 1.10). */
+export interface PiSessionEntry {
+  type: string;
+  id: string;
+  customType?: string;
+  content?: unknown;
+  display?: boolean;
+  details?: unknown;
+  timestamp?: string | number;
+  [key: string]: unknown;
+}
+
+/** One model-context message passed to the `context` hook. */
+export interface PiContextMessage {
+  role?: string;
+  customType?: string;
+  content?: unknown;
+  details?: unknown;
+  timestamp?: number;
+  [key: string]: unknown;
+}
+
 /** Read-only session access (docs/extensions.md#ctxsessionmanager). */
 export interface PiSessionManager {
   getSessionId(): string;
   getCwd(): string;
   getSessionFile(): string | null;
   getSessionName(): string | null;
+  getEntries(): readonly PiSessionEntry[];
 }
 
 /** Subset of `ExtensionContext`. */
@@ -70,6 +93,25 @@ export interface PiBeforeAgentStartEvent {
   type: "before_agent_start";
   messageType: "user" | "custom";
   systemPrompt: string;
+  prompt?: string;
+  message?: {
+    role?: string;
+    customType?: string;
+    content?: unknown;
+    display?: boolean;
+    details?: unknown;
+    timestamp?: number;
+  };
+}
+
+/** `context`: model messages before one LLM request; changes are request-local. */
+export interface PiContextEvent {
+  type: "context";
+  messages: readonly PiContextMessage[];
+}
+
+export interface PiContextResult {
+  messages?: PiContextMessage[];
 }
 
 /** `tool_call`: `event.input` is mutable and mutations reach the executed tool. */
@@ -123,6 +165,13 @@ export interface PiToolCallResult {
 
 export interface PiBeforeAgentStartResult {
   systemPrompt?: string;
+  /** Persist and display a custom message in this run (Pi adds it before the model answers). */
+  message?: {
+    customType: string;
+    content: string | readonly unknown[];
+    display: boolean;
+    details?: unknown;
+  };
 }
 
 export interface PiToolInfo {
@@ -216,6 +265,13 @@ export interface PiHost {
       event: PiBeforeAgentStartEvent,
       ctx: PiContext,
     ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
+  ): () => void;
+  on(
+    event: "context",
+    handler: (
+      event: PiContextEvent,
+      ctx: PiContext,
+    ) => Promise<PiContextResult | undefined> | PiContextResult | undefined,
   ): () => void;
   on(
     event: "tool_call",

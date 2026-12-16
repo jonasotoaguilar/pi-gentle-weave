@@ -25,7 +25,7 @@ afterEach(async () => {
 describe("extension ODD write interception (I3)", () => {
   it("rule 7: rewrites before the guard, registers, and appends the note to the tool result; primary stays clean", async () => {
     const pi: FakePi = createFakePi({ settings: {} });
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
     const state = installed.state();
@@ -92,7 +92,7 @@ describe("extension ODD write interception (I3)", () => {
 
   it("rule 8 via the extension: a plain primary write still gets the guard block", async () => {
     const pi: FakePi = createFakePi({ settings: {} });
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 

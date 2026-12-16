@@ -73,5 +73,6 @@ describe("texts name what exists", () => {
 
   it("does not send the user to a key that does not exist", () => {
     expect(mentions(/press V\b|`V` diagnostic/g)).toEqual([]);
+    expect(mentions(/press N\b/g)).toEqual([]);
   });
 });

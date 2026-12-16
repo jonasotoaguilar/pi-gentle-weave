@@ -65,9 +65,9 @@ describe("correlateCompletion", () => {
       result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
     });
 
-    expect(report?.block).toContain("without an isolated child worktree");
+    expect(report?.block).toContain("without an isolated worktree");
     expect(report?.block).toContain(parent.path);
-    expect(report?.block).toContain("nothing is retained");
+    expect(report?.block).toContain("Nothing was retained or changed by the plugin");
     expect(report?.block).not.toContain("merged");
     expect(registry.integrations.listForWorkspace(parent.id)).toHaveLength(0);
   });
@@ -86,7 +86,7 @@ describe("correlateCompletion", () => {
     const first = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
     const second = await correlateCompletion({ state: runtime, toolName: "subagent_run", result });
 
-    expect(first?.block).toContain("without an isolated child worktree");
+    expect(first?.block).toContain("without an isolated worktree");
     expect(second).toBeNull();
   });
 

@@ -6,6 +6,7 @@ import {
 } from "../../lib/adapter/index.ts";
 import { interceptDelegation } from "../../lib/delegation.ts";
 import { resolveRepository } from "../../lib/git/index.ts";
+import { primaryCheckoutReason } from "../../lib/guard.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import type { RuntimeRepository, RuntimeState, SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
@@ -84,8 +85,13 @@ describe("real Gentle Shell agent names", () => {
     expect(records.every((record) => record.role === "worker")).toBe(true);
   });
 
-  it("isolates gentle-ai-verify as a verify child of the session worktree", async () => {
-    const input: Record<string, unknown> = { agent: "gentle-ai-verify", task: "verify the change" };
+  it("keeps gentle-ai-verify untouched with no child workspace or delegation row", async () => {
+    const input: Record<string, unknown> = {
+      agent: "gentle-ai-verify",
+      task: "verify the change",
+      [WORKSPACE_FIELD]: session.path,
+    };
+    const original = { ...input };
 
     const result = await interceptDelegation({
       state: state(),
@@ -94,12 +100,10 @@ describe("real Gentle Shell agent names", () => {
     });
 
     expect(result).toBeNull();
-    const children = await childOf(session.id);
-    expect(children).toHaveLength(1);
-    expect(children[0]?.kind).toBe("verify");
-    expect(input[WORKSPACE_FIELD]).toBe(children[0]?.path);
-    expect(h.registry.delegations.list()).toHaveLength(1);
-    expect(h.registry.delegations.list()[0]?.role).toBe("verify");
+    expect(await childOf(session.id)).toHaveLength(0);
+    expect(input).toEqual(original);
+    expect(h.registry.delegations.list()).toHaveLength(0);
+    expect(h.registry.workspaces.list({ kind: "verify" })).toHaveLength(0);
   });
 
   it("leaves every other agent byte-identical with no rows, even in strict mode", async () => {
@@ -167,13 +171,13 @@ describe("real Gentle Shell agent names without a bound workspace", () => {
     });
 
     expect(result?.block).toBe(true);
-    expect(result?.reason).toMatch(/no managed workspace is bound/);
+    expect(result?.reason).toBe(primaryCheckoutReason("main"));
     expect(input).toEqual({ agent: "gentle-ai-worker", task: "implement" });
     expect(h.registry.delegations.list()).toHaveLength(0);
   });
 
-  it("does not refuse a judge or an explorer from the protected primary checkout", async () => {
-    for (const agent of ["jd-judge-a", "gentle-ai-explore"]) {
+  it("does not refuse a judge, explorer or verifier from the protected primary checkout", async () => {
+    for (const agent of ["jd-judge-a", "gentle-ai-explore", "gentle-ai-verify", "verify"]) {
       const input: Record<string, unknown> = { agent, task: "read" };
 
       const result = await interceptDelegation({

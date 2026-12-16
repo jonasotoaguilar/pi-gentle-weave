@@ -22,11 +22,14 @@
 
 import { stat } from "node:fs/promises";
 import type { WorkspaceConfig } from "../config.ts";
+import { checkedOutBranch, principalBranchName } from "../git/index.ts";
+import { primaryBranchRefusal } from "../guard.ts";
 import {
   type ChildRemovalResult,
   childSnapshotRef,
   removeChildWorkspace,
 } from "../lifecycle/child-removal.ts";
+import { canonicalPath } from "../lifecycle/env.ts";
 import { WorkspaceBlockedError } from "../lifecycle/errors.ts";
 import type { ExecutionStatus, IntegrationRecord, Registry } from "../registry/index.ts";
 import { defaultStateDir } from "../registry/index.ts";
@@ -313,6 +316,28 @@ function resolveParentWorkspace(
 }
 
 /**
+ * Revalidate a primary-checkout parent at integrate time: switching back to the principal branch
+ * (or an unreadable branch) must never accept retained changes into the protected checkout.
+ */
+async function primaryIntegrationRefusal(
+  options: RetainedDecisionOptions,
+  parent: WorkspaceRecord,
+): Promise<string | null> {
+  const repository = options.registry.repositories.get(parent.repositoryId);
+  if (repository === null) return null;
+  const [parentPath, primaryPath] = await Promise.all([
+    canonicalPath(parent.path),
+    canonicalPath(repository.primaryPath),
+  ]);
+  if (parentPath !== primaryPath) return null;
+  const [branch, principal] = await Promise.all([
+    checkedOutBranch(parent.path),
+    principalBranchName(parent.path, options.config),
+  ]);
+  return primaryBranchRefusal(branch, principal);
+}
+
+/**
  * Reconcile the retained changeset into the worktree the child was born from.
  *
  * The safe-point inputs are explicit: no other writer of the parent may be in flight, but
@@ -348,6 +373,10 @@ export async function integrateRetained(
     integration.workspaceId,
     integration.delegationId,
   );
+  const branchRefusal = await primaryIntegrationRefusal(options, parent);
+  if (branchRefusal !== null) {
+    return refusedDecision("integrate", integration, branchRefusal);
+  }
 
   // The cheap check above ran on the state read before the record was loaded; this one runs under
   // the parent's lock and claims the decision, so a continuation can no longer start on top of it.

@@ -128,6 +128,13 @@ export interface DelegationInput {
   baseSnapshotId?: SnapshotId | null;
   executionStatus?: ExecutionStatus;
   integrationStatus?: IntegrationStatus;
+  /** Pi session that launched the delegation; primary-session reconciliation is tied to it. */
+  launchingSessionId?: string | null;
+}
+
+/** A delegation row including the launching session recorded by the registry migration. */
+export interface RegistryDelegationRecord extends DelegationRecord {
+  launchingSessionId: string | null;
 }
 
 export interface DelegationFilter {
@@ -231,14 +238,14 @@ export interface Registry {
     removeForWorkspace(workspaceId: WorkspaceId): number;
   };
   delegations: {
-    create(input: DelegationInput): DelegationRecord;
-    get(id: DelegationId): DelegationRecord | null;
-    getByTaskId(taskId: string): DelegationRecord | null;
-    list(filter?: DelegationFilter): DelegationRecord[];
-    attachChild(id: DelegationId, childWorkspaceId: WorkspaceId): DelegationRecord;
-    attachTask(id: DelegationId, taskId: string): DelegationRecord;
-    setExecutionStatus(id: DelegationId, status: ExecutionStatus): DelegationRecord;
-    setIntegrationStatus(id: DelegationId, status: IntegrationStatus): DelegationRecord;
+    create(input: DelegationInput): RegistryDelegationRecord;
+    get(id: DelegationId): RegistryDelegationRecord | null;
+    getByTaskId(taskId: string): RegistryDelegationRecord | null;
+    list(filter?: DelegationFilter): RegistryDelegationRecord[];
+    attachChild(id: DelegationId, childWorkspaceId: WorkspaceId): RegistryDelegationRecord;
+    attachTask(id: DelegationId, taskId: string): RegistryDelegationRecord;
+    setExecutionStatus(id: DelegationId, status: ExecutionStatus): RegistryDelegationRecord;
+    setIntegrationStatus(id: DelegationId, status: IntegrationStatus): RegistryDelegationRecord;
   };
   snapshots: {
     create(input: SnapshotInput): SnapshotRecord;
@@ -367,7 +374,7 @@ function mapAssociation(row: Row): SessionAssociation {
   };
 }
 
-function mapDelegation(row: Row): DelegationRecord {
+function mapDelegation(row: Row): RegistryDelegationRecord {
   return {
     id: text(row.id),
     attemptId: text(row.attempt_id),
@@ -378,6 +385,7 @@ function mapDelegation(row: Row): DelegationRecord {
     baseSnapshotId: nullableText(row.base_snapshot_id),
     executionStatus: text(row.execution_status) as ExecutionStatus,
     integrationStatus: text(row.integration_status) as IntegrationStatus,
+    launchingSessionId: nullableText(row.launching_session_id),
     createdAt: integer(row.created_at),
     updatedAt: integer(row.updated_at),
   };
@@ -503,11 +511,11 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
     return session;
   }
 
-  function delegationRow(id: DelegationId): DelegationRecord | null {
+  function delegationRow(id: DelegationId): RegistryDelegationRecord | null {
     return query("SELECT * FROM delegations WHERE id = ?", [id], mapDelegation);
   }
 
-  function requireDelegation(id: DelegationId): DelegationRecord {
+  function requireDelegation(id: DelegationId): RegistryDelegationRecord {
     const delegation = delegationRow(id);
     if (delegation === null) throw new Error(`delegation not found: ${id}`);
     return delegation;
@@ -904,8 +912,8 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         db.prepare(
           `INSERT INTO delegations (id, attempt_id, task_id, role, parent_workspace_id,
              child_workspace_id, base_snapshot_id, execution_status, integration_status,
-             created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             launching_session_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           input.attemptId ?? newId(),
@@ -916,6 +924,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
           input.baseSnapshotId ?? null,
           input.executionStatus ?? "queued",
           input.integrationStatus ?? "not_applicable",
+          input.launchingSessionId ?? null,
           at,
           at,
         );

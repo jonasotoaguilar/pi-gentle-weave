@@ -35,7 +35,7 @@ describe("result correlation", () => {
   });
 
   it("correlates a background result message the same way", () => {
-    const delegation = delegate(f, "verify", { taskId: "task-8" });
+    const delegation = delegate(f, "worker", { taskId: "task-8" });
 
     const observation = f.adapter.observe({
       registry: f.registry,

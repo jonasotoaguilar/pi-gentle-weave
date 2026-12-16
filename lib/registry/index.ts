@@ -42,6 +42,7 @@ export type {
   NamingSource,
   OddPatch,
   Registry,
+  RegistryDelegationRecord,
   RegistryOptions,
   RepositoryInput,
   SessionFilter,

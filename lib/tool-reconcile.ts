@@ -1,18 +1,19 @@
 /**
- * `workspace_reconcile`: the parent's decision surface for a finished worker's retained changes
+ * `worker_reconcile`: the parent's decision surface for a finished worker's retained changes
  * (PRD 7 and 8, S12, S15, S16).
  *
  * A managed worker's changes are captured and retained in its own child worktree; nothing is ever
  * applied on its own. This tool is the one place the parent decides: `inspect` reports what is
  * retained, `integrate` applies it at a safe boundary and `discard` drops it. Neither action
- * commits: staging and committing stay the parent's own Git work (S15). Both remove the child
- * worktree once the changeset is settled (S16).
+ * commits: staging and committing stay the parent's own Git work (S15). Both integrate and discard
+ * remove the isolated child worktree once the changeset is settled (S16, S21).
  *
  * Root only: a session working in a worker or verify worktree is refused, because the decision
  * belongs to the session that owns the parent worktree.
  */
 
 import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
+import { canonicalPath } from "./lifecycle/env.ts";
 import {
   discardRetained,
   inspectRetained,
@@ -22,7 +23,7 @@ import {
 } from "./reconcile/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
-export const RECONCILE_TOOL = "workspace_reconcile";
+export const RECONCILE_TOOL = "worker_reconcile";
 
 const ACTIONS = ["inspect", "integrate", "discard"] as const;
 type ReconcileAction = (typeof ACTIONS)[number];
@@ -61,26 +62,63 @@ function requireState(deps: ReconcileToolDeps): RuntimeState {
 }
 
 /**
- * The decision belongs to the session owning a managed root workspace. A session working inside a
- * worker or verify worktree, or one that has no managed workspace at all, is refused with the
- * reason instead of being silently ignored.
+ * The decision belongs to the session owning a managed root workspace, or to the primary session
+ * that owns the primary-parent integration it launched. A session working inside a worker or verify
+ * worktree, a primary session deciding another parent's integration, or one that has no managed
+ * workspace at all, is refused with the reason instead of being silently ignored.
  */
-function requireRootSession(state: RuntimeState): void {
+async function requireRootSession(state: RuntimeState, integrationId: string): Promise<void> {
   if (state.registry === null) {
     throw new Error(
       `${RECONCILE_TOOL} needs the pi-workspaces registry, which is not open in this session.`,
     );
   }
-  if (state.binding.kind !== "managed") {
-    throw new Error(
-      `${RECONCILE_TOOL} runs in a managed root workspace only: this session is ${state.binding.kind}, so the parent decision belongs to the session that owns the worktree.`,
-    );
+  if (state.binding.kind === "managed") {
+    if (state.binding.workspace.kind !== "root") {
+      throw new Error(
+        `${RECONCILE_TOOL} is for the root parent only: this session works in a ${state.binding.workspace.kind} worktree (${state.binding.workspace.path}).`,
+      );
+    }
+    return;
   }
-  if (state.binding.workspace.kind !== "root") {
-    throw new Error(
-      `${RECONCILE_TOOL} is for the root parent only: this session works in a ${state.binding.workspace.kind} worktree (${state.binding.workspace.path}).`,
-    );
+  if (state.binding.kind === "primary") {
+    const integration = state.registry.integrations.get(integrationId);
+    const child =
+      integration === null ? null : state.registry.workspaces.get(integration.workspaceId);
+    const delegation =
+      integration?.delegationId === null || integration?.delegationId === undefined
+        ? null
+        : state.registry.delegations.get(integration.delegationId);
+    const launchingSessionId = delegation?.launchingSessionId ?? null;
+    if (
+      delegation !== null &&
+      launchingSessionId !== null &&
+      launchingSessionId === state.sessionId
+    ) {
+      const parentId = delegation.parentWorkspaceId ?? child?.parentWorkspaceId ?? null;
+      const parent = parentId === null ? null : state.registry.workspaces.get(parentId);
+      const primaryPath = state.repository?.primaryPath ?? state.binding.primaryPath;
+      if (parent !== null && primaryPath !== null) {
+        const [parentPath, primaryCanonical] = await Promise.all([
+          canonicalPath(parent.path),
+          canonicalPath(primaryPath),
+        ]);
+        if (parentPath === primaryCanonical) return;
+      }
+    }
+    if (delegation !== null) {
+      throw new Error(
+        `${RECONCILE_TOOL} belongs to the session that launched this result${
+          launchingSessionId === null
+            ? " (no launching session was recorded)"
+            : ` (${launchingSessionId})`
+        }; this primary session (${state.sessionId}) did not launch it, so the retained result was left untouched.`,
+      );
+    }
   }
+  throw new Error(
+    `${RECONCILE_TOOL} runs in a managed root workspace only: this session is ${state.binding.kind}, so the parent decision belongs to the session that owns the worktree.`,
+  );
 }
 
 function parseAction(params: Record<string, unknown>): ReconcileAction {
@@ -180,11 +218,10 @@ function decisionReport(decision: RetainedDecisionResult): string {
 export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefinition {
   return {
     name: RECONCILE_TOOL,
-    label: "Reconcile workspace",
+    label: "Reconcile worker changes",
     description:
-      "Decide what happens to a finished worker's retained changes. inspect reports the retained changeset, integrate applies it to the parent worktree and discard drops it; integrate never commits, and both remove the child worktree once settled. Root parent only.",
-    promptSnippet:
-      "Inspect, integrate or discard a worker's retained changes (workspace_reconcile)",
+      "Decide what happens to a finished worker's retained changes. inspect reports the retained changeset, integrate applies it to the parent worktree and discard drops it; integrate never commits, and integrate and discard remove the isolated child worktree once settled. Root parent only.",
+    promptSnippet: "Inspect, integrate or discard a worker's retained changes (worker_reconcile)",
     promptGuidelines: [
       `Use ${RECONCILE_TOOL} to decide a finished worker's retained changes; it never commits.`,
     ],
@@ -203,13 +240,13 @@ export function reconcileToolDefinition(deps: ReconcileToolDeps): PiToolDefiniti
     async execute(_toolCallId, params) {
       const input = paramsOf(params);
       const state = requireState(deps);
-      requireRootSession(state);
       const action = parseAction(input);
       const integrationId = parseId(input);
       const registry = state.registry;
       if (registry === null) {
         throw new Error(`${RECONCILE_TOOL} needs the pi-workspaces registry.`);
       }
+      await requireRootSession(state, integrationId);
       const options = {
         registry,
         config: state.config,

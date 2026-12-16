@@ -27,10 +27,10 @@ its result comes back.
 |---|---|
 | Protection | Write-family tools are blocked in the primary checkout, and nothing is created while you only browse |
 | ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation, and moves the session there when the turn ends; a prompt in the primary checkout creates nothing |
-| Isolation | Each worker and verify agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files and the dependency strategy |
-| Roles | Only `worker` and `verify` are managed. `explore`, review agents and unknown agents are left exactly as the model wrote them |
+| Isolation | Each worker agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files (`.env` / `.env.*` by default) and the dependency strategy (real `node_modules` directory of entry symlinks by default, with clone then private fallback). Root and ODD workspaces are provisioned from the primary checkout on creation. Verify and other non-writing agents are left untouched |
+| Roles | Only `worker` is managed. `verify`, `explore`, review agents, judge agents and unknown agents are left exactly as the model wrote them — no delegation row, guard, rewrite, completion block or reconciliation |
 | Retained results | A finished worker's delta is captured on a private ref and reported to the parent with its files and path |
-| Reconciliation | `workspace_reconcile` (and the panel keys `I` and `X`) inspect, integrate or discard a retained result. Integration is a journaled three-way merge that never commits |
+| Reconciliation | `worker_reconcile` (and the panel keys `I` and `X`) inspect, integrate or discard a retained result. Integration is a journaled three-way merge that never commits |
 | Continuation | A retained worker can be continued in the same child worktree; its next completion supersedes the retained changeset |
 | Lifecycle | Create, adopt, rename, relocate, suspend, resume, archive, restore and remove workspaces, each journaled |
 | Cleanup | Previewed, scoped, and cascading to subagent worktrees and orphans; it refuses to remove anything holding unintegrated work |
@@ -84,8 +84,8 @@ no delegation row and no lease behind.
 ```mermaid
 flowchart TB
   L["delegation launch"] --> R{"agent role"}
-  R -->|explore, review, unknown| U["left exactly as written"]
-  R -->|worker or verify| P{"resolve the parent"}
+  R -->|verify, explore, review, judge, unknown| U["left exactly as written"]
+  R -->|worker| P{"resolve the parent"}
   P -->|workspace_root names the primary checkout| X1["refused"]
   P -->|path is not a worktree of this clone| X2["left to the upstream validation"]
   P -->|registered but archived, missing or gone from disk| X3["retired: refused"]
@@ -116,11 +116,11 @@ sequenceDiagram
   X->>X: record it as pending and pin it on a private ref
   X-->>P: message with the files, the child path and the tool to decide
   alt integrate
-    P->>X: workspace_reconcile integrate
+    P->>X: worker_reconcile integrate
     X->>X: three-way merge into the parent, never a commit
     X->>X: remove the child worktree and its refs
   else discard
-    P->>X: workspace_reconcile discard
+    P->>X: worker_reconcile discard
     X->>X: remove the child worktree and the changeset
   end
 ```
@@ -174,7 +174,7 @@ Known limits:
   cancellation on its own is not observed and does not release it.
 - An integration marked `integrating` means a decision is running or was interrupted (for example by
   a crash). A continuation is refused while the mark is there. If it persists once no decision is
-  running, inspect the retained result and the parent worktree, then run `workspace_reconcile` on that
+  running, inspect the retained result and the parent worktree, then run `worker_reconcile` on that
   integration again. The retry settles the mark only when the retained data is still intact: it
   refuses with `child-changed` when the child worktree holds edits that were not captured.
 - With `strict` off, a refused continuation is only reported and the call runs as the model wrote it,

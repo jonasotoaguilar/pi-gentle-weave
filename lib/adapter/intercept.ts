@@ -2,14 +2,14 @@
  * Launch interception and batch planning (PRD sections 2 and 5).
  *
  * Interception is a pure rewrite of the launch arguments: it injects the prepared working
- * directory of each writer and verify agent, leaves a launch that selects its own worktree exactly
- * as the model wrote it, preserves every unknown field and removes the internal correlation field
- * again. Only worker and verify launches are managed: every other agent is returned exactly as the
- * model wrote it. A managed launch the adapter cannot intercept is blocked in strict mode instead
- * of being silently shared.
+ * directory of each isolated writer, leaves a verifier and a launch that selects its own worktree
+ * exactly as the model wrote it, preserves every unknown field and removes the internal correlation
+ * field again. Only worker launches are managed: every other agent — verify, explore, review,
+ * judge and unknown — is returned exactly as the model wrote it. A managed launch the adapter
+ * cannot intercept is blocked in strict mode instead of being silently shared.
  */
 
-import { resolvePolicy } from "../roles/index.ts";
+import { MANAGED_ROLES, resolvePolicy } from "../roles/index.ts";
 import {
   GENTLE_SHELL_RUN_TOOL,
   REPOSITORY_FIELD,
@@ -77,11 +77,12 @@ export function batchPlan(input: BatchPlanInput): PlannedAgent[] {
   return launchEntries(input.input).map((entry, agentIndex) => {
     const plan = readLaunchPlan(entry);
     const role = input.adapter.classify({ agent: entry.agent });
-    // Exploration is never prepared: a plan attached to it never selects a workspace.
+    // Only a managed role is prepared: a plan attached to an untouched agent never selects a
+    // workspace.
     return {
       agentIndex,
       role,
-      workspaceId: role === "explore" ? null : (plan?.workspaceId ?? null),
+      workspaceId: MANAGED_ROLES.includes(role) ? (plan?.workspaceId ?? null) : null,
       parentWorkspaceId: plan?.parentWorkspaceId ?? null,
       nested: plan?.nested === true,
       delegationId: plan?.delegationId ?? null,
@@ -156,7 +157,8 @@ function interceptEntry(entry: LaunchArgs, call: InterceptInput, index: number):
   const paths = unsupportedWriteCapablePaths(discovery);
   const path = (id: string) => paths.find((candidate) => candidate.id === id) ?? null;
 
-  // Only worker and verify are managed: every other agent is left exactly as the model wrote it.
+  // Only worker is managed: every other agent, verify included, is left exactly as the model
+  // wrote it.
   if (policy === "untouched") {
     return { input: withoutPlan(entry), decision: "allowed", reason: null };
   }

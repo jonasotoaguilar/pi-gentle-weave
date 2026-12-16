@@ -11,6 +11,7 @@ import {
 } from "../../lib/adapter/index.ts";
 import { interceptDelegation, NO_MANAGED_WORKSPACE_REASON } from "../../lib/delegation.ts";
 import { createWorktree, resolveRepository } from "../../lib/git/index.ts";
+import { primaryCheckoutReason } from "../../lib/guard.ts";
 import {
   adoptExternalWorktree,
   archiveWorkspace,
@@ -766,7 +767,7 @@ describe("delegation parent", () => {
     expect(await childOf(crowded.id)).toHaveLength(0);
   });
 
-  it("does not reserve a child slot for a role the configuration blocks", async () => {
+  it("ignores a configured blocked policy for verify in a mixed batch", async () => {
     await h.cleanup();
     await setupParent({
       patch: {
@@ -775,10 +776,8 @@ describe("delegation parent", () => {
         retention: { maxConcurrentChildren: 1, keepChangesets: true },
       },
     });
-    const batch: Record<string, unknown>[] = [
-      { agent: "verify", task: "verify the change" },
-      { agent: "worker", task: "implement" },
-    ];
+    const verifyEntry = { agent: "verify", task: "verify the change" };
+    const batch: Record<string, unknown>[] = [verifyEntry, { agent: "worker", task: "implement" }];
 
     const result = await interceptDelegation({
       state: state({ strict: false }),
@@ -787,20 +786,52 @@ describe("delegation parent", () => {
     });
 
     expect(result).toBeNull();
-    // The blocked verify never gets a worktree, so it holds no slot: the worker is still isolated.
+    expect(batch[0]).toEqual(verifyEntry);
     expect(batch[0]?.[WORKSPACE_FIELD]).toBeUndefined();
     expect(batch[1]?.[WORKSPACE_FIELD]).toBeDefined();
     const children = await childOf(session.id);
     expect(children).toHaveLength(1);
     expect(children[0]?.kind).toBe("worker");
+    const records = h.registry.delegations.list();
+    expect(records).toHaveLength(1);
+    expect(records[0]?.role).toBe("worker");
   });
 
-  it("still blocks the same batch in strict mode, creating nothing", async () => {
+  it("still isolates the worker in a mixed batch in strict mode when verify is configured blocked", async () => {
     await h.cleanup();
     await setupParent({
       patch: {
         strict: true,
         rolePolicies: { verify: "blocked" },
+        retention: { maxConcurrentChildren: 1, keepChangesets: true },
+      },
+    });
+    const verifyEntry = { agent: "verify", task: "verify the change" };
+    const batch: Record<string, unknown>[] = [verifyEntry, { agent: "worker", task: "implement" }];
+
+    const result = await interceptDelegation({
+      state: state(),
+      toolName: GENTLE_SHELL_RUN_TOOL,
+      toolInput: batch,
+    });
+
+    expect(result).toBeNull();
+    expect(batch[0]).toEqual(verifyEntry);
+    expect(batch[1]?.[WORKSPACE_FIELD]).toBeDefined();
+    const children = await childOf(session.id);
+    expect(children).toHaveLength(1);
+    expect(children[0]?.kind).toBe("worker");
+    const records = h.registry.delegations.list();
+    expect(records).toHaveLength(1);
+    expect(records[0]?.role).toBe("worker");
+  });
+
+  it("still blocks a managed worker whose policy is blocked in strict mode, creating nothing", async () => {
+    await h.cleanup();
+    await setupParent({
+      patch: {
+        strict: true,
+        rolePolicies: { worker: "blocked" },
         retention: { maxConcurrentChildren: 1, keepChangesets: true },
       },
     });
@@ -816,6 +847,7 @@ describe("delegation parent", () => {
     });
 
     expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("role worker has no isolation policy");
     // Nothing is prepared for a batch that never runs: no child worktree and no delegation row.
     expect(await childOf(session.id)).toHaveLength(0);
     expect(h.registry.delegations.list()).toHaveLength(0);
@@ -951,7 +983,7 @@ describe("delegation parent of a session in an unmanaged worktree", () => {
     });
 
     expect(result?.block).toBe(true);
-    expect(result?.reason).toMatch(/no managed workspace is bound/);
+    expect(result?.reason).toBe(primaryCheckoutReason("main"));
     expect(input).toEqual({ agent: "worker", task: "implement" });
     expect(h.registry.delegations.list()).toHaveLength(0);
   });

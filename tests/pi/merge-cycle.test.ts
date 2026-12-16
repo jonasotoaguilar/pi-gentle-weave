@@ -65,6 +65,27 @@ describe("merge cycle", () => {
     );
   });
 
+  it("does not hold session_start on the merge cycle (detached on the next tick)", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+
+    const { ctx } = await startSession();
+    // Session start already resolved while the detached cycle has not run yet.
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(
+      ctx.notifications.some((notice) => notice.message.includes("cleaned 1 merged worktree")),
+    ).toBe(false);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await runCycle();
+    await Promise.resolve();
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(
+      ctx.notifications.some((notice) => notice.message.includes("cleaned 1 merged worktree")),
+    ).toBe(true);
+  });
+
   it("never retires a worktree that was born from main and has no work of its own", async () => {
     const workspace = await createRootWorkspace(fixture.context());
     await startSession();

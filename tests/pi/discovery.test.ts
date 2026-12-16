@@ -56,7 +56,7 @@ interface StartOptions {
 
 async function start(options: StartOptions = {}): Promise<Started> {
   const pi = createFakePi({ settings: options.settings ?? {} });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({
     cwd: fixture.repo,
     recordedCwd: fixture.repo,

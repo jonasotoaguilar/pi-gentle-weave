@@ -49,6 +49,17 @@ export function primaryCheckoutReason(branch: string): string {
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
   "pi-workspaces blocked this write: the branch checked out in the primary checkout could not be read, so writes stay blocked there. Run /workspace-status, switch to another branch or work in a worktree. Read-only tools remain available.";
 
+/** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
+export function primaryBranchRefusal(
+  primaryBranch: string | null | undefined,
+  principalBranch: string | null | undefined,
+): string | null {
+  const current = primaryBranch ?? null;
+  const principal = principalBranch ?? null;
+  if (current === null || principal === null) return UNKNOWN_PRIMARY_BRANCH_REASON;
+  return current === principal ? primaryCheckoutReason(current) : null;
+}
+
 export const MISSING_WORKSPACE_REASON =
   "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for the recorded state, then open /workspace to restore it.";
 
@@ -83,12 +94,8 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
 
   switch (input.binding.kind) {
     case "primary": {
-      const current = input.primaryBranch ?? null;
-      const principal = input.principalBranch ?? null;
-      if (current === null || principal === null) {
-        return { block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON };
-      }
-      return current === principal ? { block: true, reason: primaryCheckoutReason(current) } : null;
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      return refusal === null ? null : { block: true, reason: refusal };
     }
     case "missing":
       return { block: true, reason: MISSING_WORKSPACE_REASON };
@@ -98,7 +105,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
         : {
             block: true,
             reason:
-              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or create a separate one with N.",
+              "pi-workspaces blocked this write: the managed workspace has no writer lease held by this session (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or create a separate workspace by writing an ODD under odd/tasks/.",
           };
     case "unmanaged":
     case "unavailable":

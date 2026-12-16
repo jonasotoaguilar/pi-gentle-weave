@@ -3,8 +3,8 @@
 Workspace isolation for the [Pi](https://github.com/earendil-works/pi) coding agent.
 
 Concurrent agents sharing one working directory invalidate each other's reads, overwrite edits and make
-ownership of changes ambiguous. This extension protects the primary checkout, runs write-capable and
-verification agents in private Git worktrees, and reconciles their results back into the parent
+ownership of changes ambiguous. This extension protects the primary checkout, runs write-capable
+worker agents in private Git worktrees, and reconciles their results back into the parent
 workspace. Existing delegation tools (Gentle Shell) keep owning orchestration; this package owns the
 workspace lifecycle.
 
@@ -17,8 +17,8 @@ workspace lifecycle.
 
 - Keeps the primary checkout protected: write-family tools are blocked there and no workspace is
   created for a session that starts in it.
-- Gives each Worker and Verify agent an independent worktree initialized from the parent's current
-  state; Explore stays read-only on the parent and creates nothing.
+- Gives each Worker agent an independent worktree initialized from the parent's current state; Verify
+  and Explore are left untouched, with no plugin worktree, delegation record or guard.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
@@ -30,6 +30,11 @@ workspace lifecycle.
   session files are only read, an existing record is never overwritten, and a failed import leaves
   the registry unchanged (`discoverProjectSessions`).
 - Keeps an opt-in, bounded and payload-free debug log of lifecycle events (`piWorkspaces.debug`).
+- Provisions root, ODD and worker worktrees on creation: ignored `.env` and `.env.*` files are copied
+  privately by default and `node_modules` is reused as a real directory of entry symlinks into the
+  source tree (the primary checkout for root/ODD workspaces, the parent for worker children). Reuse
+  is validated and falls back automatically to a reflink clone and then a private copy instead of
+  failing creation; the platform marker is written only in the new worktree's `node_modules`.
 
 The full specification is in [PRD.md](PRD.md).
 
@@ -50,7 +55,8 @@ pi install npm:@jonasotoaguilar/pi-workspaces
 ```
 
 That registers the extension with Pi. There is no launcher and no `bin`: the package ships
-`extensions/pi-workspaces.ts` and a single `lib/` directory, and Pi loads the entry point directly.
+`extensions/pi-workspaces.ts`, `extensions/files.ts` and a single `lib/` directory, and Pi loads the
+entry points directly.
 
 ## Quick start
 
@@ -59,9 +65,18 @@ stays unbound: prompts run there, nothing is created and write-family tools are 
 ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD, and moves the
 session there when the turn ends.
 
-`/workspace` is the single manager command, also bound to `alt+e`; every workspace action is a key
-in its panel. The panel shows the workspaces of the project you are in, by ODD title, each with its live agent
+`/workspace` is the manager command, also bound to `alt+e`; every workspace action is a key in its
+panel. The panel shows the worktrees of the project you are in by name, each with its live agent
 state (`working`, `blocked`, `idle`); `A` shows every project of the registry as one card each.
+`/files` (also `alt+p`) opens the changes panel to review the primary checkout or any registered
+worktree, annotate paths and insert them into the editor. Creating an ODD worktree prints its own
+notice block with the path and branch where the work belongs.
+
+Only workers are isolated into their own child worktree and managed by the plugin. Verify is outside
+that machinery just like Explore: its launch, delegation row, guard, completion and continuation are
+left untouched, and a `workspace_root` such as a worker's isolated worktree passes through unchanged.
+Verifying a worker result before integrating it is the orchestrator's guidance, not an order enforced
+by the plugin.
 
 There is no worktree tool: nothing is created by asking for a worktree, and `git worktree add` is
 never needed. A worktree that appears some other way is adopted in place — registered, announced and
@@ -72,15 +87,20 @@ Workspaces live under one hidden directory per project, apart from the checkout 
 | Kind | Path |
 |---|---|
 | Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
+| Worker child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
+
+Provisioning defaults are `provisioning.allowlist: [".env", ".env.*"]` and
+`provisioning.nodeModules: "symlink"`; see [docs/configuration.md](docs/configuration.md#provisioning)
+for validation, fallback and explicit `clone` / `private` modes.
 
 ## Command
 
-There is exactly one command. Every workspace and conversation action is a key inside its panel.
+Two commands, each with its own key; every workspace and conversation action is a key inside its panel.
 
 | Command | What it does |
 |---|---|
-| `/workspace` (also `alt+e`) | Opens the manager for the current project: its workspaces on the left, the focused one with its conversations on the right. `←`/`→` switch tabs: Active, plus Suspended, Archived and External when they have something. Keys: `N` new conversation · `A` all projects / this project · `S` suspend/activate · `Enter` open a row, restore an archived one or take over an idle holder's lease · `R` rename · `D` archive · `C` cleanup of delegated worktrees · `/` search · `Tab` panes · `Esc` close. On a pending integration `I` integrates a retained worker result and `X` discards it. |
+| `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left, the focused one with its facts, ODD and conversations on the right (plus an `isolated` count above Sessions when isolated worker worktrees currently exist, hidden at zero). `A` all projects / this project · `C` cleanup · `/` search · `Enter` open a row or take over an idle holder's lease · `X` delete a worktree or conversation · `Tab` / `←` `→` panes · `Esc` close. On a pending integration `I` integrates a retained worker result and `X` discards it. |
+| `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a registered worktree: browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was

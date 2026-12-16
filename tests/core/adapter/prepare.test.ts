@@ -41,7 +41,7 @@ describe("gentle shell workspace preparation", () => {
     expect(f.registry.delegations.get(delegation.id)?.childWorkspaceId).toBe(prepared.workspaceId);
   });
 
-  it("gives a verifier a workspace distinct from a writer's", async () => {
+  it("keeps a verifier untouched on the parent workspace without creating a child worktree", async () => {
     const writer = delegate(f, "worker");
     const verifier = delegate(f, "verify");
     const writerLaunch = await f.adapter.prepare(prepareInput(f, writer, { write: true }));
@@ -50,11 +50,12 @@ describe("gentle shell workspace preparation", () => {
     );
 
     expect(writerLaunch.decision).toBe("isolated");
-    expect(verifyLaunch.decision).toBe("isolated");
-    expect(verifyLaunch.policy).toBe("isolated_verify");
-    expect(verifyLaunch.workspaceId).not.toBe(writerLaunch.workspaceId);
-    expect(verifyLaunch.workspaceRoot).not.toBe(writerLaunch.workspaceRoot);
-    expect(f.registry.workspaces.get(verifyLaunch.workspaceId ?? "")?.kind).toBe("verify");
+    expect(verifyLaunch.decision).toBe("parent");
+    expect(verifyLaunch.policy).toBe("untouched");
+    expect(verifyLaunch.workspaceId).toBe(f.parent.id);
+    expect(verifyLaunch.workspaceRoot).toBeNull();
+    expect(f.registry.workspaces.list({ parentWorkspaceId: f.parent.id })).toHaveLength(1);
+    expect(f.registry.delegations.get(verifier.id)?.childWorkspaceId).toBeNull();
   });
 
   it("leaves an unknown write-capable role exactly as written, even in strict mode", async () => {

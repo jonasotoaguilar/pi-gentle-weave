@@ -65,7 +65,7 @@ const PI_TOOLS: PiToolInfo[] = SHELL_TOOLS.map((tool) => ({
 /** Install the extension on the fake host and bind it to the parent workspace's session. */
 async function start(settings: unknown = {}): Promise<void> {
   pi = createFakePi({ settings, tools: PI_TOOLS });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   ctx = createFakeContext({ cwd: parent.path, recordedCwd: parent.path });
   await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
   expect(installed.state()?.binding.kind).toBe("managed");
@@ -296,7 +296,7 @@ describe("completion retention", () => {
     expect(block).toContain(child.childPath);
     expect(block).toContain("added.ts");
     expect(block).toContain("src.ts");
-    expect(block).toContain("workspace_reconcile");
+    expect(block).toContain("worker_reconcile");
     expect(block).toContain("integrate never commits");
     expect(block).toContain("integrate and discard remove the child worktree");
     expect(block).not.toMatch(/automatic|automatically|safe parent boundary|queued for a safe/i);
@@ -329,7 +329,7 @@ describe("completion retention", () => {
     expect(content).toContain("worker finished with execution status succeeded");
     expect(content).toContain(child.childPath);
     expect(content).toContain("docs.md");
-    expect(content).toContain("workspace_reconcile");
+    expect(content).toContain("worker_reconcile");
 
     const integrations = await integrationFor(child.childWorkspaceId);
     expect(integrations).toHaveLength(1);
@@ -364,30 +364,43 @@ describe("completion retention", () => {
 
     expect(block).toContain("nothing to integrate");
     expect(block).toContain(parent.path);
-    expect(block).not.toContain("workspace_reconcile");
+    expect(block).not.toContain("worker_reconcile");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(0);
     expect(existsSync(child.childPath)).toBe(false);
     expect(fixture.registry.workspaces.get(child.childWorkspaceId)?.lifecycle).toBe("archived");
   });
 
-  it("removes a verify child without edits and retains one with source edits", async () => {
+  it("leaves a verify launch and completion untouched with no plugin records", async () => {
     await start();
-    const clean = await launch("verify", "task-4");
-    const cleanBlock = await complete("task-4", "completed");
-    expect(cleanBlock).toContain("nothing to integrate");
-    expect(await integrationFor(clean.childWorkspaceId)).toHaveLength(0);
-    expect(existsSync(clean.childPath)).toBe(false);
+    const before = await parentFacts();
+    const input: Record<string, unknown> = { agent: "verify", task: "verify", mode: "task" };
+    const blocked = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: RUN_TOOL, toolCallId: "verify-launch", input },
+      ctx,
+    );
+    expect(blocked).toBeUndefined();
+    expect(input).toEqual({ agent: "verify", task: "verify", mode: "task" });
+    expect(fixture.registry.delegations.list()).toHaveLength(0);
+    expect(fixture.registry.workspaces.list({ kind: "verify" })).toHaveLength(0);
 
-    const dirty = await launch("verify", "task-5");
-    await writeFileAt(dirty.childPath, "src.ts", "verify touched source\n");
-    const dirtyBlock = await complete("task-5", "completed");
+    const result = await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: RUN_TOOL,
+        toolCallId: "verify-launch",
+        input,
+        content: [{ type: "text", text: "Subagent verify finished." }],
+        details: { gentleAgents: { taskId: "task-verify", status: "completed" } },
+        isError: false,
+      },
+      ctx,
+    );
 
-    const integrations = await integrationFor(dirty.childWorkspaceId);
-    expect(integrations).toHaveLength(1);
-    expect(integrations[0]?.status).toBe("pending");
-    expect(dirtyBlock).toContain("src.ts");
-    expect(dirtyBlock).toMatch(/retained for diagnosis/);
-    expect(existsSync(dirty.childPath)).toBe(true);
+    expect(result).toBeUndefined();
+    expect(integrationRows()).toHaveLength(0);
+    expect(await parentFacts()).toEqual(before);
   });
 
   it("creates one record for a duplicated completion event", async () => {
@@ -458,7 +471,7 @@ describe("completion retention", () => {
 
     const block = await complete(`task-strict-${strict}`, "completed");
 
-    expect(block).toContain("workspace_reconcile");
+    expect(block).toContain("worker_reconcile");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(1);
   });
 });
@@ -482,7 +495,7 @@ describe("continuing a retained worker", () => {
     return { ...child, integrationId: pending.id, eventKey };
   }
 
-  /** The decision options the parent's `workspace_reconcile` tool passes for one integration. */
+  /** The decision options the parent's `worker_reconcile` tool passes for one integration. */
   function decisionOptions(integrationId: string) {
     return {
       registry: fixture.registry,
@@ -535,10 +548,10 @@ describe("continuing a retained worker", () => {
     return { input: toolInput, result };
   }
 
-  /** Run the `workspace_reconcile` tool the way the parent model does. */
+  /** Run the `worker_reconcile` tool the way the parent model does. */
   async function reconcile(params: Record<string, unknown>): Promise<string> {
-    const tool = pi.tools.get("workspace_reconcile");
-    if (tool === undefined) throw new Error("workspace_reconcile is not registered");
+    const tool = pi.tools.get("worker_reconcile");
+    if (tool === undefined) throw new Error("worker_reconcile is not registered");
     const result = await tool.execute(`reconcile-${++counter}`, params, undefined, undefined, ctx);
     return result.content
       .map((item) =>
@@ -840,7 +853,7 @@ describe("continuing a retained worker", () => {
     expect(staleReason).toContain("may have been interrupted");
     expect(staleReason).toContain("nothing was changed");
     expect(staleReason).toContain("Repeat the continuation");
-    expect(staleReason).toContain("workspace_reconcile");
+    expect(staleReason).toContain("worker_reconcile");
     expect(staleReason).toContain("resolves the mark only when the retained data is still intact");
     expect(staleReason).toContain("child-changed");
     expect(staleReason).not.toContain("settles it");
@@ -1084,7 +1097,7 @@ describe("continuing a retained worker", () => {
     ).toEqual(snapshot);
   });
 
-  it("refuses a continuation whose retained result was discarded through workspace_reconcile", async () => {
+  it("refuses a continuation whose retained result was discarded through worker_reconcile", async () => {
     await start({ piWorkspaces: { strict: true } });
     const worker = await retainedWorker("task-35");
     const before = executionOf(worker.delegationId);
@@ -1236,7 +1249,7 @@ describe("continuing a retained worker", () => {
     expect(interruptedReason).toContain("may still be running");
     expect(interruptedReason).toContain("may have been interrupted");
     expect(interruptedReason).toContain("Repeat the continuation");
-    expect(interruptedReason).toContain("workspace_reconcile");
+    expect(interruptedReason).toContain("worker_reconcile");
     expect(interruptedReason).toContain(
       "resolves the mark only when the retained data is still intact",
     );

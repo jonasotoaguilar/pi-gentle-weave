@@ -3,8 +3,8 @@
  *
  * Classification is deterministic and metadata-driven: the pinned agent table and the role tokens
  * the adapter declares classify a launch, never a substring of its name. The plugin manages only
- * worker and verify launches: a writer and a verifier get one independent child workspace each, and
- * every other agent is left exactly as the model wrote it.
+ * worker launches: a worker gets one independent child workspace, and every other agent — verify,
+ * explore, review, judge and unknown — is left exactly as the model wrote it.
  */
 
 import { createChildWorkspace, type LifecycleContext } from "../lifecycle/index.ts";
@@ -202,9 +202,11 @@ function unisolated(
   };
 }
 
-function nativeFields(result: NativeDelegationResult): {
+/** Native task id and status carried by a delegation result, whatever its documented envelope. */
+export function nativeDelegationFields(result: NativeDelegationResult): {
   taskId: string | null;
   status: string | null;
+  mode: string | null;
 } {
   const details = isRecord(result.details) ? result.details : {};
   const fromDetails = isRecord(details.gentleAgents) ? details.gentleAgents : {};
@@ -212,13 +214,27 @@ function nativeFields(result: NativeDelegationResult): {
   return {
     taskId: firstString(
       fromDetails.taskId,
+      fromDetails.task_id,
       fromRoot.taskId,
+      fromRoot.task_id,
       details.taskId,
+      details.task_id,
       result.taskId,
       result.task_id,
     ),
     status: firstString(fromDetails.status, fromRoot.status, details.status, result.status),
+    mode: firstString(fromDetails.mode, fromRoot.mode, details.mode, result.mode),
   };
+}
+
+/** Native task id of a delegation result, or null when the result carries none. */
+export function nativeDelegationTaskId(result: NativeDelegationResult): string | null {
+  return nativeDelegationFields(result).taskId;
+}
+
+/** Effective mode of a delegation result, or null when it carries none. */
+export function nativeDelegationMode(result: NativeDelegationResult): string | null {
+  return nativeDelegationFields(result).mode;
 }
 
 /** The pinned agents, overlaid with the metadata the installed tools declare. */
@@ -254,7 +270,7 @@ export function createGentleShellAdapter(): DelegationAdapter {
     async prepare(launch: PrepareLaunch): Promise<PreparedLaunch> {
       const policy = resolvePolicy(launch.role, launch.config);
       if (policy === "untouched") {
-        // Only worker and verify are managed: this agent is left exactly as the model wrote it.
+        // Only worker is managed: this agent is left exactly as the model wrote it.
         return {
           role: launch.role,
           policy,
@@ -274,6 +290,7 @@ export function createGentleShellAdapter(): DelegationAdapter {
           reason: `role ${launch.role} has no isolation policy for this delegation`,
         };
       }
+      // A managed worker gets its own isolated child worktree.
       if (!advertiseIsolation(discovery.capabilities)) {
         return unisolated(
           launch,
@@ -300,7 +317,7 @@ export function createGentleShellAdapter(): DelegationAdapter {
       };
     },
     observe(input: ObserveInput): Observation {
-      const { taskId, status } = nativeFields(input.result);
+      const { taskId, status } = nativeDelegationFields(input.result);
       let delegation =
         input.delegationId === undefined || input.delegationId === null
           ? null
@@ -364,7 +381,8 @@ export function createGentleShellAdapter(): DelegationAdapter {
       if (plan.action !== "recreate" || plan.role === null || plan.parentWorkspaceId === null) {
         return plan;
       }
-      if (plan.role !== "worker" && plan.role !== "verify") return plan;
+      // Only a worker recreates an isolated child; a verifier never owns one.
+      if (plan.role !== "worker") return plan;
       // A fresh attempt in a fresh child workspace: the old paths are reported as stale.
       const child = await createChildWorkspace({
         ...lifecycleContext(input),

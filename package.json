@@ -1,7 +1,7 @@
 {
   "name": "@jonasotoaguilar/pi-workspaces",
   "version": "0.0.0",
-  "description": "Workspace isolation for the Pi coding agent: persistent managed worktrees, isolated worker and verify agents, and reconciliation.",
+  "description": "Workspace isolation for the Pi coding agent: persistent managed worktrees, an isolated worker agent, and reconciliation.",
   "keywords": [
     "pi-package",
     "pi-extension",

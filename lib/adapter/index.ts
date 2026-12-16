@@ -18,7 +18,14 @@ export {
   WORKSPACE_FIELD,
 } from "./capabilities.ts";
 export { continuationNotice, continuationPlan } from "./continuation.ts";
-export { createGentleShellAdapter, gentleShellAdapter, resolveAgent } from "./gentle-shell.ts";
+export {
+  createGentleShellAdapter,
+  gentleShellAdapter,
+  nativeDelegationFields,
+  nativeDelegationMode,
+  nativeDelegationTaskId,
+  resolveAgent,
+} from "./gentle-shell.ts";
 export {
   attachLaunchPlan,
   batchPlan,

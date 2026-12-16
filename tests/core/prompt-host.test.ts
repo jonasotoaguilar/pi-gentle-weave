@@ -78,12 +78,12 @@ describe("orchestrator section (I12, ODD-first)", () => {
     }
   });
 
-  it("names no tool this plugin does not register and does not re-teach workspace_reconcile", () => {
+  it("names no tool this plugin does not register and does not re-teach worker_reconcile", () => {
     const lower = `${ORCHESTRATOR_BLOCK}\n${ORCHESTRATOR_DEGRADED_BLOCK}`.toLowerCase();
     for (const name of FORBIDDEN_TOOL_NAMES) {
       expect(lower).not.toContain(name);
     }
-    expect(lower).not.toContain("workspace_reconcile");
+    expect(lower).not.toContain("worker_reconcile");
   });
 
   it("mentions no plugin other than this one and Gentle Shell", () => {
