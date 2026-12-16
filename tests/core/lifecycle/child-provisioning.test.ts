@@ -3,7 +3,11 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
-import { ProvisionError, platformSignature } from "../../../lib/provision/index.ts";
+import {
+  PLATFORM_MARKER_FILE,
+  ProvisionError,
+  platformSignature,
+} from "../../../lib/provision/index.ts";
 import type { WorkspaceRecord } from "../../../lib/types.ts";
 import { commitAll, readText, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig, worktreeFacts } from "./helpers.ts";
@@ -44,35 +48,42 @@ async function createWorkerChild(
 }
 
 describe("child workspace provisioning", () => {
-  it("copies allowlisted ignored files and never copies unlisted ones", async () => {
-    await writeFileAt(h.repo, ".gitignore", ".env\nunlisted.local\nnode_modules\n");
+  it("copies allowlisted ignored files by default and never copies unlisted ones", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".env\n.env.*\nunlisted.local\nnode_modules\n");
     await commitAll(h.repo, "ignore rules");
-    const config = testConfig({ provisioning: { allowlist: [".env"] } });
-    const parent = await createRootWorkspace(h.context({ config }));
+    const parent = await createRootWorkspace(h.context());
     await writeFileAt(parent.path, ".env", "DUMMY=allowlisted\n");
+    await writeFileAt(parent.path, ".env.local", "DUMMY=local\n");
     await writeFileAt(parent.path, "unlisted.local", "DUMMY=unlisted\n");
 
-    const child = await createWorkerChild(parent, config);
+    const child = await createWorkerChild(parent);
 
     expect(await readText(child.path, ".env")).toBe("DUMMY=allowlisted\n");
+    expect(await readText(child.path, ".env.local")).toBe("DUMMY=local\n");
     expect(existsSync(join(child.path, "unlisted.local"))).toBe(false);
     // The parent keeps its local configuration.
     expect(await readText(parent.path, ".env")).toBe("DUMMY=allowlisted\n");
     expect(await readText(parent.path, "unlisted.local")).toBe("DUMMY=unlisted\n");
   });
 
-  it("copies dependencies privately by default", async () => {
+  it("copies dependencies privately when configured", async () => {
     await writeFileAt(h.repo, ".gitignore", "node_modules\n");
     await commitAll(h.repo, "ignore rules");
     const config = testConfig({ provisioning: { nodeModules: "private" } });
     const parent = await createRootWorkspace(h.context({ config }));
     await writeFileAt(parent.path, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
 
-    const child = await createWorkerChild(parent);
+    const child = await createWorkerChild(parent, config);
 
     const copied = join(child.path, "node_modules/dummy-dep/index.js");
     expect(await readFile(copied, "utf8")).toBe("module.exports = 1;\n");
     expect((await lstat(join(child.path, "node_modules"))).isSymbolicLink()).toBe(false);
+    // The marker is written only in the new tree, never in the source.
+    const marker = JSON.parse(
+      await readFile(join(child.path, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    expect(existsSync(join(parent.path, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
     // Copying never mutates the source dependency tree.
     expect(await readText(parent.path, "node_modules/dummy-dep/index.js")).toBe(
       "module.exports = 1;\n",
@@ -80,7 +91,7 @@ describe("child workspace provisioning", () => {
     expect((await lstat(join(parent.path, "node_modules"))).isSymbolicLink()).toBe(false);
   });
 
-  it("reuses the parent dependencies through a validated symlink when configured", async () => {
+  it("reuses the parent dependencies through a real directory of entry symlinks by default", async () => {
     await writeFileAt(h.repo, ".gitignore", "node_modules\n");
     await writeFileAt(
       h.repo,
@@ -89,28 +100,69 @@ describe("child workspace provisioning", () => {
     );
     await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
     await commitAll(h.repo, "dependency manifests");
-    const config = testConfig({ provisioning: { nodeModules: "symlink" } });
-    const parent = await createRootWorkspace(h.context({ config }));
+    const parent = await createRootWorkspace(h.context());
     await writeFileAt(
       parent.path,
-      "node_modules/.pi-workspaces-platform.json",
+      `node_modules/${PLATFORM_MARKER_FILE}`,
       JSON.stringify({ signature: platformSignature() }),
     );
     await writeFileAt(parent.path, "node_modules/dummy-dep/index.js", "module.exports = 2;\n");
 
-    const child = await createWorkerChild(parent, config);
+    const child = await createWorkerChild(parent);
 
-    const link = join(child.path, "node_modules");
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await realpath(link)).toBe(await realpath(join(parent.path, "node_modules")));
-    expect(await readFile(join(link, "dummy-dep/index.js"), "utf8")).toBe("module.exports = 2;\n");
+    const modules = join(child.path, "node_modules");
+    expect((await lstat(modules)).isSymbolicLink()).toBe(false);
+    expect((await lstat(modules)).isDirectory()).toBe(true);
+    const entry = join(modules, "dummy-dep");
+    expect((await lstat(entry)).isSymbolicLink()).toBe(true);
+    expect(await realpath(entry)).toBe(await realpath(join(parent.path, "node_modules/dummy-dep")));
+    expect(await readFile(join(entry, "index.js"), "utf8")).toBe("module.exports = 2;\n");
+    const marker = JSON.parse(await readFile(join(modules, PLATFORM_MARKER_FILE), "utf8")) as {
+      signature?: string;
+      source?: string;
+    };
+    expect(marker).toEqual({
+      signature: platformSignature(),
+      source: await realpath(parent.path),
+    });
+    // The parent marker is neither rewritten nor duplicated into the source tree.
+    expect(await readText(parent.path, `node_modules/${PLATFORM_MARKER_FILE}`)).toBe(
+      JSON.stringify({ signature: platformSignature() }),
+    );
+  });
+
+  it("falls back to a copy when parent dependency reuse validation fails", async () => {
+    await writeFileAt(h.repo, ".gitignore", "node_modules\n");
+    await writeFileAt(
+      h.repo,
+      "package.json",
+      JSON.stringify({ name: "fixture", dependencies: { "dummy-dep": "1.0.0" } }),
+    );
+    await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(h.repo, "dependency manifests");
+    const parent = await createRootWorkspace(h.context());
+    const mismatched = JSON.stringify({ signature: "other-platform-other-arch-0" });
+    await writeFileAt(parent.path, `node_modules/${PLATFORM_MARKER_FILE}`, mismatched);
+    await writeFileAt(parent.path, "node_modules/dummy-dep/index.js", "module.exports = 3;\n");
+
+    const child = await createWorkerChild(parent);
+
+    expect(child.creationState).toBe("created");
+    const copied = join(child.path, "node_modules/dummy-dep/index.js");
+    expect(await readFile(copied, "utf8")).toBe("module.exports = 3;\n");
+    expect((await lstat(join(child.path, "node_modules/dummy-dep"))).isSymbolicLink()).toBe(false);
+    const marker = JSON.parse(
+      await readFile(join(child.path, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    expect(await readText(parent.path, `node_modules/${PLATFORM_MARKER_FILE}`)).toBe(mismatched);
   });
 
   it("marks the child failed when provisioning fails, leaving the parent untouched", async () => {
     await writeFileAt(h.repo, ".gitignore", ".env\n");
     await commitAll(h.repo, "ignore rules");
+    const parent = await createRootWorkspace(h.context());
     const config = testConfig({ provisioning: { allowlist: [".env", "../escape"] } });
-    const parent = await createRootWorkspace(h.context({ config }));
     await writeFileAt(parent.path, ".env", "DUMMY=allowlisted\n");
     const delegation = h.registry.delegations.create({
       role: "worker",

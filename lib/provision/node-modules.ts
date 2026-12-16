@@ -9,11 +9,12 @@ import {
   readFile,
   readlink,
   realpath,
+  rm,
   stat,
   symlink,
+  writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { ProvisionError } from "./errors.ts";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
 
 /** Marker written inside a provably installed dependency tree; reused to validate platform/ABI. */
@@ -210,13 +211,24 @@ export async function validateNodeModulesReuse(
     }
   }
 
+  // A source tree may come straight from the primary checkout and carry no marker at all (we
+  // never write into a source); when a marker exists its platform and source identity must hold.
   const markerRaw = await readTextOrNull(join(sourceModules, PLATFORM_MARKER_FILE));
-  if (markerRaw === null) {
-    reasons.push("platform marker missing from source node_modules");
-  } else {
+  if (markerRaw !== null) {
     try {
-      const marker = JSON.parse(markerRaw) as { signature?: unknown };
-      if (marker.signature !== platform) reasons.push("platform mismatch");
+      const marker = JSON.parse(markerRaw) as { signature?: unknown; source?: unknown };
+      if (typeof marker.signature !== "string") {
+        reasons.push("platform marker is invalid");
+      } else if (marker.signature !== platform) {
+        reasons.push("platform mismatch");
+      }
+      if ("source" in marker) {
+        if (typeof marker.source !== "string" || marker.source.trim() === "") {
+          reasons.push("platform marker is invalid");
+        } else if (!(await isReadableDirectory(marker.source))) {
+          reasons.push("platform marker source identity mismatch");
+        }
+      }
     } catch {
       reasons.push("platform marker is invalid");
     }
@@ -244,12 +256,19 @@ interface TreeEntry {
   size: number;
 }
 
+interface CopyTreeResult {
+  strategy: "private" | "clone";
+  bytes: number;
+  materialized: boolean;
+}
+
 async function collectTree(root: string, prefix = ""): Promise<TreeEntry[]> {
   const entries: TreeEntry[] = [];
   const children = (await readdir(join(root, prefix), { withFileTypes: true })).sort((a, b) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
   );
   for (const child of children) {
+    if (prefix === "" && child.name === PLATFORM_MARKER_FILE) continue;
     const relativePath = join(prefix, child.name);
     const info = await lstat(join(root, relativePath));
     if (info.isSymbolicLink()) {
@@ -292,8 +311,12 @@ async function copyTree(
   sourceModules: string,
   destinationModules: string,
   requested: "private" | "clone",
-): Promise<{ strategy: "private" | "clone"; bytes: number }> {
+): Promise<CopyTreeResult> {
   const entries = await collectTree(sourceModules);
+  if (entries.length === 0) {
+    return { strategy: requested, bytes: 0, materialized: false };
+  }
+  await mkdir(destinationModules, { recursive: true });
   const files = entries.filter((entry) => entry.kind === "file");
   let strategy: "private" | "clone" = "private";
 
@@ -330,12 +353,202 @@ async function copyTree(
   }
 
   const bytes = files.reduce((total, entry) => total + entry.size, 0);
-  return { strategy, bytes };
+  return { strategy, bytes, materialized: true };
+}
+
+function symlinkType(info: Awaited<ReturnType<typeof lstat>>): "file" | "dir" | "junction" {
+  if (!info.isDirectory()) return "file";
+  return process.platform === "win32" ? "junction" : "dir";
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+interface LinkContext {
+  sourceModules: string;
+  sourceModulesReal: string;
+  destinationModules: string;
+  workspaceRoot: string;
+  mirroredEntries: ReadonlySet<string>;
+}
+
+async function targetExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR") || isFsError(error, "ELOOP")) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether a path in the new workspace will be readable after entry linking: either it exists
+ * already, or it lives under a mirrored source entry that will be linked into the new
+ * `node_modules` directory.
+ */
+async function willExistInNewTree(candidate: string, context: LinkContext): Promise<boolean> {
+  if (isInside(context.destinationModules, candidate)) {
+    const rel = relative(context.destinationModules, candidate);
+    if (rel === "") return true;
+    const top = rel.split(sep)[0] ?? "";
+    if (!context.mirroredEntries.has(top)) return false;
+    return await targetExists(join(context.sourceModules, rel));
+  }
+  if (isInside(context.workspaceRoot, candidate)) {
+    return await targetExists(candidate);
+  }
+  return false;
+}
+
+/**
+ * Map a source target inside the reused dependency tree onto the corresponding path in the new
+ * workspace's real `node_modules` directory, or null when that path is not mirrored there.
+ */
+async function mappedNodeModulesTarget(
+  resolved: string,
+  context: LinkContext,
+): Promise<string | null> {
+  if (!isInside(context.sourceModulesReal, resolved)) return null;
+  const rel = relative(context.sourceModulesReal, resolved);
+  if (rel === "") return context.destinationModules;
+  const top = rel.split(sep)[0] ?? "";
+  if (!context.mirroredEntries.has(top)) return null;
+  const mapped = join(context.destinationModules, rel);
+  if (!(await willExistInNewTree(mapped, context))) return null;
+  return mapped;
+}
+
+/**
+ * Link one source entry. A relative source symlink keeps its raw target only when that target is
+ * reachable inside the new workspace (already present or mirrored through linked entries); any
+ * other symlink is linked to a reachable mapped path in the new dependency tree, or to its
+ * resolved existing source target as a fallback, so it stays readable from the new workspace.
+ * Dangling targets are skipped.
+ */
+async function linkSourceEntry(
+  sourcePath: string,
+  destinationPath: string,
+  info: Awaited<ReturnType<typeof lstat>>,
+  context: LinkContext,
+): Promise<void> {
+  if (info.isSymbolicLink()) {
+    const raw = await readlink(sourcePath);
+    const resolved = await realpath(sourcePath).catch(() => null);
+    if (resolved === null) return;
+    if (!isAbsolute(raw)) {
+      const candidate = resolve(dirname(destinationPath), raw);
+      if (await willExistInNewTree(candidate, context)) {
+        await symlink(raw, destinationPath);
+        return;
+      }
+    }
+    const mapped = await mappedNodeModulesTarget(resolved, context);
+    if (mapped !== null) {
+      const linkTarget = relative(dirname(destinationPath), mapped);
+      await symlink(linkTarget === "" ? "." : linkTarget, destinationPath);
+      return;
+    }
+    let targetInfo: Awaited<ReturnType<typeof lstat>>;
+    try {
+      targetInfo = await stat(resolved);
+    } catch (error) {
+      if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return;
+      throw error;
+    }
+    await symlink(resolved, destinationPath, symlinkType(targetInfo));
+    return;
+  }
+  await symlink(sourcePath, destinationPath, symlinkType(info));
+}
+
+/** Write the private platform/source marker in the new tree's own real node_modules directory. */
+async function writePlatformMarker(
+  destinationModules: string,
+  platform: string,
+  sourceRootReal: string,
+): Promise<void> {
+  await writeFile(
+    join(destinationModules, PLATFORM_MARKER_FILE),
+    `${JSON.stringify({ signature: platform, source: sourceRootReal }, null, 2)}\n`,
+  );
+}
+
+/**
+ * Create a real `node_modules` directory whose entries link into the source tree. A single root
+ * `node_modules` symlink is deliberately not used: Git's ignored-directory discovery and the
+ * verifier preparer need a real directory, recursing into `@scope` directories the same way.
+ * Source entries that are symlinks keep their raw target only when it is reachable in the new
+ * workspace; other existing targets are linked through a mapped new-tree path or by resolved
+ * source path, and missing ones skipped. Returns false without creating the destination when the
+ * source tree has no entries.
+ */
+async function linkNodeModules(
+  sourceModules: string,
+  destinationModules: string,
+  platform: string,
+  sourceRootReal: string,
+): Promise<boolean> {
+  const entries = (await readdir(sourceModules, { withFileTypes: true }))
+    .filter((entry) => entry.name !== PLATFORM_MARKER_FILE)
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (entries.length === 0) return false;
+  const sourceModulesReal = await realpath(sourceModules);
+  const context: LinkContext = {
+    sourceModules,
+    sourceModulesReal,
+    destinationModules,
+    workspaceRoot: dirname(destinationModules),
+    mirroredEntries: new Set(entries.map((entry) => entry.name)),
+  };
+  await mkdir(destinationModules);
+  for (const entry of entries) {
+    const sourcePath = join(sourceModules, entry.name);
+    const destinationPath = join(destinationModules, entry.name);
+    const info = await lstat(sourcePath);
+    if (entry.name.startsWith("@") && !info.isSymbolicLink() && info.isDirectory()) {
+      await mkdir(destinationPath);
+      const children = (await readdir(sourcePath, { withFileTypes: true })).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+      for (const child of children) {
+        if (child.name === PLATFORM_MARKER_FILE) continue;
+        const childSource = join(sourcePath, child.name);
+        const childInfo = await lstat(childSource);
+        await linkSourceEntry(childSource, join(destinationPath, child.name), childInfo, context);
+      }
+      continue;
+    }
+    await linkSourceEntry(sourcePath, destinationPath, info, context);
+  }
+  await writePlatformMarker(destinationModules, platform, sourceRootReal);
+  return true;
+}
+
+async function copyWithFallback(
+  sourceModules: string,
+  destinationModules: string,
+): Promise<CopyTreeResult> {
+  try {
+    return await copyTree(sourceModules, destinationModules, "clone");
+  } catch {
+    if (await pathExists(destinationModules)) {
+      await rm(destinationModules, { recursive: true, force: true });
+    }
+    return await copyTree(sourceModules, destinationModules, "private");
+  }
 }
 
 /**
  * Make dependencies available in `workspaceRoot` using the configured strategy.
  * Returns the manifest entry, or `undefined` when the source has no dependency tree.
+ *
+ * The default `symlink` strategy never fails creation when reuse cannot be validated: it falls
+ * back automatically to a reflink clone and then a private copy, recording the applied strategy.
  */
 export async function provisionNodeModules(
   sourceRoot: string,
@@ -347,25 +560,42 @@ export async function provisionNodeModules(
   if (!(await isReadableDirectory(sourceModules))) return undefined;
   const destinationModules = join(workspaceRoot, "node_modules");
   if (await pathExists(destinationModules)) return undefined;
+  const sourceRootReal = await realpath(sourceRoot).catch(() => sourceRoot);
 
   if (strategy === "symlink") {
     const validation = await validateNodeModulesReuse(sourceRoot, workspaceRoot, platform);
-    if (!validation.ok) {
-      throw new ProvisionError(
-        "node-modules-reuse-invalid",
-        `node_modules symlink reuse refused: ${validation.reasons.join("; ")}`,
-        "node_modules",
-        validation.reasons,
-      );
+    if (validation.ok) {
+      try {
+        const materialized = await linkNodeModules(
+          sourceModules,
+          destinationModules,
+          platform,
+          sourceRootReal,
+        );
+        if (!materialized) return undefined;
+        return { strategy: "symlink", path: "node_modules" };
+      } catch {
+        if (await pathExists(destinationModules)) {
+          await rm(destinationModules, { recursive: true, force: true });
+        }
+      }
     }
-    await symlink(
-      await realpath(sourceModules),
-      destinationModules,
-      process.platform === "win32" ? "junction" : "dir",
-    );
-    return { strategy: "symlink", path: "node_modules" };
+    const {
+      strategy: applied,
+      bytes,
+      materialized,
+    } = await copyWithFallback(sourceModules, destinationModules);
+    if (!materialized) return undefined;
+    await writePlatformMarker(destinationModules, platform, sourceRootReal);
+    return { strategy: applied, path: "node_modules", bytes };
   }
 
-  const { strategy: applied, bytes } = await copyTree(sourceModules, destinationModules, strategy);
+  const {
+    strategy: applied,
+    bytes,
+    materialized,
+  } = await copyTree(sourceModules, destinationModules, strategy);
+  if (!materialized) return undefined;
+  await writePlatformMarker(destinationModules, platform, sourceRootReal);
   return { strategy: applied, path: "node_modules", bytes };
 }

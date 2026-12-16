@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
   realpath,
   rm,
   stat,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  PLATFORM_MARKER_FILE,
   ProvisionError,
   platformSignature,
   provisionWorkspace,
@@ -141,6 +143,21 @@ describe("allowlisted local configuration", () => {
     });
     expect(result.manifest.map((entry) => entry.path)).toEqual([".env"]);
   });
+
+  it("defaults to copying .env and .env.* when no allowlist is supplied", async () => {
+    const source = await tempDir();
+    await writeAt(source, ".env", "A=1\n");
+    await writeAt(source, ".env.local", "B=2\n");
+    await writeAt(source, ".envrc", "C=3\n");
+
+    const workspace = await tempDir();
+    const result = await provisionWorkspace({ sourcePath: source, workspacePath: workspace });
+
+    expect(await readFile(join(workspace, ".env"), "utf8")).toBe("A=1\n");
+    expect(await readFile(join(workspace, ".env.local"), "utf8")).toBe("B=2\n");
+    expect(await exists(join(workspace, ".envrc"))).toBe(false);
+    expect(result.manifest.map((entry) => entry.path)).toEqual([".env", ".env.local"]);
+  });
 });
 
 describe("allowlist containment", () => {
@@ -187,7 +204,7 @@ describe("allowlist containment", () => {
 });
 
 describe("node_modules strategies", () => {
-  it("private copy does not hardlink mutable files", async () => {
+  it("private copy does not hardlink mutable files and records the applied strategy", async () => {
     const source = await tempDir();
     await writeAt(source, "node_modules/left-pad/index.js", "module.exports=1\n");
     const workspace = await tempDir();
@@ -210,6 +227,29 @@ describe("node_modules strategies", () => {
     expect(result.manifest).toEqual([
       { strategy: "private", path: "node_modules", bytes: Buffer.byteLength("module.exports=1\n") },
     ]);
+    expect(await exists(join(source, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+    const marker = JSON.parse(
+      await readFile(join(workspace, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string; source?: string };
+    expect(marker).toEqual({ signature: platformSignature(), source: await realpath(source) });
+  });
+
+  it("explicit clone probes reflinks and falls back to a private copy", async () => {
+    const source = await tempDir();
+    await writeAt(source, "node_modules/left-pad/index.js", "module.exports=clone\n");
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      nodeModules: "clone",
+    });
+
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    expect(result.manifest[0]).toMatchObject({ path: "node_modules" });
+    const copiedFile = join(workspace, "node_modules/left-pad/index.js");
+    expect(await readFile(copiedFile, "utf8")).toBe("module.exports=clone\n");
+    expect((await stat(copiedFile)).nlink).toBe(1);
   });
 
   function reusableSource(): Promise<{ source: string; manifest: string; lockfile: string }> {
@@ -223,20 +263,15 @@ describe("node_modules strategies", () => {
       const lockfile = JSON.stringify({ lockfileVersion: 3, packages: {} }, null, 2);
       await writeAt(source, "package.json", manifest);
       await writeAt(source, "package-lock.json", lockfile);
-      await writeAt(
-        source,
-        "node_modules/.pi-workspaces-platform.json",
-        JSON.stringify({ signature: platformSignature() }),
-      );
       await writeAt(source, "node_modules/left-pad/index.js", "module.exports=1\n");
       return { source, manifest, lockfile };
     })();
   }
 
-  it("refuses symlink reuse when lockfiles differ", async () => {
+  it("falls back to a copy when lockfiles differ, leaving the source tree untouched", async () => {
     const { source, manifest } = await reusableSource();
     const workspace = await tempDir();
-    const error = await provisionWorkspace({
+    const result = await provisionWorkspace({
       sourcePath: source,
       workspacePath: workspace,
       nodeModules: "symlink",
@@ -244,15 +279,21 @@ describe("node_modules strategies", () => {
         await writeAt(workspace, "package.json", manifest);
         await writeAt(workspace, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
       },
-    }).catch((thrown: unknown) => thrown);
+    });
 
-    expect(error).toBeInstanceOf(ProvisionError);
-    expect((error as Error).message).toContain("lockfile");
-    expect(await exists(join(workspace, "node_modules"))).toBe(false);
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    expect(result.manifest[0]).toMatchObject({ path: "node_modules" });
+    const modules = join(workspace, "node_modules");
+    expect((await lstat(modules)).isSymbolicLink()).toBe(false);
+    expect(await readFile(join(modules, "left-pad/index.js"), "utf8")).toBe("module.exports=1\n");
+    expect(await exists(join(source, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
   });
 
-  it("creates a validated symlink reuse when the layout validates", async () => {
+  it("creates a real node_modules directory with entry symlinks and a private marker", async () => {
     const { source, manifest, lockfile } = await reusableSource();
+    await writeAt(source, "node_modules/@scope/pkg/index.js", "module.exports=scoped\n");
+    await symlink("left-pad/index.js", join(source, "node_modules/linked-tool"));
+    await symlink("pkg/index.js", join(source, "node_modules/@scope/alias"));
     const workspace = await tempDir();
 
     const result = await provisionWorkspace({
@@ -265,16 +306,67 @@ describe("node_modules strategies", () => {
       },
     });
 
-    const link = join(workspace, "node_modules");
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await realpath(link)).toBe(await realpath(join(source, "node_modules")));
+    const modules = join(workspace, "node_modules");
+    expect((await lstat(modules)).isSymbolicLink()).toBe(false);
+    expect((await lstat(modules)).isDirectory()).toBe(true);
+
+    const leftPad = join(modules, "left-pad");
+    expect((await lstat(leftPad)).isSymbolicLink()).toBe(true);
+    expect(await realpath(leftPad)).toBe(await realpath(join(source, "node_modules/left-pad")));
+    expect(await readFile(join(leftPad, "index.js"), "utf8")).toBe("module.exports=1\n");
+
+    const scope = join(modules, "@scope");
+    expect((await lstat(scope)).isSymbolicLink()).toBe(false);
+    expect((await lstat(scope)).isDirectory()).toBe(true);
+    const scopedPackage = join(scope, "pkg");
+    expect((await lstat(scopedPackage)).isSymbolicLink()).toBe(true);
+    expect(await realpath(scopedPackage)).toBe(
+      await realpath(join(source, "node_modules/@scope/pkg")),
+    );
+
+    // Raw relative symlink targets from the source tree are preserved verbatim.
+    expect(await readlink(join(modules, "linked-tool"))).toBe("left-pad/index.js");
+    expect(await readlink(join(scope, "alias"))).toBe("pkg/index.js");
+
+    // The marker lives only in the new workspace's real node_modules, never in the source.
+    expect(await exists(join(source, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+    const marker = JSON.parse(await readFile(join(modules, PLATFORM_MARKER_FILE), "utf8")) as {
+      signature?: string;
+      source?: string;
+    };
+    expect(marker).toEqual({ signature: platformSignature(), source: await realpath(source) });
     expect(result.manifest).toEqual([{ strategy: "symlink", path: "node_modules" }]);
   });
 
-  it("refuses symlink reuse when a declared dependency is missing from the source", async () => {
+  it("maps reused relative dependencies through the new dependency tree", async () => {
+    const { source, manifest, lockfile } = await reusableSource();
+    await writeAt(source, "node_modules/.cache/pkg/index.js", "module.exports=alias\n");
+    await symlink("node_modules/.cache", join(source, "local-deps"));
+    await symlink("../local-deps/pkg", join(source, "node_modules/local"));
+    const workspace = await tempDir();
+
+    await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      nodeModules: "symlink",
+      materialize: async () => {
+        await writeAt(workspace, "package.json", manifest);
+        await writeAt(workspace, "package-lock.json", lockfile);
+      },
+    });
+
+    const entry = join(workspace, "node_modules/local");
+    expect((await lstat(entry)).isSymbolicLink()).toBe(true);
+    expect(await realpath(entry)).toBe(await realpath(join(source, "node_modules/.cache/pkg")));
+    expect(await readFile(join(entry, "index.js"), "utf8")).toBe("module.exports=alias\n");
+    expect(await readlink(join(source, "node_modules/local"))).toBe("../local-deps/pkg");
+    expect(await exists(join(source, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+  });
+
+  it("falls back when a declared dependency is missing from the source", async () => {
     const { source, manifest, lockfile } = await reusableSource();
     const workspace = await tempDir();
-    const error = await provisionWorkspace({
+    const result = await provisionWorkspace({
       sourcePath: source,
       workspacePath: workspace,
       nodeModules: "symlink",
@@ -286,20 +378,134 @@ describe("node_modules strategies", () => {
         );
         await writeAt(workspace, "package-lock.json", lockfile);
       },
-    }).catch((thrown: unknown) => thrown);
+    });
 
-    expect(error).toBeInstanceOf(ProvisionError);
-    expect((error as Error).message).toContain("missing-dep");
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    expect(result.manifest[0]).toMatchObject({ path: "node_modules" });
+    expect(await readFile(join(workspace, "node_modules/left-pad/index.js"), "utf8")).toBe(
+      "module.exports=1\n",
+    );
+  });
+
+  it("falls back when the source platform marker mismatches the current platform", async () => {
+    const { source, manifest, lockfile } = await reusableSource();
+    await writeAt(
+      source,
+      `node_modules/${PLATFORM_MARKER_FILE}`,
+      JSON.stringify({ signature: "other-platform-other-arch-0", source }),
+    );
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      nodeModules: "symlink",
+      materialize: async () => {
+        await writeAt(workspace, "package.json", manifest);
+        await writeAt(workspace, "package-lock.json", lockfile);
+      },
+    });
+
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    const marker = JSON.parse(
+      await readFile(join(workspace, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    // The source marker is never rewritten.
+    const sourceMarker = JSON.parse(
+      await readFile(join(source, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(sourceMarker.signature).toBe("other-platform-other-arch-0");
+  });
+
+  it("falls back when the source marker identity no longer resolves", async () => {
+    const { source, manifest, lockfile } = await reusableSource();
+    await writeAt(
+      source,
+      `node_modules/${PLATFORM_MARKER_FILE}`,
+      JSON.stringify({
+        signature: platformSignature(),
+        source: join(source, "removed-worktree"),
+      }),
+    );
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      nodeModules: "symlink",
+      materialize: async () => {
+        await writeAt(workspace, "package.json", manifest);
+        await writeAt(workspace, "package-lock.json", lockfile);
+      },
+    });
+
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    expect(await readFile(join(workspace, "node_modules/left-pad/index.js"), "utf8")).toBe(
+      "module.exports=1\n",
+    );
+  });
+
+  it("lets an existing destination tree win over any node_modules strategy", async () => {
+    const source = await tempDir();
+    await writeAt(source, "node_modules/left-pad/index.js", "source\n");
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      nodeModules: "symlink",
+      materialize: async () => {
+        await writeAt(workspace, "node_modules/tracked/index.js", "materialized\n");
+      },
+    });
+
+    expect(result.manifest).toEqual([]);
+    expect(await readFile(join(workspace, "node_modules/tracked/index.js"), "utf8")).toBe(
+      "materialized\n",
+    );
+    expect(await exists(join(workspace, "node_modules/left-pad"))).toBe(false);
+    expect(await exists(join(workspace, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
   });
 
   it("leaves no manifest entry when the source has no node_modules", async () => {
     const source = await tempDir();
+    const workspace = await tempDir();
     const result = await provisionWorkspace({
       sourcePath: source,
-      workspacePath: await tempDir(),
-      nodeModules: "private",
+      workspacePath: workspace,
+      nodeModules: "symlink",
     });
     expect(result.manifest).toEqual([]);
     expect(result.bytesCopied).toBe(0);
+    expect(await exists(join(workspace, "node_modules"))).toBe(false);
+  });
+
+  it("creates no node_modules or marker when the source dependency tree is empty", async () => {
+    for (const nodeModules of ["symlink", "private", "clone"] as const) {
+      const source = await tempDir();
+      await writeAt(source, "package.json", JSON.stringify({ name: "app" }));
+      await writeAt(source, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+      await mkdir(join(source, "node_modules"));
+      const workspace = await tempDir();
+
+      const result = await provisionWorkspace({
+        sourcePath: source,
+        workspacePath: workspace,
+        nodeModules,
+        materialize: async () => {
+          await writeAt(workspace, "package.json", JSON.stringify({ name: "app" }));
+          await writeAt(
+            workspace,
+            "package-lock.json",
+            JSON.stringify({ lockfileVersion: 3, changed: true }),
+          );
+        },
+      });
+
+      expect(result).toEqual({ manifest: [], bytesCopied: 0 });
+      expect(await exists(join(workspace, "node_modules"))).toBe(false);
+      expect(await exists(join(source, "node_modules"))).toBe(true);
+    }
   });
 });

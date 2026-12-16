@@ -9,7 +9,7 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 {
   "piWorkspaces": {
     "strict": true,
-    "provisioning": { "allowlist": ["dist/**"], "nodeModules": "clone" }
+    "provisioning": { "allowlist": [".env", "dist/**"], "nodeModules": "clone" }
   }
 }
 ```
@@ -118,8 +118,32 @@ no-op. A published branch is never renamed automatically.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `provisioning.allowlist` | string[] | `[]` | Repository-relative ignored files or globs that may be copied privately into a new workspace |
-| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"private"` | Dependency-reuse strategy for a new workspace |
+| `provisioning.allowlist` | string[] | `[".env", ".env.*"]` | Repository-relative ignored files or globs copied privately into a new workspace when it is created. Entries are validated (no traversal, absolute paths, `.git` or `node_modules`), missing entries are skipped, and a file already present in the workspace wins |
+| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"symlink"` | Dependency-reuse strategy for a new workspace. `symlink` creates a real `node_modules` directory whose top-level entries (and `@scope` children) link into the source tree, never a single root `node_modules` symlink; `clone` probes reflinks and falls back to a private copy; `private` copies. Reuse is validated and falls back automatically to clone then private instead of failing creation |
+
+Root workspaces and ODD workspaces are provisioned on creation from the repository's primary
+checkout; delegated worker children are provisioned from their parent worktree. Provisioning runs
+before the workspace is reported created, and a provisioning failure marks the creation failed.
+
+The default allowlist copies ignored `.env` and `.env.*` files needed by tests while rejecting
+traversal, symlink escapes and reserved `.git` / `node_modules` entries. The `symlink` strategy is
+aligned with the Gentle Shell verifier preparer: `node_modules` is a real directory of individually
+linked entries (with `@scope` directories kept real and their children linked), so
+`git ls-files --others --ignored --exclude-standard --directory --no-empty-directory` reports
+`node_modules/` and the preparer can discover and mirror it; raw relative symlink targets in the
+source tree are preserved. Before reusing a source tree, provisioning checks that the source
+`node_modules` is readable, that lockfiles, `package.json`, workspace manifests and package manager
+match, that the platform marker (when present) matches the current platform and its recorded source
+identity still resolves, and that declared dependencies exist. The marker
+(`.pi-workspaces-platform.json`) is written only in the new workspace's own real `node_modules`
+directory, recording the platform signature and source worktree identity; the source worktree and
+its `node_modules` are never modified. When validation or linking fails, provisioning falls back
+automatically to a reflink clone and then a private copy, and records the applied strategy in the
+manifest. A missing source `node_modules` simply leaves provisioning without a dependency tree
+instead of failing creation, and an existing destination tree wins.
+
+`private` copies the dependency tree without hardlinks. `clone` probes reflink support on the
+first file and falls back to a private copy when the filesystem does not support it.
 
 ### `hooks`
 

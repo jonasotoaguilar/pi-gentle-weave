@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -15,7 +15,12 @@ import {
   createRootWorkspace,
   DestinationExistsError,
 } from "../../../lib/lifecycle/index.ts";
-import { commitAll, git } from "../git/helpers.ts";
+import {
+  PLATFORM_MARKER_FILE,
+  ProvisionError,
+  platformSignature,
+} from "../../../lib/provision/index.ts";
+import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -142,6 +147,108 @@ describe("createRootWorkspace", () => {
     expect(second).toEqual(first);
     expect(h.registry.workspaces.list()).toHaveLength(1);
     expect(await listWorktrees(h.repo)).toHaveLength(2);
+  });
+
+  it("provisions .env files and real node_modules entry symlinks from the primary checkout by default", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".env\n.env.*\n.envrc\nnode_modules\n");
+    await writeFileAt(
+      h.repo,
+      "package.json",
+      JSON.stringify({ name: "fixture", dependencies: { "left-pad": "1.0.0" } }),
+    );
+    await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(h.repo, "ignore rules and manifests");
+    await writeFileAt(h.repo, ".env", "ROOT=1\n");
+    await writeFileAt(h.repo, ".env.local", "LOCAL=1\n");
+    await writeFileAt(h.repo, ".envrc", "UNLISTED=1\n");
+    await writeFileAt(h.repo, "node_modules/left-pad/index.js", "module.exports=1;\n");
+    await writeFileAt(h.repo, "node_modules/@scope/pkg/index.js", "module.exports=2;\n");
+
+    const record = await createRootWorkspace(h.context());
+
+    expect(await readFile(join(record.path, ".env"), "utf8")).toBe("ROOT=1\n");
+    expect(await readFile(join(record.path, ".env.local"), "utf8")).toBe("LOCAL=1\n");
+    expect(existsSync(join(record.path, ".envrc"))).toBe(false);
+
+    const modules = join(record.path, "node_modules");
+    expect((await lstat(modules)).isSymbolicLink()).toBe(false);
+    expect((await lstat(modules)).isDirectory()).toBe(true);
+    const entry = join(modules, "left-pad");
+    expect((await lstat(entry)).isSymbolicLink()).toBe(true);
+    expect(await realpath(entry)).toBe(await realpath(join(h.repo, "node_modules/left-pad")));
+    const scoped = join(modules, "@scope");
+    expect((await lstat(scoped)).isSymbolicLink()).toBe(false);
+    expect((await lstat(join(scoped, "pkg"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(scoped, "pkg"))).toBe(
+      await realpath(join(h.repo, "node_modules/@scope/pkg")),
+    );
+
+    const marker = JSON.parse(await readFile(join(modules, PLATFORM_MARKER_FILE), "utf8")) as {
+      signature?: string;
+      source?: string;
+    };
+    expect(marker).toEqual({ signature: platformSignature(), source: await realpath(h.repo) });
+    expect(existsSync(join(h.repo, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+
+    // The verifier preparer discovers dependency directories from Git's ignored listing.
+    const ignored = await git(record.path, [
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--no-empty-directory",
+    ]);
+    expect(ignored.split("\n")).toContain("node_modules/");
+  });
+
+  it("falls back when root dependency reuse validation fails, leaving the primary untouched", async () => {
+    await writeFileAt(h.repo, ".gitignore", "node_modules\n");
+    await commitAll(h.repo, "ignore rules");
+    const mismatched = JSON.stringify({ signature: "other-platform-other-arch-0" });
+    await writeFileAt(h.repo, `node_modules/${PLATFORM_MARKER_FILE}`, mismatched);
+    await writeFileAt(h.repo, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
+
+    const record = await createRootWorkspace(h.context());
+
+    const copied = join(record.path, "node_modules/dummy-dep/index.js");
+    expect(await readFile(copied, "utf8")).toBe("module.exports = 1;\n");
+    expect((await lstat(join(record.path, "node_modules/dummy-dep"))).isSymbolicLink()).toBe(false);
+    const marker = JSON.parse(
+      await readFile(join(record.path, "node_modules", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    expect(await readFile(join(h.repo, `node_modules/${PLATFORM_MARKER_FILE}`), "utf8")).toBe(
+      mismatched,
+    );
+  });
+
+  it("succeeds without dependencies when the primary has no node_modules", async () => {
+    const record = await createRootWorkspace(h.context());
+
+    expect(record.creationState).toBe("created");
+    expect(existsSync(join(record.path, "node_modules"))).toBe(false);
+  });
+
+  it("marks root creation failed when provisioning fails", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".env\n");
+    await commitAll(h.repo, "ignore rules");
+    await writeFileAt(h.repo, ".env", "DUMMY=1\n");
+    const config = testConfig({ provisioning: { allowlist: [".env", "../escape"] } });
+
+    const error = await createRootWorkspace(h.context({ config })).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect(error).toBeInstanceOf(ProvisionError);
+    expect((error as ProvisionError).code).toBe("invalid-allowlist-entry");
+    expect((error as Error).message).toContain("../escape");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    expect(h.registry.workspaces.list({ creationState: "created" })).toHaveLength(0);
+    const journal = h.registry.journal.list({ operation: "workspace_create" }).at(-1);
+    expect(journal?.state).toBe("failed");
+    expect(String((journal?.payload as { error?: unknown } | null)?.error)).toContain("../escape");
   });
 });
 

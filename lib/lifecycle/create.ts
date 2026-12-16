@@ -159,6 +159,14 @@ async function createRootLocked(
       throw new DestinationExistsError(`${path} belongs to workspace ${marker}`);
     }
     await env.git.writeIdentityMarker(adminDir, id);
+    // Root workspaces are provisioned from the primary checkout before they are reported
+    // created: allowlisted local files and dependency reuse are ready for the first agent.
+    await provisionWorkspace({
+      sourcePath: repository.primaryPath,
+      workspacePath: path,
+      allowlist: env.config.provisioning.allowlist,
+      nodeModules: env.config.provisioning.nodeModules,
+    });
     const created = env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch,

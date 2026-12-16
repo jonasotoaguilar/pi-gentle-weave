@@ -1,21 +1,14 @@
 import { constants } from "node:fs";
-import {
-  access,
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  readdir,
-  readlink,
-  realpath,
-  symlink,
-} from "node:fs/promises";
+import { access, chmod, copyFile, lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, matchesGlob, normalize, relative, sep } from "node:path";
 import { ProvisionError } from "./errors.ts";
 import type { ProvisionManifestEntry } from "./types.ts";
 
 const GLOB_CHARS = /[*?[\]{}]/;
 const DIRECTORY_EXCLUSIONS = new Set([".git", "node_modules"]);
+
+/** Default allowlist: ignored local environment files needed by tests are copied privately. */
+export const DEFAULT_PROVISIONING_ALLOWLIST = [".env", ".env.*"] as const;
 
 function isFsError(error: unknown, code: string): boolean {
   return (
@@ -115,12 +108,25 @@ async function copyPath(
     const resolved = await realpath(absolute).catch(() => null);
     if (resolved === null) return;
     assertContained(state.sourceRoot, resolved, entry);
+    let targetInfo: Awaited<ReturnType<typeof lstat>>;
+    try {
+      targetInfo = await stat(resolved);
+    } catch (error) {
+      if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return;
+      throw error;
+    }
+    if (!targetInfo.isFile()) return;
     const destination = join(state.workspaceRoot, relativePath);
     if (state.copied.has(relativePath) || (await pathExists(destination))) return;
     await mkdir(dirname(destination), { recursive: true });
-    await symlink(await readlink(absolute), destination);
+    await copyFile(resolved, destination, constants.COPYFILE_EXCL);
+    await chmod(destination, targetInfo.mode & 0o777);
     state.copied.add(relativePath);
-    state.entries.push({ strategy: "copy", path: toPosix(relativePath), bytes: 0 });
+    state.entries.push({
+      strategy: "copy",
+      path: toPosix(relativePath),
+      bytes: targetInfo.size,
+    });
     return;
   }
 

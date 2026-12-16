@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listWorktrees } from "../../../lib/git/index.ts";
@@ -10,7 +10,12 @@ import {
   LifecycleError,
 } from "../../../lib/lifecycle/index.ts";
 import { OddPathError } from "../../../lib/odd/index.ts";
-import { commitAll, git } from "../git/helpers.ts";
+import {
+  PLATFORM_MARKER_FILE,
+  ProvisionError,
+  platformSignature,
+} from "../../../lib/provision/index.ts";
+import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle, testConfig } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -154,6 +159,81 @@ describe("createOrReuseOddWorkspace", () => {
     expect(h.registry.workspaces.list()).toHaveLength(0);
     expect(existsSync(path)).toBe(true);
     expect(await listWorktrees(h.repo)).toHaveLength(1);
+  });
+
+  it("provisions .env files and real node_modules entry symlinks from the primary checkout by default", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".env\n.env.*\n.envrc\nnode_modules\n");
+    await writeFileAt(
+      h.repo,
+      "package.json",
+      JSON.stringify({ name: "fixture", dependencies: { "left-pad": "1.0.0" } }),
+    );
+    await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(h.repo, "ignore rules and manifests");
+    await writeFileAt(h.repo, ".env", "ODD=1\n");
+    await writeFileAt(h.repo, ".env.test", "TEST=1\n");
+    await writeFileAt(h.repo, ".envrc", "UNLISTED=1\n");
+    await writeFileAt(h.repo, "node_modules/left-pad/index.js", "module.exports=1;\n");
+    await writeFileAt(h.repo, "node_modules/@scope/pkg/index.js", "module.exports=2;\n");
+
+    const result = await createOrReuseOddWorkspace(
+      h.context({ oddPath, oddTitle: "Provisioned Feature" }),
+    );
+
+    expect(result.created).toBe(true);
+    const ws = result.workspace;
+    expect(await readFile(join(ws.path, ".env"), "utf8")).toBe("ODD=1\n");
+    expect(await readFile(join(ws.path, ".env.test"), "utf8")).toBe("TEST=1\n");
+    expect(existsSync(join(ws.path, ".envrc"))).toBe(false);
+
+    const modules = join(ws.path, "node_modules");
+    expect((await lstat(modules)).isSymbolicLink()).toBe(false);
+    expect((await lstat(modules)).isDirectory()).toBe(true);
+    const entry = join(modules, "left-pad");
+    expect((await lstat(entry)).isSymbolicLink()).toBe(true);
+    expect(await realpath(entry)).toBe(await realpath(join(h.repo, "node_modules/left-pad")));
+    const scoped = join(modules, "@scope");
+    expect((await lstat(scoped)).isSymbolicLink()).toBe(false);
+    expect((await lstat(join(scoped, "pkg"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(scoped, "pkg"))).toBe(
+      await realpath(join(h.repo, "node_modules/@scope/pkg")),
+    );
+    const marker = JSON.parse(await readFile(join(modules, PLATFORM_MARKER_FILE), "utf8")) as {
+      signature?: string;
+      source?: string;
+    };
+    expect(marker).toEqual({ signature: platformSignature(), source: await realpath(h.repo) });
+    expect(existsSync(join(h.repo, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+
+    const ignored = await git(ws.path, [
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--no-empty-directory",
+    ]);
+    expect(ignored.split("\n")).toContain("node_modules/");
+  });
+
+  it("marks ODD creation failed when provisioning fails", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".env\n");
+    await commitAll(h.repo, "ignore rules");
+    await writeFileAt(h.repo, ".env", "DUMMY=1\n");
+    const config = testConfig({ provisioning: { allowlist: [".env", "../escape"] } });
+
+    const error = await createOrReuseOddWorkspace(h.context({ config, oddPath })).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect(error).toBeInstanceOf(ProvisionError);
+    expect((error as ProvisionError).code).toBe("invalid-allowlist-entry");
+    expect((error as Error).message).toContain("../escape");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    expect(h.registry.workspaces.list({ creationState: "created" })).toHaveLength(0);
+    const journal = h.registry.journal.list({ operation: "workspace_create" }).at(-1);
+    expect(journal?.state).toBe("failed");
   });
 
   it("rejects a non-canonical ODD path before any git call", async () => {
