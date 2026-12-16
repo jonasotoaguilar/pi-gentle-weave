@@ -11,6 +11,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import filesExtension from "../extensions/files.ts";
+import oddExtension from "../extensions/odd.ts";
 import { install } from "../extensions/pi-workspaces.ts";
 import { createFakePi } from "./pi/fake.ts";
 
@@ -47,6 +48,7 @@ async function registered(): Promise<{ commands: string[]; shortcuts: string[] }
   const extension = install(pi);
   try {
     filesExtension(pi as unknown as Parameters<typeof filesExtension>[0]);
+    oddExtension(pi as unknown as Parameters<typeof oddExtension>[0]);
     return { commands: [...pi.commands.keys()], shortcuts: [...pi.shortcuts.keys()] };
   } finally {
     await extension.close();
