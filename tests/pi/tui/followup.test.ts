@@ -1,0 +1,590 @@
+import { describe, expect, it } from "vitest";
+import { describePreview } from "../../../lib/cleanup-host.ts";
+import { tagState } from "../../../lib/odd/index.ts";
+import { resolveOddTarget } from "../../../lib/tui/actions.ts";
+import type { ManagerTheme } from "../../../lib/tui/index.ts";
+import { harness, managerData, sessionRow, workspaceRow } from "./helpers.ts";
+
+const KEY = { up: "\u001b[A", down: "\u001b[B", enter: "\r", tab: "\t" };
+
+function roleTheme(): { theme: ManagerTheme; seen: Array<{ role: string; text: string }> } {
+  const seen: Array<{ role: string; text: string }> = [];
+  return {
+    seen,
+    theme: {
+      fg: (role, text) => {
+        seen.push({ role, text });
+        return text;
+      },
+      bold: (text) => text,
+    },
+  };
+}
+
+const ACTIVE = workspaceRow({ id: "ws-active", displayName: "active-work" });
+const FINISHED = workspaceRow({
+  id: "ws-finished",
+  displayName: "finished-work",
+  tags: tagState(false, true),
+});
+const CLOSED = workspaceRow({
+  id: "ws-closed",
+  displayName: "closed-work",
+  closed: true,
+  directoryExists: false,
+  tags: tagState(true, false),
+});
+const CLOSED_FINISHED = workspaceRow({
+  id: "ws-closed-finished",
+  displayName: "closed-done",
+  closed: true,
+  directoryExists: false,
+  tags: tagState(true, true),
+});
+const PRIMARY = workspaceRow({
+  id: "primary:repo-1",
+  displayName: "primary checkout",
+  isPrimaryCheckout: true,
+  provenance: "primary",
+});
+
+describe("ODD shortcut target resolution", () => {
+  it("forwards the closed workspace-relative ODD path, never an existing primary copy", () => {
+    expect(
+      resolveOddTarget("odd/tasks/duplicate.md", "/worktrees/closed-one", "/primary/repo"),
+    ).toBe("/worktrees/closed-one/odd/tasks/duplicate.md");
+    expect(resolveOddTarget("odd/tasks/duplicate.md", null, "/primary/repo")).toBe(
+      "/primary/repo/odd/tasks/duplicate.md",
+    );
+    expect(resolveOddTarget("/abs/odd/tasks/x.md", "/worktrees/closed-one", "/primary/repo")).toBe(
+      "/abs/odd/tasks/x.md",
+    );
+  });
+});
+
+describe("panel tags, header counts and filters", () => {
+  it("renders right-aligned glyph chips and truncates the title before them", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-finished-close",
+            displayName: "a-very-long-workspace-title-that-should-truncate-before-the-tags",
+            tags: tagState(true, true),
+            odds: [{ path: "odd/tasks/feature.md", progress: "2/6 tasks", source: "current" }],
+            delegationCount: 2,
+          }),
+        ],
+      }),
+      initial: { tagFilter: "all" },
+    });
+    const rendered = view.render(70);
+    expect(rendered).toMatch(/✓ finished.*× close/);
+    expect(rendered).not.toContain("● active");
+    // The title is truncated on the same line before the right-aligned chips.
+    expect(rendered).toMatch(/a-very-long[^\n]*…[^\n]*✓ finished/);
+    for (const line of view.component.render(70)) {
+      expect(line.length).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it("shows the ODD path and tasks progress on its own row, without (current), and label candidates", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            displayName: "detail-work",
+            odds: [{ path: "odd/tasks/feature.md", progress: "2/6 tasks", source: "current" }],
+            delegationCount: 3,
+          }),
+        ],
+      }),
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("odd/tasks/feature.md");
+    expect(rendered).not.toContain("(current)");
+    expect(rendered).toMatch(/ODD\s+odd\/tasks\/feature\.md[\s\S]*?tasks\s+2\/6/);
+    expect(rendered).toMatch(/candidates\s+3/);
+    expect(rendered).not.toMatch(/isolated\s+3/);
+  });
+
+  it("keeps (snapshot) only for historical ODD reads", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            displayName: "historical",
+            odds: [
+              { path: "odd/tasks/old.md", progress: "1/2 tasks", source: "historical_snapshot" },
+            ],
+          }),
+        ],
+      }),
+    });
+    expect(view.render()).toMatch(/odd\/tasks\/old\.md \(snapshot\)/);
+  });
+
+  it("shows active, finished and close counts for the active scope and widens them with A", async () => {
+    const other = workspaceRow({
+      id: "ws-other",
+      displayName: "other-active",
+      repositoryId: "repo-2",
+      tags: tagState(false, false),
+    });
+    const view = harness({
+      data: managerData({
+        repositoryId: "repo-1",
+        projects: [
+          { id: "repo-1", name: "this-project", isCurrent: true, workspaceCount: 4 },
+          { id: "repo-2", name: "other-project", isCurrent: false, workspaceCount: 1 },
+        ],
+        workspaces: [PRIMARY, ACTIVE, FINISHED, CLOSED, CLOSED_FINISHED, other],
+      }),
+    });
+    const currentScope = view.render();
+    expect(currentScope).toContain("2 active");
+    expect(currentScope).toContain("2 finished");
+    expect(currentScope).toContain("2 close");
+
+    view.input("a");
+    await view.settle();
+    const allScope = view.render();
+    expect(allScope).toContain("3 active");
+    expect(allScope).toContain("2 finished");
+    expect(allScope).toContain("2 close");
+  });
+
+  it("F cycles active -> finished -> close -> all -> active without duplicates and clamps selection", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [PRIMARY, ACTIVE, FINISHED, CLOSED, CLOSED_FINISHED],
+      }),
+      initial: { tagFilter: "active", workspaceIndex: 4 },
+    });
+    const show = () => view.render();
+    expect(show()).toContain("[F] filter: active");
+    expect(show()).toContain("active-work");
+    expect(show()).toContain("primary checkout");
+    expect(show()).not.toContain("finished-work");
+    expect(show()).not.toContain("closed-work");
+
+    view.input("F");
+    expect(show()).toContain("[F] filter: finished");
+    expect(show()).toContain("finished-work");
+    expect(show()).toContain("closed-done");
+    expect(show()).not.toContain("active-work");
+    expect(show()).not.toContain("closed-work");
+
+    view.input("F");
+    expect(show()).toContain("[F] filter: close");
+    expect(show()).toContain("closed-work");
+    expect(show()).toContain("closed-done");
+    expect(show()).not.toContain("finished-work");
+    expect(show()).not.toContain("active-work");
+
+    view.input("F");
+    expect(show()).toContain("[F] filter: all");
+    const allRows = show();
+    for (const row of [
+      "⌂ primary checkout",
+      "○ active-work",
+      "✓ finished-work",
+      "× closed-work",
+      "× closed-done",
+    ]) {
+      expect(allRows.split(row).length - 1).toBe(1);
+    }
+    view.input("F");
+    expect(show()).toContain("[F] filter: active");
+    expect(view.state().workspaceIndex).toBeLessThan(5);
+  });
+});
+
+describe("panel closed details, close/restore and ODD shortcut", () => {
+  it("shows close and finished state with Enter restore on closed rows", () => {
+    const view = harness({
+      data: managerData({ workspaces: [CLOSED_FINISHED] }),
+      initial: { tagFilter: "all" },
+    });
+    const rendered = view.render();
+    expect(rendered).toMatch(/✓ finished.*× close/);
+    expect(rendered).toMatch(/path removed/i);
+    expect(rendered).toContain("Enter restores");
+    expect(rendered).toContain("[Enter] restore");
+    expect(rendered).toContain("[X] close");
+  });
+
+  it("X is labelled close and confirms with the core loss warning before force-closing", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewWorktreeRemoval: {
+          ok: true,
+          message:
+            "Cleanup: remove 1 worktree, losing uncommitted changes in 2 files (1 untracked), 1 unique commit (branch kept), 1 isolated child worktree, 1 pending integration. Closing deletes the worktree and its isolated children; branches are kept.",
+        },
+        deleteWorktree: { ok: true, message: "pi-workspaces: closed worktree" },
+      },
+    });
+    expect(view.render()).toContain("[X] close");
+    expect(view.render()).not.toContain("[X] delete");
+    view.input("X");
+    await view.settle();
+    expect(view.calls).toContain("previewWorktreeRemoval:ws-active");
+    expect(view.render()).toContain("Closing deletes the worktree and");
+    expect(view.render()).toContain("branches are kept");
+    expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("deleteWorktree:ws-active:token");
+  });
+
+  it("Enter on a closed row restores the worktree", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [CLOSED] }),
+      initial: { tagFilter: "close" },
+    });
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toContain("restoreWorkspace:ws-closed");
+    expect(view.closed()).toBe(false);
+  });
+
+  it("blocks resuming a session of a closed workspace with a restore-first message", async () => {
+    const closedWithSession = workspaceRow({
+      id: "ws-closed-session",
+      displayName: "closed-session-work",
+      closed: true,
+      directoryExists: false,
+      tags: tagState(true, false),
+      sessions: [sessionRow({ id: "s-closed", name: "closed chat" })],
+      sessionCount: 1,
+    });
+    const view = harness({
+      data: managerData({ workspaces: [closedWithSession] }),
+      initial: { tagFilter: "all" },
+    });
+    view.input(KEY.tab);
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).not.toContain("resumeSession:s-closed");
+    expect(view.render().toLowerCase()).toContain("closed");
+    expect(view.render().toLowerCase()).toContain("restore");
+  });
+
+  it("o opens the focused workspace ODD and shows the legend hint only when applicable", async () => {
+    const withOdd = workspaceRow({
+      id: "ws-odd",
+      displayName: "odd-work",
+      odds: [{ path: "odd/tasks/odd-work.md", progress: "1/2 tasks", source: "current" }],
+    });
+    const withoutOdd = workspaceRow({ id: "ws-plain", displayName: "plain-work" });
+
+    const first = harness({ data: managerData({ workspaces: [withOdd] }) });
+    expect(first.render()).toContain("[o] odd");
+    first.input("o");
+    await first.settle();
+    expect(first.calls).toContain("openOdd:odd/tasks/odd-work.md");
+    expect(first.closed()).toBe(true);
+
+    const second = harness({ data: managerData({ workspaces: [withoutOdd] }) });
+    expect(second.render()).not.toContain("[o] odd");
+    second.input("o");
+    await second.settle();
+    expect(second.calls).toEqual([]);
+    expect(second.closed()).toBe(false);
+    expect(second.render().toLowerCase()).toContain("no associated odd");
+  });
+
+  it("o works for closed rows and in all-projects scope", async () => {
+    const closed = workspaceRow({
+      id: "ws-closed-odd",
+      displayName: "closed-odd",
+      repositoryId: "repo-2",
+      closed: true,
+      directoryExists: false,
+      tags: tagState(true, false),
+      odds: [{ path: "odd/tasks/closed.md", progress: "unknown", source: "unknown" }],
+    });
+    const view = harness({
+      data: managerData({
+        repositoryId: "repo-1",
+        projects: [
+          { id: "repo-1", name: "this-project", isCurrent: true, workspaceCount: 1 },
+          { id: "repo-2", name: "other-project", isCurrent: false, workspaceCount: 1 },
+        ],
+        workspaces: [ACTIVE, closed],
+      }),
+      initial: {
+        allProjects: true,
+        expandedProjects: ["repo-2"],
+        tagFilter: "close",
+        workspaceIndex: 1,
+      },
+    });
+    view.input("o");
+    await view.settle();
+    expect(view.calls).toContain("openOdd:odd/tasks/closed.md");
+    expect(view.closed()).toBe(true);
+  });
+});
+
+describe("panel sessions fill the remaining body height", () => {
+  it("fills all remaining body rows and varies the visible session count with the facts above", () => {
+    const sessions = Array.from({ length: 30 }, (_, index) =>
+      sessionRow({ id: `s-${index}`, name: `conversation-${index}` }),
+    );
+    const minimal = workspaceRow({
+      id: "ws-minimal",
+      displayName: "minimal",
+      sessions,
+      sessionCount: sessions.length,
+    });
+    const fat = workspaceRow({
+      id: "ws-fat",
+      displayName: "fat",
+      lease: "another session",
+      pendingMove: "/tmp/next",
+      delegationCount: 2,
+      odds: [
+        { path: "odd/tasks/a.md", progress: "1/2 tasks", source: "current" },
+        { path: "odd/tasks/b.md", progress: "1/2 tasks", source: "current" },
+      ],
+      sessions,
+      sessionCount: sessions.length,
+    });
+
+    const countVisible = (view: ReturnType<typeof harness>) =>
+      (view.render(120).match(/conversation-\d+/g) ?? []).length;
+
+    const minimalView = harness({
+      data: managerData({ workspaces: [minimal] }),
+      viewport: 6,
+    });
+    const fatView = harness({ data: managerData({ workspaces: [fat] }), viewport: 6 });
+    const minimalCount = countVisible(minimalView);
+    const fatCount = countVisible(fatView);
+    // bodyRows = viewport (6) + BODY_EXTRA_ROWS (10) = 16: far more than the old fixed window.
+    expect(minimalCount).toBeGreaterThanOrEqual(10);
+    expect(fatCount).toBeLessThan(minimalCount);
+    expect(fatCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("scrolls the session window to keep the selected session visible", async () => {
+    const sessions = Array.from({ length: 30 }, (_, index) =>
+      sessionRow({ id: `s-${index}`, name: `conversation-${index}` }),
+    );
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-scroll",
+            displayName: "scroll",
+            sessions,
+            sessionCount: sessions.length,
+          }),
+        ],
+      }),
+      viewport: 6,
+    });
+    view.input(KEY.tab);
+    for (let index = 0; index < 29; index += 1) view.input(KEY.down);
+    const rendered = view.render(120);
+    expect(rendered).toContain("conversation-29");
+    expect(rendered).toContain("more above");
+  });
+});
+
+describe("panel live colors are consistent across scopes", () => {
+  it("paints current blue, another live session orange, and idle muted in both scopes", async () => {
+    const blue = workspaceRow({
+      id: "ws-blue",
+      displayName: "blue-work",
+      isCurrent: true,
+      repositoryId: "repo-1",
+      sessions: [sessionRow({ id: "s-blue", name: "blue chat", isCurrent: true })],
+      sessionCount: 1,
+    });
+    const orange = workspaceRow({
+      id: "ws-orange",
+      displayName: "orange-work",
+      open: true,
+      repositoryId: "repo-1",
+      sessions: [sessionRow({ id: "s-orange", name: "orange chat", open: true })],
+      sessionCount: 1,
+    });
+    const idle = workspaceRow({ id: "ws-idle", displayName: "idle-work", repositoryId: "repo-1" });
+    const spy = roleTheme();
+    const view = harness({
+      data: managerData({
+        repositoryId: "repo-1",
+        projects: [
+          { id: "repo-1", name: "this-project", isCurrent: true, workspaceCount: 2 },
+          { id: "repo-2", name: "other-project", isCurrent: false, workspaceCount: 1 },
+        ],
+        workspaces: [blue, orange, idle],
+      }),
+      theme: spy.theme,
+    });
+    view.render();
+    expect(spy.seen).toEqual(
+      expect.arrayContaining([
+        { role: "accent", text: "●" },
+        { role: "warning", text: "●" },
+        { role: "muted", text: "○" },
+      ]),
+    );
+
+    // Session rows themselves keep blue/orange in both views.
+    spy.seen.length = 0;
+    view.input(KEY.tab);
+    view.render();
+    expect(spy.seen).toContainEqual({ role: "accent", text: "●" });
+
+    view.input(KEY.tab);
+    view.input(KEY.down);
+    view.input(KEY.tab);
+    spy.seen.length = 0;
+    view.render();
+    expect(spy.seen).toContainEqual({ role: "warning", text: "●" });
+
+    view.input(KEY.tab);
+    view.input(KEY.up);
+    view.input("a");
+    await view.settle();
+    view.input(KEY.enter);
+    spy.seen.length = 0;
+    view.render();
+    expect(spy.seen).toEqual(
+      expect.arrayContaining([
+        { role: "accent", text: "●" },
+        { role: "warning", text: "●" },
+      ]),
+    );
+  });
+
+  it("colours the primary checkout blue only when it is current and orange when another session is there", () => {
+    const primaryCurrent = workspaceRow({
+      id: "primary:repo-1",
+      displayName: "primary checkout",
+      isPrimaryCheckout: true,
+      provenance: "primary",
+      isCurrent: true,
+    });
+    const spy = roleTheme();
+    harness({
+      data: managerData({ workspaces: [primaryCurrent] }),
+      theme: spy.theme,
+    }).render();
+    expect(spy.seen).toContainEqual({ role: "accent", text: "⌂" });
+
+    const spy2 = roleTheme();
+    harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "primary:repo-1",
+            displayName: "primary checkout",
+            isPrimaryCheckout: true,
+            provenance: "primary",
+            isCurrent: false,
+            open: true,
+          }),
+        ],
+      }),
+      theme: spy2.theme,
+    }).render();
+    expect(spy2.seen).toContainEqual({ role: "warning", text: "⌂" });
+  });
+});
+
+describe("cleanup preview loss wording", () => {
+  it("describes dirty/untracked files, unique commits, isolated children and pending integrations", () => {
+    const preview = {
+      scope: "project" as const,
+      mode: "force" as const,
+      groups: [
+        {
+          repositoryId: "repo-1",
+          children: [],
+          skippedRepos: [],
+          workspaces: [
+            {
+              workspaceId: "ws-1",
+              displayName: "work",
+              path: "/tmp/work",
+              branch: "work",
+              lifecycle: "active",
+              dirty: true,
+              uncommitted: { modified: 2, untracked: 1 },
+              loss: {
+                workspaceId: "ws-1",
+                displayName: "work",
+                path: "/tmp/work",
+                branch: "work",
+                readable: true,
+                dirty: true,
+                untracked: true,
+                conflicted: false,
+                dirtyFiles: 2,
+                dirtyCount: 2,
+                untrackedFiles: 1,
+                untrackedCount: 1,
+                modifiedFiles: 1,
+                conflictedFiles: 0,
+                paths: ["a.txt", "b.txt"],
+                notBackedUpFiles: 0,
+                notBackedUp: [],
+                uniqueCommits: 2,
+                isolatedChildren: 1,
+                isolatedChildIds: ["child-1"],
+                pendingIntegrations: 1,
+                pendingIntegrationIds: ["int-1"],
+                hasLoss: true,
+              },
+              dirtyFiles: 2,
+              untrackedFiles: 1,
+              uniqueCommits: 2,
+              isolatedChildren: 1,
+              pendingIntegrations: 1,
+              removable: true,
+              reasons: [],
+            },
+          ],
+        },
+      ],
+      totals: {
+        repositories: 1,
+        subagents: {
+          total: 0,
+          removable: 0,
+          protected: 0,
+          orphan: 0,
+          reclaimableBytes: null,
+        },
+        workspaces: {
+          removable: 1,
+          total: 1,
+          lossy: 1,
+          modified: 2,
+          untracked: 1,
+          added: 0,
+          removed: 0,
+          reclaimableBytes: 1000,
+          uniqueCommits: 2,
+          isolatedChildren: 1,
+          pendingIntegrations: 1,
+        },
+      },
+    };
+    const message = describePreview(preview as never);
+    expect(message).toContain("uncommitted changes in 2 files");
+    expect(message).toContain("1 untracked");
+    expect(message).toContain("2 unique commits");
+    expect(message).toContain("branch");
+    expect(message).toContain("1 isolated child");
+    expect(message).toContain("1 pending integration");
+    expect(message).toContain("deletes the worktree and its isolated children");
+    expect(message).toContain("branches are kept");
+  });
+});

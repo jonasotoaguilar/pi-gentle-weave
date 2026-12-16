@@ -143,7 +143,8 @@ describe("manager data loading", () => {
       data: managerData({ ...data, currentWorkspaceId: identified.id }),
     }).render();
     expect(rendered).toMatch(/ODD\s+odd\/tasks\/feature\.md/);
-    expect(rendered).toContain("odd/tasks/feature.md 2/3 tasks (current)");
+    expect(rendered).not.toContain("(current)");
+    expect(rendered).toMatch(/tasks\s+2\/3/);
   });
 
   it("shows unknown instead of fabricated counts when the ODD file is unreadable", async () => {
@@ -200,8 +201,10 @@ describe("manager data loading", () => {
     ]);
 
     const rendered = harness({ data }).render();
-    expect(rendered).toContain("primary.md 2/3 tasks (current)");
-    expect(rendered).toContain("secondary.md 1/2 tasks (current)");
+    expect(rendered).toMatch(/ODD\s+odd\/tasks\/primary\.md/);
+    expect(rendered).toMatch(/tasks\s+2\/3/);
+    expect(rendered).toMatch(/ODD\s+odd\/tasks\/secondary\.md/);
+    expect(rendered).toMatch(/tasks\s+1\/2/);
   });
 
   it("marks non-current sessions as unknown instead of sharing current progress", async () => {

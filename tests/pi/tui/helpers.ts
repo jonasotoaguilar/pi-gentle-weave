@@ -1,4 +1,5 @@
 import { matchesKey } from "@earendil-works/pi-tui";
+import { tagState } from "../../../lib/odd/index.ts";
 import type {
   ActionResult,
   ManagerActions,
@@ -53,6 +54,8 @@ export function workspaceRow(overrides: Partial<WorkspaceRow> = {}): WorkspaceRo
     odds: [],
     sessions: [],
     isCurrent: false,
+    closed: false,
+    tags: tagState(false, false),
     ...overrides,
   };
 }
@@ -120,11 +123,19 @@ export function fakeActions(
     },
     async previewWorktreeRemoval(target) {
       calls.push(`previewWorktreeRemoval:${target}`);
-      return { ...pick("previewWorktreeRemoval"), token: { preview: null, mode: "clean" } };
+      return { ...pick("previewWorktreeRemoval"), token: { preview: null, mode: "force" } };
     },
     async deleteWorktree(target, token) {
       calls.push(`deleteWorktree:${target}:${token === undefined ? "none" : "token"}`);
       return pick("deleteWorktree");
+    },
+    async restoreWorkspace(id) {
+      calls.push(`restoreWorkspace:${id}`);
+      return pick("restoreWorkspace");
+    },
+    async openOdd(oddPath) {
+      calls.push(`openOdd:${oddPath}`);
+      return pick("openOdd");
     },
     async executeCleanup(scope, token, mode) {
       calls.push(
@@ -147,6 +158,7 @@ export interface HarnessOptions {
   now?: number;
   viewport?: number;
   initial?: Partial<ManagerViewState>;
+  theme?: ManagerTheme;
 }
 
 export interface Harness {
@@ -172,7 +184,7 @@ export function harness(options: HarnessOptions = {}): Harness {
   const component = createManagerComponent({
     data: options.data ?? managerData(),
     actions,
-    theme: plainTheme(),
+    theme: options.theme ?? plainTheme(),
     match: realKeys.matches,
     now: () => options.now ?? 0,
     viewport: options.viewport ?? 6,

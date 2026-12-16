@@ -100,16 +100,57 @@ export function describePreview(preview: CleanupPreview): string {
     preview.scope === "global"
       ? ` across ${totals.repositories} ${totals.repositories === 1 ? "project" : "projects"}`
       : "";
-  // Lines when Git can count them; an untracked file has no diff line, so it is named as a file.
+  const plans = preview.groups
+    .flatMap((group) => group.workspaces)
+    .filter((plan) => plan.removable);
+  const loss = plans.reduce(
+    (sum, plan) => ({
+      dirtyFiles: sum.dirtyFiles + (plan.loss?.dirtyFiles ?? plan.dirtyFiles),
+      untrackedFiles: sum.untrackedFiles + (plan.loss?.untrackedFiles ?? plan.untrackedFiles),
+      uniqueCommits: sum.uniqueCommits + plan.uniqueCommits,
+      isolatedChildren: sum.isolatedChildren + plan.isolatedChildren,
+      pendingIntegrations: sum.pendingIntegrations + plan.pendingIntegrations,
+    }),
+    {
+      dirtyFiles: 0,
+      untrackedFiles: 0,
+      uniqueCommits: 0,
+      isolatedChildren: 0,
+      pendingIntegrations: 0,
+    },
+  );
   const lineCount = workspaces.added + workspaces.removed;
-  const files = workspaces.modified;
-  const lines =
-    workspaces.lossy === 0
-      ? ""
-      : lineCount > 0
-        ? `, losing ${lineCount} lines of uncommitted changes (+${workspaces.added} −${workspaces.removed})`
-        : `, losing uncommitted changes in ${files} ${files === 1 ? "file" : "files"}`;
+  const files = loss.dirtyFiles > 0 ? loss.dirtyFiles : workspaces.modified;
+  const losses: string[] = [];
+  if (files > 0 || lineCount > 0) {
+    const linePart =
+      lineCount > 0 ? ` (${lineCount} lines: +${workspaces.added} −${workspaces.removed})` : "";
+    const untrackedPart = loss.untrackedFiles > 0 ? `, ${loss.untrackedFiles} untracked` : "";
+    losses.push(
+      `uncommitted changes in ${files} ${files === 1 ? "file" : "files"}${untrackedPart}${linePart}`,
+    );
+  }
+  if (loss.uniqueCommits > 0) {
+    losses.push(
+      `${loss.uniqueCommits} unique ${loss.uniqueCommits === 1 ? "commit" : "commits"} (branch kept)`,
+    );
+  }
+  if (loss.isolatedChildren > 0) {
+    losses.push(
+      `${loss.isolatedChildren} isolated child ${loss.isolatedChildren === 1 ? "worktree" : "worktrees"}`,
+    );
+  }
+  if (loss.pendingIntegrations > 0) {
+    losses.push(
+      `${loss.pendingIntegrations} pending ${loss.pendingIntegrations === 1 ? "integration" : "integrations"}`,
+    );
+  }
+  const lossText = losses.length === 0 ? "" : `, losing ${losses.join(", ")}`;
+  const warning =
+    count === 1
+      ? " Closing deletes the worktree and its isolated children; branches are kept."
+      : " Closing deletes these worktrees and their isolated children; branches are kept.";
   const bytes = workspaces.reclaimableBytes;
   const space = bytes === undefined || bytes <= 0 ? "" : ` Frees ${formatBytes(bytes)}.`;
-  return `Cleanup: remove ${worktrees}${projects}${lines}.${space}`;
+  return `Cleanup: remove ${worktrees}${projects}${lossText}.${warning}${space}`;
 }

@@ -6,6 +6,7 @@
  * only sibling command and never changes state.
  */
 
+import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
 import { resumeConversation, startConversationInWorkspace } from "./routing.ts";
@@ -41,6 +42,10 @@ async function runWorkspace(
     return;
   }
   const outcome = await createWorkspaceManager({ state, ctx }).open();
+  if (outcome.kind === "odd") {
+    await openOddPanel(outcome.oddPath, ctx);
+    return;
+  }
   if (outcome.kind === "switch") {
     const request = outcome.request;
     const result =

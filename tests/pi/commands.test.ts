@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { createRootWorkspace, forceCloseWorkspace } from "../../lib/lifecycle/index.ts";
 import { diagnosticsLines } from "../../lib/manager.ts";
 import { createManagerActions } from "../../lib/tui/index.ts";
 import { writeFileAt } from "../core/git/helpers.ts";
@@ -167,6 +168,42 @@ describe("panel actions", () => {
     expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
 
+  it("restores a closed workspace and refuses to resume its conversation first", async () => {
+    const workspace = await createRootWorkspace(fixture.context({ name: "closed-restore" }));
+    fixture.registry.sessions.upsert({
+      id: "session-closed",
+      repositoryId: workspace.repositoryId,
+      name: "closed conversation",
+      file: join(fixture.root, "sessions", "closed.jsonl"),
+    });
+    fixture.registry.associations.append({
+      sessionId: "session-closed",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    await forceCloseWorkspace({
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+      workspaceId: workspace.id,
+    });
+
+    const { extension } = await startInPrimary();
+    const state = extension.state();
+    if (state === null) throw new Error("not bootstrapped");
+    const controls = { resume: () => {}, startConversation: () => {} };
+    const actions = createManagerActions(state, controls);
+    const blocked = await actions.resumeSession("session-closed");
+    expect(blocked.ok).toBe(false);
+    expect(blocked.message).toContain("closed");
+    expect(blocked.message).toContain("restore");
+
+    const restored = await actions.restoreWorkspace?.(workspace.id);
+    expect(restored?.ok, restored?.message).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+  });
+
   it("C force names what it would discard and still waits for confirmation", async () => {
     const root = await createRootWorkspace(fixture.context());
     await writeFileAt(root.path, "late.txt", "uncommitted work\n");
@@ -180,7 +217,7 @@ describe("panel actions", () => {
     const base = forced.message.split(" (scope:")[0] ?? "";
     // Short, precise, only what applies: the worktree, the lost lines, the space.
     expect(base).toMatch(
-      /^Cleanup: remove 1 worktree, losing uncommitted changes in 1 file\. Frees \d+ B\.$/,
+      /^Cleanup: remove 1 worktree, losing uncommitted changes in 1 file, 1 untracked\. Closing deletes the worktree and its isolated children; branches are kept\. Frees \d+ B\.$/,
     );
     expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
