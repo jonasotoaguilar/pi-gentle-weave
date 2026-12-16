@@ -134,28 +134,62 @@ function localDependencySpec(spec: unknown): boolean {
   return spec.startsWith("workspace:") || spec.startsWith("file:") || spec.startsWith("link:");
 }
 
-/**
- * Decide whether a source `node_modules` may be reused by `workspaceRoot` through a symlink.
- * Lockfiles, manifests, package manager, platform/ABI marker and local dependency resolution must
- * all agree; a plain symlink is only an optimization, never an immutability boundary.
- */
-export async function validateNodeModulesReuse(
+function toNativeRelative(relativeDir: string): string {
+  return sep === "/" ? relativeDir : relativeDir.split("/").join(sep);
+}
+
+function parentRelative(relativeDir: string): string {
+  const slash = relativeDir.lastIndexOf("/");
+  return slash < 0 ? "" : relativeDir.slice(0, slash);
+}
+
+function basenameRelative(relativeDir: string): string {
+  const slash = relativeDir.lastIndexOf("/");
+  return slash < 0 ? relativeDir : relativeDir.slice(slash + 1);
+}
+
+function joinRelative(root: string, relativeDir: string): string {
+  return relativeDir === "" ? root : join(root, toNativeRelative(relativeDir));
+}
+
+async function hasAnyLockfile(directory: string): Promise<boolean> {
+  for (const name of LOCKFILES) {
+    if ((await readTextOrNull(join(directory, name))) !== null) return true;
+  }
+  return false;
+}
+
+/** Validate manifests, lockfiles, package manager and declared dependencies for `node_modules`. */
+async function validateNodeModulesManifests(
   sourceRoot: string,
   workspaceRoot: string,
-  platform: string = platformSignature(),
-): Promise<ReuseValidation> {
-  const sourceModules = join(sourceRoot, "node_modules");
-  if (!(await isReadableDirectory(sourceModules))) {
-    return { ok: false, reasons: ["source node_modules is missing or unreadable"] };
+  sourceModules: string,
+  relativeDir: string,
+  reasons: string[],
+): Promise<void> {
+  const packageRel = parentRelative(relativeDir);
+  const sourcePackageRoot = joinRelative(sourceRoot, packageRel);
+  const targetPackageRoot = joinRelative(workspaceRoot, packageRel);
+
+  // A nested package in a monorepo usually shares the repository root lockfile; use the package
+  // directory's own lockfile when it has one, otherwise the repository root lockfile context.
+  let sourceLockRoot = sourcePackageRoot;
+  let targetLockRoot = targetPackageRoot;
+  if (
+    packageRel !== "" &&
+    !(await hasAnyLockfile(sourcePackageRoot)) &&
+    !(await hasAnyLockfile(targetPackageRoot))
+  ) {
+    sourceLockRoot = sourceRoot;
+    targetLockRoot = workspaceRoot;
   }
-  const reasons: string[] = [];
 
   const sourceLockfiles = new Set<string>();
   const targetLockfiles = new Set<string>();
   let matchingLockfile = false;
   for (const name of LOCKFILES) {
-    const sourceText = await readTextOrNull(join(sourceRoot, name));
-    const targetText = await readTextOrNull(join(workspaceRoot, name));
+    const sourceText = await readTextOrNull(join(sourceLockRoot, name));
+    const targetText = await readTextOrNull(join(targetLockRoot, name));
     if (sourceText !== null) sourceLockfiles.add(name);
     if (targetText !== null) targetLockfiles.add(name);
     if (sourceText === null && targetText === null) continue;
@@ -167,13 +201,13 @@ export async function validateNodeModulesReuse(
   }
   if (!matchingLockfile && reasons.length === 0) reasons.push("no matching lockfile");
 
-  const sourcePackageRaw = await readTextOrNull(join(sourceRoot, "package.json"));
-  const targetPackageRaw = await readTextOrNull(join(workspaceRoot, "package.json"));
+  const sourcePackageRaw = await readTextOrNull(join(sourcePackageRoot, "package.json"));
+  const targetPackageRaw = await readTextOrNull(join(targetPackageRoot, "package.json"));
   if (sourcePackageRaw !== targetPackageRaw) reasons.push("manifest mismatch: package.json");
   for (const name of MANIFEST_FILES) {
     if (name === "package.json") continue;
-    const sourceText = await readTextOrNull(join(sourceRoot, name));
-    const targetText = await readTextOrNull(join(workspaceRoot, name));
+    const sourceText = await readTextOrNull(join(sourcePackageRoot, name));
+    const targetText = await readTextOrNull(join(targetPackageRoot, name));
     if (sourceText !== targetText) reasons.push(`manifest mismatch: ${name}`);
   }
 
@@ -203,17 +237,49 @@ export async function validateNodeModulesReuse(
     if (!sourceWorkspace || !targetWorkspace) reasons.push(`workspace layout missing: ${name}`);
   }
 
-  const targetDependencySpecs = await readDependencySpecs(join(workspaceRoot, "package.json"));
+  const targetDependencySpecs = await readDependencySpecs(join(targetPackageRoot, "package.json"));
   for (const [name, spec] of targetDependencySpecs) {
     if (localDependencySpec(spec)) continue;
     if (!(await pathExists(join(sourceModules, name)))) {
       reasons.push(`dependency not resolved in source node_modules: ${name}`);
     }
   }
+}
+
+/**
+ * Decide whether one source dependency directory may be reused by `workspaceRoot` through a
+ * symlink. A `node_modules` directory additionally validates lockfiles, manifests, package manager
+ * and local dependencies; every directory validates the platform/ABI marker when present. A plain
+ * symlink is only an optimization, never an immutability boundary.
+ */
+export async function validateDependencyReuse(
+  sourceRoot: string,
+  workspaceRoot: string,
+  relativeDir: string,
+  platform: string = platformSignature(),
+): Promise<ReuseValidation> {
+  const sourceDependency = joinRelative(sourceRoot, relativeDir);
+  if (!(await isReadableDirectory(sourceDependency))) {
+    return {
+      ok: false,
+      reasons: [`source ${relativeDir} is missing or unreadable`],
+    };
+  }
+  const reasons: string[] = [];
+
+  if (basenameRelative(relativeDir) === "node_modules") {
+    await validateNodeModulesManifests(
+      sourceRoot,
+      workspaceRoot,
+      sourceDependency,
+      relativeDir,
+      reasons,
+    );
+  }
 
   // A source tree may come straight from the primary checkout and carry no marker at all (we
   // never write into a source); when a marker exists its platform and source identity must hold.
-  const markerRaw = await readTextOrNull(join(sourceModules, PLATFORM_MARKER_FILE));
+  const markerRaw = await readTextOrNull(join(sourceDependency, PLATFORM_MARKER_FILE));
   if (markerRaw !== null) {
     try {
       const marker = JSON.parse(markerRaw) as { signature?: unknown; source?: unknown };
@@ -235,6 +301,15 @@ export async function validateNodeModulesReuse(
   }
 
   return { ok: reasons.length === 0, reasons };
+}
+
+/** Validate root `node_modules` reuse, preserving the dedicated public entry point. */
+export async function validateNodeModulesReuse(
+  sourceRoot: string,
+  workspaceRoot: string,
+  platform: string = platformSignature(),
+): Promise<ReuseValidation> {
+  return validateDependencyReuse(sourceRoot, workspaceRoot, "node_modules", platform);
 }
 
 async function readDependencySpecs(packageJsonPath: string): Promise<Array<[string, unknown]>> {
@@ -487,9 +562,10 @@ async function writePlatformMarker(
  * source path, and missing ones skipped. Returns false without creating the destination when the
  * source tree has no entries.
  */
-async function linkNodeModules(
+async function linkDependencyDir(
   sourceModules: string,
   destinationModules: string,
+  workspaceRoot: string,
   platform: string,
   sourceRootReal: string,
 ): Promise<boolean> {
@@ -502,10 +578,10 @@ async function linkNodeModules(
     sourceModules,
     sourceModulesReal,
     destinationModules,
-    workspaceRoot: dirname(destinationModules),
+    workspaceRoot,
     mirroredEntries: new Set(entries.map((entry) => entry.name)),
   };
-  await mkdir(destinationModules);
+  await mkdir(destinationModules, { recursive: true });
   for (const entry of entries) {
     const sourcePath = join(sourceModules, entry.name);
     const destinationPath = join(destinationModules, entry.name);
@@ -544,36 +620,45 @@ async function copyWithFallback(
 }
 
 /**
- * Make dependencies available in `workspaceRoot` using the configured strategy.
- * Returns the manifest entry, or `undefined` when the source has no dependency tree.
+ * Make one dependency directory available in `workspaceRoot` using the configured strategy.
+ * Returns the manifest entry, or `undefined` when the source has no dependency tree, the source
+ * tree is empty or the destination already holds a tree.
  *
  * The default `symlink` strategy never fails creation when reuse cannot be validated: it falls
  * back automatically to a reflink clone and then a private copy, recording the applied strategy.
  */
-export async function provisionNodeModules(
+export async function provisionDependencyDir(
   sourceRoot: string,
   workspaceRoot: string,
+  relativeDir: string,
   strategy: NodeModulesStrategy,
   platform: string = platformSignature(),
 ): Promise<ProvisionManifestEntry | undefined> {
-  const sourceModules = join(sourceRoot, "node_modules");
+  const sourceModules = joinRelative(sourceRoot, relativeDir);
   if (!(await isReadableDirectory(sourceModules))) return undefined;
-  const destinationModules = join(workspaceRoot, "node_modules");
+  const destinationModules = joinRelative(workspaceRoot, relativeDir);
   if (await pathExists(destinationModules)) return undefined;
   const sourceRootReal = await realpath(sourceRoot).catch(() => sourceRoot);
+  const manifestPath = sep === "/" ? relativeDir : relativeDir.split(sep).join("/");
 
   if (strategy === "symlink") {
-    const validation = await validateNodeModulesReuse(sourceRoot, workspaceRoot, platform);
+    const validation = await validateDependencyReuse(
+      sourceRoot,
+      workspaceRoot,
+      relativeDir,
+      platform,
+    );
     if (validation.ok) {
       try {
-        const materialized = await linkNodeModules(
+        const materialized = await linkDependencyDir(
           sourceModules,
           destinationModules,
+          workspaceRoot,
           platform,
           sourceRootReal,
         );
         if (!materialized) return undefined;
-        return { strategy: "symlink", path: "node_modules" };
+        return { strategy: "symlink", path: manifestPath };
       } catch {
         if (await pathExists(destinationModules)) {
           await rm(destinationModules, { recursive: true, force: true });
@@ -587,7 +672,7 @@ export async function provisionNodeModules(
     } = await copyWithFallback(sourceModules, destinationModules);
     if (!materialized) return undefined;
     await writePlatformMarker(destinationModules, platform, sourceRootReal);
-    return { strategy: applied, path: "node_modules", bytes };
+    return { strategy: applied, path: manifestPath, bytes };
   }
 
   const {
@@ -597,5 +682,15 @@ export async function provisionNodeModules(
   } = await copyTree(sourceModules, destinationModules, strategy);
   if (!materialized) return undefined;
   await writePlatformMarker(destinationModules, platform, sourceRootReal);
-  return { strategy: applied, path: "node_modules", bytes };
+  return { strategy: applied, path: manifestPath, bytes };
+}
+
+/** Make root `node_modules` available, preserving the dedicated public entry point. */
+export async function provisionNodeModules(
+  sourceRoot: string,
+  workspaceRoot: string,
+  strategy: NodeModulesStrategy,
+  platform: string = platformSignature(),
+): Promise<ProvisionManifestEntry | undefined> {
+  return provisionDependencyDir(sourceRoot, workspaceRoot, "node_modules", strategy, platform);
 }

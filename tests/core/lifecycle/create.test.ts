@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -149,8 +149,12 @@ describe("createRootWorkspace", () => {
     expect(await listWorktrees(h.repo)).toHaveLength(2);
   });
 
-  it("provisions .env files and real node_modules entry symlinks from the primary checkout by default", async () => {
-    await writeFileAt(h.repo, ".gitignore", ".env\n.env.*\n.envrc\nnode_modules\n");
+  it("provisions the expanded allowlist and multi-language dependency symlinks from the primary checkout by default", async () => {
+    await writeFileAt(
+      h.repo,
+      ".gitignore",
+      ".env\n.env.*\n.envrc\n.npmrc\nconfig/master.key\nnode_modules\n.venv\ntarget\n",
+    );
     await writeFileAt(
       h.repo,
       "package.json",
@@ -161,14 +165,39 @@ describe("createRootWorkspace", () => {
     await writeFileAt(h.repo, ".env", "ROOT=1\n");
     await writeFileAt(h.repo, ".env.local", "LOCAL=1\n");
     await writeFileAt(h.repo, ".envrc", "UNLISTED=1\n");
+    await writeFileAt(h.repo, ".npmrc", "registry=example\n");
+    await chmod(join(h.repo, ".npmrc"), 0o600);
+    await writeFileAt(h.repo, "config/master.key", "MASTER=1\n");
+    await chmod(join(h.repo, "config/master.key"), 0o600);
     await writeFileAt(h.repo, "node_modules/left-pad/index.js", "module.exports=1;\n");
     await writeFileAt(h.repo, "node_modules/@scope/pkg/index.js", "module.exports=2;\n");
+    await writeFileAt(h.repo, "packages/app/node_modules/nested/index.js", "module.exports=3;\n");
+    await writeFileAt(h.repo, ".venv/bin/python", "python\n");
+    await writeFileAt(h.repo, "target/debug/app", "bin\n");
 
     const record = await createRootWorkspace(h.context());
 
     expect(await readFile(join(record.path, ".env"), "utf8")).toBe("ROOT=1\n");
     expect(await readFile(join(record.path, ".env.local"), "utf8")).toBe("LOCAL=1\n");
     expect(existsSync(join(record.path, ".envrc"))).toBe(false);
+    expect(await readFile(join(record.path, ".npmrc"), "utf8")).toBe("registry=example\n");
+    expect((await lstat(join(record.path, ".npmrc"))).isSymbolicLink()).toBe(false);
+    expect((await stat(join(record.path, ".npmrc"))).mode & 0o777).toBe(0o600);
+    expect(await readFile(join(record.path, "config/master.key"), "utf8")).toBe("MASTER=1\n");
+    expect((await lstat(join(record.path, "config/master.key"))).isSymbolicLink()).toBe(false);
+
+    const nestedModules = join(record.path, "packages/app/node_modules");
+    expect((await lstat(nestedModules)).isSymbolicLink()).toBe(false);
+    expect((await lstat(nestedModules)).isDirectory()).toBe(true);
+    expect((await lstat(join(nestedModules, "nested"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(nestedModules, "nested"))).toBe(
+      await realpath(join(h.repo, "packages/app/node_modules/nested")),
+    );
+    expect((await lstat(join(record.path, ".venv/bin"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(record.path, ".venv/bin"))).toBe(
+      await realpath(join(h.repo, ".venv/bin")),
+    );
+    expect((await lstat(join(record.path, "target/debug"))).isSymbolicLink()).toBe(true);
 
     const modules = join(record.path, "node_modules");
     expect((await lstat(modules)).isSymbolicLink()).toBe(false);
@@ -269,15 +298,48 @@ describe("createChildWorkspace", () => {
     expect(record.kind).toBe("worker");
     expect(record.provenance).toBe("delegated");
     expect(record.parentWorkspaceId).toBe(parent.id);
-    expect(record.path).toBe(
-      join(h.root, ".pi-worktrees", "repo", ".children", shortId(record.id)),
-    );
+    expect(record.path).toBe(join(h.root, ".pi-worktrees", "repo", ".workers", shortId(record.id)));
     expect(record.branch).toBeNull();
     expect(record.displayName).toBe("workspace--worker");
     expect(record.namingSource).toBe("manual");
     expect(record.lifecycle).toBe("provisional");
     expect((await git(record.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe("HEAD");
     expect(h.registry.delegations.get(delegation.id)?.childWorkspaceId).toBe(record.id);
+  });
+
+  it("keeps an existing recorded child path from the legacy .children layout", async () => {
+    const parent = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    const id = newId();
+    const legacyPath = join(h.root, ".pi-worktrees", "repo", ".children", shortId(id));
+    h.registry.workspaces.createIntent({
+      id,
+      repositoryId: parent.repositoryId,
+      kind: "worker",
+      provenance: "delegated",
+      displayName: `${parent.displayName}--worker`,
+      namingSource: "manual",
+      path: legacyPath,
+      branch: null,
+      baseRevision: null,
+      parentWorkspaceId: parent.id,
+      lifecycle: "provisional",
+    });
+
+    const child = await createChildWorkspace(
+      h.context({
+        id,
+        parentWorkspaceId: parent.id,
+        role: "worker",
+        delegationId: delegation.id,
+      }),
+    );
+
+    expect(child?.path).toBe(legacyPath);
+    expect(existsSync(legacyPath)).toBe(true);
   });
 
   it("creates no workspace for explore", async () => {

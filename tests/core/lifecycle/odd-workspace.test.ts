@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listWorktrees } from "../../../lib/git/index.ts";
@@ -161,8 +161,12 @@ describe("createOrReuseOddWorkspace", () => {
     expect(await listWorktrees(h.repo)).toHaveLength(1);
   });
 
-  it("provisions .env files and real node_modules entry symlinks from the primary checkout by default", async () => {
-    await writeFileAt(h.repo, ".gitignore", ".env\n.env.*\n.envrc\nnode_modules\n");
+  it("provisions the expanded allowlist and multi-language dependency symlinks from the primary checkout by default", async () => {
+    await writeFileAt(
+      h.repo,
+      ".gitignore",
+      ".env\n.env.*\n.envrc\n.npmrc\nconfig/master.key\nnode_modules\nvendor\n",
+    );
     await writeFileAt(
       h.repo,
       "package.json",
@@ -173,8 +177,13 @@ describe("createOrReuseOddWorkspace", () => {
     await writeFileAt(h.repo, ".env", "ODD=1\n");
     await writeFileAt(h.repo, ".env.test", "TEST=1\n");
     await writeFileAt(h.repo, ".envrc", "UNLISTED=1\n");
+    await writeFileAt(h.repo, ".npmrc", "registry=odd\n");
+    await chmod(join(h.repo, ".npmrc"), 0o600);
+    await writeFileAt(h.repo, "config/master.key", "MASTER=odd\n");
+    await chmod(join(h.repo, "config/master.key"), 0o600);
     await writeFileAt(h.repo, "node_modules/left-pad/index.js", "module.exports=1;\n");
     await writeFileAt(h.repo, "node_modules/@scope/pkg/index.js", "module.exports=2;\n");
+    await writeFileAt(h.repo, "vendor/lib/code.go", "package lib\n");
 
     const result = await createOrReuseOddWorkspace(
       h.context({ oddPath, oddTitle: "Provisioned Feature" }),
@@ -185,6 +194,15 @@ describe("createOrReuseOddWorkspace", () => {
     expect(await readFile(join(ws.path, ".env"), "utf8")).toBe("ODD=1\n");
     expect(await readFile(join(ws.path, ".env.test"), "utf8")).toBe("TEST=1\n");
     expect(existsSync(join(ws.path, ".envrc"))).toBe(false);
+    expect(await readFile(join(ws.path, ".npmrc"), "utf8")).toBe("registry=odd\n");
+    expect((await lstat(join(ws.path, ".npmrc"))).isSymbolicLink()).toBe(false);
+    expect((await stat(join(ws.path, ".npmrc"))).mode & 0o777).toBe(0o600);
+    expect(await readFile(join(ws.path, "config/master.key"), "utf8")).toBe("MASTER=odd\n");
+    expect((await lstat(join(ws.path, "config/master.key"))).isSymbolicLink()).toBe(false);
+    expect((await lstat(join(ws.path, "vendor/lib"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(ws.path, "vendor/lib"))).toBe(
+      await realpath(join(h.repo, "vendor/lib")),
+    );
 
     const modules = join(ws.path, "node_modules");
     expect((await lstat(modules)).isSymbolicLink()).toBe(false);

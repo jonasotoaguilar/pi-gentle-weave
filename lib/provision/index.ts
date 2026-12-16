@@ -7,17 +7,30 @@
 
 import { mkdir, realpath } from "node:fs/promises";
 import { copyAllowlisted, DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
-import { provisionNodeModules } from "./node-modules.ts";
+import {
+  DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
+  discoverDependencyDirs,
+  validateDependencyDirs,
+} from "./dependency-dirs.ts";
+import { provisionDependencyDir } from "./node-modules.ts";
 import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
 
 export { DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
+export {
+  DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
+  discoverDependencyDirs,
+  isSafeDependencyDirBasename,
+  validateDependencyDirs,
+} from "./dependency-dirs.ts";
 export type { ProvisionErrorCode } from "./errors.ts";
 export { ProvisionError } from "./errors.ts";
 export type { ReuseValidation } from "./node-modules.ts";
 export {
   PLATFORM_MARKER_FILE,
   platformSignature,
+  provisionDependencyDir,
   provisionNodeModules,
+  validateDependencyReuse,
   validateNodeModulesReuse,
 } from "./node-modules.ts";
 export type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
@@ -34,6 +47,11 @@ export interface ProvisionOptions {
   materialize?: () => void | Promise<void>;
   /** Repository-relative ignored files/globs, from `config.provisioning.allowlist`. */
   allowlist?: readonly string[];
+  /**
+   * Baseline names of ignored dependency directories auto-detected at any depth, from
+   * `config.provisioning.dependencyDirs`. Defaults to the built-in multi-language list.
+   */
+  dependencyDirs?: readonly string[] | undefined;
   /** Dependency strategy, from `config.provisioning.nodeModules`. Defaults to `symlink`. */
   nodeModules?: NodeModulesStrategy;
   /** Platform/ABI signature recorded in the dependency tree; defaults to the running Node. */
@@ -67,18 +85,25 @@ export async function provisionWorkspace(options: ProvisionOptions): Promise<Pro
 
   if (options.materialize) await options.materialize();
 
+  const dependencyDirs = validateDependencyDirs(
+    options.dependencyDirs ?? DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
+  );
   const manifest = await copyAllowlisted(
     sourceRoot,
     workspaceRoot,
     options.allowlist ?? DEFAULT_PROVISIONING_ALLOWLIST,
   );
-  const nodeModules = await provisionNodeModules(
-    sourceRoot,
-    workspaceRoot,
-    options.nodeModules ?? "symlink",
-    options.platform,
-  );
-  if (nodeModules) manifest.push(nodeModules);
+  const strategy = options.nodeModules ?? "symlink";
+  for (const relativeDir of await discoverDependencyDirs(sourceRoot, dependencyDirs)) {
+    const entry = await provisionDependencyDir(
+      sourceRoot,
+      workspaceRoot,
+      relativeDir,
+      strategy,
+      options.platform,
+    );
+    if (entry) manifest.push(entry);
+  }
 
   manifest.sort(comparePath);
   const bytesCopied = manifest.reduce((total, entry) => total + (entry.bytes ?? 0), 0);

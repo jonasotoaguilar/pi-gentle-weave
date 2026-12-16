@@ -16,11 +16,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_PROVISIONING_ALLOWLIST,
+  DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
   PLATFORM_MARKER_FILE,
   ProvisionError,
   platformSignature,
   provisionWorkspace,
 } from "../../../lib/provision/index.ts";
+import { git } from "../git/helpers.ts";
 
 const roots: string[] = [];
 
@@ -48,6 +51,18 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function initRepo(repo: string): Promise<void> {
+  await git(repo, ["init", "-q", "-b", "main"]);
+  await git(repo, ["config", "user.email", "test@example.com"]);
+  await git(repo, ["config", "user.name", "Test"]);
+  await git(repo, ["config", "commit.gpgsign", "false"]);
+}
+
+async function commitAll(repo: string, message: string): Promise<void> {
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "-q", "--allow-empty", "-m", message]);
 }
 
 describe("allowlisted local configuration", () => {
@@ -144,19 +159,86 @@ describe("allowlisted local configuration", () => {
     expect(result.manifest.map((entry) => entry.path)).toEqual([".env"]);
   });
 
-  it("defaults to copying .env and .env.* when no allowlist is supplied", async () => {
+  it("ships the documented expanded allowlist and dependency directory defaults", () => {
+    expect([...DEFAULT_PROVISIONING_ALLOWLIST]).toEqual([
+      ".env",
+      ".env.*",
+      ".npmrc",
+      ".yarnrc",
+      ".yarnrc.yml",
+      ".pnpmrc",
+      "config/master.key",
+      "config/credentials/*.key",
+      "GoogleService-Info.plist",
+      "google-services.json",
+    ]);
+    expect([...DEFAULT_PROVISIONING_DEPENDENCY_DIRS]).toEqual([
+      "node_modules",
+      ".venv",
+      "venv",
+      "vendor",
+      "target",
+      "deps",
+      "_build",
+      ".build",
+      ".gradle",
+      ".terraform",
+    ]);
+  });
+
+  it("defaults to copying the expanded ignored configuration allowlist privately", async () => {
     const source = await tempDir();
-    await writeAt(source, ".env", "A=1\n");
+    await writeAt(source, ".env", "A=1\n", 0o600);
     await writeAt(source, ".env.local", "B=2\n");
     await writeAt(source, ".envrc", "C=3\n");
+    await writeAt(source, ".npmrc", "registry=example\n", 0o600);
+    await writeAt(source, ".yarnrc", "yarn\n");
+    await writeAt(source, ".yarnrc.yml", "yarnPath: .yarn/releases/yarn.cjs\n");
+    await writeAt(source, ".pnpmrc", "pnpm\n");
+    await writeAt(source, "config/master.key", "MASTER=secret\n", 0o600);
+    await writeAt(source, "config/credentials/prod.key", "KEY=secret\n", 0o600);
+    await writeAt(source, "config/credentials/readme.txt", "not a key\n");
+    await writeAt(source, "GoogleService-Info.plist", "<plist/>\n");
+    await writeAt(source, "google-services.json", "{}\n");
+    await writeAt(source, "unlisted.secret", "NO\n");
 
     const workspace = await tempDir();
     const result = await provisionWorkspace({ sourcePath: source, workspacePath: workspace });
 
-    expect(await readFile(join(workspace, ".env"), "utf8")).toBe("A=1\n");
-    expect(await readFile(join(workspace, ".env.local"), "utf8")).toBe("B=2\n");
+    for (const [relativePath, content] of [
+      [".env", "A=1\n"],
+      [".env.local", "B=2\n"],
+      [".npmrc", "registry=example\n"],
+      [".yarnrc", "yarn\n"],
+      [".yarnrc.yml", "yarnPath: .yarn/releases/yarn.cjs\n"],
+      [".pnpmrc", "pnpm\n"],
+      ["config/master.key", "MASTER=secret\n"],
+      ["config/credentials/prod.key", "KEY=secret\n"],
+      ["GoogleService-Info.plist", "<plist/>\n"],
+      ["google-services.json", "{}\n"],
+    ] as const) {
+      expect(await readFile(join(workspace, relativePath), "utf8")).toBe(content);
+      expect((await lstat(join(workspace, relativePath))).isSymbolicLink()).toBe(false);
+    }
+    expect((await stat(join(workspace, ".env"))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(workspace, ".npmrc"))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(workspace, "config/master.key"))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(workspace, "config/credentials/prod.key"))).mode & 0o777).toBe(0o600);
     expect(await exists(join(workspace, ".envrc"))).toBe(false);
-    expect(result.manifest.map((entry) => entry.path)).toEqual([".env", ".env.local"]);
+    expect(await exists(join(workspace, "config/credentials/readme.txt"))).toBe(false);
+    expect(await exists(join(workspace, "unlisted.secret"))).toBe(false);
+    expect(result.manifest.map((entry) => entry.path)).toEqual([
+      ".env",
+      ".env.local",
+      ".npmrc",
+      ".pnpmrc",
+      ".yarnrc",
+      ".yarnrc.yml",
+      "GoogleService-Info.plist",
+      "config/credentials/prod.key",
+      "config/master.key",
+      "google-services.json",
+    ]);
   });
 });
 
@@ -200,6 +282,163 @@ describe("allowlist containment", () => {
       }).catch((thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(ProvisionError);
     }
+  });
+});
+
+describe("multi-language dependency directories", () => {
+  it("provisions ignored dependency dirs at any depth and skips empty dirs", async () => {
+    const source = await tempDir();
+    await initRepo(source);
+    await writeAt(
+      source,
+      ".gitignore",
+      "node_modules\n.venv\nvenv\nvendor\ntarget\ndeps\n_build\n.build\n.gradle\n.terraform\n",
+    );
+    await writeAt(source, "README.md", "fixture\n");
+    await commitAll(source, "ignore rules");
+    await writeAt(source, ".venv/bin/python", "python\n");
+    await writeAt(source, "packages/app/.venv/bin/python", "nested python\n");
+    await writeAt(source, "vendor/lib/code.go", "package lib\n");
+    await symlink("lib/code.go", join(source, "vendor/tool"));
+    await symlink("missing", join(source, "vendor/dangling"));
+    await writeAt(source, "target/debug/app", "bin\n");
+    await mkdir(join(source, "deps"));
+
+    const workspace = await tempDir();
+    const result = await provisionWorkspace({ sourcePath: source, workspacePath: workspace });
+
+    expect(result.manifest.map((entry) => entry.path)).toEqual([
+      ".venv",
+      "packages/app/.venv",
+      "target",
+      "vendor",
+    ]);
+    for (const relativeDir of [".venv", "packages/app/.venv", "target", "vendor"]) {
+      const dir = join(workspace, relativeDir);
+      expect((await lstat(dir)).isSymbolicLink()).toBe(false);
+      expect((await lstat(dir)).isDirectory()).toBe(true);
+      const marker = JSON.parse(await readFile(join(dir, PLATFORM_MARKER_FILE), "utf8")) as {
+        signature?: string;
+        source?: string;
+      };
+      expect(marker).toEqual({ signature: platformSignature(), source: await realpath(source) });
+      expect(await exists(join(source, relativeDir, PLATFORM_MARKER_FILE))).toBe(false);
+    }
+    expect((await lstat(join(workspace, ".venv/bin"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(workspace, ".venv/bin"))).toBe(
+      await realpath(join(source, ".venv/bin")),
+    );
+    expect((await lstat(join(workspace, "vendor/tool"))).isSymbolicLink()).toBe(true);
+    expect(await readlink(join(workspace, "vendor/tool"))).toBe("lib/code.go");
+    expect(await readFile(join(workspace, "vendor/tool"), "utf8")).toBe("package lib\n");
+    expect(await exists(join(workspace, "vendor/dangling"))).toBe(false);
+    expect(await exists(join(workspace, "deps"))).toBe(false);
+  });
+
+  it("provisions nested monorepo node_modules at its relative path with symlink reuse", async () => {
+    const source = await tempDir();
+    const manifest = JSON.stringify({ name: "app", dependencies: { dep: "1.0.0" } }, null, 2);
+    const lockfile = JSON.stringify({ lockfileVersion: 3, packages: {} }, null, 2);
+    await initRepo(source);
+    await writeAt(source, ".gitignore", "node_modules\n");
+    await writeAt(source, "package.json", manifest);
+    await writeAt(source, "package-lock.json", lockfile);
+    await commitAll(source, "manifests");
+    await writeAt(source, "packages/app/node_modules/dep/index.js", "module.exports=1\n");
+
+    const workspace = await tempDir();
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      materialize: async () => {
+        await writeAt(workspace, "package.json", manifest);
+        await writeAt(workspace, "package-lock.json", lockfile);
+      },
+    });
+
+    const dir = join(workspace, "packages/app/node_modules");
+    expect((await lstat(dir)).isSymbolicLink()).toBe(false);
+    expect((await lstat(dir)).isDirectory()).toBe(true);
+    const entry = join(dir, "dep");
+    expect((await lstat(entry)).isSymbolicLink()).toBe(true);
+    expect(await realpath(entry)).toBe(
+      await realpath(join(source, "packages/app/node_modules/dep")),
+    );
+    expect(await readFile(join(entry, "index.js"), "utf8")).toBe("module.exports=1\n");
+    expect(await exists(join(dir, PLATFORM_MARKER_FILE))).toBe(true);
+    expect(await exists(join(source, "packages/app/node_modules", PLATFORM_MARKER_FILE))).toBe(
+      false,
+    );
+    expect(result.manifest).toEqual([{ strategy: "symlink", path: "packages/app/node_modules" }]);
+  });
+
+  it("falls back to a private copy for a non-node dependency dir when validation fails", async () => {
+    const source = await tempDir();
+    const mismatched = JSON.stringify({ signature: "other-platform-other-arch-0" });
+    await writeAt(source, `.venv/${PLATFORM_MARKER_FILE}`, mismatched);
+    await writeAt(source, ".venv/bin/python", "python\n");
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({ sourcePath: source, workspacePath: workspace });
+
+    expect(["clone", "private"]).toContain(result.manifest[0]?.strategy);
+    expect(result.manifest[0]).toMatchObject({ path: ".venv" });
+    expect((await lstat(join(workspace, ".venv/bin/python"))).isSymbolicLink()).toBe(false);
+    expect(await readFile(join(workspace, ".venv/bin/python"), "utf8")).toBe("python\n");
+    const marker = JSON.parse(
+      await readFile(join(workspace, ".venv", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    expect(await readFile(join(source, `.venv/${PLATFORM_MARKER_FILE}`), "utf8")).toBe(mismatched);
+  });
+
+  it("honours dependencyDirs override and rejects unsafe basenames", async () => {
+    const source = await tempDir();
+    await writeAt(source, "node_modules/dep/index.js", "x\n");
+    await writeAt(source, "vendor/pkg/a.go", "y\n");
+    const workspace = await tempDir();
+
+    const result = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: workspace,
+      dependencyDirs: ["vendor"],
+    });
+
+    expect(result.manifest.map((entry) => entry.path)).toEqual(["vendor"]);
+    expect(await exists(join(workspace, "vendor/pkg"))).toBe(true);
+    expect(await exists(join(workspace, "node_modules"))).toBe(false);
+
+    for (const bad of ["..", "../vendor", "/abs/vendor", "a/b", "a\\b", "", ".", "foo..bar"]) {
+      const error = await provisionWorkspace({
+        sourcePath: source,
+        workspacePath: await tempDir(),
+        dependencyDirs: [bad],
+      }).catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(ProvisionError);
+      expect((error as ProvisionError).code).toBe("invalid-dependency-dir");
+    }
+
+    const disabled = await provisionWorkspace({
+      sourcePath: source,
+      workspacePath: await tempDir(),
+      dependencyDirs: [],
+    });
+    expect(disabled.manifest).toEqual([]);
+  });
+
+  it("skips empty dependency dirs and lets an existing destination win", async () => {
+    const source = await tempDir();
+    await mkdir(join(source, ".venv"));
+    await writeAt(source, "vendor/lib/a.go", "source\n");
+    const workspace = await tempDir();
+    await writeAt(workspace, "vendor/custom.txt", "materialized\n");
+
+    const result = await provisionWorkspace({ sourcePath: source, workspacePath: workspace });
+
+    expect(result.manifest).toEqual([]);
+    expect(await exists(join(workspace, ".venv"))).toBe(false);
+    expect(await readFile(join(workspace, "vendor/custom.txt"), "utf8")).toBe("materialized\n");
+    expect(await exists(join(workspace, "vendor/lib"))).toBe(false);
   });
 });
 

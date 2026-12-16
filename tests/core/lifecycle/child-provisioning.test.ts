@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { chmod, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createChildWorkspace, createRootWorkspace } from "../../../lib/lifecycle/index.ts";
@@ -64,6 +64,53 @@ describe("child workspace provisioning", () => {
     // The parent keeps its local configuration.
     expect(await readText(parent.path, ".env")).toBe("DUMMY=allowlisted\n");
     expect(await readText(parent.path, "unlisted.local")).toBe("DUMMY=unlisted\n");
+  });
+
+  it("copies the expanded allowlist privately and discovers nested dependency dirs from the parent", async () => {
+    await writeFileAt(
+      h.repo,
+      ".gitignore",
+      ".env\n.npmrc\nconfig/master.key\nnode_modules\npackages/*/node_modules\nvendor\n",
+    );
+    await writeFileAt(
+      h.repo,
+      "package.json",
+      JSON.stringify({ name: "fixture", dependencies: { "dummy-dep": "1.0.0" } }),
+    );
+    await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(h.repo, "ignore rules and manifests");
+    const parent = await createRootWorkspace(h.context());
+    await writeFileAt(parent.path, ".npmrc", "registry=parent\n");
+    await chmod(join(parent.path, ".npmrc"), 0o600);
+    await writeFileAt(parent.path, "config/master.key", "MASTER=parent\n");
+    await chmod(join(parent.path, "config/master.key"), 0o600);
+    await writeFileAt(parent.path, "packages/app/node_modules/dep/index.js", "module.exports=1;\n");
+    await writeFileAt(parent.path, "vendor/lib/code.go", "package lib\n");
+
+    const child = await createWorkerChild(parent);
+
+    expect(await readText(child.path, ".npmrc")).toBe("registry=parent\n");
+    expect((await lstat(join(child.path, ".npmrc"))).isSymbolicLink()).toBe(false);
+    expect((await stat(join(child.path, ".npmrc"))).mode & 0o777).toBe(0o600);
+    expect(await readText(child.path, "config/master.key")).toBe("MASTER=parent\n");
+    expect((await lstat(join(child.path, "config/master.key"))).isSymbolicLink()).toBe(false);
+
+    const nested = join(child.path, "packages/app/node_modules");
+    expect((await lstat(nested)).isSymbolicLink()).toBe(false);
+    expect((await lstat(nested)).isDirectory()).toBe(true);
+    expect((await lstat(join(nested, "dep"))).isSymbolicLink()).toBe(true);
+    expect(await realpath(join(nested, "dep"))).toBe(
+      await realpath(join(parent.path, "packages/app/node_modules/dep")),
+    );
+    expect(await readFile(join(nested, "dep/index.js"), "utf8")).toBe("module.exports=1;\n");
+    expect(existsSync(join(nested, PLATFORM_MARKER_FILE))).toBe(true);
+    expect(existsSync(join(parent.path, "packages/app/node_modules", PLATFORM_MARKER_FILE))).toBe(
+      false,
+    );
+    expect((await lstat(join(child.path, "vendor/lib"))).isSymbolicLink()).toBe(true);
+    // The parent local configuration and dependency trees are untouched.
+    expect(await readText(parent.path, ".npmrc")).toBe("registry=parent\n");
+    expect(existsSync(join(parent.path, "vendor/lib", PLATFORM_MARKER_FILE))).toBe(false);
   });
 
   it("copies dependencies privately when configured", async () => {

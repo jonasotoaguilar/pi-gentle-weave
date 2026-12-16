@@ -9,7 +9,7 @@ export type NodeModulesStrategy = "private" | "clone" | "symlink";
  * reconciliation.
  */
 export interface ProvisionManifestEntry {
-  /** `copy` for allowlisted local configuration, otherwise the node_modules strategy used. */
+  /** `copy` for allowlisted local configuration, otherwise the dependency-dir strategy used. */
   strategy: "copy" | NodeModulesStrategy;
   path: string;
   /** Bytes copied (absent for symlink reuse, which copies no data). */

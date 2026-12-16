@@ -26,11 +26,11 @@ defaults and then each settings layer in precedence order, global before project
 | Rule | Effect |
 |---|---|
 | Per-field fallback | A field a layer omits keeps the value from the layer below; the defaults are the bottom layer, so a partial nested object never drops its sibling defaults — `{ "retention": { "keepChangesets": false } }` keeps the default `maxConcurrentChildren` |
-| Wrong types are ignored | A boolean field given a string, a string field given a number, a non-array `provisioning.allowlist` or a non-numeric `retention.maxConcurrentChildren` is dropped and the lower value survives. Nothing throws and the session is never failed |
+| Wrong types are ignored | A boolean field given a string, a string field given a number, a non-array `provisioning.allowlist` or `provisioning.dependencyDirs`, or a non-numeric `retention.maxConcurrentChildren` is dropped and the lower value survives. Nothing throws and the session is never failed |
 | Unknown enum values are ignored | `adapter`, `provisioning.nodeModules` and every `rolePolicies` entry accept only their documented values; anything else keeps the lower value |
 | Unknown keys are ignored | At the top level and inside every section. A key this version does not know, including one a later layer adds, is skipped instead of resetting a sibling |
 | `naming.baseRef: null` is a value | `null` means "use the repository's configured base, then `HEAD`", so it overrides a lower layer instead of being treated as invalid. An empty or whitespace string is treated the same way |
-| Lists are replaced wholesale | `provisioning.allowlist` and the definition list of one hook name come from a single layer; two layers never concatenate. A string list keeps only its string entries |
+| Lists are replaced wholesale | `provisioning.allowlist`, `provisioning.dependencyDirs` and the definition list of one hook name come from a single layer; two layers never concatenate. A string list keeps only its string entries; `dependencyDirs` also drops entries that are not safe basenames |
 | Hook names merge one level deep | A layer that defines `before_reconcile` replaces that hook's whole list while an `after_reconcile` list from a lower layer survives. `hooks: {}` (or a `hooks` value that is not an object) leaves the lower layer's hooks alone |
 | Malformed hook definitions are dropped | A definition without a non-empty `command` is skipped; `timeoutMs` is kept only when it is a number and `onFailure` only when it is `abort` or `warn` |
 
@@ -77,7 +77,7 @@ them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.children/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute |
+| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.workers/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute |
 
 ### `naming`
 
@@ -120,29 +120,45 @@ no-op. A published branch is never renamed automatically.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `provisioning.allowlist` | string[] | `[".env", ".env.*"]` | Repository-relative ignored files or globs copied privately into a new workspace when it is created. Entries are validated (no traversal, absolute paths, `.git` or `node_modules`), missing entries are skipped, and a file already present in the workspace wins |
-| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"symlink"` | Dependency-reuse strategy for a new workspace. `symlink` creates a real `node_modules` directory whose top-level entries (and `@scope` children) link into the source tree, never a single root `node_modules` symlink; `clone` probes reflinks and falls back to a private copy; `private` copies. Reuse is validated and falls back automatically to clone then private instead of failing creation |
+| `provisioning.allowlist` | string[] | `[".env", ".env.*", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmrc", "config/master.key", "config/credentials/*.key", "GoogleService-Info.plist", "google-services.json"]` | Repository-relative ignored files or globs copied privately into a new workspace when it is created. Entries are validated (no traversal, absolute paths, `.git` or `node_modules`), missing entries are skipped, and a file already present in the workspace wins |
+| `provisioning.dependencyDirs` | string[] | `["node_modules", ".venv", "venv", "vendor", "target", "deps", "_build", ".build", ".gradle", ".terraform"]` | Safe basenames of ignored dependency directories auto-detected at any depth in the source worktree and provisioned in the new workspace with the configured strategy. Entries with path separators, `..`, NUL bytes or absolute paths are rejected. Lists are replaced wholesale; an empty list disables dependency provisioning |
+| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"symlink"` | Dependency-reuse strategy for a new workspace. `symlink` creates a real dependency directory whose top-level entries (and `@scope` children) link into the source tree, never a single root directory symlink; `clone` probes reflinks and falls back to a private copy; `private` copies. Reuse is validated per directory and falls back automatically to clone then private instead of failing creation |
 
 Root workspaces and ODD workspaces are provisioned on creation from the repository's primary
 checkout; delegated worker children are provisioned from their parent worktree. Provisioning runs
 before the workspace is reported created, and a provisioning failure marks the creation failed.
 
-The default allowlist copies ignored `.env` and `.env.*` files needed by tests while rejecting
-traversal, symlink escapes and reserved `.git` / `node_modules` entries. The `symlink` strategy is
-aligned with the Gentle Shell verifier preparer: `node_modules` is a real directory of individually
-linked entries (with `@scope` directories kept real and their children linked), so
-`git ls-files --others --ignored --exclude-standard --directory --no-empty-directory` reports
-`node_modules/` and the preparer can discover and mirror it; raw relative symlink targets in the
-source tree are preserved. Before reusing a source tree, provisioning checks that the source
-`node_modules` is readable, that lockfiles, `package.json`, workspace manifests and package manager
-match, that the platform marker (when present) matches the current platform and its recorded source
-identity still resolves, and that declared dependencies exist. The marker
-(`.pi-workspaces-platform.json`) is written only in the new workspace's own real `node_modules`
-directory, recording the platform signature and source worktree identity; the source worktree and
-its `node_modules` are never modified. When validation or linking fails, provisioning falls back
+The default allowlist copies the common ignored local configuration needed by tests: `.env`,
+`.env.*`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmrc`, `config/master.key`,
+`config/credentials/*.key`, `GoogleService-Info.plist` and `google-services.json`. Copies are private
+(dereferenced regular files, never symlinks), preserve restrictive modes, and keep rejecting
+traversal, symlink escapes and reserved `.git` / `node_modules` entries; missing entries are skipped
+and a file already present in the workspace wins.
+
+Dependency provisioning is multi-language: provisioning auto-detects ignored directories whose
+basename is in `provisioning.dependencyDirs` at any depth in the source worktree (for example
+nested monorepo `node_modules` and root or nested `.venv`, `vendor`, `target`, `deps`, `_build`,
+`.build`, `.gradle` and `.terraform`). Discovery uses Git's ignored listing
+(`git ls-files --others --ignored --exclude-standard --directory --no-empty-directory`) with a
+root-level fallback for non-Git sources; tracked paths are skipped, matched dependency directories
+are never descended into, and missing or empty directories are skipped without failing creation.
+
+The `symlink` strategy is aligned with the Gentle Shell verifier preparer: each dependency
+directory is a real directory of individually linked top-level entries (with `@scope` directories
+kept real and their children linked), and `node_modules` is a real `node_modules` directory of
+individually linked top-level entries, so `git ls-files --others --ignored --exclude-standard
+--directory --no-empty-directory` reports `node_modules/` and the preparer can discover and mirror
+it; raw relative symlink targets in the source tree are preserved and dangling targets are skipped.
+Before reusing a source directory, provisioning checks that it is readable and that its platform
+marker (when present) matches the current platform and its recorded source identity still
+resolves; for `node_modules`, lockfiles, `package.json`, workspace manifests, package manager and
+declared dependencies must also match. A platform marker (`.pi-workspaces-platform.json`) is
+written per provisioned directory, only in the new workspace's own real directory, recording the
+platform signature and source worktree identity; the source worktree and its dependency
+directories are never modified. When validation or linking fails, provisioning falls back
 automatically to a reflink clone and then a private copy, and records the applied strategy in the
-manifest. A missing source `node_modules` simply leaves provisioning without a dependency tree
-instead of failing creation, and an existing destination tree wins.
+manifest. A missing source dependency directory leaves provisioning without that tree instead of
+failing creation, and an existing destination tree wins.
 
 `private` copies the dependency tree without hardlinks. `clone` probes reflink support on the
 first file and falls back to a private copy when the filesystem does not support it.
