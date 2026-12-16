@@ -165,6 +165,7 @@ async function createRootLocked(
       sourcePath: repository.primaryPath,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
+      dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
     const created = env.registry.workspaces.markCreated(id, {
@@ -346,6 +347,7 @@ async function createChildLocked(
       sourcePath: parent.path,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
+      dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
     const created = env.registry.workspaces.markCreated(id, {

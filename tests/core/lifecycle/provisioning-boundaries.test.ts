@@ -13,8 +13,8 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRootWorkspace } from "../../../lib/lifecycle/index.ts";
-import { PLATFORM_MARKER_FILE } from "../../../lib/provision/index.ts";
-import { commitAll, writeFileAt } from "../git/helpers.ts";
+import { PLATFORM_MARKER_FILE, platformSignature } from "../../../lib/provision/index.ts";
+import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "./helpers.ts";
 
 let h: LifecycleFixture;
@@ -91,6 +91,68 @@ describe("provisioning boundaries", () => {
     await expect(lstat(join(record.path, "node_modules/broken"))).rejects.toThrow();
     expect(await readlink(join(h.repo, "node_modules/local"))).toBe("../local-deps/pkg");
     expect(existsSync(join(h.repo, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
+  });
+
+  it("provisions ignored dependency dirs at any depth, skipping tracked and empty paths", async () => {
+    await writeFileAt(
+      h.repo,
+      ".gitignore",
+      "node_modules\n.venv\nvendor\ntarget\ndeps\npackages/*/node_modules\n",
+    );
+    await writeFileAt(h.repo, "vendor/tracked.txt", "tracked\n");
+    await writeFileAt(
+      h.repo,
+      "package.json",
+      JSON.stringify({ name: "fixture", dependencies: { dep: "1.0.0" } }),
+    );
+    await writeFileAt(h.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(h.repo, "ignore rules with a tracked vendor path");
+    await git(h.repo, ["add", "-f", "vendor/tracked.txt"]);
+    await commitAll(h.repo, "track vendor file");
+    await writeFileAt(h.repo, "node_modules/dep/index.js", "module.exports=1;\n");
+    await writeFileAt(h.repo, "vendor/cache/entry.txt", "ignored\n");
+    await writeFileAt(h.repo, ".venv/bin/python", "python\n");
+    await writeFileAt(h.repo, "target/debug/app", "bin\n");
+    await writeFileAt(h.repo, "packages/app/node_modules/pkg/index.js", "module.exports=2;\n");
+    await mkdir(join(h.repo, "deps"));
+
+    const record = await createRootWorkspace(h.context());
+
+    for (const relativeDir of ["node_modules", ".venv", "target", "packages/app/node_modules"]) {
+      const dir = join(record.path, relativeDir);
+      expect((await lstat(dir)).isSymbolicLink()).toBe(false);
+      expect((await lstat(dir)).isDirectory()).toBe(true);
+      expect(existsSync(join(dir, PLATFORM_MARKER_FILE))).toBe(true);
+      expect(existsSync(join(h.repo, relativeDir, PLATFORM_MARKER_FILE))).toBe(false);
+    }
+    expect((await lstat(join(record.path, "node_modules/dep"))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(record.path, ".venv/bin"))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(record.path, "packages/app/node_modules/pkg"))).isSymbolicLink()).toBe(
+      true,
+    );
+    // Tracked and empty directories are never provisioned.
+    expect(existsSync(join(record.path, "vendor/tracked.txt"))).toBe(true);
+    expect(existsSync(join(record.path, "vendor/cache"))).toBe(false);
+    expect(existsSync(join(record.path, "vendor", PLATFORM_MARKER_FILE))).toBe(false);
+    expect(existsSync(join(record.path, "deps"))).toBe(false);
+  });
+
+  it("falls back to a copy for a non-node dependency dir when reuse validation fails", async () => {
+    await writeFileAt(h.repo, ".gitignore", ".venv\n");
+    await commitAll(h.repo, "ignore venv");
+    const mismatched = JSON.stringify({ signature: "other-platform-other-arch-0" });
+    await writeFileAt(h.repo, `.venv/${PLATFORM_MARKER_FILE}`, mismatched);
+    await writeFileAt(h.repo, ".venv/bin/python", "python\n");
+
+    const record = await createRootWorkspace(h.context());
+
+    expect(await readFile(join(record.path, ".venv/bin/python"), "utf8")).toBe("python\n");
+    expect((await lstat(join(record.path, ".venv/bin/python"))).isSymbolicLink()).toBe(false);
+    const marker = JSON.parse(
+      await readFile(join(record.path, ".venv", PLATFORM_MARKER_FILE), "utf8"),
+    ) as { signature?: string };
+    expect(marker.signature).toBe(platformSignature());
+    expect(await readFile(join(h.repo, `.venv/${PLATFORM_MARKER_FILE}`), "utf8")).toBe(mismatched);
   });
 
   it("keeps a reused relative dependency readable through an ignored checkout alias", async () => {

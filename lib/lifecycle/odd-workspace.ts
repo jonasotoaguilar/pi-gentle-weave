@@ -225,6 +225,7 @@ async function createOrReuseLocked(
       sourcePath: repository.primaryPath,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
+      dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
     env.registry.workspaces.markCreated(id, {

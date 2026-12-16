@@ -13,11 +13,12 @@
  * - A field with the wrong type, an unknown enum value or an unknown key is ignored: it neither
  *   fails the session nor resets a value that a lower layer set. `naming.baseRef: null` is an
  *   explicit value (use the repository's configured base), not an invalid one.
- * - Lists are replaced as a whole and never concatenated: `provisioning.allowlist` and the
- *   definitions of one hook name come from a single layer. Hook names merge one level deep, so a
- *   layer that defines `before_reconcile` replaces that hook's list while an `after_reconcile`
- *   list from a lower layer survives.
+ * - Lists are replaced as a whole and never concatenated: `provisioning.allowlist`,
+ *   `provisioning.dependencyDirs` and the definitions of one hook name come from a single layer.
+ *   Hook names merge one level deep, so a layer that defines `before_reconcile` replaces that
+ *   hook's list while an `after_reconcile` list from a lower layer survives.
  * - String lists keep only their string entries; a value that is not an array is ignored.
+ *   `provisioning.dependencyDirs` also drops entries that are not safe basenames.
  * - `hooks: {}` (and a `hooks` value that is not an object) leaves the lower layer's hooks alone.
  */
 
@@ -27,6 +28,7 @@ import {
   type HookName,
   type WorkspaceConfig,
 } from "./config.ts";
+import { isSafeDependencyDirBasename } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
 /** Settings key owned by this extension. */
@@ -56,6 +58,11 @@ function baseRef(value: unknown, fallback: string | null): string | null {
 function strings(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) return fallback;
   return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function dependencyDirs(value: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(value)) return fallback;
+  return value.filter((entry): entry is string => isSafeDependencyDirBasename(entry));
 }
 
 function enumValue<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -153,6 +160,10 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
     relocation: { deferred: bool(relocation.deferred, base.relocation.deferred) },
     provisioning: {
       allowlist: strings(provisioning.allowlist, base.provisioning.allowlist),
+      dependencyDirs: dependencyDirs(
+        provisioning.dependencyDirs,
+        base.provisioning.dependencyDirs ?? [],
+      ),
       nodeModules: enumValue(
         provisioning.nodeModules,
         ["private", "clone", "symlink"] as const,

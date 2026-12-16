@@ -60,9 +60,9 @@ describe("layout calculators", () => {
     );
   });
 
-  it("places child worktrees under the project's own .children directory", () => {
+  it("places child worktrees under the project's own .workers directory", () => {
     expect(childPath("/repos/acme/app", "7b21", cfg)).toBe(
-      "/repos/acme/.pi-worktrees/app/.children/7b21",
+      "/repos/acme/.pi-worktrees/app/.workers/7b21",
     );
   });
 
@@ -89,7 +89,7 @@ describe("layout calculators", () => {
     expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
       "/repos/acme/trees/app/slug-a82f",
     );
-    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/repos/acme/trees/app/.children/id1");
+    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/repos/acme/trees/app/.workers/id1");
   });
 
   it("honours an absolute root", () => {
@@ -97,7 +97,7 @@ describe("layout calculators", () => {
     expect(identifiedPath("/repos/acme/app", "slug", "a82f", custom)).toBe(
       "/var/trees/app/slug-a82f",
     );
-    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/var/trees/app/.children/id1");
+    expect(childPath("/repos/acme/app", "id1", custom)).toBe("/var/trees/app/.workers/id1");
   });
 
   it("rejects traversal in slugs, ids and short ids", () => {

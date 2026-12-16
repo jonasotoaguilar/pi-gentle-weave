@@ -70,7 +70,7 @@ describe("unmanaged worktrees in the panel loader", () => {
       }).id,
       { lifecycle: "active" },
     );
-    const childPath = join(rootPath, ".pi-worktrees", "pi-workspaces", ".children", "c1");
+    const childPath = join(rootPath, ".pi-worktrees", "pi-workspaces", ".workers", "c1");
     await git(repo, ["worktree", "add", "-q", "-b", "probe-worker-c1", childPath]);
     registry.workspaces.markCreated(
       registry.workspaces.createIntent({

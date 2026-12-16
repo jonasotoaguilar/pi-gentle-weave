@@ -2,6 +2,7 @@
 
 export type ProvisionErrorCode =
   | "invalid-allowlist-entry"
+  | "invalid-dependency-dir"
   | "symlink-escape"
   | "node-modules-reuse-invalid";
 

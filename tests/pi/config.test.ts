@@ -14,14 +14,44 @@ function layer(value: unknown): Record<string, unknown> {
   return { [SETTINGS_KEY]: value };
 }
 
+const DEFAULT_ALLOWLIST = [
+  ".env",
+  ".env.*",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmrc",
+  "config/master.key",
+  "config/credentials/*.key",
+  "GoogleService-Info.plist",
+  "google-services.json",
+];
+const DEFAULT_DEPENDENCY_DIRS = [
+  "node_modules",
+  ".venv",
+  "venv",
+  "vendor",
+  "target",
+  "deps",
+  "_build",
+  ".build",
+  ".gradle",
+  ".terraform",
+];
+
 describe("resolveConfig defaults", () => {
-  it("ships provisioning defaults that copy .env files and reuse node_modules by symlink", () => {
+  it("ships the documented provisioning defaults for allowlist, dependency dirs and node_modules", () => {
     expect(defaultConfig.provisioning).toEqual({
-      allowlist: [".env", ".env.*"],
+      allowlist: DEFAULT_ALLOWLIST,
+      dependencyDirs: DEFAULT_DEPENDENCY_DIRS,
       nodeModules: "symlink",
     });
     const config = resolveConfig(layer({ provisioning: { allowlist: [".env.local"] } }));
-    expect(config.provisioning).toEqual({ allowlist: [".env.local"], nodeModules: "symlink" });
+    expect(config.provisioning).toEqual({
+      allowlist: [".env.local"],
+      dependencyDirs: DEFAULT_DEPENDENCY_DIRS,
+      nodeModules: "symlink",
+    });
   });
 
   it("ships verify untouched and keeps a configured verify policy inert", () => {
@@ -96,7 +126,11 @@ describe("resolveConfig layer merging", () => {
           baseRef: "origin/main",
         },
         relocation: { deferred: false },
-        provisioning: { allowlist: [".env", "dist/**"], nodeModules: "clone" },
+        provisioning: {
+          allowlist: [".env", "dist/**"],
+          dependencyDirs: [".venv", "vendor"],
+          nodeModules: "clone",
+        },
         hooks: {
           before_reconcile: [{ command: "npm run lint", onFailure: "warn", timeoutMs: 120000 }],
         },
@@ -123,7 +157,11 @@ describe("resolveConfig layer merging", () => {
           baseRef: "origin/main",
         };
         value.relocation = { deferred: false };
-        value.provisioning = { allowlist: [".env", "dist/**"], nodeModules: "clone" };
+        value.provisioning = {
+          allowlist: [".env", "dist/**"],
+          dependencyDirs: [".venv", "vendor"],
+          nodeModules: "clone",
+        };
         value.hooks = {
           before_reconcile: [{ command: "npm run lint", onFailure: "warn", timeoutMs: 120000 }],
         };
@@ -202,7 +240,11 @@ describe("resolveConfig invalid input", () => {
         layout: { root: [] },
         naming: { baseRef: 42 },
         relocation: { deferred: "no" },
-        provisioning: { allowlist: "dist/**", nodeModules: "private" },
+        provisioning: {
+          allowlist: "dist/**",
+          dependencyDirs: "vendor",
+          nodeModules: "private",
+        },
         retention: { keepChangesets: "no", maxConcurrentChildren: "2" },
       }),
     );
@@ -218,14 +260,18 @@ describe("resolveConfig invalid input", () => {
       layer({
         naming: { baseRef: "origin/main" },
         layout: { root: "global-trees" },
-        provisioning: { allowlist: ["dist/**"], nodeModules: "clone" },
+        provisioning: {
+          allowlist: ["dist/**"],
+          dependencyDirs: ["vendor"],
+          nodeModules: "clone",
+        },
         rolePolicies: { worker: "blocked" },
         hooks: { before_reconcile: [{ command: "npm run lint" }] },
       }),
       layer({
         naming: { baseRef: 42 },
         layout: { root: [] },
-        provisioning: { allowlist: 9, nodeModules: true },
+        provisioning: { allowlist: 9, dependencyDirs: 9, nodeModules: true },
         rolePolicies: { worker: "anything" },
         hooks: { before_reconcile: "npm run test" },
       }),
@@ -233,7 +279,11 @@ describe("resolveConfig invalid input", () => {
 
     expect(config.naming.baseRef).toBe("origin/main");
     expect(config.layout.root).toBe("global-trees");
-    expect(config.provisioning).toEqual({ allowlist: ["dist/**"], nodeModules: "clone" });
+    expect(config.provisioning).toEqual({
+      allowlist: ["dist/**"],
+      dependencyDirs: ["vendor"],
+      nodeModules: "clone",
+    });
     expect(config.rolePolicies.worker).toBe("blocked");
     expect(config.hooks).toEqual({ before_reconcile: [{ command: "npm run lint" }] });
   });
@@ -336,5 +386,36 @@ describe("resolveConfig hooks and allowlists", () => {
       layer({ provisioning: { allowlist: [".env", 7, null, { path: ".env" }, "dist/**"] } }),
     );
     expect(filtered.provisioning.allowlist).toEqual([".env", "dist/**"]);
+  });
+
+  it("replaces dependencyDirs wholesale and drops unsafe basenames", () => {
+    const replaced = resolveConfig(
+      layer({ provisioning: { dependencyDirs: ["node_modules", ".venv"] } }),
+      layer({ provisioning: { dependencyDirs: ["vendor", "target"] } }),
+    );
+    expect(replaced.provisioning.dependencyDirs).toEqual(["vendor", "target"]);
+
+    const filtered = resolveConfig(
+      layer({
+        provisioning: {
+          dependencyDirs: [
+            "vendor",
+            7,
+            null,
+            "..",
+            "../vendor",
+            "/abs/vendor",
+            "nested/vendor",
+            "",
+            ".",
+            "foo..bar",
+          ],
+        },
+      }),
+    );
+    expect(filtered.provisioning.dependencyDirs).toEqual(["vendor"]);
+
+    const disabled = resolveConfig(layer({ provisioning: { dependencyDirs: [] } }));
+    expect(disabled.provisioning.dependencyDirs).toEqual([]);
   });
 });

@@ -7,8 +7,19 @@ import type { ProvisionManifestEntry } from "./types.ts";
 const GLOB_CHARS = /[*?[\]{}]/;
 const DIRECTORY_EXCLUSIONS = new Set([".git", "node_modules"]);
 
-/** Default allowlist: ignored local environment files needed by tests are copied privately. */
-export const DEFAULT_PROVISIONING_ALLOWLIST = [".env", ".env.*"] as const;
+/** Default allowlist: ignored local environment and test configuration files copied privately. */
+export const DEFAULT_PROVISIONING_ALLOWLIST = [
+  ".env",
+  ".env.*",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmrc",
+  "config/master.key",
+  "config/credentials/*.key",
+  "GoogleService-Info.plist",
+  "google-services.json",
+] as const;
 
 function isFsError(error: unknown, code: string): boolean {
   return (

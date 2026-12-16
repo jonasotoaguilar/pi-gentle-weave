@@ -1,4 +1,5 @@
 import { DEFAULT_PROVISIONING_ALLOWLIST } from "./provision/allowlist.ts";
+import { DEFAULT_PROVISIONING_DEPENDENCY_DIRS } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
 export interface HookDefinition {
@@ -32,7 +33,7 @@ export interface WorkspaceConfig {
   layout: {
     /**
      * Directory that holds every project's worktrees, as `<root>/<project>/<slug>-<short-id>` and
-     * `<root>/<project>/.children/<id>`. Absolute, or relative to the primary checkout's parent.
+     * `<root>/<project>/.workers/<id>`. Absolute, or relative to the primary checkout's parent.
      */
     root: string;
   };
@@ -44,6 +45,11 @@ export interface WorkspaceConfig {
   provisioning: {
     /** Repository-relative ignored files/globs that may be copied privately into new workspaces. */
     allowlist: string[];
+    /**
+     * Safe basenames of ignored dependency directories auto-detected at any depth in a source
+     * worktree. Optional only for synthetic configs that omit it; the defaults always set it.
+     */
+    dependencyDirs?: string[];
     nodeModules: "private" | "clone" | "symlink";
   };
   hooks: Partial<Record<HookName, HookDefinition[]>>;
@@ -70,6 +76,7 @@ export const defaultConfig: WorkspaceConfig = {
   relocation: { deferred: true },
   provisioning: {
     allowlist: [...DEFAULT_PROVISIONING_ALLOWLIST],
+    dependencyDirs: [...DEFAULT_PROVISIONING_DEPENDENCY_DIRS],
     nodeModules: "symlink",
   },
   hooks: {},

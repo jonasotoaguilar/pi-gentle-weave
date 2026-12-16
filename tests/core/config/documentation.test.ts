@@ -43,17 +43,46 @@ describe("documented configuration", () => {
 
   it("documents the shipped provisioning defaults and fallback behaviour", async () => {
     expect(defaultConfig.provisioning).toEqual({
-      allowlist: [".env", ".env.*"],
+      allowlist: [
+        ".env",
+        ".env.*",
+        ".npmrc",
+        ".yarnrc",
+        ".yarnrc.yml",
+        ".pnpmrc",
+        "config/master.key",
+        "config/credentials/*.key",
+        "GoogleService-Info.plist",
+        "google-services.json",
+      ],
+      dependencyDirs: [
+        "node_modules",
+        ".venv",
+        "venv",
+        "vendor",
+        "target",
+        "deps",
+        "_build",
+        ".build",
+        ".gradle",
+        ".terraform",
+      ],
       nodeModules: "symlink",
     });
     const doc = await readFile(configuration, "utf8");
 
-    expect(doc).toContain('| `provisioning.allowlist` | string[] | `[".env", ".env.*"]` |');
+    expect(doc).toContain(
+      '| `provisioning.allowlist` | string[] | `[".env", ".env.*", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmrc", "config/master.key", "config/credentials/*.key", "GoogleService-Info.plist", "google-services.json"]` |',
+    );
+    expect(doc).toContain(
+      '| `provisioning.dependencyDirs` | string[] | `["node_modules", ".venv", "venv", "vendor", "target", "deps", "_build", ".build", ".gradle", ".terraform"]` |',
+    );
     expect(doc).toContain(
       '| `provisioning.nodeModules` | `"private"` \\| `"clone"` \\| `"symlink"` | `"symlink"` |',
     );
     expect(doc).toContain("real `node_modules` directory");
     expect(doc).toContain("falls back");
+    expect(doc).toContain("safe basenames");
   });
 
   it("never claims an implemented capability is missing", async () => {
