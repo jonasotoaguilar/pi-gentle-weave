@@ -9,7 +9,7 @@
  *   outcome in the tool result (or in the replacement background message), never in the parent tree.
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace` (also `alt+e`) and the read-only `/workspace-status`.
- * - `registerTool`: `workspace_reconcile`, the root parent's decision surface for a retained
+ * - `registerTool`: `worker_reconcile`, the root parent's decision surface for a retained
  *   worker result (inspect / integrate / discard; it never commits).
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
@@ -18,21 +18,33 @@
 
 import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createGentleShellAdapter } from "../lib/adapter/index.ts";
+import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
   type AdoptionHostPort,
   adoptionScanDue,
   scanForAdoptedWorktrees,
 } from "../lib/adoption.ts";
-import type { PiContext, PiHost, PiNotice, PiToolInfo, PiToolResultEvent } from "../lib/api.ts";
+import type {
+  PiBeforeAgentStartResult,
+  PiContext,
+  PiContextMessage,
+  PiHost,
+  PiNotice,
+  PiSessionEntry,
+  PiToolInfo,
+  PiToolResultEvent,
+} from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
+  attachNativeTaskId,
   correlateCompletion,
   delegationToolDescriptors,
   interceptDelegation,
+  nativeTaskIdOfResult,
+  rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { evaluateWriteGuard } from "../lib/guard.ts";
@@ -40,6 +52,7 @@ import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts
 import {
   type MergeCycleOutcome,
   maybeRunMergeCycle,
+  type RunMergeCycleInput,
   releaseMergeCycle,
 } from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
@@ -52,6 +65,11 @@ import { reconcileToolDefinition } from "../lib/tool-reconcile.ts";
 export interface ExtensionOptions {
   /** Durable state directory; defaults to the registry state dir (`PI_WORKSPACES_STATE_DIR`). */
   stateDir?: string;
+  /**
+   * Test seam: replace the detached startup merge cycle. Production leaves it unset and runs
+   * maybeRunMergeCycle; tests use a controlled promise to prove shutdown/close never waits on it.
+   */
+  mergeCycle?: (input: RunMergeCycleInput) => Promise<MergeCycleOutcome | null>;
 }
 
 export interface InstalledExtension {
@@ -68,6 +86,7 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
+  const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -131,15 +150,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   function closeState(): void {
-    if (state === null) return;
-    if (state.repository !== null) {
-      releaseMergeCycle(state.repository.primaryPath, state.sessionId);
+    const closing = state;
+    if (closing === null) return;
+    // Clear the active state first: the detached startup cycle checks against this reference and
+    // turns its completion and notification into a no-op once the session is closed.
+    state = null;
+    if (closing.repository !== null) {
+      releaseMergeCycle(closing.repository.primaryPath, closing.sessionId);
     }
     // releaseAllLeases reports failures instead of throwing: a fenced or already released
     // lease must not throw during shutdown.
-    releaseAllLeases(state);
-    state.registry?.close();
-    state = null;
+    releaseAllLeases(closing);
+    closing.registry?.close();
   }
 
   host.on("session_start", async (_event, ctx) => {
@@ -165,16 +187,22 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (state.requirements?.degraded === true) {
         warnGentleShellMissing(ctx, state.requirements);
       }
-      // One shared check per project: fetch, fast-forward the base when it is clean, and retire
-      // the worktrees whose work already landed. It runs in the background: awaiting it here made
-      // every session start (and /resume) wait on a network fetch and a git pass per worktree.
-      // The start check is local and awaited: no network fetch can hold a session start (or a
-      // /resume) hostage, and no git work overlaps the first action of the session. The fetch runs
-      // at the next bash boundary that can move a ref.
-      const initialCycle = await maybeRunMergeCycle({ state, force: true, fetch: false }).catch(
-        () => null,
-      );
-      notifyMergeCycle(state, initialCycle, (message) => ctx.ui.notify(message, "info"));
+      // One shared check per project: fast-forward the base when it is clean, and retire the
+      // worktrees whose work already landed. It is detached on purpose: awaiting it here made every
+      // session start (and /resume) wait on a git pass per worktree. Deferred to the next tick so
+      // the session start resolves first, and skipped when this state was replaced or closed.
+      // Shutdown and /resume also never wait for it: closing clears the state reference, so its
+      // late outcome and notification become no-ops.
+      const booted = state;
+      setImmediate(() => {
+        if (state !== booted) return;
+        runMergeCycle({ state: booted, force: true, fetch: false })
+          .then((outcome) => {
+            if (state !== booted) return;
+            notifyMergeCycle(booted, outcome, (message) => ctx.ui.notify(message, "info"));
+          })
+          .catch(() => undefined);
+      });
     } catch (error) {
       closeState();
       ctx.ui.notify(
@@ -210,8 +238,41 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   });
 
-  host.on("before_agent_start", (event, ctx) => {
+  host.on("before_agent_start", async (event, ctx) => {
     if (state === null) return undefined;
+    const current = state;
+    // Idle background completions are persisted as `custom_message` entries and never reach the
+    // extension `message_end` hook. On the wake run, scan entries not yet processed, correlate and
+    // retain each one, and expose one displayed integration custom message for this run.
+    const integrationBlocks: string[] = [];
+    let entries: readonly PiSessionEntry[] = [];
+    try {
+      entries = ctx.sessionManager.getEntries();
+    } catch {
+      entries = [];
+    }
+    current.processedIdleCompletions ??= new Set<string>();
+    for (const entry of entries) {
+      if (entry.type !== "custom_message" || entry.customType !== BACKGROUND_RESULT_TYPE) continue;
+      if (current.processedIdleCompletions.has(entry.id)) continue;
+      current.processedIdleCompletions.add(entry.id);
+      // The active-run `message_end` path already embedded our block and persisted it.
+      if (contentHasCompletionBlock(entry.content)) continue;
+      const report = await correlateCompletion({
+        state: current,
+        toolName: "subagent_run",
+        eventKey: `message:${entry.id}`,
+        result: {
+          details: entry.details,
+          content: entry.content,
+          isError: false,
+        },
+      });
+      if (report === null) continue;
+      integrationBlocks.push(report.block);
+      rememberBackgroundBlock(current, entry, report.block);
+    }
+    if (state !== current) return undefined;
     // A degraded session still gets a prompt section (the shortened one saying writes
     // are unavailable); prompt-host owns that choice, so only lease renewal is skipped.
     const degradedNow = refreshRequirements(ctx)?.degraded === true;
@@ -219,13 +280,40 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     const injected = orchestratorInjection({
       enabled: true,
       degraded: degradedNow,
-      config: state.config,
-      adapter: state.adapter,
-      binding: state.binding,
-      hasLease: homeLease(state) !== null,
+      config: current.config,
+      adapter: current.adapter,
+      binding: current.binding,
+      hasLease: homeLease(current) !== null,
       systemPrompt: event.systemPrompt,
     });
-    return injected === null ? undefined : { systemPrompt: injected };
+    const result: PiBeforeAgentStartResult = {};
+    if (injected !== null) result.systemPrompt = injected;
+    if (integrationBlocks.length > 0) {
+      result.message = {
+        customType: INTEGRATION_MESSAGE_TYPE,
+        content: integrationBlocks.join("\n\n"),
+        display: true,
+        details: { count: integrationBlocks.length },
+      };
+    }
+    return Object.keys(result).length === 0 ? undefined : result;
+  });
+
+  host.on("context", (event) => {
+    if (state === null) return undefined;
+    const blocks = state.backgroundBlocks;
+    if (blocks === undefined || blocks.size === 0) return undefined;
+    let changed = false;
+    const messages = event.messages.map((message) => {
+      if (message.role !== "custom" || message.customType !== BACKGROUND_RESULT_TYPE)
+        return message;
+      const block = backgroundBlockFor(message, blocks);
+      if (block === null) return message;
+      if (contentIncludesBlock(message.content, block)) return message;
+      changed = true;
+      return { ...message, content: messageContent(message.content, block) };
+    });
+    return changed ? { messages } : undefined;
   });
 
   /** The branch checked out in the primary checkout and the branch this repository treats as principal. */
@@ -262,6 +350,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (routed !== undefined) {
       if (routed.block !== true) {
         await applyOddIdentity(state, host, ctx, routed.workspaceId);
+        if (routed.kind === "created") announceOddWorktree(host, state, routed);
       }
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
@@ -300,6 +389,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       state,
       toolName: event.toolName,
       toolInput: event.input,
+      toolCallId: event.toolCallId,
+      ...(branchFacts === null
+        ? {}
+        : {
+            primaryBranch: branchFacts.primaryBranch,
+            principalBranch: branchFacts.principalBranch,
+          }),
       report: (notice) => {
         notifyOnce(ctx, `delegation:${notice.message}`, notice);
       },
@@ -323,14 +419,55 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
       }
     }
+    const pending = state.pendingLaunches?.get(event.toolCallId);
+    const pendingDelegationIds = pending === undefined ? [] : [...pending.delegationIds];
+    const nativeTaskId = nativeTaskIdOfResult(event);
+    if (pending !== undefined && event.isError && nativeTaskId === null) {
+      // The host rejected the call before a native task existed: undo the launch's child and
+      // rows instead of attaching anything or reporting a retained result.
+      await rollbackRejectedLaunch({ state, toolCallId: event.toolCallId });
+      state.toolNotes.delete(event.toolCallId);
+      return undefined;
+    }
+    const attached =
+      nativeTaskId === null
+        ? null
+        : attachNativeTaskId({ state, taskId: nativeTaskId, toolCallId: event.toolCallId });
+    const resultPayload = {
+      ...nativeTopLevelFields(event),
+      details: event.details,
+      content: event.content,
+      isError: event.isError,
+    };
     const report = await correlateCompletion({
       state,
       toolName: event.toolName,
       eventKey: `tool:${event.toolCallId}`,
-      result: { details: event.details, content: event.content, isError: event.isError },
+      result: resultPayload,
     });
-    const note = state.toolNotes.get(event.toolCallId);
+    let note = state.toolNotes.get(event.toolCallId);
     if (note !== undefined) state.toolNotes.delete(event.toolCallId);
+    if (nativeDelegationMode(resultPayload) === "background") {
+      const delegationIds = new Set<string>(pendingDelegationIds);
+      if (attached !== null) delegationIds.add(attached.id);
+      const paths = new Set<string>();
+      for (const delegationId of delegationIds) {
+        const delegation = state.registry?.delegations.get(delegationId);
+        if (delegation?.childWorkspaceId === null || delegation?.childWorkspaceId === undefined) {
+          continue;
+        }
+        const child = state.registry?.workspaces.get(delegation.childWorkspaceId);
+        if (child !== null && child !== undefined && child.kind !== "root") {
+          paths.add(child.path);
+        }
+      }
+      const missing = [...paths]
+        .map((path) => `pi-workspaces: isolated worktree: ${path}`)
+        .filter((line) => note === undefined || !note.includes(line));
+      if (missing.length > 0) {
+        note = note === undefined ? missing.join("\n") : `${note}\n${missing.join("\n")}`;
+      }
+    }
     if (report === null && note === undefined) return undefined;
     const appended = [report?.block, note].filter(
       (part): part is string => typeof part === "string" && part !== "",
@@ -339,18 +476,42 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return { content: toolResultContent(event.content, appended.join("\n\n")) };
   });
 
+  // A call blocked before execution skips `tool_result` but still ends with `tool_execution_end`;
+  // an error there rolls back a launch our `tool_call` interception prepared.
+  const onExecutionEnd = host.on as unknown as (
+    event: string,
+    handler: (event: unknown, ctx: PiContext) => unknown,
+  ) => void;
+  onExecutionEnd("tool_execution_end", async (event) => {
+    if (state === null) return undefined;
+    const record = event as { toolCallId?: unknown; isError?: unknown };
+    if (record.isError !== true || typeof record.toolCallId !== "string") return undefined;
+    if (state.pendingLaunches?.has(record.toolCallId) !== true) return undefined;
+    await rollbackRejectedLaunch({ state, toolCallId: record.toolCallId });
+    return undefined;
+  });
+
   host.on("message_end", async (event) => {
     if (state === null) return undefined;
     // Gentle Shell reports background completions as a custom message. Pi replaces the finalized
     // message in place, so the retained-result block reaches both the transcript and the model.
-    if (event.message.customType !== "gentle-agents.result") return undefined;
+    if (event.message.customType !== BACKGROUND_RESULT_TYPE) return undefined;
+    const nativeTaskId = nativeTaskIdOfResult(event.message);
+    if (nativeTaskId !== null) {
+      attachNativeTaskId({ state, taskId: nativeTaskId });
+    }
     const report = await correlateCompletion({
       state,
       toolName: "subagent_run",
       ...(event.message.timestamp === undefined
         ? {}
         : { eventKey: `message:${event.message.timestamp}` }),
-      result: { details: event.message.details, content: event.message.content, isError: false },
+      result: {
+        ...nativeTopLevelFields(event.message),
+        details: event.message.details,
+        content: event.message.content,
+        isError: false,
+      },
     });
     if (report === null) return undefined;
     return {
@@ -397,6 +558,43 @@ function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
     ...oddWriteHost(host),
     notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
+}
+
+/**
+ * Announce a freshly created ODD worktree as its own transcript block: the TUI paints custom
+ * messages apart from the tool result, the same way Gentle Shell shows its exploration budget.
+ */
+function announceOddWorktree(
+  host: PiHost,
+  state: RuntimeState,
+  routed: { workspaceId: string; registrationErrors: readonly string[] },
+): void {
+  const workspace = state.registry?.workspaces.get(routed.workspaceId) ?? null;
+  const path = workspace?.path ?? "";
+  const branch = workspace?.branch ?? workspace?.displayName ?? "";
+  const lines = [
+    "ODD worktree created and registered",
+    "",
+    `  path    ${path}`,
+    `  branch  ${branch}`,
+  ];
+  if (routed.registrationErrors.length > 0) {
+    lines.push("", `  registration warning: ${routed.registrationErrors.join("; ")}`);
+  }
+  lines.push("", "Work on the ODD in that worktree.");
+  try {
+    host.sendMessage(
+      {
+        customType: "pi-workspaces.odd-worktree",
+        content: lines.join("\n"),
+        display: true,
+        details: { workspaceId: routed.workspaceId, path, branch },
+      },
+      { deliverAs: "steer", triggerTurn: true },
+    );
+  } catch {
+    // A host that rejects the announcement never fails the write that already succeeded.
+  }
 }
 
 /** Run the project's merge cycle without blocking the caller and tell the user once if it removed. */
@@ -502,6 +700,84 @@ async function adoptWorktreesFromBash(
   } catch {
     // A failed scan never breaks the tool result.
   }
+}
+
+const BACKGROUND_RESULT_TYPE = "gentle-agents.result";
+const INTEGRATION_MESSAGE_TYPE = "pi-workspaces.integration";
+const COMPLETION_BLOCK_MARKER = "pi-workspaces: the ";
+
+/** All text carried by a message content value (string or content-block array). */
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((item) =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as { text?: unknown }).text === "string"
+        ? (item as { text: string }).text
+        : "",
+    )
+    .join("\n");
+}
+
+/** Whether a persisted result entry already carries a completion block (active-run path). */
+function contentHasCompletionBlock(content: unknown): boolean {
+  return contentText(content).includes(COMPLETION_BLOCK_MARKER);
+}
+
+/** Whether a model-context message already carries this exact block. */
+function contentIncludesBlock(content: unknown, block: string): boolean {
+  return contentText(content).includes(block);
+}
+
+/** Timestamp of a persisted session entry in milliseconds, when readable. */
+function entryTimestampMs(entry: PiSessionEntry): number | null {
+  if (typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp))
+    return entry.timestamp;
+  if (typeof entry.timestamp === "string") {
+    const parsed = Date.parse(entry.timestamp);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return null;
+}
+
+/** Remember an idle completion block under the identities its model message will carry. */
+function rememberBackgroundBlock(state: RuntimeState, entry: PiSessionEntry, block: string): void {
+  state.backgroundBlocks ??= new Map<string, string>();
+  const timestamp = entryTimestampMs(entry);
+  if (timestamp !== null) state.backgroundBlocks.set(`timestamp:${timestamp}`, block);
+  const taskId = nativeTaskIdOfResult({ details: entry.details });
+  if (taskId !== null) state.backgroundBlocks.set(`task:${taskId}`, block);
+}
+
+/** The completion block matching one model-context custom result message. */
+function backgroundBlockFor(
+  message: PiContextMessage,
+  blocks: ReadonlyMap<string, string>,
+): string | null {
+  const timestamp = typeof message.timestamp === "number" ? message.timestamp : null;
+  if (timestamp !== null) {
+    const block = blocks.get(`timestamp:${timestamp}`);
+    if (block !== undefined) return block;
+  }
+  const taskId = nativeTaskIdOfResult({ details: message.details });
+  if (taskId !== null) {
+    const block = blocks.get(`task:${taskId}`);
+    if (block !== undefined) return block;
+  }
+  return null;
+}
+
+/** Native task id and status fields carried at the top level of a result or message event. */
+function nativeTopLevelFields(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const fields: Record<string, unknown> = {};
+  for (const key of ["taskId", "task_id", "gentleAgents", "status"]) {
+    if (Object.hasOwn(record, key)) fields[key] = record[key];
+  }
+  return fields;
 }
 
 /**

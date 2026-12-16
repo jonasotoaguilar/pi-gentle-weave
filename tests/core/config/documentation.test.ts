@@ -41,6 +41,21 @@ describe("documented configuration", () => {
     expect(defaultConfig.debug).toBe(false);
   });
 
+  it("documents the shipped provisioning defaults and fallback behaviour", async () => {
+    expect(defaultConfig.provisioning).toEqual({
+      allowlist: [".env", ".env.*"],
+      nodeModules: "symlink",
+    });
+    const doc = await readFile(configuration, "utf8");
+
+    expect(doc).toContain('| `provisioning.allowlist` | string[] | `[".env", ".env.*"]` |');
+    expect(doc).toContain(
+      '| `provisioning.nodeModules` | `"private"` \\| `"clone"` \\| `"symlink"` | `"symlink"` |',
+    );
+    expect(doc).toContain("real `node_modules` directory");
+    expect(doc).toContain("falls back");
+  });
+
   it("never claims an implemented capability is missing", async () => {
     const doc = await readFile(configuration, "utf8");
 

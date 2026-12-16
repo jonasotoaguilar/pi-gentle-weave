@@ -46,7 +46,7 @@ export interface OddWriteRouteHandled {
   /** Pending-move kind, or "associate" when the session stays and only gains access. */
   kind: PendingMoveKind | "associate";
   workspaceId: string;
-  /** Model-facing note when the call produced one (also kept in `state.toolNotes`). */
+  /** Model-facing note when the call produced one (created ODDs announce it as a custom message). */
   note?: string;
   /** Registration failures swallowed on a best-effort basis, for the caller to notice. */
   registrationErrors: string[];
@@ -227,18 +227,23 @@ function redirectedNote(targetPath: string, workspace: WorkspaceRecord): string 
 function finishHandled(
   input: RouteOddWriteInput,
   workspace: WorkspaceRecord,
-  _kind: PendingMoveKind,
+  kind: PendingMoveKind,
   _oddPath: string | null,
   registrationErrors: string[],
   note: string,
 ): OddWriteRouteHandled {
   const { state } = input;
-  state.toolNotes ??= new Map<string, string>();
-  state.toolNotes.set(input.toolCallId, note);
+  // A freshly created ODD worktree is announced by the extension as its own transcript block
+  // (`pi-workspaces.odd-worktree`); only entering an already existing one still notes the tool
+  // result, because there the model is not the one that chose the path.
+  if (kind !== "created") {
+    state.toolNotes ??= new Map<string, string>();
+    state.toolNotes.set(input.toolCallId, note);
+  }
   recordSessionWorkspace(state, workspace);
   return {
     handled: true,
-    kind: "associate",
+    kind,
     workspaceId: workspace.id,
     note,
     registrationErrors,

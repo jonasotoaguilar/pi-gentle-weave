@@ -140,7 +140,7 @@ describe("before_agent_start degraded wiring", () => {
   it("delivers the shortened section to a managed session in a degraded (no Gentle Shell) host", async () => {
     const record = await createRootWorkspace(fixture.context());
     const pi = createFakePi();
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     const host = pi as unknown as Record<string, unknown>;
     host.appendEntry = undefined;
     host.registerTool = undefined;

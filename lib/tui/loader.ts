@@ -109,7 +109,15 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       );
     }
     rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live));
-    rows.push(...(await loadUnmanagedWorktrees(input, repository, roots, statuses, baseRef)));
+    rows.push(
+      ...(await loadUnmanagedWorktrees(
+        input,
+        repository,
+        registry.workspaces.list({ repositoryId: repository.id }),
+        statuses,
+        baseRef,
+      )),
+    );
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
@@ -249,7 +257,12 @@ async function loadUnmanagedWorktrees(
   baseRef: string | null,
 ): Promise<WorkspaceRow[]> {
   if (input.probeGit === false) return [];
-  const known = new Set(registered.map((workspace) => workspace.path));
+  const known = new Set<string>();
+  for (const workspace of registered) {
+    known.add(workspace.path);
+    known.add(realpathOrSelf(workspace.path));
+  }
+  known.add(repository.primaryPath);
   known.add(realpathOrSelf(repository.primaryPath));
   const out = await runGit(repository.primaryPath, ["worktree", "list", "--porcelain"], {
     allowFailure: true,
@@ -259,7 +272,7 @@ async function loadUnmanagedWorktrees(
   let path: string | null = null;
   let branch: string | null = null;
   const flush = async (exists = true): Promise<void> => {
-    if (!exists || path === null || known.has(path)) return;
+    if (!exists || path === null || known.has(path) || known.has(realpathOrSelf(path))) return;
     if (!existsSync(path)) return;
     const odd = await detectOddInWorktree(path, baseRef);
     const entry = statuses.get(realpathOrSelf(path));
@@ -434,16 +447,21 @@ function realpathOrSelf(path: string): string {
 }
 
 /** Delegated children (`--<role>` sub-workspaces) summarised under the parent row, never rows. */
-function delegationCount(registry: Registry, workspace: WorkspaceRecord): number {
+/** Isolated worktrees currently generated under this workspace: live worker children only. */
+function isolatedChildren(registry: Registry, workspace: WorkspaceRecord): WorkspaceRecord[] {
   return registry.workspaces
     .list({ repositoryId: workspace.repositoryId, parentWorkspaceId: workspace.id })
     .filter(
       (child) =>
         child.creationState === "created" &&
-        (child.provenance === "delegated" ||
-          child.kind !== "root" ||
-          child.displayName.includes("--")),
-    ).length;
+        child.kind === "worker" &&
+        (child.lifecycle === "active" || child.lifecycle === "provisional"),
+    );
+}
+
+/** Isolated worker worktree count shown on the parent row. */
+function delegationCount(registry: Registry, workspace: WorkspaceRecord): number {
+  return isolatedChildren(registry, workspace).length;
 }
 
 /**

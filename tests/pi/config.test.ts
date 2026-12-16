@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultConfig, type WorkspaceConfig } from "../../lib/config.ts";
 import { resolveConfig, SETTINGS_KEY } from "../../lib/config-host.ts";
+import { resolvePolicy } from "../../lib/roles/index.ts";
 
 /** The documented defaults with one or more deliberate changes, for whole-object assertions. */
 function expected(mutate: (config: WorkspaceConfig) => void): WorkspaceConfig {
@@ -14,6 +15,23 @@ function layer(value: unknown): Record<string, unknown> {
 }
 
 describe("resolveConfig defaults", () => {
+  it("ships provisioning defaults that copy .env files and reuse node_modules by symlink", () => {
+    expect(defaultConfig.provisioning).toEqual({
+      allowlist: [".env", ".env.*"],
+      nodeModules: "symlink",
+    });
+    const config = resolveConfig(layer({ provisioning: { allowlist: [".env.local"] } }));
+    expect(config.provisioning).toEqual({ allowlist: [".env.local"], nodeModules: "symlink" });
+  });
+
+  it("ships verify untouched and keeps a configured verify policy inert", () => {
+    expect(defaultConfig.rolePolicies.verify).toBe("untouched");
+    for (const policy of ["isolated_verify", "isolated_write", "blocked"] as const) {
+      const config = resolveConfig(layer({ rolePolicies: { verify: policy } }));
+      expect(resolvePolicy("verify", config)).toBe("untouched");
+    }
+  });
+
   it("returns the documented defaults when no layer supplies the namespace", () => {
     for (const args of [
       [],
@@ -184,13 +202,13 @@ describe("resolveConfig invalid input", () => {
         layout: { root: [] },
         naming: { baseRef: 42 },
         relocation: { deferred: "no" },
-        provisioning: { allowlist: "dist/**", nodeModules: "symlink" },
+        provisioning: { allowlist: "dist/**", nodeModules: "private" },
         retention: { keepChangesets: "no", maxConcurrentChildren: "2" },
       }),
     );
     expect(config).toEqual(
       expected((value) => {
-        value.provisioning.nodeModules = "symlink";
+        value.provisioning.nodeModules = "private";
       }),
     );
   });

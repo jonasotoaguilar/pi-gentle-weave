@@ -50,7 +50,7 @@ async function startSession(
   sessionFile: string | null = primarySessionFile(),
 ): Promise<Started> {
   const pi = createFakePi({ settings });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({
     cwd: fixture.repo,
     recordedCwd: fixture.repo,
@@ -104,7 +104,7 @@ describe("prompts in the primary checkout", () => {
   it("routes nothing in a session that already starts inside a managed workspace", async () => {
     const workspace = await createRootWorkspace(fixture.context());
     const pi = createFakePi({});
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     const ctx = createFakeContext({
       cwd: workspace.path,
       recordedCwd: workspace.path,

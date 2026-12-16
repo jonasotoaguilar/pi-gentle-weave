@@ -44,6 +44,14 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).not.toContain("[→]");
   });
 
+  it("does not enter the empty right pane when no workspace is selected", () => {
+    const view = harness({ data: managerData({ workspaces: [] }) });
+    expect(view.render()).toContain("no active workspaces");
+
+    view.input("\u001b[C");
+    expect(view.state().pane).toBe("workspaces");
+  });
+
   it("X deletes the selected conversation after a confirmation that names it", async () => {
     const view = harness({
       data: managerData({

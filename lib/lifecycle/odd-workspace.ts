@@ -2,6 +2,7 @@ import { defaultBranchRef } from "../git/default-branch.ts";
 import { newId, shortId } from "../ids.ts";
 import { identifiedPath, resolveWorkspaceName, sanitizeBranchName } from "../naming/index.ts";
 import { canonicalOddPath } from "../odd/index.ts";
+import { provisionWorkspace } from "../provision/index.ts";
 import { findOddOwner } from "../session/bind.ts";
 import type { RepositoryRecord, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import {
@@ -219,6 +220,13 @@ async function createOrReuseLocked(
       throw new DestinationExistsError(`${path} belongs to workspace ${marker}`);
     }
     await env.git.writeIdentityMarker(adminDir, id);
+    // ODD workspaces are provisioned from the primary checkout before they are reported created.
+    await provisionWorkspace({
+      sourcePath: repository.primaryPath,
+      workspacePath: path,
+      allowlist: env.config.provisioning.allowlist,
+      nodeModules: env.config.provisioning.nodeModules,
+    });
     env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch,

@@ -63,7 +63,7 @@ async function startSession(
   sessionFile?: string,
 ): Promise<{ pi: FakePi; ctx: FakeContext }> {
   const pi = createFakePi({ settings: {} });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({
     cwd,
     recordedCwd: cwd,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DelegationAdapter } from "../../lib/adapter/index.ts";
 import { interceptDelegation } from "../../lib/delegation.ts";
+import { UNKNOWN_PRIMARY_BRANCH_REASON } from "../../lib/guard.ts";
 import { openRegistry, type Registry } from "../../lib/registry/index.ts";
 import type { SessionBinding } from "../../lib/runtime.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
@@ -110,9 +111,9 @@ describe("interceptDelegation", () => {
     expect(registry.delegations.list({ parentWorkspaceId: parent.id })).toHaveLength(1);
   });
 
-  it("prepares one independent workspace per entry of the same-message batch", async () => {
+  it("prepares one independent workspace per writer of the same-message batch", async () => {
     const adapter = adapterWithChild();
-    const input: Array<Record<string, unknown>> = [{ agent: "worker" }, { agent: "verify" }];
+    const input: Array<Record<string, unknown>> = [{ agent: "worker" }, { agent: "worker" }];
 
     const result = await interceptDelegation({
       state: state(adapter),
@@ -123,6 +124,25 @@ describe("interceptDelegation", () => {
     expect(result).toBeNull();
     expect(input[0]?.workspace_root).not.toBe(input[1]?.workspace_root);
     expect(registry.delegations.list({ parentWorkspaceId: parent.id })).toHaveLength(2);
+  });
+
+  it("leaves a verifier untouched without a delegation row or child workspace", async () => {
+    const adapter: DelegationAdapter = {
+      ...adapterWithChild(),
+      classify: ({ agent }) => (agent === "verify" ? "verify" : "worker"),
+    };
+    const input: Record<string, unknown> = { agent: "verify" };
+
+    const result = await interceptDelegation({
+      state: state(adapter),
+      toolName: RUN_TOOL,
+      toolInput: input,
+    });
+
+    expect(result).toBeNull();
+    expect(input).toEqual({ agent: "verify" });
+    expect(registry.delegations.list({ parentWorkspaceId: parent.id })).toHaveLength(0);
+    expect(registry.workspaces.list({ parentWorkspaceId: parent.id })).toHaveLength(0);
   });
 
   it("blocks in strict mode and leaves the arguments untouched when preparation fails", async () => {
@@ -227,7 +247,7 @@ describe("interceptDelegation", () => {
     expect(input.workspace_root).toBeUndefined();
   });
 
-  it("blocks a launch that would write while no managed workspace is bound", async () => {
+  it("returns the guard refusal when the primary checkout branch cannot be read", async () => {
     const adapter = createStubAdapter({
       tools: [
         {
@@ -242,12 +262,7 @@ describe("interceptDelegation", () => {
       toolName: RUN_TOOL,
       toolInput: { agent: "worker" },
     });
-    expect(result?.block).toBe(true);
-    expect(result?.reason).toContain("managed workspace");
-    // Opening Pi in the primary checkout is a normal start now: nothing is created for a
-    // prompt; the message names the ODD write / panel as the next step.
-    expect(result?.reason).toContain("odd/tasks/");
-    expect(result?.reason).not.toContain("launcher");
+    expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
   });
 
   it("passes continuations through without creating a delegation", async () => {

@@ -30,7 +30,7 @@ interface Started {
 
 async function startInPrimary(settings: unknown = {}): Promise<Started> {
   const pi = createFakePi({ settings });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
   await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
   return { extension: installed, pi, ctx };
@@ -108,7 +108,7 @@ describe("workspace command surface", () => {
 
   it("the command explains the disabled switch instead of creating anything", async () => {
     const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
-    installed = install(pi, { stateDir: fixture.stateDir });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
 
     await commandHandler(pi, "workspace")("", ctx);

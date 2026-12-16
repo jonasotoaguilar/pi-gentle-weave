@@ -161,7 +161,7 @@ describe("status report", () => {
     const lines = renderDiagnostics(report);
     expect(lines).toContain("pending integrations: 2");
     expect(lines).toContain(
-      "  deleg-pending (worker, pending): decide with workspace_reconcile: inspect the retained changeset, then integrate or discard it",
+      "  deleg-pending (worker, pending): decide with worker_reconcile: inspect the retained changeset, then integrate or discard it",
     );
     expect(lines).toContain(
       "  deleg-conflict (verify, conflict): resolve the conflicting paths, then retry or discard the changeset",

@@ -31,7 +31,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/odd/` | ODD task-file parsing, progress and ODD event classification |
 | `lib/naming/` | Slugs, display names, branch names and the workspace directory layout |
 | `lib/reconcile/` | Journaled three-way integration, safe points, publication, conflict recovery, notifications |
-| `lib/provision/` | Provisioning allowlists, private dependency copies and reuse strategies |
+| `lib/provision/` | Provisioning allowlists, private dependency copies, entry-symlink reuse and automatic clone/private fallback |
 | `lib/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
 | `lib/indexadapter/` | Optional code-index adapter contract and preparation policy |
 | `lib/cleanup/` | Scoped cleanup of settled delegated worktrees and orphans: preview, execute, archived sessions, size measurement |
@@ -40,7 +40,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/prompt/` | Stable prompt blocks and additive composition |
 | `lib/diagnostics/` | Pure diagnostic report and its stable text rendering |
 | `lib/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
-| `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `workspace_reconcile`, commands, `/workspace` TUI, prompt injection |
+| `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `worker_reconcile`, commands, `/workspace` TUI, prompt injection |
 | `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions |
 | `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
 
@@ -70,7 +70,7 @@ Nothing durable lives in the tracked working tree.
 
 | Path | Contents |
 |---|---|
-| `<stateDir>/registry.db` | SQLite registry: `repositories`, `workspaces`, `sessions`, `session_workspaces`, `snapshots`, `delegations`, `integrations`, `leases`, `lease_fences`, `journal` (schema version 1) |
+| `<stateDir>/registry.db` | SQLite registry: `repositories`, `workspaces`, `sessions`, `session_workspaces`, `snapshots`, `delegations`, `integrations`, `leases`, `lease_fences`, `journal` (schema version 2) |
 | `<stateDir>/locks/repo-<repositoryId>.lock` | Cross-process repository lock |
 | `<stateDir>/locks/parent-<workspaceId>.lock` | Cross-process parent-workspace lock |
 | `<stateDir>/debug.log` | Opt-in (`debug: true`) lifecycle event log; one line per event, capped at 64 KiB |
@@ -111,7 +111,7 @@ Workspace directories (`<parent>` is the directory that contains the primary che
 | Kind | Path |
 |---|---|
 | Root (manual name or ODD slug) | `<parent>/.pi-worktrees/<project>/<slug>-<short-id>` |
-| Worker / verify child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
+| Worker child | `<parent>/.pi-worktrees/<project>/.children/<id>` |
 
 ## Invariants
 

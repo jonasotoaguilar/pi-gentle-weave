@@ -106,21 +106,20 @@ describe("delegation into an ODD sub-workspace", () => {
     expect(delegations[0]?.role).toBe("worker");
   });
 
-  it("names a verify sub-workspace with the verify suffix", async () => {
+  it("leaves a verify launch untouched with no sub-workspace or delegation row", async () => {
     session = await oddSession();
+    const input: Record<string, unknown> = { agent: "verify", task: "check" };
 
     const result = await interceptDelegation({
       state: stateFor(session),
       toolName: GENTLE_SHELL_RUN_TOOL,
-      toolInput: { agent: "verify", task: "check" },
+      toolInput: input,
     });
 
     expect(result).toBeNull();
-    const child = await onlyChild(session.id);
-    expect(child.displayName).toBe("my-cool-feature--verify");
-    expect(child.kind).toBe("verify");
-    expect(child.provenance).toBe("delegated");
-    expect(child.primaryOdd).toEqual(session.primaryOdd);
+    expect(input).toEqual({ agent: "verify", task: "check" });
+    expect(h.registry.workspaces.list({ parentWorkspaceId: session.id })).toHaveLength(0);
+    expect(h.registry.delegations.list({ parentWorkspaceId: session.id })).toHaveLength(0);
   });
 
   it("records the same parent and completion correlation as an ordinary child", async () => {

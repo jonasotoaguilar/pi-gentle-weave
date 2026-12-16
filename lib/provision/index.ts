@@ -6,10 +6,11 @@
  */
 
 import { mkdir, realpath } from "node:fs/promises";
-import { copyAllowlisted } from "./allowlist.ts";
+import { copyAllowlisted, DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
 import { provisionNodeModules } from "./node-modules.ts";
 import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
 
+export { DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
 export type { ProvisionErrorCode } from "./errors.ts";
 export { ProvisionError } from "./errors.ts";
 export type { ReuseValidation } from "./node-modules.ts";
@@ -33,7 +34,7 @@ export interface ProvisionOptions {
   materialize?: () => void | Promise<void>;
   /** Repository-relative ignored files/globs, from `config.provisioning.allowlist`. */
   allowlist?: readonly string[];
-  /** Dependency strategy, from `config.provisioning.nodeModules`. Defaults to `private`. */
+  /** Dependency strategy, from `config.provisioning.nodeModules`. Defaults to `symlink`. */
   nodeModules?: NodeModulesStrategy;
   /** Platform/ABI signature recorded in the dependency tree; defaults to the running Node. */
   platform?: string;
@@ -66,11 +67,15 @@ export async function provisionWorkspace(options: ProvisionOptions): Promise<Pro
 
   if (options.materialize) await options.materialize();
 
-  const manifest = await copyAllowlisted(sourceRoot, workspaceRoot, options.allowlist ?? []);
+  const manifest = await copyAllowlisted(
+    sourceRoot,
+    workspaceRoot,
+    options.allowlist ?? DEFAULT_PROVISIONING_ALLOWLIST,
+  );
   const nodeModules = await provisionNodeModules(
     sourceRoot,
     workspaceRoot,
-    options.nodeModules ?? "private",
+    options.nodeModules ?? "symlink",
     options.platform,
   );
   if (nodeModules) manifest.push(nodeModules);

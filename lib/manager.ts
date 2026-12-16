@@ -174,7 +174,7 @@ export function workspaceListLines(state: RuntimeState): string[] {
     }
   }
   if (lines.length === 1) {
-    lines.push("- none yet; create one with N");
+    lines.push("- none yet; write an ODD under odd/tasks/<feature>.md to create one");
   }
   return lines;
 }

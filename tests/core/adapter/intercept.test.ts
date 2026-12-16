@@ -21,11 +21,11 @@ afterEach(async () => {
 });
 
 /** Prepare one writer and return its correlation plan. */
-async function preparedWriter(agent = "worker"): Promise<{
+async function preparedWriter(): Promise<{
   delegation: DelegationRecord;
   plan: LaunchPlan;
 }> {
-  const delegation = delegate(f, agent === "verify" ? "verify" : "worker");
+  const delegation = delegate(f, "worker");
   const prepared = await f.adapter.prepare(prepareInput(f, delegation, { write: true }));
   return {
     delegation,
@@ -111,6 +111,21 @@ describe("launch interception", () => {
 
     expect(result.decision).toBe("allowed");
     expect((result.input as LaunchArgs).workspace_root).toBe("/parent-workspace");
+  });
+
+  it("leaves verify untouched with no plan, injection or refusal whatever it carries", () => {
+    const entry: LaunchArgs = {
+      agent: "verify",
+      task: "verify the change",
+      workspace_root: "/worker-worktree",
+      custom: { keep: true },
+    };
+
+    const result = intercept({ ...entry });
+
+    expect(result.decision).toBe("allowed");
+    expect(result.reason).toBeUndefined();
+    expect(result.input).toEqual(entry);
   });
 
   it("gives every writer of one batch its own workspace", async () => {

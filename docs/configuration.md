@@ -9,7 +9,7 @@ first, project layer second. Unknown keys are ignored instead of failing the ses
 {
   "piWorkspaces": {
     "strict": true,
-    "provisioning": { "allowlist": ["dist/**"], "nodeModules": "clone" }
+    "provisioning": { "allowlist": [".env", "dist/**"], "nodeModules": "clone" }
   }
 }
 ```
@@ -44,7 +44,7 @@ layers they read.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | boolean | `true` | Master switch. When `false` nothing is created, nothing is blocked and every command explains the switch instead of acting |
-| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and letting it run. Only `worker` and `verify` launches are affected: an agent the plugin does not manage is never blocked |
+| `strict` | boolean | `true` | Block a detectable unsupported write-capable delegation instead of warning and letting it run. Only `worker` launches are affected: `verify`, `explore` and every other agent the plugin does not manage are never blocked |
 | `adapter` | `"auto"` \| `"off"` | `"auto"` | `auto` discovers the installed delegation tools; `off` leaves delegation untouched and isolation is not advertised |
 | `debug` | boolean | `false` | Opt-in debug log. `true` appends bounded lifecycle event lines to `<stateDir>/debug.log`; `false` touches no log file (see [Debug log](#debug-log)) |
 
@@ -53,29 +53,31 @@ layers they read.
 Isolation policy per classified role. Allowed values: `isolated_write`, `isolated_verify`,
 `untouched`, `blocked`.
 
-The plugin manages only `worker` and `verify` launches. Every other agent — `explore`, review and
+The plugin manages only `worker` launches. Every other agent — `verify`, `explore`, review and
 judge agents, and any agent it does not know — is left exactly as the model wrote it: no child
-worktree, no delegation row, no lease and no refusal, whatever `workspace_root` or
-`repository_root` it carries. `explore` and `unknown` therefore resolve to `untouched` whatever
-their entry says; only the `worker` and `verify` entries take effect.
+worktree, no delegation row, no lease, no guard and no refusal, whatever `workspace_root` or
+`repository_root` it carries. `verify`, `explore` and `unknown` therefore always resolve to
+`untouched` whatever their entry says; only the `worker` entry takes effect.
 
 | Key | Default |
 |---|---|
 | `rolePolicies.worker` | `"isolated_write"` |
-| `rolePolicies.verify` | `"isolated_verify"` |
+| `rolePolicies.verify` | `"untouched"` |
 | `rolePolicies.explore` | `"untouched"` |
 | `rolePolicies.unknown` | `"untouched"` |
 
 The former value `parent_readonly` is retired in favour of `untouched`. An older settings file that
 still carries it is ignored as an unknown enum value, so the layer below keeps its policy; nothing
-is downgraded and nothing is silently isolated. `untouched` is also accepted for `worker` or
-`verify`, which leaves those launches exactly as the model wrote them.
+is downgraded and nothing is silently isolated. `isolated_verify` is still accepted for backwards
+compatibility but is inert: configured entries for `verify`, `explore` and `unknown` have no effect.
+`untouched` is also accepted for `worker`, which leaves worker launches exactly as the model wrote
+them.
 
 ### `layout`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.children/<id>` for delegated worker and verify worktrees. Relative to the primary checkout's parent unless absolute |
+| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.children/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute |
 
 ### `naming`
 
@@ -118,8 +120,32 @@ no-op. A published branch is never renamed automatically.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `provisioning.allowlist` | string[] | `[]` | Repository-relative ignored files or globs that may be copied privately into a new workspace |
-| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"private"` | Dependency-reuse strategy for a new workspace |
+| `provisioning.allowlist` | string[] | `[".env", ".env.*"]` | Repository-relative ignored files or globs copied privately into a new workspace when it is created. Entries are validated (no traversal, absolute paths, `.git` or `node_modules`), missing entries are skipped, and a file already present in the workspace wins |
+| `provisioning.nodeModules` | `"private"` \| `"clone"` \| `"symlink"` | `"symlink"` | Dependency-reuse strategy for a new workspace. `symlink` creates a real `node_modules` directory whose top-level entries (and `@scope` children) link into the source tree, never a single root `node_modules` symlink; `clone` probes reflinks and falls back to a private copy; `private` copies. Reuse is validated and falls back automatically to clone then private instead of failing creation |
+
+Root workspaces and ODD workspaces are provisioned on creation from the repository's primary
+checkout; delegated worker children are provisioned from their parent worktree. Provisioning runs
+before the workspace is reported created, and a provisioning failure marks the creation failed.
+
+The default allowlist copies ignored `.env` and `.env.*` files needed by tests while rejecting
+traversal, symlink escapes and reserved `.git` / `node_modules` entries. The `symlink` strategy is
+aligned with the Gentle Shell verifier preparer: `node_modules` is a real directory of individually
+linked entries (with `@scope` directories kept real and their children linked), so
+`git ls-files --others --ignored --exclude-standard --directory --no-empty-directory` reports
+`node_modules/` and the preparer can discover and mirror it; raw relative symlink targets in the
+source tree are preserved. Before reusing a source tree, provisioning checks that the source
+`node_modules` is readable, that lockfiles, `package.json`, workspace manifests and package manager
+match, that the platform marker (when present) matches the current platform and its recorded source
+identity still resolves, and that declared dependencies exist. The marker
+(`.pi-workspaces-platform.json`) is written only in the new workspace's own real `node_modules`
+directory, recording the platform signature and source worktree identity; the source worktree and
+its `node_modules` are never modified. When validation or linking fails, provisioning falls back
+automatically to a reflink clone and then a private copy, and records the applied strategy in the
+manifest. A missing source `node_modules` simply leaves provisioning without a dependency tree
+instead of failing creation, and an existing destination tree wins.
+
+`private` copies the dependency tree without hardlinks. `clone` probes reflink support on the
+first file and falls back to a private copy when the filesystem does not support it.
 
 ### `hooks`
 

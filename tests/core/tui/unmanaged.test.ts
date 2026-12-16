@@ -55,6 +55,51 @@ describe("unmanaged worktrees in the panel loader", () => {
     expect(row?.lastActivityAt).toBeLessThanOrEqual(Date.now());
   });
 
+  it("does not list a registered isolated subagent worktree as an unmanaged row", async () => {
+    const rootPath = join(root, "root-ws");
+    await git(repo, ["worktree", "add", "-q", "-b", "feat/root", rootPath]);
+    const rootRecord = registry.workspaces.markCreated(
+      registry.workspaces.createIntent({
+        repositoryId,
+        kind: "root",
+        provenance: "manual",
+        displayName: "root-ws",
+        namingSource: "odd",
+        path: rootPath,
+        branch: "feat/root",
+      }).id,
+      { lifecycle: "active" },
+    );
+    const childPath = join(rootPath, ".pi-worktrees", "pi-workspaces", ".children", "c1");
+    await git(repo, ["worktree", "add", "-q", "-b", "probe-worker-c1", childPath]);
+    registry.workspaces.markCreated(
+      registry.workspaces.createIntent({
+        repositoryId,
+        kind: "worker",
+        provenance: "delegated",
+        displayName: "probe-worker-c1",
+        namingSource: "manual",
+        path: childPath,
+        branch: "probe-worker-c1",
+        parentWorkspaceId: rootRecord.id,
+      }).id,
+      { lifecycle: "active" },
+    );
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-1",
+      currentWorkspaceId: null,
+      now: () => Date.now(),
+    });
+
+    expect(data.workspaces.some((workspace) => workspace.path.includes("probe-worker-c1"))).toBe(
+      false,
+    );
+    expect(data.workspaces.some((workspace) => workspace.branch === "probe-worker-c1")).toBe(false);
+  });
+
   it("leaves out a worktree whose directory is gone, even though Git still remembers it", async () => {
     const gone = join(root, "gone");
     await git(repo, ["worktree", "add", "-q", "-b", "feat/gone", gone]);

@@ -14,7 +14,10 @@ describe("packaged extension entry", () => {
       pi?: { extensions?: string[] };
       bin?: Record<string, string>;
     };
-    expect(manifest.pi?.extensions).toEqual(["./extensions/pi-workspaces.ts"]);
+    expect(manifest.pi?.extensions).toEqual([
+      "./extensions/pi-workspaces.ts",
+      "./extensions/files.ts",
+    ]);
     // The package ships no launcher: the entry point is the extension itself.
     expect(manifest.bin).toBeUndefined();
   });

@@ -1,14 +1,15 @@
 /**
  * Delegation interception and completion correlation (PRD sections 5 and 8).
  *
- * Only worker and verify launches are managed: every launch entry of a managed agent gets its own
- * prepared child workspace through the adapter, and the launch arguments are rewritten in place
- * (Pi honours `event.input` mutation). Every other agent — explore, review and judge agents, and any
- * agent that is not classified — is left exactly as the model wrote it, whatever `workspace_root` or
- * `repository_root` it carries. The child is born from the worktree its launch names in
- * `workspace_root`, or from the session's worktree when it names none, so the integration target is
- * always the worktree the child was born from. A managed launch that cannot be isolated is blocked
- * in strict mode.
+ * Only worker launches are managed: a worker launch gets its own prepared child workspace through
+ * the adapter and its launch arguments are rewritten in place (Pi honours `event.input` mutation).
+ * Every other agent — verify, explore, review and judge agents, and any agent that is not
+ * classified — is left exactly as the model wrote it, whatever `workspace_root` or
+ * `repository_root` it carries, with no delegation row, workspace or guard applied. The child is
+ * born from the worktree its launch names in `workspace_root`, or from the session's worktree when
+ * it names none, so the integration target is always the worktree the child was born from; a
+ * worker pointing at an existing isolated child reuses it untouched. A managed launch that cannot
+ * be isolated is blocked in strict mode.
  *
  * A completed delegation is correlated by native task id and its child workspace is captured and
  * retained: `pending` means the delta was captured and is waiting for the parent's decision, so the
@@ -17,6 +18,9 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   advertiseIsolation,
   attachLaunchPlan,
@@ -26,11 +30,16 @@ import {
   GENTLE_SHELL_RUN_TOOL,
   interceptToolCall,
   type LaunchArgs,
+  MODE_FIELD,
+  type NativeDelegationResult,
+  nativeDelegationTaskId,
   type PreparedLaunch,
   REPOSITORY_FIELD,
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
+import { checkedOutBranch, principalBranchName, runGit } from "./git/index.ts";
+import { primaryBranchRefusal } from "./guard.ts";
 import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
 import {
@@ -38,6 +47,7 @@ import {
   type ChildCapacity,
   carriesOdd,
   childCapacity,
+  childSnapshotRef,
   createSubWorkspace,
   directoryExists,
   directoryExistsSync,
@@ -50,6 +60,7 @@ import {
 import { discardChangeset, retainWorkerResult } from "./reconcile/index.ts";
 import {
   acquireParentLock,
+  acquireRepoLock,
   type ExecutionStatus,
   getLease,
   type IntegrationRecord,
@@ -58,7 +69,7 @@ import {
   type Registry,
 } from "./registry/index.ts";
 import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "./roles/index.ts";
-import type { RuntimeState } from "./runtime.ts";
+import type { PendingDelegationLaunch, RuntimeState } from "./runtime.ts";
 import type {
   AgentRole,
   DelegationId,
@@ -132,6 +143,11 @@ export interface DelegationCallInput {
   state: RuntimeState;
   toolName: string;
   toolInput: unknown;
+  /** Identity of the tool call, so its native task id can be attached to the created delegation. */
+  toolCallId?: string;
+  /** Primary checkout branch facts already read by the caller; read here when absent. */
+  primaryBranch?: string | null;
+  principalBranch?: string | null;
   /** Report a degraded decision (non-strict mode) without blocking the launch. */
   report?: (notice: PiNotice) => void;
   /**
@@ -143,7 +159,7 @@ export interface DelegationCallInput {
 }
 
 export const NO_MANAGED_WORKSPACE_REASON =
-  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Open /workspace and press N to create a named workspace, or write an ODD under odd/tasks/ so this session gets its workspace.";
+  "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Write an ODD under odd/tasks/ so this session gets its workspace, or switch to a non-default branch and work in a worktree.";
 
 export const NO_WRITER_LEASE_REASON =
   "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Run /workspace-status to see who holds it before delegating.";
@@ -185,12 +201,12 @@ function deadParentPathRefusal(path: string): string {
 
 /** Why a continuation cannot resume the child worktree recorded for its task id. */
 function deadContinuedChildRefusal(path: string, reasons: readonly string[]): string {
-  return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with workspace_reconcile, or delegate a fresh worker.`;
+  return `pi-workspaces refused this continuation: the retained child worktree it would resume (${path}) is not live (${reasons.join("; ")}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect or discard it with worker_reconcile, or delegate a fresh worker.`;
 }
 
 /** Why a retained result can no longer be resumed: its child worktree is not registered at all. */
 function unregisteredContinuedChildRefusal(delegation: DelegationRecord): string {
-  return `pi-workspaces refused this continuation: the retained child worktree of delegation ${delegation.id} is no longer registered (its integration is ${delegation.integrationStatus}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect what is left with workspace_reconcile, or delegate a fresh worker.`;
+  return `pi-workspaces refused this continuation: the retained child worktree of delegation ${delegation.id} is no longer registered (its integration is ${delegation.integrationStatus}), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Inspect what is left with worker_reconcile, or delegate a fresh worker.`;
 }
 
 /** What one launch entry gets: nothing, a parent to be isolated from, a resumed attempt, or a refusal. */
@@ -198,6 +214,7 @@ type EntryDecision =
   | { kind: "untouched" }
   | { kind: "preserved" }
   | { kind: "refused"; reason: string }
+  | { kind: "primaryBlocked"; reason: string }
   | { kind: "failClosed" }
   | {
       kind: "resume";
@@ -212,6 +229,14 @@ type EntryDecision =
       /** Isolation policy of the role: a `blocked` role never gets a worktree. */
       policy: RolePolicy;
       capabilities: AdapterCapabilities;
+    }
+  | {
+      /** A follow-up worker reusing an existing isolated child worktree untouched. */
+      kind: "reuse";
+      parentWorkspaceId: WorkspaceId;
+      child: WorkspaceRecord;
+      role: AgentRole;
+      policy: RolePolicy;
     };
 
 interface DecideEntryInput {
@@ -220,6 +245,13 @@ interface DecideEntryInput {
   entry: LaunchArgs;
   /** The worktree a launch without `workspace_root` is born from; resolved once, on demand. */
   sessionParent: () => Promise<SessionParentDecision>;
+  /** Primary checkout branch facts, read once per call on demand. */
+  primaryFacts: () => Promise<PrimaryBranchFacts>;
+}
+
+interface PrimaryBranchFacts {
+  primaryBranch: string | null;
+  principalBranch: string | null;
 }
 
 /** What the session's own worktree gives a launch that names none. */
@@ -227,11 +259,17 @@ type SessionParentDecision =
   | { kind: "parent"; parent: ParentRef }
   /** The session's worktree is not there as a directory, so no child can be born from it. */
   | { kind: "refused"; reason: string }
+  /** The primary checkout is on its principal branch, or its branch could not be read. */
+  | { kind: "primaryBlocked"; reason: string }
   /** No worktree of this session is a delegation parent: the launch fails closed. */
   | { kind: "none" };
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function isBackgroundEntry(entry: LaunchArgs): boolean {
+  return nonEmptyString(entry[MODE_FIELD])?.toLowerCase() === "background";
 }
 
 /**
@@ -244,8 +282,26 @@ function nonEmptyString(value: unknown): string | null {
  * exactly as an explicit `workspace_root` is registered. A session in the protected primary checkout
  * or outside this clone has no parent, so a managed launch keeps failing closed there.
  */
-async function sessionParentOf(state: RuntimeState): Promise<SessionParentDecision> {
+async function sessionParentOf(
+  state: RuntimeState,
+  primaryFacts: () => Promise<PrimaryBranchFacts>,
+): Promise<SessionParentDecision> {
   const binding = state.binding;
+  if (binding.kind === "primary") {
+    const facts = await primaryFacts();
+    const refusal = primaryBranchRefusal(facts.primaryBranch, facts.principalBranch);
+    if (refusal !== null) return { kind: "primaryBlocked", reason: refusal };
+    const repository = state.repository;
+    if (repository === null) return { kind: "none" };
+    return {
+      kind: "parent",
+      parent: {
+        kind: "external",
+        path: repository.primaryPath,
+        repositoryPath: repository.primaryPath,
+      },
+    };
+  }
   if (binding.kind === "managed") {
     // The binding is a session-start snapshot; the registry is the source of truth. A workspace
     // archived, removed or gone from disk since the session started is no parent, so the launch
@@ -289,6 +345,118 @@ async function sessionParentOf(state: RuntimeState): Promise<SessionParentDecisi
       return { kind: "refused", reason: deadParentPathRefusal(resolved.path) };
     default:
       return { kind: "none" };
+  }
+}
+
+async function canonicalPathOrSelf(path: string): Promise<string> {
+  const absolute = resolve(path);
+  try {
+    return await realpath(absolute);
+  } catch {
+    return absolute;
+  }
+}
+
+async function sameCanonicalPath(left: string, right: string): Promise<boolean> {
+  return (await canonicalPathOrSelf(left)) === (await canonicalPathOrSelf(right));
+}
+
+async function readPrimaryBranchFacts(
+  state: RuntimeState,
+  primaryBranch: string | null | undefined,
+  principalBranch: string | null | undefined,
+): Promise<PrimaryBranchFacts> {
+  if (primaryBranch !== undefined || principalBranch !== undefined) {
+    return {
+      primaryBranch: primaryBranch ?? null,
+      principalBranch: principalBranch ?? null,
+    };
+  }
+  const path =
+    state.binding.kind === "primary"
+      ? (state.repository?.primaryPath ?? state.binding.primaryPath)
+      : (state.repository?.primaryPath ?? null);
+  if (path === null) return { primaryBranch: null, principalBranch: null };
+  const [branch, principal] = await Promise.all([
+    checkedOutBranch(path),
+    principalBranchName(path, state.config),
+  ]);
+  return { primaryBranch: branch, principalBranch: principal };
+}
+
+/**
+ * The registry parent record for a delegation born from the primary checkout on a non-default
+ * branch. It is recorded once per repository, provenance `external` so ordinary lifecycle
+ * operations never move or remove it, and kept `provisional` so it does not duplicate the
+ * primary checkout row the panel derives. Only delegation and integration address it.
+ */
+async function ensurePrimaryParent(
+  state: RuntimeState,
+  path: string,
+): Promise<{ workspace: WorkspaceRecord; created: boolean }> {
+  const registry = state.registry;
+  const repository = state.repository;
+  if (registry === null || repository === null) {
+    throw new LifecycleError("cannot register the primary checkout as a delegation parent");
+  }
+  const target = await canonicalPathOrSelf(path);
+  for (const workspace of registry.workspaces.list({
+    repositoryId: repository.id,
+    kind: "root",
+  })) {
+    if (workspace.path === path || (await sameCanonicalPath(workspace.path, target))) {
+      return { workspace, created: false };
+    }
+  }
+  const lock = acquireRepoLock(state.stateDir, repository.id);
+  try {
+    for (const workspace of registry.workspaces.list({
+      repositoryId: repository.id,
+      kind: "root",
+    })) {
+      if (workspace.path === path || (await sameCanonicalPath(workspace.path, target))) {
+        return { workspace, created: false };
+      }
+    }
+    const id = `primary:${repository.id}`;
+    const current = registry.workspaces.get(id);
+    if (current !== null) return { workspace: current, created: false };
+    const branch = await checkedOutBranch(target);
+    const head = await runGit(target, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
+    const baseRevision = head.code === 0 && head.stdout.trim() !== "" ? head.stdout.trim() : null;
+    const journalId = registry.journal.start(`repo:${repository.id}`, "workspace_primary_parent", {
+      path: target,
+    });
+    try {
+      registry.workspaces.createIntent({
+        id,
+        repositoryId: repository.id,
+        kind: "root",
+        provenance: "external",
+        displayName: "primary checkout",
+        namingSource: "manual",
+        path: target,
+        branch,
+        baseRevision,
+        lifecycle: "provisional",
+      });
+      const created = registry.workspaces.markCreated(id, {
+        gitAdminDir: null,
+        branch,
+        baseRevision,
+        lifecycle: "provisional",
+      });
+      registry.journal.complete(journalId, { workspaceId: created.id, path: created.path });
+      return { workspace: created, created: true };
+    } catch (error) {
+      registry.journal.fail(journalId, {
+        path: target,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  } finally {
+    lock.release();
   }
 }
 
@@ -376,6 +544,9 @@ async function resumeContinuedDelegation(
   if (registry === null || taskId === null) return { kind: "untouched" };
   const delegation = registry.delegations.getByTaskId(taskId);
   if (delegation === null) return { kind: "untouched" };
+  // Only a managed worker continuation is resumed: a legacy verify row is left untouched like
+  // any other non-managed role.
+  if (!MANAGED_ROLES.includes(delegation.role)) return { kind: "untouched" };
   const plan = continuationPlan({ registry, delegationId: delegation.id });
   if (plan.action !== "resume" || plan.workspaceId === null) {
     // A result still waiting for a decision whose child row is gone is not "nothing to resume":
@@ -427,15 +598,25 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   const role = state.adapter.classify({ agent: entry.agent });
   const capabilities = state.adapter.capabilitiesFor({ agent: entry.agent });
   const policy = resolvePolicy(role, state.config);
-  // Only worker and verify are managed: every other agent is returned exactly as written.
+  // Only worker is managed: every other agent, verify included, is returned exactly as written
+  // before any workspace, lease or branch check.
   if (policy === "untouched") return { kind: "untouched" };
   // A role this configuration refuses never registers a worktree, whatever the launch names.
   if (policy === "blocked") {
     const session = await input.sessionParent();
     if (session.kind === "refused") return { kind: "refused", reason: session.reason };
+    if (session.kind === "primaryBlocked") return session;
     if (session.kind === "none") return { kind: "failClosed" };
     return { kind: "prepare", parent: session.parent, role, policy, capabilities };
   }
+
+  const launched = (parent: ParentRef): EntryDecision => ({
+    kind: "prepare",
+    parent,
+    role,
+    policy,
+    capabilities,
+  });
 
   const workspaceRoot = nonEmptyString(entry[WORKSPACE_FIELD]);
   if (workspaceRoot !== null) {
@@ -456,6 +637,26 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
     });
     switch (resolved.kind) {
       case "workspace": {
+        // A worker explicitly pointing at an existing isolated child worktree (for example a
+        // follow-up after verification found an error) reuses that exact environment: no new
+        // child workspace and no new snapshot.
+        if (resolved.workspace.kind !== "root") {
+          const parentId = resolved.workspace.parentWorkspaceId;
+          const parent = parentId === null ? null : registry.workspaces.get(parentId);
+          if (parent === null) {
+            return {
+              kind: "refused",
+              reason: `pi-workspaces refused this delegation launch: the isolated worktree ${resolved.workspace.path} has no registered parent workspace, so nothing was created.`,
+            };
+          }
+          return {
+            kind: "reuse",
+            parentWorkspaceId: parent.id,
+            child: resolved.workspace,
+            role,
+            policy,
+          };
+        }
         const refusal = parentLeaseRefusalOf(state, resolved.workspace);
         return refusal === null
           ? {
@@ -469,17 +670,11 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
       }
       case "external":
         // Not registered yet: the adoption belongs to the batch actually prepared.
-        return {
-          kind: "prepare",
-          parent: {
-            kind: "external",
-            path: resolved.path,
-            repositoryPath: resolved.repositoryPath,
-          },
-          role,
-          policy,
-          capabilities,
-        };
+        return launched({
+          kind: "external",
+          path: resolved.path,
+          repositoryPath: resolved.repositoryPath,
+        });
       case "retired":
         return {
           kind: "refused",
@@ -487,8 +682,21 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
         };
       case "notDirectory":
         return { kind: "refused", reason: deadParentPathRefusal(resolved.path) };
-      case "primary":
-        return { kind: "refused", reason: primaryCheckoutRefusal(resolved.path) };
+      case "primary": {
+        if (state.binding.kind !== "primary") {
+          return { kind: "refused", reason: primaryCheckoutRefusal(resolved.path) };
+        }
+        const facts = await input.primaryFacts();
+        const refusal = primaryBranchRefusal(facts.primaryBranch, facts.principalBranch);
+        if (refusal !== null) return { kind: "primaryBlocked", reason: refusal };
+        const primaryRepository = state.repository;
+        if (primaryRepository === null) return { kind: "preserved" };
+        return launched({
+          kind: "external",
+          path: resolved.path,
+          repositoryPath: primaryRepository.primaryPath,
+        });
+      }
       case "foreign":
         // Not a worktree of this clone: upstream restricts the field itself and rejects it.
         return { kind: "preserved" };
@@ -500,8 +708,9 @@ async function decideEntry(input: DecideEntryInput): Promise<EntryDecision> {
   // No launch field: the session's own worktree is the parent of the child.
   const session = await input.sessionParent();
   if (session.kind === "refused") return { kind: "refused", reason: session.reason };
+  if (session.kind === "primaryBlocked") return session;
   if (session.kind === "none") return { kind: "failClosed" };
-  return { kind: "prepare", parent: session.parent, role, policy, capabilities };
+  return launched(session.parent);
 }
 
 /** How many entries of one batch a parent's remaining child capacity is already reserved for. */
@@ -599,7 +808,7 @@ const UNSTARTED_EXECUTIONS: readonly ExecutionStatus[] = ["queued"];
  */
 function parentWorkspaceLockedRefusal(path: string | null): string {
   const workspace = path === null ? "the parent workspace" : `the parent workspace (${path})`;
-  return `pi-workspaces refused this continuation: ${workspace} is locked by another operation (a workspace_reconcile decision, or a workspace lifecycle operation such as a creation, archive or removal), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Repeat the continuation once that operation has finished.`;
+  return `pi-workspaces refused this continuation: ${workspace} is locked by another operation (a worker_reconcile decision, or a workspace lifecycle operation such as a creation, archive or removal), so nothing was changed: the delegation keeps its recorded status and the retained result stays where it is. Repeat the continuation once that operation has finished.`;
 }
 
 /**
@@ -616,7 +825,7 @@ function interruptedDecisionRefusal(integrationId: IntegrationId | null): string
     integrationId === null
       ? "an integration of this delegation is marked integrating"
       : `integration ${integrationId} of this delegation is marked integrating`;
-  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, inspect the retained result and the parent worktree; running workspace_reconcile on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
+  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, inspect the retained result and the parent worktree; running worker_reconcile on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
 }
 
 /**
@@ -872,6 +1081,46 @@ async function prepareSubWorkspace(input: {
   };
 }
 
+let trackedDelegationSequence = 0;
+
+/**
+ * Delegation id for a follow-up worker reusing a child. It sorts after previously created ids, so
+ * retention, which reads the newest delegation of a child child, and callers reading the newest row
+ * always pick this delegation even when rows share a millisecond.
+ */
+function trackedDelegationId(): string {
+  trackedDelegationSequence += 1;
+  return `~tracked-${Date.now().toString().padStart(13, "0")}-${String(trackedDelegationSequence).padStart(6, "0")}`;
+}
+
+/**
+ * Whether any entry of one call belongs to a managed role (`worker`).
+ *
+ * Every non-managed agent — verify, explore, review, judge and unknown — is outside the plugin, and
+ * so is a continuation whose task id has no managed delegation row. A mixed batch with a worker
+ * still enters interception so the worker is handled normally while its untouched siblings stay
+ * exactly as written.
+ */
+function entriesHaveManagedRole(
+  entries: readonly LaunchArgs[],
+  state: RuntimeState,
+  toolName: string,
+): boolean {
+  for (const entry of entries) {
+    if (toolName === GENTLE_SHELL_CONTINUE_TOOL) {
+      const taskId = nonEmptyString(entry.task_id);
+      if (taskId === null) continue;
+      const delegation = state.registry?.delegations.getByTaskId(taskId) ?? null;
+      if (delegation !== null && MANAGED_ROLES.includes(delegation.role)) return true;
+      continue;
+    }
+    if (entry.agent === undefined) continue;
+    const role = state.adapter.classify({ agent: entry.agent });
+    if (MANAGED_ROLES.includes(role)) return true;
+  }
+  return false;
+}
+
 /**
  * Prepare and intercept one delegation tool call.
  *
@@ -888,6 +1137,10 @@ export async function interceptDelegation(
 
   const entries = launchEntries(input.toolInput);
   if (entries === null) return null;
+  // A call with no managed worker entry — verify, explore, review, judge, unknown, or a
+  // continuation of a task without a managed worker row — is not ours at all: every pre-role
+  // guard and intercept is bypassed and the input stays exactly as the model wrote it.
+  if (!entriesHaveManagedRole(entries, state, toolName)) return null;
   const registry = state.registry;
   const adapter = state.adapter;
 
@@ -905,17 +1158,32 @@ export async function interceptDelegation(
     return { block: true, reason: NO_WRITER_LEASE_REASON };
   }
   let sessionParent: Promise<SessionParentDecision> | null = null;
-  const parentOf = () => (sessionParent ??= sessionParentOf(state));
+  let branchFacts: Promise<PrimaryBranchFacts> | null = null;
+  const factsOf = () =>
+    (branchFacts ??= readPrimaryBranchFacts(state, input.primaryBranch, input.principalBranch));
+  const parentOf = () => (sessionParent ??= sessionParentOf(state, factsOf));
 
   // Decide every entry first: a refused or failing entry creates nothing at all.
   const decisions: Array<{ entry: LaunchArgs; decision: EntryDecision }> = [];
   for (const entry of entries) {
     decisions.push({
       entry,
-      decision: await decideEntry({ state, toolName, entry, sessionParent: parentOf }),
+      decision: await decideEntry({
+        state,
+        toolName,
+        entry,
+        sessionParent: parentOf,
+        primaryFacts: factsOf,
+      }),
     });
   }
 
+  const primaryRefusals = decisions
+    .map(({ decision }) => (decision.kind === "primaryBlocked" ? decision.reason : null))
+    .filter((reason): reason is string => reason !== null);
+  if (primaryRefusals.length > 0) {
+    return { block: true, reason: [...new Set(primaryRefusals)].join("; ") };
+  }
   if (decisions.some(({ decision }) => decision.kind === "failClosed")) {
     return { block: true, reason: NO_MANAGED_WORKSPACE_REASON };
   }
@@ -966,18 +1234,27 @@ export async function interceptDelegation(
     }
   }
   const adopted = new Map<string, WorkspaceRecord>();
+  const createdRootWorkspaceIds: WorkspaceId[] = [];
+  const primaryPath = state.repository?.primaryPath ?? null;
   for (const [path, repositoryPath] of externalParents) {
     try {
-      adopted.set(
-        path,
-        await adoptExternalWorktree({
-          registry,
-          config: state.config,
-          lockDir: state.stateDir,
-          repoPath: repositoryPath,
-          path,
-        }),
-      );
+      const isPrimary = primaryPath !== null && (await sameCanonicalPath(path, primaryPath));
+      const registered = isPrimary
+        ? await ensurePrimaryParent(state, path)
+        : {
+            workspace: await adoptExternalWorktree({
+              registry,
+              config: state.config,
+              lockDir: state.stateDir,
+              repoPath: repositoryPath,
+              path,
+            }),
+            created: true,
+          };
+      adopted.set(path, registered.workspace);
+      if (registered.created && !createdRootWorkspaceIds.includes(registered.workspace.id)) {
+        createdRootWorkspaceIds.push(registered.workspace.id);
+      }
     } catch (error) {
       return { block: true, reason: adoptionRefusal(path, error, [...adopted.keys()]) };
     }
@@ -985,7 +1262,10 @@ export async function interceptDelegation(
 
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
+  const createdDelegationIds: DelegationId[] = [];
+  const backgroundPaths: string[] = [];
   for (const { entry, decision } of decisions) {
+    let preparedEntry = entry;
     switch (decision.kind) {
       // Everything that is not prepared is written exactly as it was decided: a continuation
       // resumes what Gentle Shell recorded, a preserved launch names its own worktree, an untouched
@@ -994,9 +1274,32 @@ export async function interceptDelegation(
       case "preserved":
       case "resume":
       case "refused":
+      case "primaryBlocked":
       case "failClosed":
         preparedEntries.push(entry);
         continue;
+      case "reuse": {
+        try {
+          const delegation = registry.delegations.create({
+            id: trackedDelegationId(),
+            role: decision.role,
+            parentWorkspaceId: decision.parentWorkspaceId,
+            launchingSessionId: state.sessionId,
+          });
+          createdDelegationIds.push(delegation.id);
+          registry.delegations.attachChild(delegation.id, decision.child.id);
+          preparedEntry = attachLaunchPlan(entry, {
+            delegationId: delegation.id,
+            workspaceId: decision.child.id,
+            parentWorkspaceId: decision.parentWorkspaceId,
+          });
+          if (isBackgroundEntry(entry)) backgroundPaths.push(decision.child.path);
+        } catch (error) {
+          prepareReasons.push(error instanceof Error ? error.message : String(error));
+        }
+        preparedEntries.push(preparedEntry);
+        continue;
+      }
       case "prepare":
         break;
       default: {
@@ -1005,13 +1308,14 @@ export async function interceptDelegation(
         throw new Error(`unhandled launch decision: ${JSON.stringify(unhandled)}`);
       }
     }
-    let preparedEntry = entry;
     try {
       const parent = registeredParent(decision.parent, adopted);
       const delegation = registry.delegations.create({
         role: decision.role,
         parentWorkspaceId: parent.id,
+        launchingSessionId: state.sessionId,
       });
+      createdDelegationIds.push(delegation.id);
       // A parent that carries an ODD (its own, or one an explicit
       // `workspace_root` resolved to — the explicit root is the parent here,
       // so it still wins over the session's workspace) delegates into a
@@ -1020,8 +1324,9 @@ export async function interceptDelegation(
       // downgrades exactly as it does for every other launch. A parent with
       // no bound ODD keeps today's ordinary child through the adapter.
       const deriveSubWorkspace =
+        decision.role === "worker" &&
         carriesOdd(parent) &&
-        (decision.policy === "isolated_write" || decision.policy === "isolated_verify") &&
+        decision.policy !== "blocked" &&
         advertiseIsolation(adapter.discovery.capabilities);
       const prepared = deriveSubWorkspace
         ? await prepareSubWorkspace({
@@ -1053,6 +1358,11 @@ export async function interceptDelegation(
           parentWorkspaceId: parent.id,
           ...(parent.kind === "root" ? {} : { nested: true }),
         });
+        if (isBackgroundEntry(entry)) {
+          const childPath =
+            prepared.workspaceRoot ?? registry.workspaces.get(prepared.workspaceId)?.path ?? null;
+          if (childPath !== null) backgroundPaths.push(childPath);
+        }
       }
     } catch (error) {
       prepareReasons.push(error instanceof Error ? error.message : String(error));
@@ -1091,6 +1401,31 @@ export async function interceptDelegation(
       return { block: true, reason: [...reasons, ...refusedContinuations].join("; ") };
     }
     applyLaunchInput(input.toolInput, result.input);
+    if (
+      input.toolCallId !== undefined &&
+      input.toolCallId !== "" &&
+      createdDelegationIds.length > 0
+    ) {
+      state.pendingLaunches ??= new Map();
+      const pending: PendingDelegationLaunch = { delegationIds: createdDelegationIds };
+      state.pendingLaunches.set(input.toolCallId, pending);
+      if (createdRootWorkspaceIds.length > 0) {
+        launchCreatedRoots.set(pending, createdRootWorkspaceIds);
+        let createdByLaunch = launchCreatedRootRegistrations.get(registry);
+        if (createdByLaunch === undefined) {
+          createdByLaunch = new Set();
+          launchCreatedRootRegistrations.set(registry, createdByLaunch);
+        }
+        for (const rootId of createdRootWorkspaceIds) createdByLaunch.add(rootId);
+      }
+    }
+    if (input.toolCallId !== undefined && input.toolCallId !== "" && backgroundPaths.length > 0) {
+      const note = backgroundPaths
+        .map((path) => `pi-workspaces: isolated worktree: ${path}`)
+        .join("\n");
+      const existing = state.toolNotes.get(input.toolCallId);
+      state.toolNotes.set(input.toolCallId, existing === undefined ? note : `${existing}\n${note}`);
+    }
     // Non-strict mode lets the launch run but never silently: the degraded decision is reported.
     const notices = [...reasons, ...refusedContinuations];
     if (notices.length > 0) {
@@ -1104,6 +1439,205 @@ export async function interceptDelegation(
   };
 }
 
+/**
+ * Attach a native task id to the delegation of an intercepted launch, or to the delegation already
+ * recorded for it. `toolCallId` names the launch whose result carried the id, so a tool result
+ * resolves only its own delegation. Without it (the background completion message) only a task id
+ * already recorded for a known delegation resolves; an unknown task id never claims a pending
+ * launch, so an unrelated completion cannot take over a delegation that never saw its own task id.
+ */
+export function attachNativeTaskId(input: {
+  state: RuntimeState;
+  taskId: string | null | undefined;
+  toolCallId?: string | null;
+}): DelegationRecord | null {
+  const registry = input.state.registry;
+  const taskId = typeof input.taskId === "string" ? input.taskId.trim() : "";
+  if (registry === null || taskId === "") return null;
+  const existing = registry.delegations.getByTaskId(taskId);
+  const map = input.state.pendingLaunches;
+  if (existing !== null) {
+    if (map !== undefined) {
+      for (const [key, pending] of map) {
+        const index = pending.delegationIds.indexOf(existing.id);
+        if (index < 0) continue;
+        pending.delegationIds.splice(index, 1);
+        if (pending.delegationIds.length === 0) map.delete(key);
+      }
+    }
+    return existing;
+  }
+  if (map === undefined || map.size === 0) return null;
+
+  if (input.toolCallId !== undefined && input.toolCallId !== null) {
+    const pending = map.get(input.toolCallId);
+    if (pending === undefined) return null;
+    const index = pending.delegationIds.findIndex(
+      (id) => registry.delegations.get(id)?.taskId === null,
+    );
+    if (index < 0) {
+      if (pending.delegationIds.every((id) => registry.delegations.get(id) === null)) {
+        map.delete(input.toolCallId);
+      }
+      return null;
+    }
+    const delegationId = pending.delegationIds[index];
+    if (delegationId === undefined) return null;
+    const attached = registry.delegations.attachTask(delegationId, taskId);
+    pending.delegationIds.splice(index, 1);
+    if (pending.delegationIds.length === 0) map.delete(input.toolCallId);
+    return attached;
+  }
+
+  return null;
+}
+
+/**
+ * Root workspace registrations created for one intercepted launch, so rolling back a rejected call
+ * removes a primary-parent or external-parent row it introduced without touching earlier rows.
+ */
+const launchCreatedRoots = new WeakMap<PendingDelegationLaunch, WorkspaceId[]>();
+
+/** Root rows created by intercepted launches in one registry, kept until unreferenced rollback. */
+const launchCreatedRootRegistrations = new WeakMap<Registry, Set<WorkspaceId>>();
+
+function deleteRolledBackRows(
+  registry: Registry,
+  delegationIds: readonly DelegationId[],
+  workspaceIds: readonly WorkspaceId[],
+): void {
+  const db = new DatabaseSync(registry.dbPath, { timeout: 5_000 });
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const deleteDelegation = db.prepare("DELETE FROM delegations WHERE id = ?");
+      for (const id of delegationIds) deleteDelegation.run(id);
+      const deleteWorkspace = db.prepare("DELETE FROM workspaces WHERE id = ?");
+      for (const id of workspaceIds) deleteWorkspace.run(id);
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // The transaction may already be gone; the original error is the useful one.
+      }
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}
+
+async function rollbackDelegation(
+  state: RuntimeState,
+  delegationId: DelegationId,
+): Promise<boolean> {
+  const registry = state.registry;
+  if (registry === null) return false;
+  const delegation = registry.delegations.get(delegationId);
+  if (delegation === null) return false;
+  // Only a launch that never received a native task id is still fully ours to undo.
+  if (
+    delegation.taskId !== null ||
+    delegation.executionStatus !== "queued" ||
+    delegation.integrationStatus !== "not_applicable"
+  ) {
+    return false;
+  }
+  const child =
+    delegation.childWorkspaceId === null
+      ? null
+      : registry.workspaces.get(delegation.childWorkspaceId);
+  // A child reused by a follow-up delegation belongs to the earlier delegation too: roll back
+  // only this rejected delegation row, never the shared isolated worktree.
+  const sharedChild =
+    child !== null &&
+    registry.delegations
+      .list({ childWorkspaceId: child.id })
+      .some((candidate) => candidate.id !== delegation.id);
+  if (child !== null && !sharedChild) {
+    const repository = registry.repositories.get(child.repositoryId);
+    if (repository !== null) {
+      const env = lifecycleEnv({ registry, config: state.config, lockDir: state.stateDir });
+      if (await directoryExists(child.path)) {
+        // The launch was rejected before the agent ran: removing this fresh child discards no work.
+        await env.git.removeWorktree(repository.primaryPath, child.path, { force: true });
+      }
+      await env.git.runGit(
+        repository.primaryPath,
+        ["update-ref", "-d", childSnapshotRef(child.id)],
+        { allowFailure: true },
+      );
+      if (child.branch !== null) {
+        await env.git.runGit(
+          repository.primaryPath,
+          ["update-ref", "-d", `refs/heads/${child.branch}`],
+          { allowFailure: true },
+        );
+      }
+    }
+  }
+  deleteRolledBackRows(registry, [delegation.id], child === null || sharedChild ? [] : [child.id]);
+  return true;
+}
+
+/**
+ * Undo every delegation and child workspace created by one intercepted launch whose tool call the
+ * host rejected or never executed. Attaches nothing and creates no integration.
+ */
+export async function rollbackRejectedLaunch(input: {
+  state: RuntimeState;
+  toolCallId: string;
+}): Promise<boolean> {
+  const registry = input.state.registry;
+  const map = input.state.pendingLaunches;
+  const pending = map?.get(input.toolCallId);
+  if (registry === null || map === undefined || pending === undefined) return false;
+  const createdRoots = new Set<WorkspaceId>(launchCreatedRoots.get(pending) ?? []);
+  for (const delegationId of pending.delegationIds) {
+    const delegation = registry.delegations.get(delegationId);
+    if (delegation === null) continue;
+    const parent = registry.workspaces.get(delegation.parentWorkspaceId);
+    if (parent?.kind === "root") createdRoots.add(parent.id);
+  }
+  map.delete(input.toolCallId);
+  launchCreatedRoots.delete(pending);
+  let rolledBack = false;
+  for (const delegationId of pending.delegationIds) {
+    if (await rollbackDelegation(input.state, delegationId)) rolledBack = true;
+  }
+  const createdByLaunch = launchCreatedRootRegistrations.get(registry);
+  const remainingPending = [...map.values()].flatMap((launch) => launch.delegationIds);
+  const removableRoots = [...createdRoots].filter((rootId) => {
+    if (createdByLaunch?.has(rootId) !== true) return false;
+    if (registry.workspaces.get(rootId) === null) {
+      createdByLaunch.delete(rootId);
+      return false;
+    }
+    const hasDelegation = registry.delegations.list({ parentWorkspaceId: rootId }).length > 0;
+    const hasChild = registry.workspaces
+      .list()
+      .some((workspace) => workspace.parentWorkspaceId === rootId);
+    const hasPending = remainingPending.some(
+      (delegationId) => registry.delegations.get(delegationId)?.parentWorkspaceId === rootId,
+    );
+    return !hasDelegation && !hasChild && !hasPending;
+  });
+  if (removableRoots.length > 0) {
+    deleteRolledBackRows(registry, [], removableRoots);
+    for (const rootId of removableRoots) createdByLaunch?.delete(rootId);
+    rolledBack = true;
+  }
+  return rolledBack;
+}
+
+/** Native task id carried by a raw tool result or completion message payload. */
+export function nativeTaskIdOfResult(result: unknown): string | null {
+  if (!isRecord(result)) return null;
+  return nativeDelegationTaskId(result);
+}
+
 export interface CompletionInput {
   state: RuntimeState;
   toolName: string;
@@ -1112,7 +1646,7 @@ export interface CompletionInput {
    * duplicated delivery of the same native result captures once.
    */
   eventKey?: string;
-  result: { details?: unknown; content?: unknown; isError: boolean };
+  result: NativeDelegationResult & { details?: unknown; content?: unknown; isError: boolean };
 }
 
 /** What the parent model and the transcript read after a managed delegation finishes. */
@@ -1251,16 +1785,19 @@ async function retainCompletion(
 function retainedBlock(retained: RetainedCompletion): string {
   const role = retained.delegation.role;
   const execution = retained.delegation.executionStatus;
-  const lines = [`pi-workspaces: the ${role} finished with execution status ${execution}.`];
+  const lines = [
+    `pi-workspaces: the ${role} finished with execution status ${execution} in isolated worktree ${retained.childPath}.`,
+  ];
   if (retained.empty) {
     lines.push(
-      `There was nothing to integrate: the child worktree held no changes, so it was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`,
+      `Work done in ${retained.childPath}. There was nothing to integrate: the child worktree held no changes, so it was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`,
     );
     return lines.join("\n");
   }
 
   const count = retained.changed.length;
   lines.push(
+    `Work done in ${retained.childPath}. Review it with worker_reconcile inspect, then verify it and discard or integrate it with worker_reconcile id ${retained.integrationId}.`,
     `${count} changed file${count === 1 ? "" : "s"} retained in the child worktree and NOT applied to the parent worktree (${retained.parentPath}): ${fileList(retained.changed)}.`,
   );
   if (retained.protectedPaths.length > 0) {
@@ -1271,13 +1808,13 @@ function retainedBlock(retained: RetainedCompletion): string {
   lines.push(
     `Review the retained child worktree: ${retained.childPath}`,
     `Integration: ${retained.integrationId}`,
-    `The parent decides with workspace_reconcile({ action, id: "${retained.integrationId}" }): "inspect" reports the retained changes, "integrate" applies them to the parent worktree, "discard" drops them. integrate never commits. integrate and discard remove the child worktree.`,
+    `To integrate use the worker_reconcile tool with integration id ${retained.integrationId}: the parent decides with worker_reconcile({ action, id: "${retained.integrationId}" }): "inspect" reports the retained changes, "integrate" applies them to the parent worktree, "discard" drops them. integrate never commits. integrate and discard remove the child worktree.`,
   );
   return lines.join("\n");
 }
 
 function unisolatedBlock(role: AgentRole, execution: ExecutionStatus, parentPath: string): string {
-  return `pi-workspaces: the ${role} finished with execution status ${execution}. It ran without an isolated child worktree, so nothing is retained and its changes, if any, are already in the parent worktree (${parentPath}). No integration record exists for it.`;
+  return `pi-workspaces: the ${role} finished with execution status ${execution} without an isolated worktree. Nothing was retained or changed by the plugin; no integration record exists for it (parent workspace: ${parentPath}).`;
 }
 
 function retentionFailureBlock(input: {
@@ -1317,14 +1854,16 @@ export async function correlateCompletion(
     if (state.handledEvents.has(eventKey)) return null;
   }
 
+  // A legacy non-managed row (for example an old verify delegation) is never observed, tracked or
+  // reported: only a managed worker completion is ours.
+  const resultTaskId = nativeDelegationTaskId(input.result);
+  if (resultTaskId !== null) {
+    const existing = registry.delegations.getByTaskId(resultTaskId);
+    if (existing !== null && !MANAGED_ROLES.includes(existing.role)) return null;
+  }
   const observation = state.adapter.observe({
     registry,
-    result: {
-      toolName: input.toolName,
-      details: input.result.details,
-      content: input.result.content,
-      isError: input.result.isError,
-    },
+    result: input.result,
   });
   if (observation.delegationId === null) return null;
   const delegation = registry.delegations.get(observation.delegationId);

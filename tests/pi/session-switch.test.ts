@@ -84,7 +84,7 @@ interface Started {
 
 async function startSession(cwd: string = origin.path): Promise<Started> {
   const pi = createFakePi({ settings: {} });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({
     cwd,
     recordedCwd: cwd,
@@ -463,7 +463,7 @@ describe("/workspace end to end", () => {
     ).toEqual([
       {
         kind: "error",
-        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Take the workspace over from /workspace before writing, or create a separate workspace with N.`,
+        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Take the workspace over from /workspace before writing, or write an ODD under odd/tasks/ to get a separate workspace.`,
       },
     ]);
     const file = pi.live.sessionManager.getSessionFile();

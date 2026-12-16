@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openRegistry, SCHEMA_VERSION } from "../../../lib/registry/index.ts";
 import { must } from "./helpers.ts";
@@ -39,6 +40,52 @@ describe("registry migrations", () => {
     expect(third.schemaVersion).toBe(SCHEMA_VERSION);
     expect(third.repositories.list()).toHaveLength(1);
     third.close();
+  });
+
+  it("migrates an existing version-1 database with delegations and records the launching session", () => {
+    const dbPath = join(dir, "registry.db");
+    const first = openRegistry(dbPath);
+    const repository = first.repositories.upsert({
+      commonDir: join(dir, "repo.git"),
+      primaryPath: join(dir, "repo"),
+    });
+    const workspace = first.workspaces.markCreated(
+      first.workspaces.createIntent({
+        id: "ws-old",
+        repositoryId: repository.id,
+        kind: "root",
+        provenance: "automatic",
+        displayName: "old",
+        path: join(dir, "old"),
+      }).id,
+    );
+    first.delegations.create({
+      id: "delegation-old",
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+    });
+    first.close();
+
+    const raw = new DatabaseSync(dbPath);
+    const columns = raw.prepare("PRAGMA table_info(delegations)").all() as Array<{ name: string }>;
+    if (columns.some((column) => column.name === "launching_session_id")) {
+      raw.exec("ALTER TABLE delegations DROP COLUMN launching_session_id");
+    }
+    raw.exec("PRAGMA user_version = 1");
+    raw.close();
+
+    const migrated = openRegistry(dbPath);
+    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
+    const existing = must(migrated.delegations.get("delegation-old"));
+    expect(existing.launchingSessionId).toBeNull();
+    const created = migrated.delegations.create({
+      id: "delegation-new",
+      role: "worker",
+      parentWorkspaceId: workspace.id,
+      launchingSessionId: "session-9",
+    });
+    expect(created.launchingSessionId).toBe("session-9");
+    migrated.close();
   });
 
   it("creates the parent directory of a nested database path", () => {

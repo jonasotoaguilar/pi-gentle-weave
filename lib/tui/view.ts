@@ -91,11 +91,9 @@ const ROW_GLYPH: Record<ManagerStatus, { glyph: string; role: EntryRow["role"] }
   missing: { glyph: "×", role: "error" },
 };
 
-/** Row label: the ODD title when the workspace owns an ODD, with the workspace name kept. */
+/** Row label: only the worktree name; the branch lives in the detail column. */
 export function workspaceLabel(workspace: WorkspaceRow): string {
-  return (workspace.oddTitle ?? null) === null
-    ? workspace.displayName
-    : `${workspace.oddTitle} · ${workspace.displayName}`;
+  return workspace.displayName;
 }
 
 /**
@@ -444,10 +442,11 @@ function headerLine(input: RenderInput, width: number, counts: { shown: number }
     theme.bold(paint(theme, "text", scope)) +
     paint(theme, "dim", " · ") +
     paint(theme, "muted", `${counts.shown} active`);
-  const leave = "esc close";
+  const leave = keyCap(theme, "esc");
+  const leaveWidth = visibleWidth(leave);
   const room = width - visibleWidth(left);
-  if (room <= leave.length + 2) return clip(left, width);
-  return `${left}${" ".repeat(room - leave.length)}${paint(theme, "dim", leave)}`;
+  if (room <= leaveWidth + 2) return clip(left, width);
+  return `${left}${" ".repeat(room - leaveWidth)}${leave}`;
 }
 
 export function renderManager(input: RenderInput): string[] {
@@ -580,7 +579,9 @@ function workspaceColumn(
 
 /** Aligned `label  value` row: dim label, normal value, the way the reference panels print facts. */
 function fact(theme: ManagerTheme, label: string, value: string, width: number): string {
-  const head = `${label.padEnd(9)}`;
+  // One explicit gap after the label column: a label as long as the column (`subagents`) still
+  // reads as `label value`, never glued to its value.
+  const head = `${label.padEnd(9)} `;
   return `${paint(theme, "dim", head)}${truncateToWidth(value, Math.max(1, width - head.length), "…")}`;
 }
 
@@ -628,11 +629,18 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   } else if (workspace.changes !== undefined && workspace.status !== "archived") {
     lines.push(changeLine(theme, workspace.changes));
   }
-  if ((workspace.delegationCount ?? 0) > 0) {
-    const count = workspace.delegationCount ?? 0;
-    lines.push(
-      fact(theme, "delegations", `${count} ${count === 1 ? "delegation" : "delegations"}`, width),
-    );
+  if (workspace.odds.length > 0) {
+    const shown = workspace.odds.slice(0, 2);
+    for (const [index, odd] of shown.entries()) {
+      const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
+      // An unreadable ODD is still the ODD this worktree exists for: its path is the fact, and a
+      // progress word nobody can fill in is not.
+      const progress = odd.source === "unknown" ? "" : ` ${odd.progress} (${source})`;
+      lines.push(fact(theme, index === 0 ? "ODD" : "", `${odd.path}${progress}`, width));
+    }
+    if (workspace.odds.length > shown.length) {
+      lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));
+    }
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
   if (workspace.lease !== null) {
@@ -653,18 +661,11 @@ function sessionColumn(input: RenderInput, focused: ManagerEntry | null, width: 
   if (workspace.pendingMove !== null) {
     lines.push(paint(theme, "warning", `pending move: ${workspace.pendingMove}`));
   }
-  if (workspace.odds.length > 0) {
-    const shown = workspace.odds.slice(0, 2);
-    for (const [index, odd] of shown.entries()) {
-      const source = odd.source === "historical_snapshot" ? "snapshot" : odd.source;
-      // An unreadable ODD is still the ODD this worktree exists for: its path is the fact, and a
-      // progress word nobody can fill in is not.
-      const progress = odd.source === "unknown" ? "" : ` ${odd.progress} (${source})`;
-      lines.push(fact(theme, index === 0 ? "ODD" : "", `${odd.path}${progress}`, width));
-    }
-    if (workspace.odds.length > shown.length) {
-      lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));
-    }
+  // Isolated environments currently generated for this workspace: only the total, right above
+  // Sessions; zero means no line at all.
+  const isolatedCount = workspace.delegationCount ?? 0;
+  if (isolatedCount > 0) {
+    lines.push(fact(theme, "isolated", String(isolatedCount), width));
   }
 
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;

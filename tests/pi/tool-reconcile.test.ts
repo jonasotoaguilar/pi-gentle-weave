@@ -14,7 +14,7 @@ import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "
 
 const RUN_TOOL = "subagent_run";
 const CONTINUE_TOOL = "subagent_continue";
-const TOOL = "workspace_reconcile";
+const TOOL = "worker_reconcile";
 
 const PI_TOOLS: PiToolInfo[] = SHELL_TOOLS.map((tool) => ({
   name: tool.name,
@@ -57,7 +57,7 @@ afterEach(async () => {
 
 async function start(cwd = parent.path): Promise<void> {
   pi = createFakePi({ settings: {}, tools: PI_TOOLS });
-  installed = install(pi, { stateDir: fixture.stateDir });
+  installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   ctx = createFakeContext({ cwd, recordedCwd: cwd });
   await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 }
@@ -199,11 +199,12 @@ async function noWriteFacts(input: {
   };
 }
 
-describe("workspace_reconcile", () => {
+describe("worker_reconcile", () => {
   it("is registered for the parent model with its three actions", async () => {
     await start();
     const tool = definition();
     expect(tool.description).toContain("never commit");
+    expect(tool.description).toMatch(/integrate and discard remove the isolated .*worktree/i);
     expect(JSON.stringify(tool.parameters)).toContain("discard");
   });
 
@@ -274,7 +275,7 @@ describe("workspace_reconcile", () => {
     expect(inspected).toContain("pending");
   });
 
-  it("refuses a continuation while workspace_reconcile holds the parent decision", async () => {
+  it("refuses a continuation while worker_reconcile holds the parent decision", async () => {
     await start();
     const worker = await retainedWorker();
     const input: Record<string, unknown> = { task_id: "task-1", prompt: "fix the defect" };

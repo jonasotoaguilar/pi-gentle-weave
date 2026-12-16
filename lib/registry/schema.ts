@@ -8,7 +8,7 @@ import { sleepSync } from "./sleep.ts";
  * Every entry in MIGRATIONS upgrades exactly one version, so migrations are applied in order and
  * a partially migrated database is rolled back to its previous version.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const MIGRATIONS: readonly string[] = [
   `
@@ -134,6 +134,9 @@ const MIGRATIONS: readonly string[] = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX journal_by_scope_state ON journal(scope, state);
+  `,
+  `
+  ALTER TABLE delegations ADD COLUMN launching_session_id TEXT;
   `,
 ];
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { DelegationAdapter } from "../../lib/adapter/index.ts";
 import type {
+  PiBeforeAgentStartResult,
   PiCommandContext,
   PiCommandDefinition,
   PiContext,
@@ -8,6 +9,7 @@ import type {
   PiInputResult,
   PiNotice,
   PiReplacedContext,
+  PiSessionEntry,
   PiSessionReplacement,
   PiSessionSwitchOptions,
   PiToolDefinition,
@@ -37,6 +39,7 @@ export interface FakePi extends PiHost {
     customType: string;
     content: string;
     display: boolean;
+    details?: unknown;
     options?: { triggerTurn?: boolean } | undefined;
   }>;
   /** Messages submitted through `sendUserMessage`, in order. */
@@ -124,11 +127,38 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
       | undefined;
     if (result?.action === "handled") return { handled: true };
     const prompt = result?.action === "transform" ? result.text : text;
-    await fireEvent(
+    const started = (await fireEvent(
       "before_agent_start",
       { type: "before_agent_start", messageType: "user", systemPrompt: "" },
       ctx,
-    );
+    )) as PiBeforeAgentStartResult | undefined;
+    if (started?.message !== undefined) {
+      const message = started.message;
+      sentMessages.push({
+        customType: message.customType,
+        content:
+          typeof message.content === "string"
+            ? message.content
+            : message.content
+                .map((item) =>
+                  typeof item === "object" && item !== null && "text" in item
+                    ? String((item as { text: unknown }).text)
+                    : "",
+                )
+                .join("\n"),
+        display: message.display,
+        ...(message.details === undefined ? {} : { details: message.details }),
+      });
+      ctx.sessionEntries.push({
+        type: "custom_message",
+        id: `before-start-${ctx.sessionEntries.length + 1}`,
+        customType: message.customType,
+        content: message.content,
+        display: message.display,
+        ...(message.details === undefined ? {} : { details: message.details }),
+        timestamp: new Date().toISOString(),
+      });
+    }
     agentRuns.push({ text: prompt, cwd: ctx.cwd });
     return { handled: false };
   }
@@ -164,7 +194,7 @@ export function createFakePi(options: FakePiOptions = {}): FakePi {
     getSettings: () => options.settings ?? {},
     getAllTools: () => options.tools ?? [],
     sendMessage(
-      message: { customType: string; content: string; display: boolean },
+      message: { customType: string; content: string; display: boolean; details?: unknown },
       options?: { triggerTurn?: boolean },
     ) {
       sentMessages.push({ ...message, options });
@@ -231,6 +261,8 @@ export interface FakeContextOptions {
   sessionId?: string;
   sessionFile?: string | null;
   sessionName?: string | null;
+  /** Persisted session entries returned by `sessionManager.getEntries()`. */
+  sessionEntries?: PiSessionEntry[];
   /** Host whose session this context belongs to; required for `switchSession`/`newSession`. */
   host?: FakePi;
 }
@@ -242,15 +274,18 @@ export type FakeContext = PiCommandContext & {
   answers: { confirm?: boolean; select?: string; input?: string; switchCancelled?: boolean };
   /** Number of confirmation prompts shown, so tests can prove nothing asked. */
   confirmCalls: number;
+  /** Persisted session entries visible through `sessionManager.getEntries()`. */
+  readonly sessionEntries: PiSessionEntry[];
   /** Custom messages sent through this context, with their options. */
   readonly sentMessages: Array<{
     customType: string;
     content: string;
     display: boolean;
+    details?: unknown;
     options?: { triggerTurn?: boolean } | undefined;
   }>;
   sendMessage(
-    message: { customType: string; content: string; display: boolean },
+    message: { customType: string; content: string; display: boolean; details?: unknown },
     options?: { triggerTurn?: boolean },
   ): void;
 };
@@ -280,6 +315,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   };
   const switches: FakeContext["switches"] = [];
   const contextSentMessages: FakeContext["sentMessages"] = [];
+  const sessionEntries = options.sessionEntries ?? [];
   const context: FakeContext = {
     cwd,
     hasUI: true,
@@ -287,6 +323,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     notifications,
     answers,
     switches,
+    sessionEntries,
     get confirmCalls() {
       return counters.confirmCalls;
     },
@@ -295,6 +332,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       getCwd: () => options.recordedCwd ?? cwd,
       getSessionFile: () => options.sessionFile ?? null,
       getSessionName: () => options.sessionName ?? null,
+      getEntries: () => [...sessionEntries],
     },
     async switchSession(file, switchOptions) {
       return switchTo(context, file, switchOptions);

@@ -1,3 +1,4 @@
+import { DEFAULT_PROVISIONING_ALLOWLIST } from "./provision/allowlist.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
 export interface HookDefinition {
@@ -54,7 +55,7 @@ export const defaultConfig: WorkspaceConfig = {
   enabled: true,
   rolePolicies: {
     worker: "isolated_write",
-    verify: "isolated_verify",
+    verify: "untouched",
     explore: "untouched",
     unknown: "untouched",
   },
@@ -67,7 +68,10 @@ export const defaultConfig: WorkspaceConfig = {
     baseRef: null,
   },
   relocation: { deferred: true },
-  provisioning: { allowlist: [], nodeModules: "private" },
+  provisioning: {
+    allowlist: [...DEFAULT_PROVISIONING_ALLOWLIST],
+    nodeModules: "symlink",
+  },
   hooks: {},
   retention: { keepChangesets: true, maxConcurrentChildren: 4 },
   debug: false,

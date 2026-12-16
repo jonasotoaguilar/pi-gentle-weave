@@ -19,7 +19,7 @@
  *   The surface is present when the inventory can be read as an array; an inventory with
  *   no delegation tools yet is still a readable surface, and discovery reports that
  *   separately through the adapter.
- * - `registerTool`: the `workspace_reconcile` decision tool is registered through it;
+ * - `registerTool`: the `worker_reconcile` decision tool is registered through it;
  *   without it the retained-result surface cannot be offered at all.
  *
  * Probing never throws: a host (or a surface accessor) that throws is reported as
@@ -59,7 +59,7 @@ export const REQUIRED_SURFACES: readonly RequiredSurface[] = [
   },
   {
     name: "registerTool",
-    reason: "registerTool (workspace_reconcile tool registration)",
+    reason: "registerTool (worker_reconcile tool registration)",
   },
 ];
 
