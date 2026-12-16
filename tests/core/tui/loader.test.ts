@@ -116,7 +116,7 @@ describe("panel loader ODD rows", () => {
     expect(data.workspaces[0]?.oddTitle).toBe("some-feature");
   });
 
-  it("collapses delegated sub-workspaces under their parent row", async () => {
+  it("collapses delegated worker sub-workspaces under their parent row", async () => {
     const root = makeWorkspace({
       name: "panel-fix",
       oddPath: "odd/tasks/panel-fix.md",
@@ -137,7 +137,8 @@ describe("panel loader ODD rows", () => {
     const data = await load();
     // The project's own checkout is a row too; the delegated children are not.
     expect(data.workspaces.map((w) => w.displayName)).toEqual(["panel-fix", "primary checkout"]);
-    expect(data.workspaces[0]?.delegationCount).toBe(2);
+    // Only workers are isolated environments, so only the worker child is counted.
+    expect(data.workspaces[0]?.delegationCount).toBe(1);
   });
 
   it("keeps an adopted workspace without an ODD as its own row with today's label data", async () => {
@@ -164,6 +165,37 @@ describe("panel loader ODD rows", () => {
     const byId = new Map(data.workspaces.map((w) => [w.id, w]));
     expect(byId.get(busy.id)?.agentState).toBe("working");
     expect(byId.get(quiet.id)?.agentState).toBe("idle");
+  });
+
+  it("counts live isolated worker worktrees currently generated under the row", async () => {
+    const root = makeWorkspace({
+      name: "panel-fix",
+      oddPath: "odd/tasks/panel-fix.md",
+      oddContent: ODD_MD,
+    });
+    makeWorkspace({
+      name: "panel-fix-worker",
+      kind: "worker",
+      provenance: "delegated",
+      parentWorkspaceId: root.id,
+    });
+    // Archived children and verify children (verify is not isolated) are not counted.
+    const archived = makeWorkspace({
+      name: "panel-fix-worker-old",
+      kind: "worker",
+      provenance: "delegated",
+      parentWorkspaceId: root.id,
+    });
+    registry.workspaces.setLifecycle(archived.id, "archived");
+    makeWorkspace({
+      name: "panel-fix-verify",
+      kind: "verify",
+      provenance: "delegated",
+      parentWorkspaceId: root.id,
+    });
+    const data = await load(new Map());
+    const row = data.workspaces.find((w) => w.id === root.id);
+    expect(row?.delegationCount).toBe(1);
   });
 
   it("marks a row whose lease holder reports idle as takeover-eligible", async () => {

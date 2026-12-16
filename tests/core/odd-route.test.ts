@@ -86,7 +86,9 @@ describe("routeOddWrite from the primary checkout", () => {
     // The session is not moved: the worktree joins its workspaces instead.
     expect(state.pendingMove).toBeNull();
     expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(workspace.id);
-    const note = state.toolNotes.get("call-1") ?? "";
+    // A created workspace is announced by the extension as a custom message, not as a tool note.
+    expect(state.toolNotes.get("call-1")).toBeUndefined();
+    const note = result && "note" in result ? (result.note ?? "") : "";
     expect(note).toContain(join(workspace.path, "odd/tasks/my-feature.md"));
     expect(note).toContain("my-feature");
     expect(note).toContain("ODD worktree ready at");

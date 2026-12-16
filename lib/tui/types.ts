@@ -59,7 +59,7 @@ export interface WorkspaceRow {
   repositoryId?: string;
   /** ODD title the row is labelled with, or null when the workspace owns no ODD. */
   oddTitle?: string | null;
-  /** Delegated sub-workspaces summarised under this row instead of listed (S6). */
+  /** Isolated worker worktrees summarised under this row instead of listed (S6). */
   delegationCount?: number;
   /** A live Pi has this workspace open (any state): the row's dot says so, and nothing else. */
   open?: boolean;
@@ -93,7 +93,7 @@ export interface WorkspaceRow {
 
 /**
  * A retained worker result still waiting for the parent's decision (S12). Integrating and
- * discarding are the same two actions the `workspace_reconcile` tool exposes.
+ * discarding are the same two actions the `worker_reconcile` tool exposes.
  */
 export interface PendingIntegrationRow {
   id: string;

@@ -711,7 +711,11 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     // The arrows follow the columns: right enters the conversations, left goes back. Tab does the
     // same and is the only one the legend names, so the hints stay short.
     if (matchKey(input, "right")) {
-      if (view.pane !== "sessions") focusPane("sessions");
+      // The right pane is only reachable when a managed workspace is focused: an empty list,
+      // a project header or a pending integration has no conversations to show.
+      if (view.pane !== "sessions" && focusedEntry()?.kind === "managed") {
+        focusPane("sessions");
+      }
       return;
     }
     if (matchKey(input, "left")) {

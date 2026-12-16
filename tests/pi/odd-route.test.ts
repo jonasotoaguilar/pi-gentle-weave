@@ -53,7 +53,17 @@ describe("extension ODD write interception (I3)", () => {
     );
     expect(pi.entries).toHaveLength(1);
     expect(pi.entries[0]?.data).toMatchObject({ root: workspace.path, evidence: "pi-workspaces" });
-    expect(state.toolNotes.get("ext-call-1")).toContain(workspace.path);
+    // Creation is announced as its own transcript block, not as a note inside the tool output.
+    expect(state.toolNotes.get("ext-call-1")).toBeUndefined();
+    const announcement = pi.sentMessages.find(
+      (message) => message.customType === "pi-workspaces.odd-worktree",
+    );
+    expect(announcement?.display).toBe(true);
+    expect(announcement?.content).toContain("ODD worktree created and registered");
+    expect(announcement?.content).toContain(workspace.path);
+    expect(announcement?.content).toContain(workspace.branch ?? "");
+    expect(announcement?.content).toContain("Work on the ODD in that worktree.");
+    expect(announcement?.options).toEqual({ deliverAs: "steer", triggerTurn: true });
 
     // Subsequent real write of the fake pipeline at the rewritten path.
     await mkdir(dirname(input.path as string), { recursive: true });
@@ -64,7 +74,7 @@ describe("extension ODD write interception (I3)", () => {
     );
     expect(await git(fixture.repo, ["status", "--porcelain"])).toBe("");
 
-    const result = (await pi.fire(
+    const result = await pi.fire(
       "tool_result",
       {
         type: "tool_result",
@@ -75,20 +85,9 @@ describe("extension ODD write interception (I3)", () => {
         isError: false,
       },
       ctx,
-    )) as { content?: readonly unknown[] } | undefined;
-    expect(result?.content).toBeDefined();
-    const texts = (result?.content ?? []).map((item) =>
-      typeof item === "object" && item !== null && "text" in item
-        ? String((item as { text: unknown }).text)
-        : "",
     );
-    const joined = texts.join("\n");
-    expect(joined).toContain(`Successfully wrote ${input.path}`);
-    expect(joined).toContain(join(workspace.path, "odd/tasks/ext-odd.md"));
-    expect(joined).toContain(workspace.branch ?? "");
-    expect(joined).toContain("ODD worktree ready at");
-    expect(joined).toContain("work on the ODD in that worktree");
-    expect(joined).not.toContain("will move there");
+    // Creation is announced as its own transcript block; the tool result is left untouched.
+    expect(result).toBeUndefined();
   });
 
   it("rule 8 via the extension: a plain primary write still gets the guard block", async () => {

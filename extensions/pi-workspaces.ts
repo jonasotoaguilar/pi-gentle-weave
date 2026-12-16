@@ -262,6 +262,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (routed !== undefined) {
       if (routed.block !== true) {
         await applyOddIdentity(state, host, ctx, routed.workspaceId);
+        if (routed.kind === "created") announceOddWorktree(host, state, routed);
       }
       return routed.block ? { block: true, reason: routed.reason } : undefined;
     }
@@ -397,6 +398,43 @@ function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
     ...oddWriteHost(host),
     notify: (notice) => ctx.ui.notify(notice.message, notice.kind),
   };
+}
+
+/**
+ * Announce a freshly created ODD worktree as its own transcript block: the TUI paints custom
+ * messages apart from the tool result, the same way Gentle Shell shows its exploration budget.
+ */
+function announceOddWorktree(
+  host: PiHost,
+  state: RuntimeState,
+  routed: { workspaceId: string; registrationErrors: readonly string[] },
+): void {
+  const workspace = state.registry?.workspaces.get(routed.workspaceId) ?? null;
+  const path = workspace?.path ?? "";
+  const branch = workspace?.branch ?? workspace?.displayName ?? "";
+  const lines = [
+    "ODD worktree created and registered",
+    "",
+    `  path    ${path}`,
+    `  branch  ${branch}`,
+  ];
+  if (routed.registrationErrors.length > 0) {
+    lines.push("", `  registration warning: ${routed.registrationErrors.join("; ")}`);
+  }
+  lines.push("", "Work on the ODD in that worktree.");
+  try {
+    host.sendMessage(
+      {
+        customType: "pi-workspaces.odd-worktree",
+        content: lines.join("\n"),
+        display: true,
+        details: { workspaceId: routed.workspaceId, path, branch },
+      },
+      { deliverAs: "steer", triggerTurn: true },
+    );
+  } catch {
+    // A host that rejects the announcement never fails the write that already succeeded.
+  }
 }
 
 /** Run the project's merge cycle without blocking the caller and tell the user once if it removed. */

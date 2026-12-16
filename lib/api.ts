@@ -254,12 +254,15 @@ export interface PiHost {
   sendUserMessage(content: string, options?: { expandPromptTemplates?: boolean }): void;
   getSettings(): unknown;
   getAllTools(): readonly PiToolInfo[];
-  sendMessage(message: {
-    customType: string;
-    content: string;
-    display: boolean;
-    details?: unknown;
-  }): void;
+  sendMessage(
+    message: {
+      customType: string;
+      content: string;
+      display: boolean;
+      details?: unknown;
+    },
+    options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean },
+  ): void;
   /**
    * Append a custom session entry (real `pi.appendEntry`). Optional so existing fakes keep
    * working; the ODD route uses it to register a worktree with Gentle Shell (`S10`).

@@ -21,13 +21,22 @@ import { fakeActions, harness, managerData, workspaceRow } from "./tui/helpers.t
 const KEY = { up: "\u001b[A", down: "\u001b[B", enter: "\r", escape: "\u001b" };
 
 describe("panel ODD rows and agent state glyphs", () => {
-  it("labels a row with its ODD title and shows the workspace name", () => {
+  it("shows only the worktree name in the list and the right title, branch only in detail", () => {
     const view = harness({
       data: managerData({
-        workspaces: [workspaceRow({ displayName: "panel-fix", oddTitle: "Panel rows for ODDs" })],
+        workspaces: [
+          workspaceRow({
+            displayName: "panel-fix",
+            branch: "feat/panel-fix",
+            oddTitle: "Panel rows for ODDs",
+          }),
+        ],
       }),
     });
-    expect(view.render()).toContain("Panel rows for ODDs · panel-fix");
+    const rendered = view.render();
+    expect(rendered).toContain("panel-fix");
+    expect(rendered).not.toContain("Panel rows for ODDs");
+    expect(rendered).toMatch(/branch\s+feat\/panel-fix/);
   });
 
   it("marks a workspace as open when a live Pi has it, and hollow when nobody does", () => {
@@ -47,13 +56,34 @@ describe("panel ODD rows and agent state glyphs", () => {
     expect(rendered).not.toContain("working");
   });
 
-  it("summarises delegations under the parent row detail", () => {
+  it("shows the isolated total above Sessions, just the count and no active indicator", () => {
     const view = harness({
       data: managerData({
-        workspaces: [workspaceRow({ displayName: "panel-fix", delegationCount: 2 })],
+        workspaces: [
+          workspaceRow({
+            displayName: "panel-fix",
+            delegationCount: 2,
+            odds: [{ path: "odd/tasks/panel-fix.md", progress: "1/2", source: "current" }],
+          }),
+        ],
       }),
     });
-    expect(view.render()).toContain("2 delegations");
+    const rendered = view.render();
+    expect(rendered).not.toContain("delegation");
+    expect(rendered).toMatch(/isolated\s+2(\s|$)/);
+    expect(rendered).not.toMatch(/isolated\s+2 ●/);
+    // Above the Sessions heading and below the ODD line.
+    expect(rendered.indexOf("isolated")).toBeGreaterThan(
+      rendered.indexOf("odd/tasks/panel-fix.md"),
+    );
+    expect(rendered.indexOf("isolated")).toBeLessThan(rendered.indexOf("Sessions"));
+  });
+
+  it("hides the isolated line when the workspace has no isolated worktrees", () => {
+    const view = harness({
+      data: managerData({ workspaces: [workspaceRow({ displayName: "panel-fix" })] }),
+    });
+    expect(view.render()).not.toContain("isolated");
   });
 
   it("does not repeat the agent state in the footer legend", () => {
