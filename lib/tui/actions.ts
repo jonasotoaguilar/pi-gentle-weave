@@ -6,6 +6,7 @@
  * does not expose, so they degrade to a readable message instead of pretending to work.
  */
 
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { CleanupPreview } from "../cleanup/index.ts";
@@ -102,6 +103,8 @@ export interface ManagerControls {
   startConversation(workspaceId: string, displayName: string): void;
   /** Record the ODD file to focus in `/odd` once the workspace panel closes. */
   openOdd?(oddPath: string): void;
+  /** Record the candidate worktree to inspect in `/files` once the workspace panel closes. */
+  openFiles?(childPath: string): void;
   /** False while a turn is running: the panel reads fine, switching conversations has to wait. */
   canSwitch?: (() => boolean) | undefined;
 }
@@ -289,6 +292,33 @@ export function createManagerActions(
       const resolved = resolveOddTarget(oddPath, workspace?.path ?? null, repository.primaryPath);
       controls.openOdd(resolved);
       return { ok: true, message: `opening ODD ${oddPath} in /odd.` };
+    },
+
+    async inspectCandidate(_integrationId, childPath) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (childPath === null) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: this candidate's worktree was already removed; nothing to inspect.",
+        };
+      }
+      if (!existsSync(childPath)) {
+        return {
+          ok: false,
+          message: `pi-workspaces: candidate worktree ${childPath} no longer exists; nothing to inspect.`,
+        };
+      }
+      if (controls?.openFiles === undefined) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: opening a candidate in /files is unavailable in this host; nothing was changed.",
+        };
+      }
+      controls.openFiles(childPath);
+      return { ok: true, message: `opening candidate worktree ${childPath} in /files.` };
     },
 
     async resumeSession(sessionId) {

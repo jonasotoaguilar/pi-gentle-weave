@@ -88,7 +88,7 @@ describe("panel tags, header counts and filters", () => {
     }
   });
 
-  it("shows the ODD path and tasks progress on its own row, without (current), and label candidates", () => {
+  it("shows the ODD path and tasks progress on its own row, without (current)", () => {
     const view = harness({
       data: managerData({
         workspaces: [
@@ -104,7 +104,6 @@ describe("panel tags, header counts and filters", () => {
     expect(rendered).toContain("odd/tasks/feature.md");
     expect(rendered).not.toContain("(current)");
     expect(rendered).toMatch(/ODD\s+odd\/tasks\/feature\.md[\s\S]*?tasks\s+2\/6/);
-    expect(rendered).toMatch(/candidates\s+3/);
     expect(rendered).not.toMatch(/isolated\s+3/);
   });
 
@@ -239,11 +238,41 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     expect(view.calls).toContain("deleteWorktree:ws-active:token");
   });
 
-  it("Enter on a closed row restores the worktree", async () => {
+  it("Esc cancels a close confirmation and returns to the panel options", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewWorktreeRemoval: {
+          ok: true,
+          message: "Closing deletes the worktree; branches are kept.",
+        },
+      },
+    });
+    view.input("X");
+    await view.settle();
+    expect(view.render()).toContain("Closing deletes the worktree");
+
+    view.input("\u001b");
+    expect(view.render()).not.toContain("Closing deletes the worktree");
+    expect(view.closed()).toBe(false);
+    expect(view.render()).toContain("[X] close");
+    expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
+
+    // A second Esc, now with no dialog open, still closes the panel as before.
+    view.input("\u001b");
+    expect(view.closed()).toBe(true);
+  });
+
+  it("Enter on a closed row asks before restoring the worktree", async () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),
       initial: { tagFilter: "close" },
     });
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.render()).toContain("Restore workspace");
+    expect(view.calls.some((call) => call.startsWith("restoreWorkspace"))).toBe(false);
+    expect(view.closed()).toBe(false);
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("restoreWorkspace:ws-closed");
@@ -586,5 +615,22 @@ describe("cleanup preview loss wording", () => {
     expect(message).toContain("1 pending integration");
     expect(message).toContain("deletes the worktree and its isolated children");
     expect(message).toContain("branches are kept");
+  });
+  it("shows notices on the header line without adding body rows or moving the legend", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewWorktreeRemoval: { ok: false, message: "pi-workspaces: removal was refused" },
+      },
+    });
+    const before = view.component.render(100);
+    view.input("X");
+    await view.settle();
+    const after = view.component.render(100);
+    expect(after.length).toBe(before.length);
+    expect(after.join("\n")).toContain("pi-workspaces: removal was refused");
+    expect(
+      after.findIndex((line) => line.includes("pi-workspaces: removal was refused")),
+    ).toBeLessThan(after.findIndex((line) => line.includes("[F] filter:")));
   });
 });

@@ -248,7 +248,7 @@ describe("/workspace manager key bindings", () => {
     expect(rendered).toContain("↑2");
     expect(rendered).toContain("↓1");
     expect(rendered).not.toContain("uncommitted changes");
-    expect(rendered).toContain("another session is writing here");
+    expect(rendered).not.toContain("another session is writing here");
     expect(rendered).not.toContain("session-other");
     expect(rendered).toMatch(/Sessions\s+2/);
     expect(rendered).toContain("pending move: /tmp/next");

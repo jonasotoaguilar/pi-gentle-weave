@@ -99,7 +99,7 @@ Two commands, each with its own key; every workspace and conversation action is 
 
 | Command | What it does |
 |---|---|
-| `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left, the focused one with its facts, ODD and conversations on the right (plus an `isolated` count above Sessions when isolated worker worktrees currently exist, hidden at zero). `A` all projects / this project · `C` cleanup · `/` search · `Enter` open a row or take over an idle holder's lease · `X` delete a worktree or conversation · `Tab` / `←` `→` panes · `Esc` close. On a pending integration `I` integrates a retained worker result and `X` discards it. |
+| `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left, the focused one with its facts, ODD, conversations and a `candidates` sublist below Sessions (hidden when none; candidates keep only their child worktree name, never a repeated `worker` label). `A` all projects / this project · `C` cleanup · `/` search · `Enter` open a row, inspect a candidate's child worktree in `/files`, or take over an idle holder's lease · `I` integrate / `X` discard a candidate (both confirm) · `X` close a worktree or delete a conversation · `Tab` / `←` `→` panes · `Esc` close. Restoring a closed workspace asks first; transient notices show on the header line and never add rows under the legend. |
 | `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a registered worktree: browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports

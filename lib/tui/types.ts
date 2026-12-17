@@ -106,6 +106,8 @@ export interface PendingIntegrationRow {
   id: string;
   status: string;
   role: string;
+  /** Parent workspace id; absent only in old fixtures. */
+  parentWorkspaceId?: string | null;
   /** Parent workspace the retained change would be applied to. */
   workspaceName: string;
   /** Child worktree holding the retained change; null when it was already removed. */
@@ -146,6 +148,8 @@ export interface ManagerViewState {
   tagFilter?: WorkspaceTagFilter;
   /** Live search text; while it is non-empty it matches across every tab of the chosen scope. */
   search?: string;
+  /** Selected candidate row in the sessions pane, or null/absent when a conversation is selected. */
+  candidateIndex?: number | null;
 }
 
 /** Result of one manager action. Errors are values so the UI can show them instead of throwing. */
@@ -165,6 +169,8 @@ export interface ManagerActions {
   restoreWorkspace?(workspaceId: string): Promise<ActionResult>;
   /** Open the focused workspace's ODD in the `/odd` panel. */
   openOdd?(oddPath: string, workspace?: WorkspaceRow): Promise<ActionResult>;
+  /** Open one candidate's isolated worktree in `/files` to inspect its retained changes. */
+  inspectCandidate?(integrationId: string, childPath: string | null): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { harness, managerData, workspaceRow } from "./helpers.ts";
 
-const KEY = {
-  down: "\u001b[B",
-} as const;
-
 const WORKSPACE = workspaceRow({
   id: "ws-parent",
   displayName: "parent-work",
@@ -16,63 +12,77 @@ const PENDING = {
   id: "pi-1",
   status: "pending",
   role: "worker",
+  parentWorkspaceId: "ws-parent",
   workspaceName: "parent-work",
-  childPath: "/tmp/child-work",
+  childPath: "/tmp/.workers/99da",
 } as const;
 
 function withPending() {
   return managerData({ workspaces: [WORKSPACE], integrations: [PENDING] });
 }
 
-describe("/workspace pending integrations group", () => {
-  it("lists a retained result in the live list, and selection alone touches nothing", async () => {
+describe("candidates are a sublist of their workspace detail", () => {
+  it("lists each candidate under Sessions without the worker label or a flat block", () => {
     const view = harness({ data: withPending() });
-
-    expect(view.render()).toContain("Pending integrations (1)");
-    expect(view.render()).toContain("parent-work · worker");
-
-    view.input(KEY.down);
-    await view.settle();
-    expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("[I] integrate · [X] discard");
+    const rendered = view.render();
+    expect(rendered).toContain("Sessions");
+    expect(rendered).toContain("candidates");
+    expect(rendered).toContain("candidate 99da");
+    expect(rendered.indexOf("Sessions")).toBeLessThan(rendered.indexOf("candidates"));
+    expect(rendered).not.toContain("Pending integrations");
+    expect(rendered).not.toContain("· worker");
   });
 
-  it("I inspects the retained result, confirms, then integrates it", async () => {
-    const view = harness({ data: withPending() });
-
-    view.input(KEY.down);
-    view.input("I");
-    await view.settle();
-    expect(view.calls).toContain("inspectIntegration:pi-1");
-    expect(view.render()).toContain("Integrate these changes into the parent worktree");
-
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("integrateIntegration:pi-1");
+  it("hides the candidates subtitle when the workspace has none", () => {
+    const view = harness({ data: managerData({ workspaces: [WORKSPACE] }) });
+    expect(view.render()).not.toContain("candidates");
+    expect(view.render()).toContain("Sessions");
   });
 
-  it("X confirms before discarding", async () => {
+  it("Enter inspects the candidate worktree in /files without a confirmation", async () => {
     const view = harness({ data: withPending() });
-
-    view.input(KEY.down);
-    view.input("X");
+    view.input("\t");
+    view.input("\u001b[B");
+    const rendered = view.render();
+    expect(rendered).toContain("[Enter] inspect");
+    expect(rendered).toContain("[I] integrate");
+    expect(rendered).toContain("[X] discard");
+    view.input("\r");
     await view.settle();
-    expect(view.calls).toEqual(["inspectIntegration:pi-1"]);
-    expect(view.render()).toContain("Discard these changes for good?");
-
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("discardIntegration:pi-1");
+    expect(view.calls).toContain("inspectCandidate:pi-1:/tmp/.workers/99da");
+    expect(view.closed()).toBe(true);
   });
 
-  it("refuses to treat a pending integration as a workspace", async () => {
-    const view = harness({ data: withPending() });
+  it("I and X ask before integrating or discarding the selected candidate", async () => {
+    const integrate = harness({
+      data: withPending(),
+      actionResults: {
+        inspectIntegration: { ok: true, message: "Retained pending: 2 changed files." },
+      },
+    });
+    integrate.input("\t");
+    integrate.input("\u001b[B");
+    integrate.input("I");
+    await integrate.settle();
+    expect(integrate.render()).toContain("Integrate this candidate");
+    expect(integrate.calls.some((call) => call.startsWith("integrateIntegration"))).toBe(false);
+    integrate.input("\r");
+    await integrate.settle();
+    expect(integrate.calls).toContain("integrateIntegration:pi-1");
 
-    view.input(KEY.down);
-    view.input("D");
-    await view.settle();
-
-    expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("press I to integrate it or X to discard it");
+    const discard = harness({
+      data: withPending(),
+      actionResults: {
+        inspectIntegration: { ok: true, message: "Retained pending: 2 changed files." },
+      },
+    });
+    discard.input("\t");
+    discard.input("\u001b[B");
+    discard.input("X");
+    await discard.settle();
+    expect(discard.render()).toContain("Discard this candidate");
+    discard.input("\r");
+    await discard.settle();
+    expect(discard.calls).toContain("discardIntegration:pi-1");
   });
 });

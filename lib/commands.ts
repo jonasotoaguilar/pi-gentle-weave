@@ -6,6 +6,8 @@
  * only sibling command and never changes state.
  */
 
+import type { FilesCommandContext } from "../extensions/files.ts";
+import { openFilesAt } from "../extensions/files.ts";
 import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
@@ -44,6 +46,10 @@ async function runWorkspace(
   const outcome = await createWorkspaceManager({ state, ctx }).open();
   if (outcome.kind === "odd") {
     await openOddPanel(outcome.oddPath, ctx);
+    return;
+  }
+  if (outcome.kind === "files") {
+    await openFilesAt(outcome.path, ctx as unknown as FilesCommandContext);
     return;
   }
   if (outcome.kind === "switch") {
