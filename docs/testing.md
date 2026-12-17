@@ -69,7 +69,7 @@ that the behaviour is missing, only that no test proves it.
 | Zero removal of unregistered repositories or unsettled children | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/children.test.ts` |
 | Tabs show only what has something; `A` widens to every project | `tests/pi/tui/tabs.test.ts`, `tests/pi/tui/filter.test.ts` |
 | A retained worker result is decided by the root parent only | `tests/pi/tool-reconcile.test.ts` (integrate/discard, no commit, child removal, root-only refusal, codemode exposure) |
-| Candidates render as a `Sessions │ candidates` tab (Tab switches only when both exist, five visible rows, task labels), Enter inspects in `/files`, and I/X confirm | `tests/pi/tui/integrations.test.ts`, `tests/pi/delegation-task-label.test.ts` |
+| Candidates render as a `Sessions │ candidates` tab (Tab switches only when both exist, full-height active list, task labels), Enter inspects in `/files`, and I/X confirm | `tests/pi/tui/integrations.test.ts`, `tests/pi/delegation-task-label.test.ts` |
 | ODD reader shows fixed task/spec/log stats, task status markers, origin workspace labels and AND search | `tests/odd-panel/odd-panel.test.ts`, `tests/odd-panel/odd-panel-modules.test.ts` |
 | Resuming a conversation and starting one in another workspace switch the session | `tests/pi/session-switch.test.ts` |
 | The package layout and the purity of the modules | `tests/architecture.test.ts` |

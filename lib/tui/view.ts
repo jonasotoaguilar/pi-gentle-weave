@@ -819,7 +819,7 @@ function sessionColumn(
   const capacity = Math.max(1, bodyRows - lines.length);
   if (candidateTab) {
     const selectedIndex = view.candidateIndex ?? 0;
-    const maxRows = Math.min(5, capacity);
+    const maxRows = capacity;
     const candidateLines = candidates.map((candidate, index) =>
       candidateLine(input, candidate, width, focusInside && selectedIndex === index),
     );

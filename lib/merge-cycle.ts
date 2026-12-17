@@ -30,8 +30,12 @@ import { workspaceFinished } from "./odd/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
-/** How long one project's check is reused before another session may run it again. */
-const TTL_MS = 5_000;
+/**
+ * How long one project's non-forced check is reused: five minutes, matching common editor
+ * auto-fetch cadence (VS Code defaults to 3 minutes, IntelliJ to 20, auto-fetch plugins to 5).
+ * Session start and a bash merge result force the cycle and ignore this window.
+ */
+const TTL_MS = 5 * 60_000;
 
 /** How many read-only git probes may run at once against one project. */
 const PROBE_CONCURRENCY = 4;
