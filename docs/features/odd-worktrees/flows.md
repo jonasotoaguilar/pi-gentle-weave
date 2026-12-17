@@ -8,7 +8,7 @@ sources:
   - lib/merge-cycle.ts
   - lib/restore.ts
   - lib/lifecycle/restore.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

@@ -6,7 +6,7 @@ sources:
   - lib/api.ts
   - lib/bootstrap.ts
   - extensions/**
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

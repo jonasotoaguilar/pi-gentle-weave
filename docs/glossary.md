@@ -7,7 +7,7 @@ sources:
   - lib/odd/tags.ts
   - lib/cleanup/workspaces.ts
   - lib/merge-cycle.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 
@@ -17,7 +17,7 @@ status: current
 |---|---|---|---|
 | Primary checkout | The repository's protected main checkout. Write-family tools are blocked there, and sessions started there stay unbound until an ODD write creates a routed workspace. | A root workspace worktree | `lib/guard.ts`, `lib/odd-route.ts`, `extensions/pi-workspaces.ts` |
 | Root workspace | Persistent managed Git worktree with `kind: "root"` (manual, ODD, adopted, or external provenance). Lives under `<parent>/.pi-worktrees/<project>/<slug>-<short-id>`. | Worker child worktree | `lib/lifecycle/create.ts`, `lib/naming/layout.ts`, `lib/types.ts` |
-| Worker child worktree (candidate) | Temporary isolated worktree for a worker delegation (`kind: "worker"`), laid out under `<parent>/.pi-worktrees/<project>/.workers/<id>`. Retained as a candidate while its integration is undecided. | Root workspace; Verify worktree | `lib/lifecycle/sub-workspace.ts`, `lib/delegation.ts`, `lib/cleanup/children.ts` |
+| Worker child worktree (candidate) | Temporary isolated worktree for a worker delegation (`kind: "worker"`), laid out under `<parent>/.pi-worktrees/<project>/.workers/<id>`. Retained as a candidate while its integration is undecided; never registered as a Gentle Shell session worktree so unapproved edits stay out of shell changes. | Root workspace; Verify worktree | `lib/lifecycle/sub-workspace.ts`, `lib/delegation.ts`, `lib/cleanup/children.ts` |
 | Verify worktree | A retained `kind: "verify"` child recorded by the registry/delegation adapter. The current default role policy leaves verify launches untouched (`rolePolicies.verify: "untouched"`), so the plugin creates no new verify worktree by default. | Worker child worktree | `lib/config.ts`, `lib/roles/policy.ts`, `lib/cleanup/children.ts` |
 | ODD | A feature document under `odd/tasks/<name>.md` with `# Title`, `## Specs` bullets, a `## Tasks` table, and optionally `## Log`. | The workspace that owns the ODD | `lib/odd/parse.ts`, `lib/odd/paths.ts` |
 | ODD worktree | Root workspace created or reused for a specific ODD (`primaryOdd`/`associatedOdds`/`activeOdd` metadata in the workspace record). | The ODD document itself | `lib/lifecycle/odd-workspace.ts`, `lib/odd/completion.ts` |

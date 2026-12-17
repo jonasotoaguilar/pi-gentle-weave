@@ -7,7 +7,7 @@ sources:
   - lib/delegation.ts
   - lib/guard.ts
   - lib/tool-reconcile.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

@@ -7,7 +7,7 @@ sources:
   - extensions/odd.ts
   - lib/commands.ts
   - lib/manager.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

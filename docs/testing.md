@@ -5,7 +5,7 @@ sources:
   - tests/**
   - package.json
   - vitest.config.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 
