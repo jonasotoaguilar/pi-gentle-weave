@@ -57,7 +57,7 @@ import {
   livenessReasons,
   resolveDelegationParent,
 } from "./lifecycle/index.ts";
-import { type OddWriteHostPort, registerWorktreeTarget } from "./odd-route.ts";
+import type { OddWriteHostPort } from "./odd-route.ts";
 import { discardChangeset, retainWorkerResult } from "./reconcile/index.ts";
 import {
   acquireParentLock,
@@ -1351,7 +1351,6 @@ export async function interceptDelegation(
   const prepareReasons: string[] = [];
   const preparedEntries: LaunchArgs[] = [];
   const createdDelegationIds: DelegationId[] = [];
-  const preparedChildWorkspaceIds: WorkspaceId[] = [];
   const backgroundPaths: string[] = [];
   for (const { entry, decision } of decisions) {
     let preparedEntry = entry;
@@ -1383,7 +1382,6 @@ export async function interceptDelegation(
             workspaceId: decision.child.id,
             parentWorkspaceId: decision.parentWorkspaceId,
           });
-          preparedChildWorkspaceIds.push(decision.child.id);
           if (isBackgroundEntry(entry)) backgroundPaths.push(decision.child.path);
         } catch (error) {
           prepareReasons.push(error instanceof Error ? error.message : String(error));
@@ -1468,7 +1466,6 @@ export async function interceptDelegation(
         parentWorkspaceId: parent.id,
         ...(parent.kind === "root" ? {} : { nested: true }),
       });
-      preparedChildWorkspaceIds.push(prepared.workspaceId);
       if (isBackgroundEntry(entry)) {
         const childPath =
           prepared.workspaceRoot ?? registry.workspaces.get(prepared.workspaceId)?.path ?? null;
@@ -1515,20 +1512,10 @@ export async function interceptDelegation(
       return { block: true, reason: [...reasons, ...refusedContinuations].join("; ") };
     }
     applyLaunchInput(input.toolInput, result.input);
-    if (input.host !== undefined) {
-      const cwd =
-        input.sessionCwd ??
-        state.repository?.primaryPath ??
-        (state.binding.kind === "managed" ? state.binding.workspace.path : undefined);
-      if (cwd !== undefined) {
-        for (const id of preparedChildWorkspaceIds) {
-          const workspace = registry.workspaces.get(id);
-          if (workspace !== null && workspace.kind !== "root") {
-            registerWorktreeTarget(state, input.host, cwd, workspace);
-          }
-        }
-      }
-    }
+    // Worker/verify child worktrees are candidates, not session worktrees: they are deliberately
+    // NOT appended to Gentle Shell's session-worktree registry, so their unapproved edits never
+    // surface in the shell's ordinary changes surface. They are reviewed from the /workspace
+    // candidate viewer and decided with candidate_changes (or the panel's I/X).
     if (
       input.toolCallId !== undefined &&
       input.toolCallId !== "" &&

@@ -131,14 +131,11 @@ describe("verify stays untouched", () => {
     expect(children).toHaveLength(1);
     expect(children[0]?.kind).toBe("worker");
     expect(workerInput.workspace_root).toBe(children[0]?.path);
-    // The isolated worker worktree is registered with Gentle Shell for this session.
-    expect(pi.entries).toContainEqual({
+    // Candidate worker worktrees are NOT registered with Gentle Shell's session-worktree registry,
+    // so their unapproved changes never appear in the shell's ordinary changes surface.
+    expect(pi.entries).not.toContainEqual({
       type: "gentle-pi.session-worktree/v1",
       data: { sessionId: "session-1", root: children[0]?.path, evidence: "pi-workspaces" },
-    });
-    expect(pi.emitted).toContainEqual({
-      name: "gentle-pi:session-worktree-changed",
-      data: { sessionId: "session-1" },
     });
   });
 

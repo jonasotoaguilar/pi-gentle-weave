@@ -36,6 +36,7 @@ sequenceDiagram
         L->>G: git worktree add + provisioning
         L->>L: register child + delegation row (queued) + base snapshot
         D-->>E: rewritten input with child workspace_root (delegationId/plan)
+        Note over D,P: Child remains a candidate only; no session-worktree registration in Gentle Shell
         E-->>P: allow tool with rewritten input
         P-->>E: tool_result (native task id or admission rejection)
         alt admitted

@@ -67,6 +67,10 @@ flowchart TB
   confirmation summary.
 - Panel actions do not require the current session to be bound to a root workspace; core/tool
   authorization still governs `candidate_changes`.
+- Worker child worktrees are **not** registered with Gentle Shell's session-worktree registry
+  (no `gentle-pi.session-worktree/v1` entry for candidate children), so unapproved candidate edits
+  never surface in the shell's ordinary changes view; they are reviewed only through `/workspace`
+  candidate rows and decided with `candidate_changes` or the panel `I`/`X` actions.
 - Integrating never commits, never stages unrelated parent changes; on conflict/failure child and
   retained changeset stay for inspection.
 
