@@ -97,6 +97,10 @@ export function fakeActions(
       calls.push(`deleteSession:${id}`);
       return pick("deleteSession");
     },
+    async inspectCandidate(id, childPath) {
+      calls.push(`inspectCandidate:${id}:${childPath}`);
+      return pick("inspectCandidate");
+    },
     async inspectIntegration(id) {
       calls.push(`inspectIntegration:${id}`);
       return pick("inspectIntegration");

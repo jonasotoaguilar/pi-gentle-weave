@@ -28,6 +28,7 @@ export type WorkspaceManagerOutcome =
   | { kind: "closed" }
   | { kind: "unavailable"; reason: string }
   | { kind: "odd"; oddPath: string }
+  | { kind: "files"; path: string }
   | { kind: "switch"; request: ManagerSwitchRequest };
 
 /** The manager contract the command uses. */
@@ -91,6 +92,7 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
 
       let request: ManagerSwitchRequest | null = null;
       let oddToOpen: string | null = null;
+      let filesToOpen: string | null = null;
       const actions = createManagerActions(state, {
         resume: (sessionFile, label) => {
           request = { kind: "resume", sessionFile, label };
@@ -100,6 +102,9 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
         },
         openOdd: (oddPath) => {
           oddToOpen = oddPath;
+        },
+        openFiles: (childPath) => {
+          filesToOpen = childPath;
         },
         canSwitch: () => (ctx as { isIdle?: () => boolean }).isIdle?.() !== false,
       });
@@ -137,6 +142,7 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
       }
       // The overlay is gone now, so the caller can replace the session safely.
       if (request !== null) return { kind: "switch", request };
+      if (filesToOpen !== null) return { kind: "files", path: filesToOpen };
       if (oddToOpen !== null) return { kind: "odd", oddPath: oddToOpen };
       return { kind: "closed" };
     },

@@ -24,6 +24,7 @@ import type {
   ManagerStatus,
   ManagerTheme,
   ManagerViewState,
+  PendingIntegrationRow,
   SessionRow,
   WorkspaceRow,
   WorkspaceTagFilter,
@@ -449,19 +450,22 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
   rows += shownOdds * 2; // ODD path + tasks row for each shown ODD
   if (workspace.odds.length > shownOdds) rows += 1;
   rows += 1; // branch
-  if (workspace.lease !== null) rows += 1;
   rows += 1; // activity
   rows += 1; // path
   if (workspace.pendingMove !== null) rows += 1;
-  if ((workspace.delegationCount ?? 0) > 0) rows += 1;
   rows += 1; // Sessions heading
   return rows;
 }
 
 /** Rows the conversation list shows: every body row the facts leave under them (S8/C5). */
-export const sessionWindow = (viewport: number, workspace?: WorkspaceRow | null): number => {
+export const sessionWindow = (
+  viewport: number,
+  workspace?: WorkspaceRow | null,
+  candidateCount = 0,
+): number => {
   if (workspace === undefined || workspace === null) return Math.max(1, viewport - 1);
-  return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace));
+  const candidates = candidateCount > 0 ? 1 + candidateCount : 0;
+  return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace) - candidates);
 };
 
 const paint = (theme: ManagerTheme, role: Role, text: string): string => theme.fg(role, text);
@@ -547,6 +551,16 @@ function headerLine(
     tagText;
   const leave = keyCap(theme, "esc");
   const leaveWidth = visibleWidth(leave);
+  if (input.notice !== null && input.notice !== undefined) {
+    // Feedback is a transient status, not another body row: it lives on the header line so it can
+    // never push the legend down or grow the panel while it is on screen.
+    const tone = input.notice.ok ? "success" : "warning";
+    const text = paint(theme, tone, input.notice.message);
+    const room = width - leaveWidth - 1;
+    if (room < 4) return clip(text, width);
+    const clipped = truncateToWidth(text, room, "…");
+    return `${clipped}${" ".repeat(Math.max(1, room - visibleWidth(clipped)))}${leave}`;
+  }
   const room = width - visibleWidth(left);
   if (room <= leaveWidth + 2) return clip(left, width);
   return `${left}${" ".repeat(room - leaveWidth)}${leave}`;
@@ -719,7 +733,7 @@ function sessionColumn(
   width: number,
   bodyRows: number,
 ): string[] {
-  const { theme, view, now } = input;
+  const { data, theme, view, now } = input;
   const lines: string[] = [];
   if (input.loading === true) {
     // In the panel body, not the footer: the load is about the workspaces the panel shows.
@@ -774,35 +788,17 @@ function sessionColumn(
     }
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
-  if (workspace.lease !== null) {
-    // The holder is named by what it means, not by a raw id: who owns the write and what you can
-    // do about it, in one line.
-    lines.push(
-      paint(
-        theme,
-        "warning",
-        workspace.takeoverIdle === true
-          ? "another session is writing here and looks idle · Enter takes the lease over"
-          : "another session is writing here; writes and archive stay blocked until it finishes",
-      ),
-    );
-  }
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.pendingMove !== null) {
     lines.push(paint(theme, "warning", `pending move: ${workspace.pendingMove}`));
   }
-  // Isolated environments currently generated for this workspace: only the total, right above
-  // Sessions; zero means no line at all.
-  const isolatedCount = workspace.delegationCount ?? 0;
-  if (isolatedCount > 0) {
-    lines.push(fact(theme, "candidates", String(isolatedCount), width));
-  }
 
+  const candidates = candidatesOf(input.data, workspace);
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;
   const sessionCount = workspace.sessions.length === 0 ? null : workspace.sessions.length;
   lines.push(
-    view.pane === "sessions"
+    view.pane === "sessions" && (view.candidateIndex ?? null) === null
       ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(sessionCount ?? ""))}`
       : sectionHeader(theme, "Sessions", sessionCount),
   );
@@ -811,11 +807,18 @@ function sessionColumn(
     workspace.sessions.length === 0
       ? [paint(theme, "dim", "  none yet")]
       : workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width));
-  const capacity = Math.max(1, bodyRows - lines.length);
+  const candidateLines =
+    candidates.length === 0
+      ? []
+      : [
+          sectionHeader(theme, "candidates", candidates.length),
+          ...candidates.map((candidate, index) => candidateLine(input, candidate, index, width)),
+        ];
+  const capacity = Math.max(1, bodyRows - lines.length - candidateLines.length);
   const scrollViewport = sessionLines.length > capacity ? Math.max(1, capacity - 2) : capacity;
   const window = windowWithCapacity(
     sessionLines,
-    view.pane === "sessions"
+    view.pane === "sessions" && (view.candidateIndex ?? null) === null
       ? scrollOffset(input.offsets.sessions, view.sessionIndex, scrollViewport, sessionLines.length)
       : input.offsets.sessions,
     capacity,
@@ -825,7 +828,49 @@ function sessionColumn(
   block.push(...window.lines);
   if (window.below > 0) block.push(paint(theme, "dim", `  ↓ ${window.below} more below`));
 
-  return [...lines, ...block];
+  return [...lines, ...block, ...candidateLines];
+}
+
+/** Pending retained results whose parent is this workspace. */
+function candidatesOf(data: ManagerData, workspace: WorkspaceRow): PendingIntegrationRow[] {
+  return data.integrations.filter((integration) =>
+    integration.parentWorkspaceId !== undefined
+      ? integration.parentWorkspaceId === workspace.id
+      : integration.workspaceName === workspace.displayName,
+  );
+}
+
+/** Short, stable name of one candidate: the child worktree directory, never a repeated role. */
+export function candidateLabel(integration: PendingIntegrationRow): string {
+  const child = integration.childPath;
+  const short = child
+    ? (child
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop() ?? "")
+    : "";
+  return `candidate ${short === "" ? integration.id.slice(0, 8) : short}`;
+}
+
+function candidateLine(
+  input: RenderInput,
+  integration: PendingIntegrationRow,
+  index: number,
+  width: number,
+): string {
+  const { view, theme } = input;
+  const selected = view.pane === "sessions" && (view.candidateIndex ?? null) === index;
+  return listRow(
+    theme,
+    width,
+    {
+      glyph: "○",
+      role: "muted",
+      name: candidateLabel(integration),
+      tail: integration.status === "pending" ? "" : integration.status,
+    },
+    selected,
+  );
 }
 
 function sessionLine(
@@ -860,6 +905,9 @@ function sessionLine(
  */
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
+    if ((view.candidateIndex ?? null) !== null) {
+      return [["Enter inspect", "I integrate", "X discard", "Tab back"].join(" · ")];
+    }
     const selected =
       focused === null || focused.kind === "project"
         ? null
@@ -968,10 +1016,6 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
   }
   for (const bar of actionLegend(view, focused)) {
     for (const line of wrapHints(bar, input.width)) lines.push(legendRow(theme, line));
-  }
-  const notice = input.notice;
-  if (notice !== null && notice !== undefined) {
-    lines.push(paint(theme, notice.ok ? "success" : "warning", notice.message));
   }
   return lines;
 }

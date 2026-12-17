@@ -56,30 +56,7 @@ describe("panel ODD rows and agent state glyphs", () => {
     expect(rendered).not.toContain("working");
   });
 
-  it("shows the candidates total above Sessions, just the count and no active indicator", () => {
-    const view = harness({
-      data: managerData({
-        workspaces: [
-          workspaceRow({
-            displayName: "panel-fix",
-            delegationCount: 2,
-            odds: [{ path: "odd/tasks/panel-fix.md", progress: "1/2 tasks", source: "current" }],
-          }),
-        ],
-      }),
-    });
-    const rendered = view.render();
-    expect(rendered).not.toContain("delegation");
-    expect(rendered).toMatch(/candidates\s+2(\s|$)/);
-    expect(rendered).not.toMatch(/candidates\s+2 ●/);
-    // Above the Sessions heading and below the ODD line.
-    expect(rendered.indexOf("candidates")).toBeGreaterThan(
-      rendered.indexOf("odd/tasks/panel-fix.md"),
-    );
-    expect(rendered.indexOf("candidates")).toBeLessThan(rendered.indexOf("Sessions"));
-  });
-
-  it("hides the candidates line when the workspace has no isolated worktrees", () => {
+  it("hides the candidates section when the workspace has no candidates", () => {
     const view = harness({
       data: managerData({ workspaces: [workspaceRow({ displayName: "panel-fix" })] }),
     });

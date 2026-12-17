@@ -19,6 +19,7 @@ import type {
   ManagerTheme,
   ManagerViewState,
   Pane,
+  PendingIntegrationRow,
   SessionRow,
 } from "./types.ts";
 import {
@@ -131,7 +132,23 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const sessions = (): readonly SessionRow[] => focusedWorkspace()?.sessions ?? [];
 
+  const candidates = (): readonly PendingIntegrationRow[] => {
+    const workspace = focusedWorkspace();
+    if (workspace === null) return [];
+    return data.integrations.filter((integration) =>
+      integration.parentWorkspaceId !== undefined
+        ? integration.parentWorkspaceId === workspace.id
+        : integration.workspaceName === workspace.displayName,
+    );
+  };
+
   const selectedSession = (): SessionRow | null => sessions()[view.sessionIndex] ?? null;
+
+  const selectedCandidate = (): PendingIntegrationRow | null => {
+    const index = view.candidateIndex ?? null;
+    if (index === null) return null;
+    return candidates()[index] ?? null;
+  };
 
   function changed(): void {
     revision += 1;
@@ -178,6 +195,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     } else if (view.sessionIndex >= sessionCount) {
       view.sessionIndex = sessionCount - 1;
     }
+    const candidateCount = candidates().length;
+    if ((view.candidateIndex ?? null) !== null) {
+      if (candidateCount === 0) view.candidateIndex = null;
+      else if ((view.candidateIndex ?? 0) >= candidateCount)
+        view.candidateIndex = candidateCount - 1;
+    }
   }
 
   function revealWorkspace(): void {
@@ -194,7 +217,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function revealSession(): void {
     // The rendered window reserves up to two rows for its scroll hints, so the offset
     // keeps the selection inside the data rows that remain visible.
-    const visible = Math.max(1, sessionWindow(viewport, focusedWorkspace()) - 2);
+    const visible = Math.max(
+      1,
+      sessionWindow(viewport, focusedWorkspace(), candidates().length) - 2,
+    );
     offsets.sessions = scrollOffset(
       offsets.sessions,
       view.sessionIndex,
@@ -266,6 +292,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     view.expandedProjects = [];
     view.workspaceIndex = 0;
     view.sessionIndex = 0;
+    view.candidateIndex = null;
     offsets.workspaces = 0;
     offsets.sessions = 0;
     if (!view.allProjects || loadedAllProjects) {
@@ -307,6 +334,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   function focusPane(pane: Pane): void {
     view.pane = pane;
+    view.candidateIndex = null;
     changed();
   }
 
@@ -323,12 +351,25 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (count === 0) return;
       view.workspaceIndex = Math.min(Math.max(view.workspaceIndex + delta, 0), count - 1);
       view.sessionIndex = 0;
+      view.candidateIndex = null;
       offsets.sessions = 0;
       revealWorkspace();
     } else {
-      const count = sessions().length;
+      const sessionCount = sessions().length;
+      const candidateCount = candidates().length;
+      const count = sessionCount + candidateCount;
       if (count === 0) return;
-      view.sessionIndex = Math.min(Math.max(view.sessionIndex + delta, 0), count - 1);
+      const current =
+        (view.candidateIndex ?? null) !== null
+          ? sessionCount + (view.candidateIndex ?? 0)
+          : view.sessionIndex;
+      const next = Math.min(Math.max(current + delta, 0), count - 1);
+      if (next < sessionCount) {
+        view.sessionIndex = next;
+        view.candidateIndex = null;
+      } else {
+        view.candidateIndex = next - sessionCount;
+      }
       revealSession();
     }
     changed();
@@ -445,7 +486,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
-      void runAction(() => restore(workspace.id));
+      startConfirm(
+        `Restore workspace ${workspaceLabel(workspace)}? Its worktree is recreated from its kept branch and its sessions become available again.`,
+        () => restore(workspace.id),
+      );
       return;
     }
     if (workspace.takeoverIdle === true) {
@@ -639,8 +683,57 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     });
   }
 
+  function inspectCandidateAction(integration: PendingIntegrationRow): void {
+    const inspect = actions.inspectCandidate;
+    if (inspect === undefined) {
+      say(false, "opening a candidate in /files is unavailable in this host; nothing was changed.");
+      return;
+    }
+    void track(async () => {
+      let result: ActionResult;
+      try {
+        result = await inspect(integration.id, integration.childPath);
+      } catch (error) {
+        result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      setNotice({ ok: result.ok, message: result.message });
+      changed();
+      if (result.ok) options.done();
+    });
+  }
+
+  function confirmCandidate(
+    integration: PendingIntegrationRow,
+    action: "integrate" | "discard",
+  ): void {
+    const decide =
+      action === "integrate" ? actions.integrateIntegration : actions.discardIntegration;
+    void track(async () => {
+      let inspection: ActionResult;
+      try {
+        inspection = await actions.inspectIntegration(integration.id);
+      } catch (error) {
+        inspection = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      if (!inspection.ok) {
+        setNotice({ ok: false, message: inspection.message });
+        return;
+      }
+      const verb =
+        action === "integrate"
+          ? "Integrate this candidate into the parent worktree (nothing is committed)?"
+          : "Discard this candidate for good?";
+      startConfirm(`${inspection.message} ${verb}`, () => decide(integration.id));
+    });
+  }
+
   function sessionsKey(input: string): void {
     if (matchKey(input, "enter") || matchKey(input, "return")) {
+      const candidate = selectedCandidate();
+      if (candidate !== null) {
+        inspectCandidateAction(candidate);
+        return;
+      }
       const session = selectedSession();
       if (session === null) {
         return;
@@ -667,7 +760,19 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       startSwitch(() => actions.resumeSession(session.id));
       return;
     }
+    if (pressedLetter(input, "I")) {
+      const candidate = selectedCandidate();
+      if (candidate !== null) {
+        confirmCandidate(candidate, "integrate");
+      }
+      return;
+    }
     if (pressedLetter(input, "X")) {
+      const candidate = selectedCandidate();
+      if (candidate !== null) {
+        confirmCandidate(candidate, "discard");
+        return;
+      }
       const session = selectedSession();
       if (session === null) {
         return;

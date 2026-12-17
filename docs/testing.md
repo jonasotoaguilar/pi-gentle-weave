@@ -69,7 +69,7 @@ that the behaviour is missing, only that no test proves it.
 | Zero removal of unregistered repositories or unsettled children | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/children.test.ts` |
 | Tabs show only what has something; `A` widens to every project | `tests/pi/tui/tabs.test.ts`, `tests/pi/tui/filter.test.ts` |
 | A retained worker result is decided by the root parent only | `tests/pi/tool-reconcile.test.ts` (integrate/discard, no commit, child removal, root-only refusal, codemode exposure) |
-| The panel never lists pending integration rows and search only filters workspaces | `tests/pi/tui/integrations.test.ts` |
+| Candidates render as a workspace sublist under Sessions, Enter inspects them in `/files`, and I/X confirm | `tests/pi/tui/integrations.test.ts` |
 | Resuming a conversation and starting one in another workspace switch the session | `tests/pi/session-switch.test.ts` |
 | The package layout and the purity of the modules | `tests/architecture.test.ts` |
 | Lossless suspension and reactivation | `tests/core/lifecycle/transitions.test.ts` |

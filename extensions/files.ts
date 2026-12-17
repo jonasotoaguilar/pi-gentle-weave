@@ -648,6 +648,37 @@ async function executeFiles(
       : null;
   const raw = String(rawArgs ?? "").trim();
   if (raw !== "") {
+    const target = path.isAbsolute(raw) ? path.resolve(raw) : null;
+    if (target !== null && fs.existsSync(target)) {
+      if (!ctx?.ui || typeof ctx.ui.custom !== "function") {
+        if (notify) notify(FILES_NO_UI_LINE, "info");
+        return;
+      }
+      const custom = ctx.ui.custom;
+      const cwd = toolCwd(ctx);
+      const checkouts = await filesCheckouts(cwd);
+      const canonical = filesCanonicalPath(target);
+      const mainCanonical = filesCanonicalPath(checkouts.mainRoot);
+      const entry = checkouts.entries.find((item) => filesCanonicalPath(item.path) === canonical);
+      if (canonical !== mainCanonical && entry === undefined) {
+        if (notify) notify(`Unknown option "${raw}". Use /files with no argument.`, "error");
+        return;
+      }
+      const scope: FilesScopeRow =
+        canonical === mainCanonical
+          ? { root: checkouts.mainRoot, kind: "main", label: "main", base: checkouts.mainBranch }
+          : {
+              root: entry?.path ?? target,
+              kind: "worktree",
+              label: filesWorktreeLabel(entry?.path ?? target, entry?.branch),
+              base: checkouts.mainBranch,
+            };
+      const run = filesRunner();
+      const facts = await filesScopeFacts(run, scope);
+      const helpers = await filesTuiHelpers();
+      await mountFilesPicker(ctx, custom, { scope: facts, cwd, helpers, notify });
+      return;
+    }
     if (notify) notify(`Unknown option "${raw}". Use /files with no argument.`, "error");
     return;
   }
@@ -698,6 +729,18 @@ async function executeFiles(
   // The `esc` path closes the step and opens nothing else.
   if (!picked) return;
   await mountFilesPicker(ctx, custom, { scope: picked, cwd, helpers, notify });
+}
+
+/** Open `/files` directly on one worktree path, used by the candidate-inspect action. */
+export async function openFilesAt(target: string, ctx: FilesCommandContext): Promise<void> {
+  const handler = filesCommandHandler;
+  if (handler === null) {
+    if (typeof ctx.ui?.notify === "function") {
+      ctx.ui.notify("files: the picker is unavailable in this host; nothing was opened.", "info");
+    }
+    return;
+  }
+  await handler(target, ctx);
 }
 
 // The handler `/files` registered, kept so the bound shortcut runs the SAME path
