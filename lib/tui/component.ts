@@ -734,10 +734,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (session === null) {
         return;
       }
-      if (session.isCurrent) {
-        say(false, "this is the conversation you are in; nothing to resume.");
-        return;
-      }
       const workspace = focusedWorkspace();
       if (workspace !== null && isClosed(workspace)) {
         say(
@@ -746,15 +742,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
+      // No Enter resume hint means the action is disabled: Enter is a silent no-op, never a
+      // rejection message, when another live session is already active in this worktree.
+      if (workspace !== null && workspaceSessionBusy(workspace)) {
+        return;
+      }
+      if (session.isCurrent) {
+        say(false, "this is the conversation you are in; nothing to resume.");
+        return;
+      }
       if (session.open === true) {
         say(
           false,
           "another Pi has that conversation open; finish it there before resuming it here.",
         );
-        return;
-      }
-      if (workspace !== null && workspaceSessionBusy(workspace)) {
-        say(false, sessionCollisionMessage(workspace));
         return;
       }
       startSwitch(() => actions.resumeSession(session.id));
