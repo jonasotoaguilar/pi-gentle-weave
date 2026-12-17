@@ -66,6 +66,8 @@ export interface WorkspacePlansInput {
   mode: CleanupMode;
   /** Restrict the plan to these workspace ids (managed id or `unmanaged:<path>`). */
   only?: readonly string[] | undefined;
+  /** Canonical worktree directories holding a live Pi session; never removable, even in force. */
+  liveSessionPaths?: readonly string[] | undefined;
 }
 
 function hasUnresolvedReconciliation(registry: Registry, workspace: WorkspaceRecord): boolean {
@@ -119,10 +121,14 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 
   const wanted = input.only === undefined ? null : new Set(input.only);
+  const liveSessions = new Set<string>();
+  for (const path of input.liveSessionPaths ?? []) liveSessions.add(await canonicalPath(path));
   for (const workspace of workspaces) {
     if (wanted !== null && !wanted.has(workspace.id)) continue;
     if (!existsSync(workspace.path)) continue;
-    const reasons = reasonsFor(workspace, input, null);
+    const liveSession =
+      liveSessions.size > 0 && liveSessions.has(await canonicalPath(workspace.path));
+    const reasons = reasonsFor(workspace, input, null, liveSession);
     const loss = await inspectWorkspaceLoss({
       registry: input.registry,
       workspaceId: workspace.id,
@@ -174,6 +180,9 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
       if (path === (await canonicalPath(input.primaryPath))) continue;
       if (wanted !== null && !wanted.has(`unmanaged:${path}`)) continue;
       const reasons: string[] = [];
+      if (liveSessions.size > 0 && liveSessions.has(await canonicalPath(path))) {
+        reasons.push("an open session is working there");
+      }
       let dirty = false;
       let uncommitted: WorkspacePlan["uncommitted"] = null;
       let lines: WorkspacePlan["lines"];
@@ -238,9 +247,11 @@ function reasonsFor(
   workspace: WorkspaceRecord,
   input: WorkspacePlansInput,
   loss: WorkspaceLossReport | null,
+  liveSession = false,
 ): string[] {
   const reasons: string[] = [];
   if (workspace.id === input.currentWorkspaceId) reasons.push("current workspace");
+  if (liveSession) reasons.push("an open session is working there");
   if (leaseAlive(input.registry, workspace.id)) reasons.push("active lease");
   if (workspace.provenance === "external") {
     reasons.push("external worktree (created outside this plugin)");

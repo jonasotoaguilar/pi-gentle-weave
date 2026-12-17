@@ -171,6 +171,7 @@ function loadIntegrations(registry: Registry, repositoryId: string): PendingInte
       id: integration.id,
       status: integration.status,
       role: delegation?.role ?? "worker",
+      taskLabel: delegation?.taskLabel ?? null,
       parentWorkspaceId: parent?.id ?? null,
       workspaceName: parent?.displayName ?? "unknown workspace",
       childPath: child?.path ?? null,

@@ -280,6 +280,42 @@ function isBackgroundEntry(entry: LaunchArgs): boolean {
   return nonEmptyString(entry[MODE_FIELD])?.toLowerCase() === "background";
 }
 
+/** Short candidate name derived from an explicit label or the assigned task prompt. */
+export function delegationTaskLabel(entry: LaunchArgs): string | null {
+  const direct = ["label", "task_label", "title"]
+    .map((key) => nonEmptyString(entry[key]))
+    .find((value) => value !== null);
+  if (direct !== undefined && direct !== null) return cleanTaskLabel(direct);
+  const prompt = nonEmptyString(entry.task) ?? nonEmptyString(entry.prompt);
+  if (prompt === null) return null;
+  const first = prompt
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (first === undefined) return null;
+  const spec =
+    /^Spec:\s*(?:odd\/tasks\/)?([^,\s]+?)(?:\.md)?(?:\s*,\s*([A-Za-z0-9-]+))?(?:\s*,.*)?$/i.exec(
+      first,
+    );
+  if (spec !== null) {
+    const odd = spec[1] ?? "";
+    const task = spec[2] ?? "";
+    const label = [task, odd].filter((part) => part.length > 0).join(" · ");
+    if (label !== "") return cleanTaskLabel(label);
+  }
+  return cleanTaskLabel(first);
+}
+
+function cleanTaskLabel(value: string): string | null {
+  const plain = String(value)
+    .replace(/[`*_#]/g, "")
+    .replace(/^[-*>\s]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain === "") return null;
+  return plain.length > 48 ? `${plain.slice(0, 47).trimEnd()}…` : plain;
+}
+
 /**
  * The worktree a launch without `workspace_root` is born from.
  *
@@ -1338,6 +1374,7 @@ export async function interceptDelegation(
             role: decision.role,
             parentWorkspaceId: decision.parentWorkspaceId,
             launchingSessionId: state.sessionId,
+            taskLabel: delegationTaskLabel(entry),
           });
           createdDelegationIds.push(delegation.id);
           registry.delegations.attachChild(delegation.id, decision.child.id);
@@ -1369,6 +1406,7 @@ export async function interceptDelegation(
         role: decision.role,
         parentWorkspaceId: parent.id,
         launchingSessionId: state.sessionId,
+        taskLabel: delegationTaskLabel(entry),
       });
     } catch (error) {
       prepareReasons.push(error instanceof Error ? error.message : String(error));

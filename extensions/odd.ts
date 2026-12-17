@@ -334,6 +334,102 @@ function oddRegistryWorkspaceForDoc(targetPath) {
   }
 }
 
+/** Registered root workspaces mapped by ODD path: where each document was created and worked. */
+function oddWorkspaceOrigins(mainRoot) {
+  const map = new Map();
+  try {
+    const dbPath = defaultRegistryPath();
+    if (!fs.existsSync(dbPath)) return map;
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          "SELECT w.path, w.display_name, w.primary_odd, w.associated_odds FROM workspaces w JOIN repositories r ON r.id = w.repository_id WHERE r.primary_path = ? AND w.kind = 'root'",
+        )
+        .all(mainRoot);
+      const mainCanonical = path.resolve(mainRoot);
+      for (const row of rows) {
+        const root =
+          typeof row.path === "string" && row.path.length > 0 ? path.resolve(row.path) : "";
+        const named =
+          typeof row.display_name === "string" && row.display_name.length > 0
+            ? row.display_name
+            : path.basename(root);
+        if (named === "") continue;
+        const isMain = root !== "" && root === mainCanonical;
+        const oddPaths = [];
+        try {
+          const primary = row.primary_odd ? JSON.parse(row.primary_odd) : null;
+          if (primary && typeof primary === "object" && typeof primary.path === "string")
+            oddPaths.push(primary.path);
+          else if (typeof primary === "string") oddPaths.push(primary);
+        } catch {
+          // Ignore malformed legacy JSON.
+        }
+        try {
+          const associated = row.associated_odds ? JSON.parse(row.associated_odds) : [];
+          if (Array.isArray(associated)) {
+            for (const item of associated) {
+              if (item && typeof item === "object" && typeof item.path === "string")
+                oddPaths.push(item.path);
+              else if (typeof item === "string") oddPaths.push(item);
+            }
+          }
+        } catch {
+          // Ignore malformed legacy JSON.
+        }
+        for (const oddPath of oddPaths) {
+          const key = String(oddPath).replace(/^\.\//, "").replace(/\\/g, "/");
+          if (key === "") continue;
+          const current = map.get(key);
+          // The worktree that worked the ODD wins over a primary-checkout record.
+          if (current === undefined || (current.isMain && !isMain))
+            map.set(key, { name: named, isMain });
+        }
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    return map;
+  }
+  return map;
+}
+
+function originNameForDoc(mainRoot, origins, doc) {
+  const target = doc && typeof doc === "object" ? (doc.docPath ?? doc.path) : "";
+  if (typeof target === "string" && target.length > 0) {
+    const rel = path.relative(mainRoot, target).split(path.sep).join("/");
+    if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      const found = origins.get(rel);
+      if (found !== undefined) return found.name;
+    }
+  }
+  const name = doc && typeof doc.name === "string" ? doc.name.replace(/\.md$/i, "") : "";
+  if (name.length === 0) return "";
+  const byName = origins.get(`odd/tasks/${name}.md`);
+  return byName === undefined ? "" : byName.name;
+}
+
+function oddWithOrigins(groups) {
+  if (!Array.isArray(groups)) return groups;
+  const mainRoot = oddMainRoot(groups, null);
+  if (typeof mainRoot !== "string" || mainRoot.length === 0) return groups;
+  const origins = oddWorkspaceOrigins(mainRoot);
+  if (origins.size === 0) return groups;
+  return groups.map((group) => {
+    if (!group || typeof group !== "object" || !Array.isArray(group.docs)) return group;
+    return {
+      ...group,
+      docs: group.docs.map((doc) => {
+        if (!doc || typeof doc !== "object") return doc;
+        const origin = originNameForDoc(mainRoot, origins, doc);
+        return origin === "" ? doc : { ...doc, origin };
+      }),
+    };
+  });
+}
+
 /** Read a closed workspace's ODD document from its kept branch blob. */
 async function oddClosedBranchDoc(target, cwd) {
   const workspace = oddRegistryWorkspaceForDoc(target);
@@ -716,8 +812,8 @@ async function executeOdd(rawArgs, ctx) {
   const applyOddLoad = (generation, load) => {
     if (!oddLoadIsLatest(generation)) return;
     if (!load || !Array.isArray(load.groups)) return;
-    liveGroups = load.groups;
-    const labelled = () => oddLabelledGroups(liveGroups) ?? load.groups;
+    liveGroups = oddWithOrigins(load.groups);
+    const labelled = () => oddLabelledGroups(liveGroups) ?? liveGroups;
     if (load.scope === null || load.scope === undefined) {
       if (liveView && typeof liveView.applyGroups === "function") liveView.applyGroups(labelled());
       return;
@@ -1002,6 +1098,27 @@ function registerOddCommand(pi) {
   });
 }
 
+/** Bind `alt+o` to the same command path as `/odd`, no direct overlay duplicate. */
+function bindOddShortcut(pi) {
+  try {
+    if (typeof pi?.registerShortcut !== "function") return;
+    const handler = (...args) => {
+      const ctx = args.length > 0 ? args[args.length - 1] : undefined;
+      try {
+        void executeOdd("", ctx);
+      } catch {
+        // A key never breaks the host.
+      }
+    };
+    pi.registerShortcut("alt+o", {
+      description: "Open the ODD panel: read this checkout's odd documents",
+      handler,
+    });
+  } catch {
+    // The key is a convenience; a host without shortcut support stays silent.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The session pieces and the two observation events (tool_result / message_end).
 // ---------------------------------------------------------------------------
@@ -1028,6 +1145,7 @@ function registerOddEntry(pi) {
   startOddSession(oddSession);
   try {
     registerOddCommand(pi);
+    bindOddShortcut(pi);
     registerOddPieces();
     if (typeof pi?.on !== "function") return;
     pi.on("session_start", (event, ctx) => {

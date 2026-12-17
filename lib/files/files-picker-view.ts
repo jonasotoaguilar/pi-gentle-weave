@@ -2296,9 +2296,15 @@ function createFilesPickerView(options = {}) {
       if (openWholeFileDraft()) repaint();
       return;
     }
-    // space folds the focused group row and never reaches the query; in
-    // the flat `files` order it does nothing at all.
+    // Space is fzf's AND separator while typing a query, so a search can hold
+    // several terms (`README md`). With an empty query it keeps folding the focused
+    // group row; a non-empty query holds every group open, so there is nothing to fold.
     if (keyMatches(data, ["space"])) {
+      if (query.length > 0) {
+        setQuery(`${query} `);
+        repaint();
+        return;
+      }
       if (toggleFocusedGroup()) repaint();
       return;
     }

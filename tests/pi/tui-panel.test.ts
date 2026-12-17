@@ -80,47 +80,40 @@ describe("panel ODD rows and agent state glyphs", () => {
 });
 
 describe("panel legend offers only usable keys", () => {
-  it("offers takeover instead of open on an idle-held row", () => {
+  it("shows open and a compact lease warning icon on a row another session holds", () => {
     const held = workspaceRow({
       id: "ws-held",
       displayName: "held-ws",
       agentState: "idle",
+      lease: "another session",
       leaseOwnerSessionId: "other-session",
       takeoverIdle: true,
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     const rendered = view.render();
-    expect(rendered).toContain("[Enter] take over");
-    expect(rendered).not.toContain("[Enter] open");
+    expect(rendered).toContain("[Enter] open");
+    expect(rendered).not.toContain("[Enter] take over");
+    expect(rendered).toContain("⚠");
+    expect(rendered).not.toContain("another session is writing here");
   });
 });
 
-describe("panel takeover flow", () => {
-  it("confirms before calling the takeover action and does nothing on cancel", async () => {
+describe("panel lease guard", () => {
+  it("blocks opening a workspace another session is working in", async () => {
     const held = workspaceRow({
       id: "ws-held",
       displayName: "held-ws",
       agentState: "idle",
+      lease: "another session",
       leaseOwnerSessionId: "other-session",
       takeoverIdle: true,
     });
-    const actions = fakeActions();
-    actions.takeoverLease = async (id: string) => {
-      actions.calls.push(`takeoverLease:${id}`);
-      return { ok: true, message: "released" };
-    };
-    const view = harness({ data: managerData({ workspaces: [held] }), actions });
-
+    const view = harness({ data: managerData({ workspaces: [held] }) });
     view.input(KEY.enter);
-    expect(view.render()).toContain("Take over");
+    const rendered = view.render();
+    expect(rendered).toContain("another session is already working in workspace held-ws");
+    expect(rendered).toContain("blocked to avoid collisions");
     expect(view.calls).toEqual([]);
-    view.input("n");
-    expect(view.calls).toEqual([]);
-
-    view.input(KEY.enter);
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("takeoverLease:ws-held");
   });
 });
 
@@ -221,5 +214,19 @@ describe("takeover lease action", () => {
     expect(result?.message).toContain("released");
     expect(getLease(ws.id, { dbPath: registry.dbPath })).toBeNull();
     expect(lease.generation).toBeGreaterThan(0);
+  });
+
+  it("hides close for a workspace with a live session and refuses to close it", () => {
+    const busy = workspaceRow({
+      id: "ws-busy",
+      displayName: "busy-ws",
+      open: true,
+    });
+    const view = harness({ data: managerData({ workspaces: [busy] }) });
+    expect(view.render()).not.toContain("[X] close");
+    view.input("X");
+    expect(view.render()).toContain("cannot close workspace busy-ws");
+    expect(view.render()).toContain("a session is working there");
+    expect(view.calls).toEqual([]);
   });
 });

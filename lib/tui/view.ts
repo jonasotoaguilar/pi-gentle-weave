@@ -458,14 +458,9 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
 }
 
 /** Rows the conversation list shows: every body row the facts leave under them (S8/C5). */
-export const sessionWindow = (
-  viewport: number,
-  workspace?: WorkspaceRow | null,
-  candidateCount = 0,
-): number => {
+export const sessionWindow = (viewport: number, workspace?: WorkspaceRow | null): number => {
   if (workspace === undefined || workspace === null) return Math.max(1, viewport - 1);
-  const candidates = candidateCount > 0 ? 1 + candidateCount : 0;
-  return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace) - candidates);
+  return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace));
 };
 
 const paint = (theme: ManagerTheme, role: Role, text: string): string => theme.fg(role, text);
@@ -718,7 +713,8 @@ function tagChips(theme: ManagerTheme, tags: WorkspaceTagState): string {
 
 /** Detail title row: title left, status chips right-aligned; title truncates before chips. */
 function detailTitle(theme: ManagerTheme, workspace: WorkspaceRow, width: number): string {
-  const chips = tagChips(theme, tagsOf(workspace));
+  const leaseMark = workspace.lease !== null ? paint(theme, "warning", " ⚠") : "";
+  const chips = `${tagChips(theme, tagsOf(workspace))}${leaseMark}`;
   const chipsWidth = visibleWidth(chips);
   const title = theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace)));
   const room = Math.max(1, width - chipsWidth - 1);
@@ -796,29 +792,60 @@ function sessionColumn(
 
   const candidates = candidatesOf(input.data, workspace);
   const selectedSessionId = workspace.sessions[view.sessionIndex]?.id ?? null;
-  const sessionCount = workspace.sessions.length === 0 ? null : workspace.sessions.length;
-  lines.push(
-    view.pane === "sessions" && (view.candidateIndex ?? null) === null
-      ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(sessionCount ?? ""))}`
-      : sectionHeader(theme, "Sessions", sessionCount),
-  );
+  const hasSessions = workspace.sessions.length > 0;
+  const hasCandidates = candidates.length > 0;
+  const candidateTab = hasCandidates && ((view.candidateIndex ?? null) !== null || !hasSessions);
+  const focusInside = view.pane === "sessions";
 
-  const sessionLines =
-    workspace.sessions.length === 0
-      ? [paint(theme, "dim", "  none yet")]
-      : workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width));
-  const candidateLines =
-    candidates.length === 0
-      ? []
-      : [
-          sectionHeader(theme, "candidates", candidates.length),
-          ...candidates.map((candidate, index) => candidateLine(input, candidate, index, width)),
-        ];
-  const capacity = Math.max(1, bodyRows - lines.length - candidateLines.length);
+  if (!hasCandidates) {
+    const sessionCount = hasSessions ? workspace.sessions.length : null;
+    lines.push(
+      focusInside
+        ? `${keyCap(theme, "Sessions")}  ${paint(theme, "muted", String(sessionCount ?? ""))}`
+        : sectionHeader(theme, "Sessions", sessionCount),
+    );
+  } else {
+    const sessionLabel = `Sessions (${workspace.sessions.length})`;
+    const candidateLabelText = `candidates (${candidates.length})`;
+    const inactive = paint(theme, focusInside ? "muted" : "dim", sessionLabel);
+    const sessionStyle = focusInside && !candidateTab ? keyCap(theme, sessionLabel) : inactive;
+    const candidateStyle =
+      focusInside && candidateTab
+        ? keyCap(theme, candidateLabelText)
+        : paint(theme, focusInside ? "muted" : "dim", candidateLabelText);
+    lines.push(`${sessionStyle}${paint(theme, "dim", " │ ")}${candidateStyle}`);
+  }
+
+  const capacity = Math.max(1, bodyRows - lines.length);
+  if (candidateTab) {
+    const selectedIndex = view.candidateIndex ?? 0;
+    const maxRows = Math.min(5, capacity);
+    const candidateLines = candidates.map((candidate, index) =>
+      candidateLine(input, candidate, width, focusInside && selectedIndex === index),
+    );
+    const visible = Math.max(1, maxRows - 2);
+    const offset = Math.max(
+      0,
+      Math.min(
+        selectedIndex - Math.floor(visible / 2),
+        Math.max(0, candidateLines.length - maxRows),
+      ),
+    );
+    const window = windowWithCapacity(candidateLines, offset, maxRows);
+    const block: string[] = [];
+    if (window.above > 0) block.push(paint(theme, "dim", `  ↑ ${window.above} more above`));
+    block.push(...window.lines);
+    if (window.below > 0) block.push(paint(theme, "dim", `  ↓ ${window.below} more below`));
+    return [...lines, ...block];
+  }
+
+  const sessionLines = hasSessions
+    ? workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width))
+    : [paint(theme, "dim", "  none yet")];
   const scrollViewport = sessionLines.length > capacity ? Math.max(1, capacity - 2) : capacity;
   const window = windowWithCapacity(
     sessionLines,
-    view.pane === "sessions" && (view.candidateIndex ?? null) === null
+    view.pane === "sessions"
       ? scrollOffset(input.offsets.sessions, view.sessionIndex, scrollViewport, sessionLines.length)
       : input.offsets.sessions,
     capacity,
@@ -828,7 +855,7 @@ function sessionColumn(
   block.push(...window.lines);
   if (window.below > 0) block.push(paint(theme, "dim", `  ↓ ${window.below} more below`));
 
-  return [...lines, ...block, ...candidateLines];
+  return [...lines, ...block];
 }
 
 /** Pending retained results whose parent is this workspace. */
@@ -842,6 +869,8 @@ function candidatesOf(data: ManagerData, workspace: WorkspaceRow): PendingIntegr
 
 /** Short, stable name of one candidate: the child worktree directory, never a repeated role. */
 export function candidateLabel(integration: PendingIntegrationRow): string {
+  const taskLabel = typeof integration.taskLabel === "string" ? integration.taskLabel.trim() : "";
+  if (taskLabel !== "") return taskLabel;
   const child = integration.childPath;
   const short = child
     ? (child
@@ -855,11 +884,10 @@ export function candidateLabel(integration: PendingIntegrationRow): string {
 function candidateLine(
   input: RenderInput,
   integration: PendingIntegrationRow,
-  index: number,
   width: number,
+  selected: boolean,
 ): string {
-  const { view, theme } = input;
-  const selected = view.pane === "sessions" && (view.candidateIndex ?? null) === index;
+  const { theme } = input;
   return listRow(
     theme,
     width,
@@ -903,19 +931,27 @@ function sessionLine(
  * The legend follows focus and stays short: first what the selected row can do, then the few
  * keys that always work. Arrows and Esc are not listed; the tab strip shows its own arrows.
  */
-export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
+export function actionLegend(
+  view: ManagerViewState,
+  focused: ManagerEntry | null,
+  candidateCount = 0,
+): string[] {
   if (view.pane === "sessions") {
-    if ((view.candidateIndex ?? null) !== null) {
-      return [["Enter inspect", "I integrate", "X discard", "Tab back"].join(" · ")];
+    const workspace = focused !== null && focused.kind === "managed" ? focused.workspace : null;
+    const sessionCount = workspace !== null ? workspace.sessions.length : 0;
+    const bothTabs = candidateCount > 0 && sessionCount > 0;
+    const candidateTab =
+      candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
+    if (candidateTab) {
+      const switchHint = bothTabs ? "Tab sessions" : "Tab back";
+      return [["Enter inspect", "I integrate", "X discard", switchHint].join(" · ")];
     }
-    const selected =
-      focused === null || focused.kind === "project"
-        ? null
-        : (focused.workspace.sessions[view.sessionIndex] ?? null);
+    const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const resume = usable ? ["Enter resume"] : [];
     const remove = usable ? ["X delete"] : [];
-    return [[...resume, ...remove, "Tab back"].join(" · ")];
+    const switchHint = bothTabs ? "Tab candidates" : "Tab back";
+    return [[...resume, ...remove, switchHint].join(" · ")];
   }
   const general = [
     `F filter: ${view.tagFilter ?? "active"}`,
@@ -937,12 +973,11 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
     if (tagsOf(workspace).close || workspace.closed === true) {
       return ["Enter restore", ...oddHint, "X close"];
     }
+    const liveSession =
+      workspace.isCurrent === true || workspace.open === true || workspace.lease !== null;
     // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
-    return [
-      workspace.takeoverIdle === true ? "Enter take over" : "Enter open",
-      ...oddHint,
-      "X close",
-    ];
+    // A workspace with a session working there never offers close.
+    return ["Enter open", ...oddHint, ...(liveSession ? [] : ["X close"])];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }
@@ -1014,7 +1049,11 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
     return lines;
   }
-  for (const bar of actionLegend(view, focused)) {
+  const candidateCount =
+    focused !== null && focused.kind === "managed"
+      ? candidatesOf(input.data, focused.workspace).length
+      : 0;
+  for (const bar of actionLegend(view, focused, candidateCount)) {
     for (const line of wrapHints(bar, input.width)) lines.push(legendRow(theme, line));
   }
   return lines;

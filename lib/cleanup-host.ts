@@ -30,6 +30,7 @@ export interface CleanupRequest {
   registry: Registry;
   config: WorkspaceConfig;
   currentWorkspaceId?: WorkspaceId | null;
+  liveSessionPaths?: readonly string[] | undefined;
 }
 
 export interface CleanupEngine {
@@ -49,6 +50,7 @@ const cleanupEngine: CleanupEngine = {
       registry: request.registry,
       config: request.config,
       currentWorkspaceId: request.currentWorkspaceId ?? null,
+      liveSessionPaths: request.liveSessionPaths,
     });
   },
   async execute(request, preview) {
@@ -58,6 +60,7 @@ const cleanupEngine: CleanupEngine = {
       registry: request.registry,
       config: request.config,
       currentWorkspaceId: request.currentWorkspaceId ?? null,
+      liveSessionPaths: request.liveSessionPaths,
     });
   },
 };

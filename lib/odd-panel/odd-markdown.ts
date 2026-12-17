@@ -138,6 +138,8 @@ function styleOf(ctx, style, word) {
   if (style === "code") return ctx.paint("accent", ctx.paint("dim", word));
   if (style === "dim") return ctx.paint("dim", word);
   if (style === "bold") return ctx.emphasis(ctx.paint("text", word));
+  if (style === "success" || style === "warning" || style === "error" || style === "muted")
+    return ctx.paint(style, word);
   return ctx.paint("text", word);
 }
 
@@ -296,11 +298,39 @@ function isTableStart(raw, index) {
   return TABLE_RULE.test(TABLE_ROW.exec(rule)[1]);
 }
 
-function renderTableRow(ctx, line, width) {
+function tableCells(line) {
   const inner = String(line).trim().replace(/^\|/, "").replace(/\|$/, "");
-  const cells = inner.split("|").map((cell) => cell.trim());
-  const text = cells.join(" | ");
-  return wrapWords(ctx, wordsOf(ctx, text), width);
+  return inner.split("|").map((cell) => cell.trim());
+}
+
+function isDoneStatus(status) {
+  const raw = String(status ?? "").trim();
+  const normalized = raw.toLowerCase();
+  if (normalized.includes("✅")) return true;
+  const plain = normalized.replace(/[`*_"']/g, "").trim();
+  if (
+    plain === "done" ||
+    plain === "[x]" ||
+    plain.startsWith("done ") ||
+    plain.startsWith("done-") ||
+    plain.startsWith("done,")
+  )
+    return true;
+  if (/^(todo|pending|open|planned|blocked|wip|in progress|-|—|–)?$/.test(plain)) return false;
+  return /^[0-9a-f]{4,}(?:\s*,\s*[0-9a-f]{4,})*$/i.test(raw);
+}
+
+function renderTableRow(ctx, line, width, decor) {
+  const text = tableCells(line).join(" | ");
+  const prefix = decor && decor.marker ? `${decor.marker} ` : "";
+  const words = wordsOf(ctx, `${prefix}${text}`);
+  if (decor && decor.tone) {
+    for (const word of words) {
+      word.style = decor.tone;
+      word.painted = styleOf(ctx, decor.tone, word.word);
+    }
+  }
+  return wrapWords(ctx, words, width);
 }
 
 // Blank-line policy: one separator between blocks, none at the start or
@@ -317,6 +347,7 @@ function renderOddMarkdown(text: any, options: any = undefined) {
   const raw = source.split("\n");
   const lines = [];
   let index = 0;
+  let section = "";
   while (index < raw.length) {
     const line = raw[index];
     if (line.trim().length === 0) {
@@ -343,6 +374,7 @@ function renderOddMarkdown(text: any, options: any = undefined) {
     if (heading) {
       const level = heading[1].length;
       const label = heading[2];
+      if (level <= 2) section = String(label).trim().toLowerCase();
       const mark = level === 1 ? "▌ " : level === 2 ? "▌ " : level === 3 ? "  ▪ " : "    · ";
       const role =
         level === 1
@@ -381,9 +413,34 @@ function renderOddMarkdown(text: any, options: any = undefined) {
         rows.push(raw[cursor]);
         cursor += 1;
       }
+      let headerCells = null;
       for (const row of rows) {
         const separator = TABLE_RULE.test(TABLE_ROW.exec(row)[1]);
         if (separator) continue;
+        const cells = tableCells(row);
+        if (headerCells === null) {
+          headerCells = cells;
+          lines.push(...renderTableRow(ctx, row, width));
+          continue;
+        }
+        if (section === "tasks") {
+          const idIndex = headerCells.findIndex((cell) => cell.toLowerCase() === "id");
+          const statusIndex = headerCells.findIndex((cell) =>
+            ["status", "commit"].includes(cell.toLowerCase()),
+          );
+          const id = idIndex < 0 ? "" : (cells[idIndex] ?? "");
+          const status = statusIndex < 0 ? null : (cells[statusIndex] ?? "");
+          if (id !== "" && status !== null) {
+            const done = isDoneStatus(status);
+            lines.push(
+              ...renderTableRow(ctx, row, width, {
+                marker: done ? "✓" : "○",
+                tone: done ? "success" : "warning",
+              }),
+            );
+            continue;
+          }
+        }
         lines.push(...renderTableRow(ctx, row, width));
       }
       index = cursor;

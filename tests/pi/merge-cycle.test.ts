@@ -273,4 +273,35 @@ describe("merge cycle", () => {
     expect(existsSync(workspace.path)).toBe(true);
     expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(headBefore);
   });
+
+  it("forces a fetch and merge cycle at session start and after a bash merge tool result", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycle: async (input) => {
+        calls.push({ ...input });
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+    calls.length = 0;
+
+    await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: "bash-merge",
+        input: { command: "gh pr merge 29 --merge" },
+        content: [{ type: "text", text: "merged" }],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+  });
 });

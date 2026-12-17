@@ -144,10 +144,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const selectedSession = (): SessionRow | null => sessions()[view.sessionIndex] ?? null;
 
+  const candidatesActive = (): boolean =>
+    candidates().length > 0 && ((view.candidateIndex ?? null) !== null || sessions().length === 0);
+
   const selectedCandidate = (): PendingIntegrationRow | null => {
-    const index = view.candidateIndex ?? null;
-    if (index === null) return null;
-    return candidates()[index] ?? null;
+    if (!candidatesActive()) return null;
+    return candidates()[view.candidateIndex ?? 0] ?? null;
   };
 
   function changed(): void {
@@ -217,10 +219,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   function revealSession(): void {
     // The rendered window reserves up to two rows for its scroll hints, so the offset
     // keeps the selection inside the data rows that remain visible.
-    const visible = Math.max(
-      1,
-      sessionWindow(viewport, focusedWorkspace(), candidates().length) - 2,
-    );
+    const visible = Math.max(1, sessionWindow(viewport, focusedWorkspace()) - 2);
     offsets.sessions = scrollOffset(
       offsets.sessions,
       view.sessionIndex,
@@ -354,22 +353,15 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       view.candidateIndex = null;
       offsets.sessions = 0;
       revealWorkspace();
-    } else {
-      const sessionCount = sessions().length;
-      const candidateCount = candidates().length;
-      const count = sessionCount + candidateCount;
+    } else if (candidatesActive()) {
+      const count = candidates().length;
       if (count === 0) return;
-      const current =
-        (view.candidateIndex ?? null) !== null
-          ? sessionCount + (view.candidateIndex ?? 0)
-          : view.sessionIndex;
-      const next = Math.min(Math.max(current + delta, 0), count - 1);
-      if (next < sessionCount) {
-        view.sessionIndex = next;
-        view.candidateIndex = null;
-      } else {
-        view.candidateIndex = next - sessionCount;
-      }
+      const current = view.candidateIndex ?? 0;
+      view.candidateIndex = Math.min(Math.max(current + delta, 0), count - 1);
+    } else {
+      const count = sessions().length;
+      if (count === 0) return;
+      view.sessionIndex = Math.min(Math.max(view.sessionIndex + delta, 0), count - 1);
       revealSession();
     }
     changed();
@@ -492,17 +484,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       );
       return;
     }
-    if (workspace.takeoverIdle === true) {
-      const takeover = actions.takeoverLease;
-      startConfirm(
-        `Take over ${workspaceLabel(workspace)}? Session ${workspace.leaseOwnerSessionId ?? "another session"} holds its writer lease and reports idle.`,
-        () =>
-          takeover === undefined
-            ? Promise.resolve({
-                ok: false,
-                message: "pi-workspaces: lease takeover is unavailable in this host.",
-              })
-            : takeover(workspace.id),
+    if (workspace.lease !== null) {
+      say(
+        false,
+        `pi-workspaces: another session is already working in workspace ${workspaceLabel(workspace)}; opening another conversation there is blocked to avoid collisions. Close that session first.`,
       );
       return;
     }
@@ -523,6 +508,13 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     }
     if (workspace.closed === true || tagsOf(workspace).close) {
       say(false, "that worktree is already closed; press Enter on its row to restore it.");
+      return;
+    }
+    if (workspace.isCurrent === true || workspace.open === true || workspace.lease !== null) {
+      say(
+        false,
+        `pi-workspaces: cannot close workspace ${workspaceLabel(workspace)}: a session is working there; close that session first.`,
+      );
       return;
     }
     const target = workspace.unmanaged === true ? workspace.id : workspace.id;
@@ -573,6 +565,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       if (epoch !== dialogEpoch) return;
       if (!preview.ok) {
         setNotice({ ok: false, message: preview.message });
+        return;
+      }
+      if (/nothing to (?:remove|clean)/i.test(preview.message)) {
+        setNotice({ ok: true, message: preview.message });
         return;
       }
       const token = preview.token;
@@ -855,7 +851,16 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       return;
     }
     if (matchKey(input, "tab")) {
-      focusPane(view.pane === "workspaces" ? "sessions" : "workspaces");
+      if (view.pane === "workspaces") {
+        focusPane("sessions");
+        return;
+      }
+      if (sessions().length > 0 && candidates().length > 0) {
+        view.candidateIndex = (view.candidateIndex ?? null) === null ? 0 : null;
+        changed();
+        return;
+      }
+      focusPane("workspaces");
       return;
     }
     // The arrows follow the columns: right enters the conversations, left goes back. Tab does the

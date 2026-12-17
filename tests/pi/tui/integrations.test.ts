@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { harness, managerData, workspaceRow } from "./helpers.ts";
+import { harness, managerData, sessionRow, workspaceRow } from "./helpers.ts";
 
 const WORKSPACE = workspaceRow({
   id: "ws-parent",
@@ -84,5 +84,62 @@ describe("candidates are a sublist of their workspace detail", () => {
     discard.input("\r");
     await discard.settle();
     expect(discard.calls).toContain("discardIntegration:pi-1");
+  });
+
+  it("uses the recorded task label as the candidate name and hides worker noise", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [WORKSPACE],
+        integrations: [{ ...PENDING, taskLabel: "Probe refactor" }],
+      }),
+      initial: { candidateIndex: 0 },
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("Probe refactor");
+    expect(rendered).not.toContain("· worker");
+  });
+
+  it("switches between Sessions and candidates with Tab only when both exist", () => {
+    const withBoth = workspaceRow({
+      id: "ws-parent",
+      displayName: "parent-work",
+      sessions: [sessionRow({ id: "s-1", name: "first conversation" })],
+    });
+    const view = harness({
+      data: managerData({ workspaces: [withBoth], integrations: [PENDING] }),
+    });
+    const tabs = view.render();
+    expect(tabs).toContain("Sessions (1)");
+    expect(tabs).toContain("candidates (1)");
+    expect(tabs).toContain("first conversation");
+    expect(tabs).not.toContain("candidate 99da");
+
+    view.input("\t");
+    const focused = view.render();
+    expect(focused).toContain("[Tab] candidates");
+    expect(focused).toContain("first conversation");
+
+    view.input("\t");
+    const candidates = view.render();
+    expect(candidates).toContain("[Tab] sessions");
+    expect(candidates).toContain("candidate 99da");
+    expect(candidates).not.toContain("first conversation");
+  });
+
+  it("shows at most five candidate rows before scrolling", () => {
+    const many = Array.from({ length: 7 }, (_, index) => ({
+      ...PENDING,
+      id: `pi-${index + 1}`,
+      taskLabel: `Task ${index + 1}`,
+      childPath: `/tmp/.workers/c${index + 1}`,
+    }));
+    const view = harness({
+      data: managerData({ workspaces: [WORKSPACE], integrations: many }),
+      initial: { candidateIndex: 0 },
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("Task 1");
+    expect(rendered).not.toContain("Task 6");
+    expect(rendered).toContain("more below");
   });
 });

@@ -71,6 +71,9 @@ describe("registry migrations", () => {
     if (columns.some((column) => column.name === "launching_session_id")) {
       raw.exec("ALTER TABLE delegations DROP COLUMN launching_session_id");
     }
+    if (columns.some((column) => column.name === "task_label")) {
+      raw.exec("ALTER TABLE delegations DROP COLUMN task_label");
+    }
     const workspaceColumns = raw.prepare("PRAGMA table_info(workspaces)").all() as Array<{
       name: string;
     }>;
@@ -85,13 +88,16 @@ describe("registry migrations", () => {
     expect(must(migrated.workspaces.get("ws-old")).closed).toBe(false);
     const existing = must(migrated.delegations.get("delegation-old"));
     expect(existing.launchingSessionId).toBeNull();
+    expect(existing.taskLabel).toBeNull();
     const created = migrated.delegations.create({
       id: "delegation-new",
       role: "worker",
       parentWorkspaceId: workspace.id,
       launchingSessionId: "session-9",
+      taskLabel: "T2 · odd",
     });
     expect(created.launchingSessionId).toBe("session-9");
+    expect(created.taskLabel).toBe("T2 · odd");
     migrated.close();
   });
 

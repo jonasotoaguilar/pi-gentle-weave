@@ -49,6 +49,51 @@ describe("odd markdown rendering", () => {
     expect(body).toContain("T1 | done");
     expect(body).not.toContain("\u001b");
   });
+
+  it("marks done and pending task rows with distinct roles and TUI-only glyphs", () => {
+    const roles: Array<[string, string]> = [];
+    const lines = renderOddMarkdown(
+      "# Title\n\n## Tasks\n\n| ID | Specs | Work | Route | Status |\n|---|---|---|---|---|\n| T1 | S1 | a | inline | done — commit |\n| T2 | S1 | b | inline | todo |\n",
+      {
+        width: 80,
+        paint: (role: string, text: string) => {
+          roles.push([role, text]);
+          return text;
+        },
+      },
+    );
+    const body = lines.map(stripAnsi).join("\n");
+    expect(body).toContain("✓ T1");
+    expect(body).toContain("○ T2");
+    expect(roles.some(([role, text]) => role === "success" && text.includes("T1"))).toBe(true);
+    expect(roles.some(([role, text]) => role === "warning" && text.includes("T2"))).toBe(true);
+  });
+});
+
+describe("odd listing origin", () => {
+  it("carries a document origin through the listing for the row meta cell", () => {
+    const result = buildListing({
+      groups: [
+        {
+          checkoutName: "main",
+          checkoutRoot: "/repo",
+          isMain: true,
+          docs: [
+            {
+              name: "merged-odd",
+              docPath: "/repo/odd/tasks/merged-odd.md",
+              mtimeMs: 10,
+              origin: "the-worktree",
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      (result as unknown as { groups: Array<{ entries: Array<{ origin?: string }> }> }).groups[0]
+        ?.entries[0]?.origin,
+    ).toBe("the-worktree");
+  });
 });
 
 describe("odd docs discovery", () => {
@@ -257,23 +302,27 @@ describe("odd view loading and reload", () => {
     expect(view.state.index).toBe(0);
   });
 
-  it("reloads through reloadDocs and ignores superseded answers", async () => {
-    let reload: () => unknown = () => ({
-      ok: true,
-      docs: [{ name: "alpha", path: "/repo/odd/tasks/alpha.md" }],
-    });
+  it("matches search terms separated by spaces as AND terms", () => {
+    const docs = [
+      { name: "focus-panel", path: "/repo/odd/tasks/focus-panel.md" },
+      { name: "focus-design-panel", path: "/repo/odd/tasks/focus-design-panel.md" },
+      { name: "unrelated", path: "/repo/odd/tasks/unrelated.md" },
+    ];
     const view = createOddView({
-      docs: [{ name: "alpha", path: "/repo/odd/tasks/alpha.md" }],
+      docs,
       helpers,
       theme,
       rowsAvailable: () => 20,
       requestRender: () => {},
-      loadDoc: () => ({ ok: true, text: "# alpha" }),
-      reloadDocs: () => reload(),
+      loadDoc: () => ({ ok: true, text: "# odd" }),
     });
-    reload = () => RELOAD_SUPERSEDED;
-    view.handleInput("r");
-    expect(view.render(80).join("\n")).not.toContain("reload failed");
+    view.handleInput("t");
+    for (const character of "focus panel") view.handleInput(character);
+    const frame = view.render(100).map(stripAnsi).join("\n");
+    expect(frame).toContain("focus panel");
+    expect(frame).toContain("focus-panel");
+    expect(frame).toContain("focus-design-panel");
+    expect(frame).not.toContain("unrelated");
   });
 });
 

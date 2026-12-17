@@ -206,4 +206,47 @@ describe("cleanup force parity", () => {
     expect(existsSync(external.path)).toBe(true);
     expect(await git(external.path, ["status", "--porcelain"])).toBe("");
   });
+
+  it("skips worktrees with a live session in clean and force cleanup", async () => {
+    const workspace = await fixture.addWorkspace({ displayName: "busy-work" });
+    await dirtyWorkspace(workspace.path);
+
+    for (const mode of ["clean", "force"] as const) {
+      const preview = await previewCleanup({
+        scope: "project",
+        mode,
+        repoPath: fixture.repo,
+        registry: fixture.registry,
+        config: fixture.config,
+        lockDir: fixture.stateDir,
+        liveSessionPaths: [workspace.path],
+      });
+      const plan = preview.groups[0]?.workspaces.find(
+        (entry) => entry.workspaceId === workspace.id,
+      );
+      expect(plan?.removable).toBe(false);
+      expect(plan?.reasons.join(" ")).toContain("open session");
+      expect(preview.totals.workspaces.removable).toBe(0);
+    }
+
+    const forced = await previewCleanup({
+      scope: "project",
+      mode: "force",
+      repoPath: fixture.repo,
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+      liveSessionPaths: [workspace.path],
+    });
+    const summary = await executeCleanup({
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+      plan: forced,
+      mode: "force",
+      liveSessionPaths: [workspace.path],
+    });
+    expect(summary.removedWorkspaces).not.toContain(workspace.id);
+    expect(existsSync(workspace.path)).toBe(true);
+  });
 });

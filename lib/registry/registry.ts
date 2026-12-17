@@ -133,11 +133,14 @@ export interface DelegationInput {
   integrationStatus?: IntegrationStatus;
   /** Pi session that launched the delegation; primary-session reconciliation is tied to it. */
   launchingSessionId?: string | null;
+  /** Short label of the assigned task/prompt, used to name retained candidates. */
+  taskLabel?: string | null;
 }
 
 /** A delegation row including the launching session recorded by the registry migration. */
 export interface RegistryDelegationRecord extends DelegationRecord {
   launchingSessionId: string | null;
+  taskLabel: string | null;
 }
 
 export interface DelegationFilter {
@@ -391,6 +394,7 @@ function mapDelegation(row: Row): RegistryDelegationRecord {
     executionStatus: text(row.execution_status) as ExecutionStatus,
     integrationStatus: text(row.integration_status) as IntegrationStatus,
     launchingSessionId: nullableText(row.launching_session_id),
+    taskLabel: nullableText(row.task_label),
     createdAt: integer(row.created_at),
     updatedAt: integer(row.updated_at),
   };
@@ -927,8 +931,8 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         db.prepare(
           `INSERT INTO delegations (id, attempt_id, task_id, role, parent_workspace_id,
              child_workspace_id, base_snapshot_id, execution_status, integration_status,
-             launching_session_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             launching_session_id, task_label, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           input.attemptId ?? newId(),
@@ -940,6 +944,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
           input.executionStatus ?? "queued",
           input.integrationStatus ?? "not_applicable",
           input.launchingSessionId ?? null,
+          input.taskLabel ?? null,
           at,
           at,
         );
