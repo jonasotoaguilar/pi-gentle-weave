@@ -58,7 +58,7 @@ export interface RunMergeCycleInput {
   state: RuntimeState;
   /** Skip the per-project TTL window. */
   force?: boolean;
-  /** Contact the remote (fetch) before comparing. The start check runs without it. */
+  /** Contact the remote (fetch) before comparing; session start and bash merge checks force it. */
   fetch?: boolean;
   now?: () => number;
   /** Injected agent-status entries; production reads the config home. */

@@ -249,4 +249,40 @@ describe("cleanup force parity", () => {
     expect(summary.removedWorkspaces).not.toContain(workspace.id);
     expect(existsSync(workspace.path)).toBe(true);
   });
+
+  it("skips an isolated child with a live session together with its parent even in force", async () => {
+    const { workspace, child } = await lossyWorkspace();
+    const preview = await previewCleanup({
+      scope: "project",
+      mode: "force",
+      repoPath: fixture.repo,
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+      liveSessionPaths: [child.path],
+    });
+    const parentPlan = preview.groups[0]?.workspaces.find(
+      (plan) => plan.workspaceId === workspace.id,
+    );
+    const childPlan = preview.groups[0]?.children.find((plan) => plan.workspaceId === child.id);
+    expect(parentPlan?.removable).toBe(false);
+    expect(parentPlan?.reasons.join(" ")).toContain("isolated child");
+    expect(childPlan?.removable).toBe(false);
+    expect(childPlan?.reasons.join(" ")).toContain("open session");
+    expect(preview.totals.workspaces.removable).toBe(0);
+    expect(preview.totals.subagents.removable).toBe(0);
+
+    const summary = await executeCleanup({
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+      plan: preview,
+      mode: "force",
+      liveSessionPaths: [child.path],
+    });
+    expect(summary.removedWorkspaces).not.toContain(workspace.id);
+    expect(summary.removedSubagents).not.toContain(child.id);
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(existsSync(child.path)).toBe(true);
+  });
 });

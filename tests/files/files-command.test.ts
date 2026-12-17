@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import filesExtension, { type FilesCommandContext } from "../../extensions/files.ts";
+import filesExtension, { type FilesCommandContext, openFilesAt } from "../../extensions/files.ts";
 import { setFilesAgentLoader, setFilesTuiLoader } from "../../lib/extension-support/files-seams.ts";
 import { createHarness } from "../core/git/helpers.ts";
 import {
@@ -84,8 +84,10 @@ describe("/files registration", () => {
       ui: { notify: (text: string, level?: string) => notifications.push([level, text]) },
     };
     await commands.get("files")?.handler("nope", ctx);
+    await commands.get("files")?.handler("/tmp", ctx);
     expect(notifications).toEqual([
       ["error", 'Unknown option "nope". Use /files with no argument.'],
+      ["error", 'Unknown option "/tmp". Use /files with no argument.'],
     ]);
   });
 });
@@ -259,6 +261,22 @@ describe("/files picker annotations and insertion", () => {
     expect(rendered).toContain("› read md");
     expect(rendered).toContain("README.md");
     expect(rendered).not.toContain("a.js");
+    picker.handleInput("\u001b");
+    await running;
+  });
+
+  it("opens a worktree directly through the internal candidate entry point", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    const host = mountHost();
+    const running = openFilesAt(repo, ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length >= 1, "the picker mount");
+    expect(host.mounts).toHaveLength(1);
+    const picker = host.mounts[0]?.component;
+    expect(picker).toBeDefined();
+    if (!picker) return;
+    await waitFor(() => textOf(picker).includes("a.js"), "the listing");
+    expect(textOf(picker)).toContain("README.md");
     picker.handleInput("\u001b");
     await running;
   });

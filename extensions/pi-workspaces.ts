@@ -430,7 +430,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // not even look at the project window.
       if (bashMayHaveMerged(event)) {
         // A merge just ran through bash: fetch now and fast-forward local main immediately instead
-        // of waiting for the 5s project window, so the merged branch is visible right away.
+        // of waiting for the project TTL window, so the merged branch is visible right away.
         const outcome = await runMergeCycle({ state, force: true, fetch: true }).catch(() => null);
         notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
       }

@@ -128,7 +128,16 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
     if (!existsSync(workspace.path)) continue;
     const liveSession =
       liveSessions.size > 0 && liveSessions.has(await canonicalPath(workspace.path));
-    const reasons = reasonsFor(workspace, input, null, liveSession);
+    let liveChild = false;
+    if (!liveSession && liveSessions.size > 0) {
+      for (const child of input.registry.workspaces.list({ parentWorkspaceId: workspace.id })) {
+        if (liveSessions.has(await canonicalPath(child.path))) {
+          liveChild = true;
+          break;
+        }
+      }
+    }
+    const reasons = reasonsFor(workspace, input, null, liveSession, liveChild);
     const loss = await inspectWorkspaceLoss({
       registry: input.registry,
       workspaceId: workspace.id,
@@ -248,10 +257,12 @@ function reasonsFor(
   input: WorkspacePlansInput,
   loss: WorkspaceLossReport | null,
   liveSession = false,
+  liveChild = false,
 ): string[] {
   const reasons: string[] = [];
   if (workspace.id === input.currentWorkspaceId) reasons.push("current workspace");
   if (liveSession) reasons.push("an open session is working there");
+  if (liveChild) reasons.push("an open session is working in an isolated child worktree");
   if (leaseAlive(input.registry, workspace.id)) reasons.push("active lease");
   if (workspace.provenance === "external") {
     reasons.push("external worktree (created outside this plugin)");
