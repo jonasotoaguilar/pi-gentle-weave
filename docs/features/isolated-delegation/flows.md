@@ -8,7 +8,7 @@ sources:
   - lib/tool-reconcile.ts
   - lib/tui/actions.ts
   - lib/lifecycle/child-removal.ts
-verified: 8393983
+verified: 29cfa1e
 status: current
 ---
 

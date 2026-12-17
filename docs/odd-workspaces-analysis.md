@@ -2,10 +2,9 @@
 title: ODD-first workspaces — historical analysis
 owner: TBD
 sources:
-  - docs/features/odd-worktrees/**
   - lib/odd/**
   - lib/lifecycle/odd-workspace.ts
-verified: 8393983
+verified: 29cfa1e
 status: current
 ---
 

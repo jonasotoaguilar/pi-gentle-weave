@@ -11,7 +11,7 @@ sources:
   - lib/commands.ts
   - lib/agent-status.ts
   - README.md
-verified: 8393983
+verified: 29cfa1e
 status: current
 ---
 

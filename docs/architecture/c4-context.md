@@ -8,7 +8,7 @@ sources:
   - extensions/odd.ts
   - lib/registry/schema.ts
   - lib/agent-status.ts
-verified: 8393983
+verified: 29cfa1e
 status: current
 ---
 
