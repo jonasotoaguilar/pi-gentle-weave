@@ -76,13 +76,6 @@ export function loadCleanupEngine(): CleanupEngine {
  * how many delegated worktrees would be removed and what is never touched, because the count is the
  * only thing the confirmation is about.
  */
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
-
 /**
  * The confirmation, short and only with the facts that apply: how many worktrees go, the lines a
  * force removal would discard, how many projects are touched when the scope is every project, and
@@ -109,34 +102,17 @@ export function describePreview(preview: CleanupPreview): string {
   const loss = plans.reduce(
     (sum, plan) => ({
       dirtyFiles: sum.dirtyFiles + (plan.loss?.dirtyFiles ?? plan.dirtyFiles),
-      untrackedFiles: sum.untrackedFiles + (plan.loss?.untrackedFiles ?? plan.untrackedFiles),
       uniqueCommits: sum.uniqueCommits + plan.uniqueCommits,
       isolatedChildren: sum.isolatedChildren + plan.isolatedChildren,
       pendingIntegrations: sum.pendingIntegrations + plan.pendingIntegrations,
     }),
-    {
-      dirtyFiles: 0,
-      untrackedFiles: 0,
-      uniqueCommits: 0,
-      isolatedChildren: 0,
-      pendingIntegrations: 0,
-    },
+    { dirtyFiles: 0, uniqueCommits: 0, isolatedChildren: 0, pendingIntegrations: 0 },
   );
-  const lineCount = workspaces.added + workspaces.removed;
-  const files = loss.dirtyFiles > 0 ? loss.dirtyFiles : workspaces.modified;
   const losses: string[] = [];
-  if (files > 0 || lineCount > 0) {
-    const linePart =
-      lineCount > 0 ? ` (${lineCount} lines: +${workspaces.added} −${workspaces.removed})` : "";
-    const untrackedPart = loss.untrackedFiles > 0 ? `, ${loss.untrackedFiles} untracked` : "";
-    losses.push(
-      `uncommitted changes in ${files} ${files === 1 ? "file" : "files"}${untrackedPart}${linePart}`,
-    );
-  }
+  const files = loss.dirtyFiles > 0 ? loss.dirtyFiles : workspaces.modified;
+  if (files > 0) losses.push(`${files} modified ${files === 1 ? "file" : "files"}`);
   if (loss.uniqueCommits > 0) {
-    losses.push(
-      `${loss.uniqueCommits} unique ${loss.uniqueCommits === 1 ? "commit" : "commits"} (branch kept)`,
-    );
+    losses.push(`${loss.uniqueCommits} unique ${loss.uniqueCommits === 1 ? "commit" : "commits"}`);
   }
   if (loss.isolatedChildren > 0) {
     losses.push(
@@ -148,12 +124,6 @@ export function describePreview(preview: CleanupPreview): string {
       `${loss.pendingIntegrations} pending ${loss.pendingIntegrations === 1 ? "integration" : "integrations"}`,
     );
   }
-  const lossText = losses.length === 0 ? "" : `, losing ${losses.join(", ")}`;
-  const warning =
-    count === 1
-      ? " Closing deletes the worktree and its isolated children; branches are kept."
-      : " Closing deletes these worktrees and their isolated children; branches are kept.";
-  const bytes = workspaces.reclaimableBytes;
-  const space = bytes === undefined || bytes <= 0 ? "" : ` Frees ${formatBytes(bytes)}.`;
-  return `Cleanup: remove ${worktrees}${projects}${lossText}.${warning}${space}`;
+  const lossText = losses.length === 0 ? "" : ` Losing ${losses.join(", ")}.`;
+  return `Remove ${worktrees}${projects}?${lossText} Branches are kept.`;
 }

@@ -173,6 +173,8 @@ export interface ManagerActions {
   openOdd?(oddPath: string, workspace?: WorkspaceRow): Promise<ActionResult>;
   /** Open one candidate's isolated worktree in `/files` to inspect its retained changes. */
   inspectCandidate?(integrationId: string, childPath: string | null): Promise<ActionResult>;
+  /** Open a worktree row directly in `/files` to review its files and changes. */
+  openWorkspaceFiles?(workspace: WorkspaceRow): Promise<ActionResult>;
   /** Switch into a workspace: its latest conversation, or a new one when it has none. */
   resumeSession(sessionId: string): Promise<ActionResult>;
   renameSession(sessionId: string, displayName: string): Promise<ActionResult>;

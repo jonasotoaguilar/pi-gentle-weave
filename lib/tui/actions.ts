@@ -6,9 +6,9 @@
  * does not expose, so they degrade to a readable message instead of pretending to work.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { listAgentStatusEntries } from "../agent-status.ts";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
@@ -105,6 +105,28 @@ function liveSessionPaths(): string[] {
   return [...paths];
 }
 
+/** Whether a fresh living Pi session other than this one is running in the directory. */
+function foreignLiveSessionAt(directory: string, sessionId: string): boolean {
+  let target = directory;
+  try {
+    target = realpathSync(directory);
+  } catch {
+    target = resolve(directory);
+  }
+  for (const entry of listAgentStatusEntries()) {
+    if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    if (entry.sessionId !== null && entry.sessionId === sessionId) continue;
+    let entryPath = entry.cwd;
+    try {
+      entryPath = realpathSync(entry.cwd);
+    } catch {
+      entryPath = resolve(entry.cwd);
+    }
+    if (entryPath === target) return true;
+  }
+  return false;
+}
+
 /**
  * What the panel asks the command to do once its overlay is closed. Session replacement tears down
  * the runtime the overlay is drawn on, so the panel never switches by itself: it records the target
@@ -144,21 +166,11 @@ export function createManagerActions(
     });
   }
 
-  /** The panel decides a retained result from the workspace that owns it, never from a child. */
-  function integrationGuard(): ActionResult | null {
-    if (state.binding.kind === "managed" && state.binding.workspace.kind === "root") return null;
-    return {
-      ok: false,
-      message:
-        "pi-workspaces: integrating or discarding a retained result is the root workspace's decision, and this session is not bound to a managed root workspace.",
-    };
-  }
-
   async function decideIntegration(
     integrationId: string,
     action: "integrate" | "discard",
   ): Promise<ActionResult> {
-    const missing = unavailable() ?? integrationGuard();
+    const missing = unavailable();
     if (missing !== null) return missing;
     if (registry === null) return UNAVAILABLE;
     try {
@@ -333,6 +345,32 @@ export function createManagerActions(
       return { ok: true, message: `opening candidate worktree ${childPath} in /files.` };
     },
 
+    async openWorkspaceFiles(workspace) {
+      const missing = unavailable();
+      if (missing !== null) return missing;
+      if (workspace.closed === true) {
+        return {
+          ok: false,
+          message: `pi-workspaces: workspace ${workspace.displayName} is closed; its path was removed, so nothing can be reviewed in /files.`,
+        };
+      }
+      if (!existsSync(workspace.path)) {
+        return {
+          ok: false,
+          message: `pi-workspaces: worktree ${workspace.path} is no longer on disk; nothing can be reviewed in /files.`,
+        };
+      }
+      if (controls?.openFiles === undefined) {
+        return {
+          ok: false,
+          message:
+            "pi-workspaces: opening a worktree in /files is unavailable in this host; nothing was changed.",
+        };
+      }
+      controls.openFiles(workspace.path);
+      return { ok: true, message: `opening worktree ${workspace.path} in /files.` };
+    },
+
     async resumeSession(sessionId) {
       const missing = unavailable();
       if (missing !== null) return missing;
@@ -372,6 +410,14 @@ export function createManagerActions(
           } catch {
             // A stale lease left behind never blocks opening a conversation.
           }
+        }
+        const boundHere =
+          state.binding.kind === "managed" && state.binding.workspace.id === associated.id;
+        if (!boundHere && foreignLiveSessionAt(associated.path, state.sessionId)) {
+          return {
+            ok: false,
+            message: `pi-workspaces: another session is already working in workspace ${associated.displayName}; opening another conversation there is blocked to avoid collisions. Close that session first.`,
+          };
         }
       }
       if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };

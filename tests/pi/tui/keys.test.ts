@@ -100,35 +100,48 @@ describe("/workspace manager key bindings", () => {
     expect(view.calls).toEqual([]);
   });
 
-  it("Enter on the primary checkout row reads its conversations instead of mutating them", async () => {
+  it("Enter on the primary checkout row opens its worktree in /files, like every worktree row", async () => {
     const view = harness({ data: managerData({ workspaces: [PRIMARY, WORKSPACE] }) });
-
     expect(view.calls).toEqual([]);
-
     view.input(KEY.enter);
-    expect(view.state().pane).toBe("sessions");
-    expect(view.render()).toContain("before the plugin");
+    await view.settle();
+    expect(view.calls).toContain("openWorkspaceFiles:primary:repo:/repo");
+    expect(view.closed()).toBe(true);
   });
 
-  it("Enter on a workspace row moves the focus to its sessions, even when it has just one", async () => {
+  it("Enter on a workspace row opens that worktree in /files consistently", async () => {
     const target = workspaceRow({
       id: "ws-2",
       displayName: "target",
       status: "active",
+      path: "/tmp/managed/target",
       sessions: [sessionRow({ id: "only-one", name: "The only conversation" })],
       sessionCount: 1,
     });
     const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
-
     view.input(KEY.down);
+    expect(view.render()).toContain("[Enter] files");
     view.input(KEY.enter);
     await view.settle();
+    expect(view.calls).toContain("openWorkspaceFiles:ws-2:/tmp/managed/target");
+    expect(view.closed()).toBe(true);
+  });
 
-    expect(view.state().pane).toBe("sessions");
-    expect(view.render()).toContain("The only conversation");
-    // Nothing was resumed and nothing was switched: the conversation choice is the next Enter.
-    expect(view.calls).toEqual([]);
-    expect(view.closed()).toBe(false);
+  it("searches workspaces with space-separated terms like the other pickers", async () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({ id: "ws-search", displayName: "odd-worktree", status: "active" }),
+          workspaceRow({ id: "ws-other", displayName: "unrelated-one", status: "active" }),
+        ],
+      }),
+    });
+    view.input("/");
+    for (const character of "odd wortree") view.input(character);
+    view.input("\r");
+    const rendered = view.render();
+    expect(rendered).toContain("odd-worktree");
+    expect(rendered).not.toContain("unrelated-one");
   });
 
   it("C asks for scope, then mode, previews, and confirms before executing", async () => {

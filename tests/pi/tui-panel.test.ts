@@ -16,7 +16,7 @@ import {
 import { createManagerActions } from "../../lib/tui/index.ts";
 import { actionBar } from "../../lib/tui/view.ts";
 import { createStubAdapter, runtimeState } from "./fake.ts";
-import { fakeActions, harness, managerData, workspaceRow } from "./tui/helpers.ts";
+import { fakeActions, harness, managerData, sessionRow, workspaceRow } from "./tui/helpers.ts";
 
 const KEY = { up: "\u001b[A", down: "\u001b[B", enter: "\r", escape: "\u001b" };
 
@@ -91,7 +91,7 @@ describe("panel legend offers only usable keys", () => {
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     const rendered = view.render();
-    expect(rendered).toContain("[Enter] open");
+    expect(rendered).toContain("[Enter] files");
     expect(rendered).not.toContain("[Enter] take over");
     expect(rendered).toContain("⚠");
     expect(rendered).not.toContain("another session is writing here");
@@ -99,7 +99,7 @@ describe("panel legend offers only usable keys", () => {
 });
 
 describe("panel lease guard", () => {
-  it("blocks opening a workspace another session is working in", async () => {
+  it("blocks resuming a conversation while another session is working in that workspace", async () => {
     const held = workspaceRow({
       id: "ws-held",
       displayName: "held-ws",
@@ -107,8 +107,15 @@ describe("panel lease guard", () => {
       lease: "another session",
       leaseOwnerSessionId: "other-session",
       takeoverIdle: true,
+      sessions: [
+        sessionRow({ id: "s-old", name: "Old conversation" }),
+        sessionRow({ id: "s-current-open", name: "Other live", open: true }),
+      ],
+      sessionCount: 2,
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
+    view.input("\t");
+    expect(view.render()).not.toContain("[Enter] resume");
     view.input(KEY.enter);
     const rendered = view.render();
     expect(rendered).toContain("another session is already working in workspace held-ws");
@@ -193,6 +200,16 @@ describe("takeover lease action", () => {
     expect(() => heartbeatLease(ws.id, lease.generation, { dbPath: registry.dbPath })).toThrow(
       StaleFenceError,
     );
+  });
+
+  it("does not reject panel integrate/discard only because the session is not bound to a root workspace", async () => {
+    makeWorkspace("dummy");
+    const discard = await actions().discardIntegration("missing-integration");
+    expect(discard.ok).toBe(false);
+    expect(discard.message).not.toContain("root workspace's decision");
+    const integrate = await actions().integrateIntegration("missing-integration");
+    expect(integrate.ok).toBe(false);
+    expect(integrate.message).not.toContain("root workspace's decision");
   });
 
   it("releases a dead owner's lease through the registry lease API", async () => {

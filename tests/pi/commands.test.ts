@@ -163,7 +163,7 @@ describe("panel actions", () => {
 
     expect(preview.ok, preview.message).toBe(true);
     // A managed worktree with nothing uncommitted is a clean candidate now.
-    expect(preview.message).toContain("Cleanup: remove 1 worktree");
+    expect(preview.message).toContain("Remove 1 worktree?");
     expect(fixture.registry.workspaces.list()).toHaveLength(before);
     expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
@@ -215,10 +215,8 @@ describe("panel actions", () => {
     );
     const forced = await actions.previewCleanup("project", "force");
     const base = forced.message.split(" (scope:")[0] ?? "";
-    // Short, precise, only what applies: the worktree, the lost lines, the space.
-    expect(base).toMatch(
-      /^Cleanup: remove 1 worktree, losing uncommitted changes in 1 file, 1 untracked\. Closing deletes the worktree and its isolated children; branches are kept\. Frees \d+ B\.$/,
-    );
+    // Short summary: worktree count, what is lost, and that branches stay.
+    expect(base).toBe("Remove 1 worktree? Losing 1 modified file. Branches are kept.");
     expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
 });
