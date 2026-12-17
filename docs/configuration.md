@@ -5,7 +5,7 @@ sources:
   - lib/config.ts
   - lib/config-host.ts
   - lib/provision/**
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

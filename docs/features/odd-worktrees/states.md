@@ -8,7 +8,7 @@ sources:
   - lib/lifecycle/restore.ts
   - lib/odd/tags.ts
   - lib/merge-cycle.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

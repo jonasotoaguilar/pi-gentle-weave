@@ -10,7 +10,7 @@ sources:
   - lib/cleanup/**
   - lib/merge-cycle.ts
   - lib/registry/**
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

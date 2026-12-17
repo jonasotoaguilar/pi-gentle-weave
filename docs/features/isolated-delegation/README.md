@@ -11,7 +11,7 @@ sources:
   - lib/tool-reconcile.ts
   - lib/cleanup/children.ts
   - lib/tui/actions.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 

@@ -5,7 +5,7 @@ sources:
   - lib/registry/schema.ts
   - lib/types.ts
   - lib/registry/registry.ts
-verified: 29cfa1e
+verified: f060f31
 status: current
 ---
 
