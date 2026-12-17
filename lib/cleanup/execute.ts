@@ -91,6 +91,7 @@ async function runChildren(
         currentWorkspaceId: input.currentWorkspaceId ?? null,
         mode: input.mode ?? "clean",
         counted: null,
+        liveSessionPaths: env.liveSessionPaths,
       })
     ).find((plan) => plan.workspaceId === child.workspaceId);
     if (fresh === undefined) {

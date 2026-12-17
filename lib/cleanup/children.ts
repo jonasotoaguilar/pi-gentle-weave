@@ -21,6 +21,7 @@
 import type { Registry } from "../registry/index.ts";
 import { getLease } from "../registry/index.ts";
 import type { IntegrationStatus, WorkspaceId, WorkspaceRecord } from "../types.ts";
+import { canonicalPath } from "./env.ts";
 import { measureWorkspaceBytes } from "./measure.ts";
 
 /** Integration states that leave nothing waiting to be applied to the parent. */
@@ -57,6 +58,8 @@ export interface ChildPlansInput {
   mode?: "clean" | "force" | undefined;
   /** Shared inode set of the repository, so a shared resource is never double-counted. */
   counted: Set<string> | null;
+  /** Canonical child worktree paths holding a live Pi session; never removable, even in force. */
+  liveSessionPaths?: readonly string[] | undefined;
 }
 
 /** Every worker and verify worktree of the repository, with its removal verdict. */
@@ -87,6 +90,11 @@ async function childPlan(input: ChildPlansInput, workspace: WorkspaceRecord): Pr
     parent.lifecycle === "missing";
 
   const reasons: string[] = [];
+  const liveSessions = new Set<string>();
+  for (const path of input.liveSessionPaths ?? []) liveSessions.add(await canonicalPath(path));
+  if (liveSessions.size > 0 && liveSessions.has(await canonicalPath(workspace.path))) {
+    reasons.push("an open session is working there");
+  }
   if (workspace.lifecycle === "archived" || workspace.lifecycle === "missing") {
     reasons.push(`it is already ${workspace.lifecycle}: there is no directory left to remove`);
   }

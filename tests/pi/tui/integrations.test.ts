@@ -141,4 +141,25 @@ describe("candidates are a sublist of their workspace detail", () => {
     expect(rendered).toContain("Task 1");
     expect(rendered).toContain("Task 7");
   });
+
+  it("keeps the selected candidate visible after scrolling a long list", async () => {
+    const many = Array.from({ length: 26 }, (_, index) => ({
+      ...PENDING,
+      id: `pi-${index + 1}`,
+      taskLabel: `Task ${index + 1}`,
+      childPath: `/tmp/.workers/c${index + 1}`,
+    }));
+    const view = harness({
+      data: managerData({ workspaces: [WORKSPACE], integrations: many }),
+      initial: { candidateIndex: 0 },
+    });
+    view.input("\t");
+    for (let step = 0; step < 25; step += 1) view.input("\u001b[B");
+    const rendered = view.render();
+    expect(view.state().candidateIndex).toBe(25);
+    expect(rendered).toContain("Task 26");
+    view.input("\r");
+    await view.settle();
+    expect(view.calls).toContain("inspectCandidate:pi-26:/tmp/.workers/c26");
+  });
 });

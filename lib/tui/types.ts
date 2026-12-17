@@ -70,7 +70,7 @@ export interface WorkspaceRow {
   agentState?: AgentState;
   /** Session holding the writer lease, or null when no lease is held. */
   leaseOwnerSessionId?: string | null;
-  /** True when another session holds the lease and its agent state is idle: Enter offers takeover. */
+  /** True when another session holds the lease and its agent state is idle (legacy field; the panel now blocks and shows ⚠). */
   takeoverIdle?: boolean;
   status: ManagerStatus;
   provenance: string;

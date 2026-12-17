@@ -823,12 +823,12 @@ function sessionColumn(
     const candidateLines = candidates.map((candidate, index) =>
       candidateLine(input, candidate, width, focusInside && selectedIndex === index),
     );
-    const visible = Math.max(1, maxRows - 2);
+    const viewport = candidateLines.length > maxRows ? Math.max(1, maxRows - 2) : maxRows;
     const offset = Math.max(
       0,
       Math.min(
-        selectedIndex - Math.floor(visible / 2),
-        Math.max(0, candidateLines.length - maxRows),
+        selectedIndex - Math.floor(viewport / 2),
+        Math.max(0, candidateLines.length - viewport),
       ),
     );
     const window = windowWithCapacity(candidateLines, offset, maxRows);

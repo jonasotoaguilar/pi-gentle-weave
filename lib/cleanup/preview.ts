@@ -94,6 +94,7 @@ export async function repositoryGroup(
     currentWorkspaceId,
     mode,
     counted: new Set<string>(),
+    liveSessionPaths: env.liveSessionPaths,
   });
   const onlySet = only === undefined ? null : new Set(only);
   const children =
