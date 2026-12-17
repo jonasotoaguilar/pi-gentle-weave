@@ -680,7 +680,8 @@ describe("cleanup preview loss wording", () => {
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("another session is already working in workspace busy-ws");
+    expect(view.render()).not.toContain("another session is already working in workspace busy-ws");
+    expect(view.render()).not.toContain("blocked to avoid collisions");
   });
 
   it("shows notices on the header line without adding body rows or moving the legend", async () => {

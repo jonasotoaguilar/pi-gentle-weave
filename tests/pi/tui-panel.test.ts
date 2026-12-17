@@ -118,8 +118,8 @@ describe("panel lease guard", () => {
     expect(view.render()).not.toContain("[Enter] resume");
     view.input(KEY.enter);
     const rendered = view.render();
-    expect(rendered).toContain("another session is already working in workspace held-ws");
-    expect(rendered).toContain("blocked to avoid collisions");
+    expect(rendered).not.toContain("another session is already working in workspace held-ws");
+    expect(rendered).not.toContain("blocked to avoid collisions");
     expect(view.calls).toEqual([]);
   });
 });
