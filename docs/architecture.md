@@ -1,3 +1,15 @@
+---
+title: Architecture — module map and invariants
+owner: TBD
+sources:
+  - extensions/**
+  - lib/**
+  - package.json
+  - tests/architecture.test.ts
+verified: 29cfa1e
+status: current
+---
+
 # Architecture
 
 pi-workspaces is a Pi extension. It keeps the primary checkout protected, runs
@@ -5,10 +17,13 @@ write-capable and verification agents in private Git worktrees, and reconciles t
 into a parent workspace. Delegation stays with the existing tool (Gentle Shell); this package owns
 the workspace lifecycle.
 
-## Package layout: one entry file and one `lib/`
+## Package layout: three extension entries and one `lib/`
 
-The package is one Pi entry point, `extensions/pi-workspaces.ts`, plus a single `lib/` directory
-holding every module in its own subfolder. There is no `src/`, no `core/` versus `pi/` split and no
+The package declares three Pi entry points in `package.json` (`pi.extensions`):
+`extensions/pi-workspaces.ts` (hooks, guard, delegation, `/workspace`, `/workspace-status`),
+`extensions/files.ts` (`/files`, `alt+p`, internal candidate target open) and `extensions/odd.ts`
+(`/odd`, `alt+o`, ODD session association). All shared logic lives in one `lib/` directory holding
+every module in its own subfolder. There is no `src/`, no `core/` versus `pi/` split and no
 directory named after the host inside a host plugin. The pure modules are Pi-independent TypeScript
 (Node >= 22.19, `node:sqlite`, the Git CLI) and never import Pi; `tests/architecture.test.ts` enforces
 that rule over the module directories instead of encoding it in the directory names. The files in
@@ -26,7 +41,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/types.ts`, `lib/ids.ts`, `lib/config.ts` | Domain records, opaque ids, configuration shape and defaults |
 | `lib/git/` | Git runner, repository identity, worktree listing, snapshot, changeset, index-free three-way merge |
 | `lib/registry/` | SQLite registry, operation journal, cross-process locks, writer leases with fencing |
-| `lib/lifecycle/` | Create, discover/adopt, recover, suspend, rename, relocate (`relocateWorkspace` records a deferred move), `applyPendingMoves` and archive/remove workspaces |
+| `lib/lifecycle/` | Create/ODD worktree/adopt/external/sub-workspace, recovery, transitions, blockers, rename/relocate pending moves, restore, removal/child-removal |
 | `lib/session/` | Session routing, first ODD binding, one-time session identity, conversation moves, restoration of an archived workspace (`restoreArchivedWorkspace`) and discovery/import of existing Pi sessions (`discoverProjectSessions`) |
 | `lib/odd/` | ODD task-file parsing, progress and ODD event classification |
 | `lib/naming/` | Slugs, display names, branch names and the workspace directory layout |
@@ -34,21 +49,25 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/provision/` | Provisioning allowlists, private dependency copies, entry-symlink reuse and automatic clone/private fallback |
 | `lib/hooks/` | User hook runner with timeout, bounded output and repository-script trust |
 | `lib/indexadapter/` | Optional code-index adapter contract and preparation policy |
-| `lib/cleanup/` | Scoped cleanup of settled delegated worktrees and orphans: preview, execute, archived sessions, size measurement |
+| `lib/cleanup/` | Scoped cleanup of root and delegated worktrees: preview/execute, clean/force, live-session guards, archived sessions, size measurement |
+| `lib/merge-cycle.ts` | Shared fetch/fast-forward/auto-close cycle for merged finished root workspaces |
 | `lib/adapter/` | Delegation-adapter contract, Gentle Shell capabilities, interception, correlation, continuation |
 | `lib/roles/` | Role classification from declared metadata and role policy resolution |
 | `lib/prompt/` | Stable prompt blocks and additive composition |
 | `lib/diagnostics/` | Pure diagnostic report and its stable text rendering |
 | `lib/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
 | `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `candidate_changes`, commands, `/workspace` TUI, prompt injection |
-| `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions |
-| `extensions/pi-workspaces.ts` | The Pi extension entry point: installs every hook, command and tool |
+| `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions, readiness/tag helpers |
+| `lib/files/` | `/files` picker: scope view/detail, file orders/fuzzy query, preview, insertion formatting |
+| `lib/odd-panel/` | `/odd` reader: discovery/grouping/listing, generated view, markdown renderer, session/auto-identity helpers |
+| `lib/agent-status.ts` | Reads Gentle Shell per-session heartbeat files for panel glyphs and live-session guards |
+| `extensions/pi-workspaces.ts`, `extensions/files.ts`, `extensions/odd.ts` | The three Pi extension entry points; `pi-workspaces.ts` installs hooks, commands, shortcuts and delegation/tool surfaces |
 
 `lib/diagnostics/index.ts` builds a structured report from injected state (no I/O of its own)
 and renders it as `key: value` lines. `/workspace-status` prints that report, through
 `diagnosticsLines` in `lib/manager.ts`.
 
-Session restore is reachable from `Enter` on an archived row of the `/workspace` recovery group,
+A closed/archived workspace is restored with `Enter` on its closed row (after a short confirmation),
 which calls `lib/restore.ts`; the Pi bootstrap calls
 `discoverProjectSessions` once on `session_start` (`lib/discovery.ts`), resolving the Pi session
 directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
@@ -70,7 +89,7 @@ Nothing durable lives in the tracked working tree.
 
 | Path | Contents |
 |---|---|
-| `<stateDir>/registry.db` | SQLite registry: `repositories`, `workspaces`, `sessions`, `session_workspaces`, `snapshots`, `delegations`, `integrations`, `leases`, `lease_fences`, `journal` (schema version 2) |
+| `<stateDir>/registry.db` | SQLite registry: `repositories`, `workspaces`, `sessions`, `session_workspaces`, `snapshots`, `delegations` (with `task_label`), `integrations`, `leases`, `lease_fences`, `journal` (schema version 4) |
 | `<stateDir>/locks/repo-<repositoryId>.lock` | Cross-process repository lock |
 | `<stateDir>/locks/parent-<workspaceId>.lock` | Cross-process parent-workspace lock |
 | `<stateDir>/debug.log` | Opt-in (`debug: true`) lifecycle event log; one line per event, capped at 64 KiB |
@@ -140,9 +159,10 @@ refused (`tests/core/lifecycle/reconcile.test.ts`).
 touches no conversation; the registry exposes no session deletion at all.
 
 **One active writer per workspace.** A writer lease is fenced by a monotonic generation: a second
-live owner is refused, an explicit panel takeover writes a higher generation that fences the
-previous holder (its next renewal or write is rejected), and a stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi layer blocks writes when
-the session does not hold the lease (`tests/pi/guard.test.ts`).
+live owner is refused, no automatic panel takeover is offered (the detail shows a compact warning
+icon, candidate/integrated decisions are refused while another session is active, and resume `Enter`
+is hidden/silent), and a stale generation cannot act (`tests/core/registry/leases.test.ts`). The Pi
+layer blocks writes when the session does not hold the lease (`tests/pi/guard.test.ts`).
 
 **A workspace a person created is never removed automatically.** Cleanup covers settled delegated
 worktrees only, and what it enumerates derives from the durable registry, never from a name, a

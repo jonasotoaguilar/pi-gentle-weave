@@ -1,3 +1,14 @@
+---
+title: Design — behavior, flows and states
+owner: TBD
+sources:
+  - README.md
+  - extensions/**
+  - lib/**
+verified: 29cfa1e
+status: current
+---
+
 # Design
 
 This document explains how pi-workspaces behaves: the problem it solves, the features it offers, and
@@ -188,6 +199,13 @@ Known limits:
 
 ## The `/workspace` panel
 
+> **Historical panel design note:** this section described an earlier lifecycle-tab panel. Current
+> behavior (single project/all-projects workspace list, tag summary and `F` filter, `Sessions │
+candidates` tabs, `Enter` opening `/files`, compact header notices/confirms, live-session guards,
+> `/odd` and `/files` panels) is documented in
+> [features/workspace-panels/README.md](features/workspace-panels/README.md). The historical
+description below is kept for design context only.
+
 One bordered overlay, drawn the way the other Gentle panels are and sized to its content. The
 frame title carries the panel name and, muted, the project and where the session is
 (`Workspaces · pi-workspaces · odd-first`), so no header line repeats it. Inside, a tab strip, a
@@ -253,10 +271,10 @@ never receives a conversation.
 ## Writer lease
 
 One live writer per workspace. A lease carries a generation that grows on every acquisition (the
-fence). A second live owner is refused, an explicit takeover by the panel writes a higher
-generation that fences the previous holder, a dead owner's lease is released, and an action carrying
-a stale generation is rejected. The write guard blocks writes when the
-session does not hold its lease.
+fence). A second live owner is refused; the current panel offers no takeover action, showing a
+compact warning and hiding resume/close while another session is active. A dead owner's lease is
+released through the lease API and an action carrying a stale generation is rejected. The write
+guard blocks writes when the session does not hold its lease.
 
 ## Where the details live
 

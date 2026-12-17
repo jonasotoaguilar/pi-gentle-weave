@@ -1,3 +1,10 @@
+> **Historical specification note:** this PRD records the original product requirements. The
+> implemented UI and workflows have since evolved (for example workspace tags/filter instead of
+> lifecycle tabs, header notices/confirmations, `Enter` opening `/files`, candidates tabs, live-session
+> cleanup guards, and `/odd`/`/files` panels). Current grounded documentation lives in
+> [docs/README.md](docs/README.md) and [docs/features/](docs/features/); this file remains the
+> original specification/history.
+
 # PRD — Pi Workspace Isolation
 
 **Revision:** 7 — standalone product specification  

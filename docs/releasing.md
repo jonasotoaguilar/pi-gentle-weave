@@ -1,3 +1,14 @@
+---
+title: Releasing — npm Trusted Publishing
+owner: TBD
+sources:
+  - package.json
+  - .github/workflows/**
+  - scripts/**
+verified: 29cfa1e
+status: current
+---
+
 # Releasing
 
 Releases are tag-driven and published to npm through
