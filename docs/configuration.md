@@ -1,3 +1,14 @@
+---
+title: Configuration — piWorkspaces settings
+owner: TBD
+sources:
+  - lib/config.ts
+  - lib/config-host.ts
+  - lib/provision/**
+verified: 8393983
+status: current
+---
+
 # Configuration
 
 Configuration comes from the Pi settings surface this extension owns. Pi merges the global

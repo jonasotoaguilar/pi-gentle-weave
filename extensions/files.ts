@@ -295,20 +295,13 @@ function filesWorkerChildPaths(): Set<string> {
 /**
  * Every worktree of the clone, minus its principal checkout — the list
  * `a` toggles to. Root workspaces/worktrees are always included; isolated worker
- * children only when registered in this session, so unregistered children stay
- * out. Discovered from Git's own `git worktree list --porcelain` listing and kept
- * by the SAME liveness rule the default list uses, so a record whose directory
- * is gone is never offered.
+ * children (candidates) are NEVER listed here, even when a session registered
+ * them: candidates stay reachable through the workspace panel's inspect action,
+ * which opens the picker directly on the child. Discovered from Git's own
+ * `git worktree list --porcelain` listing and kept by the SAME liveness rule the
+ * default list uses, so a record whose directory is gone is never offered.
  */
-function filesAllWorktrees(
-  checkouts: FilesCheckouts,
-  registeredRoots: readonly string[],
-): FilesScopeRow[] {
-  const registered = new Set(
-    registeredRoots
-      .filter((root): root is string => typeof root === "string" && root.length > 0)
-      .map(filesCanonicalPath),
-  );
+function filesAllWorktrees(checkouts: FilesCheckouts): FilesScopeRow[] {
   const workerChildren = filesWorkerChildPaths();
   const seen = new Set([filesCanonicalPath(checkouts.mainRoot)]);
   const others: FilesScopeRow[] = [];
@@ -316,7 +309,7 @@ function filesAllWorktrees(
     if (!isLiveGitRecord(entry, checkouts.repo.root)) continue;
     const canonical = filesCanonicalPath(entry.path);
     if (seen.has(canonical)) continue;
-    if (workerChildren.has(canonical) && !registered.has(canonical)) continue;
+    if (workerChildren.has(canonical)) continue;
     seen.add(canonical);
     others.push({
       root: entry.path,
@@ -418,6 +411,7 @@ function filesSessionScopes(
     if (!byCanonical.has(canonical)) byCanonical.set(canonical, entry);
   }
   const seen = new Set([filesCanonicalPath(checkouts.mainRoot)]);
+  const workerChildren = filesWorkerChildPaths();
   const sessionRoot =
     typeof checkouts.repo.root === "string" && checkouts.repo.root.length > 0
       ? checkouts.repo.root
@@ -427,6 +421,7 @@ function filesSessionScopes(
     if (typeof root !== "string" || root.length === 0) continue;
     const canonical = filesCanonicalPath(root);
     if (seen.has(canonical)) continue;
+    if (workerChildren.has(canonical)) continue;
     const listed = byCanonical.get(canonical);
     const entry = listed === undefined ? { path: root } : listed;
     if (!isLiveGitRecord(entry, checkouts.repo.root)) continue;
@@ -469,7 +464,7 @@ async function filesScopeLists(cwd: string, ctx: FilesCommandContext | null | un
     if (all !== null) return all;
     const scopes = await Promise.all([
       read({ root: checkouts.mainRoot, kind: "main", label: "main" }),
-      ...filesAllWorktrees(checkouts, registeredRoots).map((scope) => read(scope)),
+      ...filesAllWorktrees(checkouts).map((scope) => read(scope)),
     ]);
     all = scopes;
     return scopes;

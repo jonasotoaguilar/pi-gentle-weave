@@ -1,3 +1,16 @@
+---
+title: LLM-facing messages, rules and guards
+owner: TBD
+sources:
+  - lib/prompt/**
+  - lib/adapter/**
+  - lib/delegation.ts
+  - lib/guard.ts
+  - lib/tool-reconcile.ts
+verified: 8393983
+status: current
+---
+
 # LLM-facing messages, rules and guards
 
 This document records how pi-workspaces writes text that an LLM reads: block/guard refusals, tool

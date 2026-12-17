@@ -22,8 +22,9 @@ workspace lifecycle.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
-- Provides a two-pane `/workspace` manager, grouped by project and then by ODD, plus commands to
-  create, resume, rename, suspend, archive, remove and clean up workspaces (`alt+e` opens it).
+- Provides a two-pane `/workspace` manager (`alt+e`) with project cards, ODD/candidate tabs, tag
+  filters, fuzzy search, `/files` inspection (`Enter`) and `/odd` opening (`o`), plus cleanup/close
+  and session actions; `/files` (`alt+p`) and `/odd` (`alt+o`) open their own panels.
 - Restores an archived workspace from its recorded recovery revision and preserved branch, keeping
   its identity, ODD metadata and conversation associations (`restoreArchivedWorkspace`).
 - Discovers the Pi sessions already recorded for the project and imports them non-destructively:
@@ -68,9 +69,10 @@ session there when the turn ends.
 `/workspace` is the manager command, also bound to `alt+e`; every workspace action is a key in its
 panel. The panel shows the worktrees of the project you are in by name, each with its live agent
 state (`working`, `blocked`, `idle`); `A` shows every project of the registry as one card each.
-`/files` (also `alt+p`) opens the changes panel to review the primary checkout or any registered
-worktree, annotate paths and insert them into the editor; its search splits on spaces as fzf-style
-AND terms. `/odd` (also `alt+o`) opens the ODD reader over every worktree, with fixed header data
+`/files` (also `alt+p`) opens the changes panel to review the primary checkout or a principal/root
+worktree (worker child candidates are never listed in its scope picker; they are inspected directly
+from the `/workspace` candidates tab, which opens the child picker), annotate paths and insert them
+into the editor; its search splits on spaces as fzf-style AND terms. `/odd` (also `alt+o`) opens the ODD reader over every worktree, with fixed header data
 for the focused document (tasks done/total, specs, log requests), done/pending task markers, the
 workspace where the ODD was born or worked, and space-separated AND search. Creating an ODD
 worktree prints its own notice block with the path and branch where the work belongs.
@@ -103,10 +105,10 @@ Three commands, each with its own key; every workspace and conversation action i
 | Command | What it does |
 |---|---|
 | `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left; the focused one on the right with its facts, conversations and a `candidates` tab shown only when candidates exist. With both lists, `Sessions (n) │ candidates (n)` are tabs: `Tab` switches between them and only the active list is shown; candidate rows show their recorded task label (falling back to the child id) and fill the available list height with scroll hints when they overflow. `A` all projects / this project · `C` cleanup · `/` search (space-separated fuzzy AND terms) · `Enter` opens the focused worktree row (including the primary checkout) or a candidate directly in `/files`; on a closed row it restores after confirmation · `Tab`/`→` enters the conversations pane, where Enter resumes (hidden and disabled, as a silent no-op, while another session is active in that workspace; only delete stays available) · `I` integrate / `X` discard a candidate (both confirm) · `X` close a worktree or delete a conversation (close is hidden while a session works there; cleanup skips those worktrees even in force and exits without confirmation when nothing is left). All confirmation summaries, errors and notices share the single header line; the footer keeps keys and menus. Restoring asks first and every confirmation is a short summary. |
-| `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a registered worktree: browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`; spaces split the search into AND terms (`README md`). |
+| `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a principal/root worktree (worker child candidates are never listed here; `/workspace` candidate Enter opens their picker directly): browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`; spaces split the search into AND terms (`README md`). `/files <arg>` rejects any argument with `Unknown option`. |
 | `/odd` (also `alt+o`) | Opens the ODD reader across every worktree of the project: fixed header data for the focused document (`tasks x/n · specs n · log n`), done/pending task row markers, origin workspace label instead of a flat `main`, and space-separated AND search; close and reopen to refresh. |
 
-`Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
+`Enter` on a closed workspace row restores it after a short confirmation, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was
 actually imported or skipped. See [docs/architecture.md](docs/architecture.md) and the
 "Not covered yet" table in [docs/testing.md](docs/testing.md).
@@ -146,6 +148,7 @@ npm run bench       # deterministic benchmark harness (prints a Markdown table)
 
 | Document | Purpose |
 |---|---|
+| [docs/README.md](docs/README.md) | Documentation map: architecture (C4), glossary and feature docs |
 | [PRD.md](PRD.md) | Product specification |
 | [docs/design.md](docs/design.md) | How it behaves: features, flows and states, with diagrams |
 | [docs/architecture.md](docs/architecture.md) | Module map, durable state layout and invariants |

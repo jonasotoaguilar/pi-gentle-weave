@@ -1,3 +1,14 @@
+---
+title: Testing — layout and coverage gates
+owner: TBD
+sources:
+  - tests/**
+  - package.json
+  - vitest.config.ts
+verified: 8393983
+status: current
+---
+
 # Testing
 
 ## Commands
@@ -110,7 +121,7 @@ deferred relocation applied at the startup safe point (`tests/core/lifecycle/pen
 |---|---|
 | Zero secret leakage in the durable state and the model-facing text | A dummy credential is proven absent from provisioning errors and manifests, hook environment and stdin, hook logs, the diagnostics report and renderer, the opt-in debug log, and captured snapshot/changeset trees (`tests/fixtures/secret-leak.test.ts`, `tests/core/observability/debug-log.test.ts`). What no test scans is the durable state itself — `registry.db` rows and journal payloads, the commit objects and messages on `refs/pi-workspaces/*` — or the completion/notification text the extension hands to the model, so a secret that reached those would not be caught |
 | Session discovery is bounded but not cheap, and does not recreate workspaces | `discoverProjectSessions` runs once on `session_start`, imports non-destructively and reports collisions (`tests/core/session/discover.test.ts`, `tests/pi/discovery.test.ts`). It reads the header and a bounded tail per file but has no cap on the number of files, so a very large session directory costs one bounded pass per start. It never creates a workspace for a session whose recorded workspace is gone, and an ephemeral session with no discoverable session directory is skipped with the reason visible only in the panel's diagnostics (`V`) |
-| Restore does not repair a missing workspace | The manager's recovery group restores archived workspaces from their recorded revision (`tests/pi/restore.test.ts`, `tests/core/session/restore.test.ts`). A workspace whose lifecycle is `missing` is actionable in the manager but the core refuses it (`not-archived`), and that refusal is surfaced rather than turned into a repair |
+| Restore does not repair a missing workspace | The manager restores a closed workspace row after confirmation from its recorded revision (`tests/pi/restore.test.ts`, `tests/core/session/restore.test.ts`). A workspace whose lifecycle is `missing` is refused by the core (`not-archived`) and that refusal is surfaced rather than turned into a repair |
 | Cleanup of subagent worktrees against a real agent run | The cascade, the orphan rule, the fail-closed protections and the child removal all run in `tests/core/cleanup/children.test.ts` against real worktrees and a real registry. What no test drives is a real Gentle Shell delegation producing those children first |
 | Reconciling from the panel or the tool in a real session | `candidate_changes` and the panel's pending-integrations group are covered against the fake host (`tests/pi/tool-reconcile.test.ts`, `tests/pi/tui/integrations.test.ts`); no test drives them inside a real Pi session |
 | Real Pi and real Gentle Shell runtime | Every Pi-facing test uses the fake host in `tests/pi/fake.ts`; no test runs the real extension inside a real Pi session or against an installed Gentle Shell |

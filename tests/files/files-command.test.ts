@@ -126,7 +126,7 @@ describe("/files scope step", () => {
     await running;
   });
 
-  it("includes root worktrees in all but only session-registered worker children", async () => {
+  it("never lists worker child candidates in main or all, even when session-registered", async () => {
     const fixture = await harness.repo();
     const repo = await makePanelRepo(fixture);
     await addPanelWorktree(fixture, "root-one", "feat/root");
@@ -144,13 +144,13 @@ describe("/files scope step", () => {
     const step = host.mounts[0]?.component;
     expect(step).toBeDefined();
     if (!step) return;
-    expect(textOf(step)).toContain("child-one · feat/child");
+    expect(textOf(step)).not.toContain("child-one · feat/child");
     expect(textOf(step)).not.toContain("child-two · feat/child-2");
 
     step.handleInput("a");
     await waitFor(() => textOf(step).includes("root-one · feat/root"), "the wider list");
     expect(textOf(step)).toContain("root-one · feat/root");
-    expect(textOf(step)).toContain("child-one · feat/child");
+    expect(textOf(step)).not.toContain("child-one · feat/child");
     expect(textOf(step)).not.toContain("child-two · feat/child-2");
     step.handleInput("\u001b");
     await running;
@@ -277,6 +277,22 @@ describe("/files picker annotations and insertion", () => {
     if (!picker) return;
     await waitFor(() => textOf(picker).includes("a.js"), "the listing");
     expect(textOf(picker)).toContain("README.md");
+    picker.handleInput("\u001b");
+    await running;
+  });
+
+  it("still opens a worker child directly through the internal candidate entry point", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    const child = await addPanelWorktree(fixture, ".workers/candidate-one", "feat/candidate");
+    seedWorkerChildren(fixture, [child]);
+    const host = mountHost();
+    const running = openFilesAt(child, ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length >= 1, "the picker mount");
+    const picker = host.mounts[0]?.component;
+    expect(picker).toBeDefined();
+    if (!picker) return;
+    await waitFor(() => textOf(picker).includes("x.js"), "the child listing");
     picker.handleInput("\u001b");
     await running;
   });

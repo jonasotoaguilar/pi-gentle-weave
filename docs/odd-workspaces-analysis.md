@@ -1,7 +1,21 @@
+---
+title: ODD-first workspaces — historical analysis
+owner: TBD
+sources:
+  - docs/features/odd-worktrees/**
+  - lib/odd/**
+  - lib/lifecycle/odd-workspace.ts
+verified: 8393983
+status: current
+---
+
 # ODD-first workspaces: analysis
 
-Status: analysis only, nothing implemented. Inputs: the owner's idea, `gentle-shell`, Pi
-1.10 docs and this repository. Evidence is cited as `path:line`; `GS` is
+Status: historical design analysis — the feature has since been implemented and evolved. Current
+behavior is documented in [features/odd-worktrees/README.md](features/odd-worktrees/README.md),
+[features/isolated-delegation/README.md](features/isolated-delegation/README.md) and
+[features/workspace-panels/README.md](features/workspace-panels/README.md). Inputs: the owner's idea,
+`gentle-shell`, Pi 1.10 docs and this repository. Evidence is cited as `path:line`; `GS` is
 `/home/jona/dev/upstream/gentle-shell`.
 
 ## 1. The idea
