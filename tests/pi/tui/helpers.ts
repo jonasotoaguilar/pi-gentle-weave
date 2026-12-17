@@ -101,6 +101,10 @@ export function fakeActions(
       calls.push(`inspectCandidate:${id}:${childPath}`);
       return pick("inspectCandidate");
     },
+    async openWorkspaceFiles(workspace) {
+      calls.push(`openWorkspaceFiles:${workspace.id}:${workspace.path}`);
+      return pick("openWorkspaceFiles");
+    },
     async inspectIntegration(id) {
       calls.push(`inspectIntegration:${id}`);
       return pick("inspectIntegration");

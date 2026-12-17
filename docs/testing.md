@@ -65,7 +65,7 @@ that the behaviour is missing, only that no test proves it.
 | Zero verifier changes merged | `tests/core/reconcile/roles.test.ts`, `tests/core/reconcile/publication-regressions.test.ts` |
 | Zero explorer worktrees on the supported read-only path | `tests/core/adapter/prepare.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/pi/delegation.test.ts` |
 | Exact recovery after injected failures | `tests/core/reconcile/recovery.test.ts`, `tests/core/reconcile/publication-regressions.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/core/lifecycle/transitions.test.ts` |
-| Cleanup never offers a workspace a person created | `tests/core/cleanup/preview.test.ts`, `tests/fixtures/end-to-end.test.ts` |
+| Cleanup never offers a workspace a person created; live-session roots and children (even force) are skipped | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/force.test.ts`, `tests/fixtures/end-to-end.test.ts` |
 | Zero removal of unregistered repositories or unsettled children | `tests/core/cleanup/preview.test.ts`, `tests/core/cleanup/children.test.ts` |
 | Tabs show only what has something; `A` widens to every project | `tests/pi/tui/tabs.test.ts`, `tests/pi/tui/filter.test.ts` |
 | A retained worker result is decided by the root parent only | `tests/pi/tool-reconcile.test.ts` (integrate/discard, no commit, child removal, root-only refusal, codemode exposure) |

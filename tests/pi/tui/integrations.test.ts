@@ -54,33 +54,25 @@ describe("candidates are a sublist of their workspace detail", () => {
   });
 
   it("I and X ask before integrating or discarding the selected candidate", async () => {
-    const integrate = harness({
-      data: withPending(),
-      actionResults: {
-        inspectIntegration: { ok: true, message: "Retained pending: 2 changed files." },
-      },
-    });
+    const integrate = harness({ data: withPending() });
     integrate.input("\t");
     integrate.input("\u001b[B");
     integrate.input("I");
     await integrate.settle();
-    expect(integrate.render()).toContain("Integrate this candidate");
+    const integrateConfirm = integrate.render();
+    expect(integrateConfirm).toContain("Integrate candidate 99da?");
+    expect(integrateConfirm).not.toContain("changed files");
     expect(integrate.calls.some((call) => call.startsWith("integrateIntegration"))).toBe(false);
     integrate.input("\r");
     await integrate.settle();
     expect(integrate.calls).toContain("integrateIntegration:pi-1");
 
-    const discard = harness({
-      data: withPending(),
-      actionResults: {
-        inspectIntegration: { ok: true, message: "Retained pending: 2 changed files." },
-      },
-    });
+    const discard = harness({ data: withPending() });
     discard.input("\t");
     discard.input("\u001b[B");
     discard.input("X");
     await discard.settle();
-    expect(discard.render()).toContain("Discard this candidate");
+    expect(discard.render()).toContain("Discard candidate 99da?");
     discard.input("\r");
     await discard.settle();
     expect(discard.calls).toContain("discardIntegration:pi-1");

@@ -21,8 +21,10 @@ import type {
   Pane,
   PendingIntegrationRow,
   SessionRow,
+  WorkspaceRow,
 } from "./types.ts";
 import {
+  candidateLabel,
   DEFAULT_VIEWPORT,
   frameLines,
   frameTitle,
@@ -34,6 +36,7 @@ import {
   tagsOf,
   visibleEntries,
   workspaceLabel,
+  workspaceSessionBusy,
   workspaceWindow,
 } from "./view.ts";
 
@@ -182,6 +185,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   function say(ok: boolean, message: string): void {
     setNotice({ ok, message });
+  }
+
+  function sessionCollisionMessage(workspace: WorkspaceRow): string {
+    return `pi-workspaces: another session is already working in workspace ${workspaceLabel(workspace)}; opening another conversation there is blocked to avoid collisions. Close that session first.`;
   }
 
   function clampSelection(): void {
@@ -463,12 +470,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       return;
     }
     const workspace = entry.workspace;
-    if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
-      // The checkout is not a workspace: opening it means reading its conversations, nothing else.
-      view.pane = "sessions";
-      changed();
-      return;
-    }
     if (workspace.closed === true || tagsOf(workspace).close) {
       const restore = actions.restoreWorkspace;
       if (restore === undefined) {
@@ -478,21 +479,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
-      startConfirm(
-        `Restore workspace ${workspaceLabel(workspace)}? Its worktree is recreated from its kept branch and its sessions become available again.`,
-        () => restore(workspace.id),
+      startConfirm(`Restore workspace ${workspaceLabel(workspace)} from its kept branch?`, () =>
+        restore(workspace.id),
       );
       return;
     }
-    if (workspace.lease !== null) {
-      say(
-        false,
-        `pi-workspaces: another session is already working in workspace ${workspaceLabel(workspace)}; opening another conversation there is blocked to avoid collisions. Close that session first.`,
-      );
-      return;
-    }
-    // One column, one verb: the rail opens the detail, it never picks a conversation for you.
-    focusPane("sessions");
+    openFilesAction(workspace);
   }
 
   /**
@@ -679,6 +671,25 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     });
   }
 
+  function openFilesAction(workspace: WorkspaceRow): void {
+    const open = actions.openWorkspaceFiles;
+    if (open === undefined) {
+      say(false, "opening a worktree in /files is unavailable in this host; nothing was changed.");
+      return;
+    }
+    void track(async () => {
+      let result: ActionResult;
+      try {
+        result = await open(workspace);
+      } catch (error) {
+        result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
+      }
+      setNotice({ ok: result.ok, message: result.message });
+      changed();
+      if (result.ok) options.done();
+    });
+  }
+
   function inspectCandidateAction(integration: PendingIntegrationRow): void {
     const inspect = actions.inspectCandidate;
     if (inspect === undefined) {
@@ -704,23 +715,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   ): void {
     const decide =
       action === "integrate" ? actions.integrateIntegration : actions.discardIntegration;
-    void track(async () => {
-      let inspection: ActionResult;
-      try {
-        inspection = await actions.inspectIntegration(integration.id);
-      } catch (error) {
-        inspection = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
-      }
-      if (!inspection.ok) {
-        setNotice({ ok: false, message: inspection.message });
-        return;
-      }
-      const verb =
-        action === "integrate"
-          ? "Integrate this candidate into the parent worktree (nothing is committed)?"
-          : "Discard this candidate for good?";
-      startConfirm(`${inspection.message} ${verb}`, () => decide(integration.id));
-    });
+    const name = candidateLabel(integration);
+    const message =
+      action === "integrate"
+        ? `Integrate ${name}? Its changes apply to the parent worktree; nothing is committed.`
+        : `Discard ${name}? Its changes are dropped for good.`;
+    startConfirm(message, () => decide(integration.id));
   }
 
   function sessionsKey(input: string): void {
@@ -753,6 +753,10 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
+      if (workspace !== null && workspaceSessionBusy(workspace)) {
+        say(false, sessionCollisionMessage(workspace));
+        return;
+      }
       startSwitch(() => actions.resumeSession(session.id));
       return;
     }
@@ -781,9 +785,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "another Pi has that conversation open; close it there before deleting it.");
         return;
       }
-      startConfirm(
-        `Delete conversation ${session.name}? Its file and its record are removed; this cannot be undone.`,
-        () => actions.deleteSession(session.id),
+      startConfirm(`Delete conversation ${session.name}? This cannot be undone.`, () =>
+        actions.deleteSession(session.id),
       );
     }
   }

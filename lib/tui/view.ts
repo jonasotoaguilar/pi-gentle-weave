@@ -173,14 +173,38 @@ function changeLine(theme: ManagerTheme, changes: NonNullable<WorkspaceRow["chan
 }
 
 /** Search matches a workspace label, its display name, or its ODD title. */
+function termMatches(text: string, term: string): boolean {
+  let position = 0;
+  for (const character of term) {
+    const found = text.indexOf(character, position);
+    if (found < 0) return false;
+    position = found + 1;
+  }
+  return true;
+}
+
+/** Space-separated terms are AND; each matches as a fzf-style subsequence of a searchable field. */
 export function matchesSearch(workspace: WorkspaceRow, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === "") return true;
-  const label = workspaceLabel(workspace).toLowerCase();
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((term) => term.length > 0);
+  if (terms.length === 0) return true;
+  const fields = [
+    workspaceLabel(workspace).toLowerCase(),
+    workspace.displayName.toLowerCase(),
+    (workspace.oddTitle ?? "").toLowerCase(),
+  ];
+  return terms.every((term) => fields.some((field) => termMatches(field, term)));
+}
+
+/** Whether another live Pi session or lease is working in this worktree. */
+export function workspaceSessionBusy(workspace: WorkspaceRow): boolean {
   return (
-    label.includes(needle) ||
-    workspace.displayName.toLowerCase().includes(needle) ||
-    (workspace.oddTitle ?? "").toLowerCase().includes(needle)
+    workspace.lease !== null ||
+    workspace.sessions.some((session) => session.open === true) ||
+    (workspace.open === true && workspace.isCurrent !== true)
   );
 }
 
@@ -546,11 +570,21 @@ function headerLine(
     tagText;
   const leave = keyCap(theme, "esc");
   const leaveWidth = visibleWidth(leave);
-  if (input.notice !== null && input.notice !== undefined) {
-    // Feedback is a transient status, not another body row: it lives on the header line so it can
-    // never push the legend down or grow the panel while it is on screen.
-    const tone = input.notice.ok ? "success" : "warning";
-    const text = paint(theme, tone, input.notice.message);
+  // Every transient message shares this one header slot: errors, notices, confirmations and the
+  // busy line. Keys and legends stay at the bottom, so feedback never jumps or changes height.
+  const message =
+    input.confirm !== null && input.confirm !== undefined
+      ? { tone: "warning" as const, text: `? ${input.confirm.message}` }
+      : input.notice !== null && input.notice !== undefined
+        ? {
+            tone: (input.notice.ok ? "success" : "warning") as "success" | "warning",
+            text: input.notice.message,
+          }
+        : input.busy === true && input.loading !== true
+          ? { tone: "accent" as const, text: "working…" }
+          : null;
+  if (message !== null) {
+    const text = paint(theme, message.tone, message.text);
     const room = width - leaveWidth - 1;
     if (room < 4) return clip(text, width);
     const clipped = truncateToWidth(text, room, "…");
@@ -599,9 +633,6 @@ export function renderManager(input: RenderInput): string[] {
 
   lines.push(paint(theme, "border", "─".repeat(width)));
   lines.push(...footerLines(input, focused));
-  if (input.busy === true && input.loading !== true) {
-    lines.push(paint(theme, "dim", "working…"));
-  }
   return finish(lines, width);
 }
 
@@ -948,7 +979,8 @@ export function actionLegend(
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
-    const resume = usable ? ["Enter resume"] : [];
+    const busy = workspace !== null && workspaceSessionBusy(workspace);
+    const resume = usable && !busy ? ["Enter resume"] : [];
     const remove = usable ? ["X delete"] : [];
     const switchHint = bothTabs ? "Tab candidates" : "Tab back";
     return [[...resume, ...remove, switchHint].join(" · ")];
@@ -968,16 +1000,17 @@ export function actionLegend(
     const hasOdd = workspace.odds.length > 0 || (workspace.oddTitle ?? null) !== null;
     const oddHint = hasOdd ? ["o odd"] : [];
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
-      return ["Enter sessions", ...oddHint];
+      return ["Enter files", ...oddHint];
     }
     if (tagsOf(workspace).close || workspace.closed === true) {
       return ["Enter restore", ...oddHint, "X close"];
     }
     const liveSession =
       workspace.isCurrent === true || workspace.open === true || workspace.lease !== null;
-    // Suspend and archive are gone: a worktree ends when its work is merged and cleanup takes it.
-    // A workspace with a session working there never offers close.
-    return ["Enter open", ...oddHint, ...(liveSession ? [] : ["X close"])];
+    // Enter reviews the worktree in /files consistently on every row; sessions are entered with
+    // Tab/→. Suspend and archive are gone, and a workspace with a session working there never
+    // offers close.
+    return ["Enter files", ...oddHint, ...(liveSession ? [] : ["X close"])];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }
@@ -1042,10 +1075,9 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
   }
   const confirm = input.confirm;
   if (confirm !== null && confirm !== undefined) {
-    for (const line of wrapTextWithAnsi(`? ${confirm.message}`, input.width)) {
-      lines.push(paint(theme, "warning", line));
-    }
-    // One key named per action; y, n, Enter and Esc all still work, but only one is shown.
+    // The summary lives in the header slot above; only the keys occupy the footer here. The blank
+    // line keeps the panel at the same two-line footer height as the ordinary legend.
+    lines.push("");
     lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
     return lines;
   }
