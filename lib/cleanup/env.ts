@@ -26,6 +26,8 @@ export interface CleanupContext {
   config: WorkspaceConfig;
   /** Directory holding the cross-process lock files. Defaults to the state directory. */
   lockDir?: string;
+  /** Canonical worktree directories holding a live Pi session; even force cleanup leaves them. */
+  liveSessionPaths?: readonly string[] | undefined;
 }
 
 export interface CleanupEnv {
@@ -33,6 +35,7 @@ export interface CleanupEnv {
   config: WorkspaceConfig;
   git: GitOps;
   lockDir: string;
+  liveSessionPaths: readonly string[];
   /** Per-workspace exclusion lock of one candidate operation. */
   workspaceLock(workspaceId: WorkspaceId): LockHandle;
 }
@@ -44,6 +47,7 @@ export function cleanupEnv(context: CleanupContext): CleanupEnv {
     config: context.config,
     git: gitOps(undefined),
     lockDir,
+    liveSessionPaths: context.liveSessionPaths ?? [],
     workspaceLock: (workspaceId) =>
       acquireParentLock(lockDir, `cleanup:${workspaceId}`, { timeoutMs: CLEANUP_LOCK_TIMEOUT_MS }),
   };

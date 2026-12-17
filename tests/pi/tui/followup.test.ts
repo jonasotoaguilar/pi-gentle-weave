@@ -616,6 +616,44 @@ describe("cleanup preview loss wording", () => {
     expect(message).toContain("deletes the worktree and its isolated children");
     expect(message).toContain("branches are kept");
   });
+  it("exits cleanup without confirmation when nothing needs cleanup", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewCleanup: {
+          ok: true,
+          message: "Cleanup: nothing to remove in this project. (scope: the current project)",
+        },
+      },
+    });
+    view.input("C");
+    view.input(KEY.enter);
+    view.input(KEY.enter);
+    await view.settle();
+    const rendered = view.render();
+    expect(rendered).not.toContain("Enter confirm");
+    expect(rendered).toContain("nothing to remove");
+    expect(view.calls.some((call) => call.startsWith("executeCleanup"))).toBe(false);
+  });
+
+  it("Esc cancels cleanup confirmation without closing the panel", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewCleanup: { ok: true, message: "Cleanup: remove 1 worktree." },
+      },
+    });
+    view.input("C");
+    view.input(KEY.enter);
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.render()).toContain("Cleanup: remove 1 worktree");
+    view.input("\u001b");
+    expect(view.render()).not.toContain("Cleanup: remove 1 worktree");
+    expect(view.closed()).toBe(false);
+    expect(view.render()).toContain("[C] cleanup");
+  });
+
   it("shows notices on the header line without adding body rows or moving the legend", async () => {
     const view = harness({
       data: managerData({ workspaces: [ACTIVE] }),

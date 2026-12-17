@@ -79,14 +79,15 @@ function loadOddExtension() {
 }
 
 describe("/odd command registration", () => {
-  it("registers the odd command with no extra shortcut", () => {
+  it("registers the odd command and its alt+o shortcut", () => {
     const { commands, shortcuts } = loadOddExtension();
     expect(commands.has("odd")).toBe(true);
     const command = commands.get("odd");
     expect(typeof command?.handler).toBe("function");
     expect(command?.description).toContain("odd documents");
     expect(command?.description).toContain("list on the left");
-    expect([...shortcuts.keys()]).toEqual([]);
+    expect([...shortcuts.keys()]).toEqual(["alt+o"]);
+    expect(shortcuts.get("alt+o")?.description).toContain("ODD panel");
   });
 
   it("refuses an argument outside odd/tasks without mounting the panel", async () => {
@@ -279,7 +280,7 @@ describe("/odd async opening and refresh", () => {
     await pending;
   });
 
-  it("refreshes with r so a newly added ODD appears", async () => {
+  it("lists a newly added ODD after closing and reopening the panel", async () => {
     const fixture = await harness.repo();
     const repo = await makeOddRepo(fixture);
     const { commands } = loadOddExtension();
@@ -296,9 +297,16 @@ describe("/odd async opening and refresh", () => {
       "# New ODD\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n",
     );
     view.handleInput("r");
-    await waitFor(() => rowLabels(view).includes("new-odd"), "the refreshed listing");
+    expect(rowLabels(view)).not.toContain("new-odd");
     view.handleInput("\u001b");
     await pending;
+    const reopened = commands.get("odd")?.handler("", ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length === 2, "the panel remounts");
+    const next = host.mounts[1]?.component;
+    if (!next) return;
+    await waitFor(() => rowLabels(next).includes("new-odd"), "the refreshed listing");
+    next.handleInput("\u001b");
+    await reopened;
   });
 });
 
@@ -317,6 +325,7 @@ describe("/odd view rendering basics", () => {
     expect(frame).toContain("✎ Odd");
     expect(frame).toContain("main-odd");
     expect(frame).toContain("Main ODD");
+    expect(frame).toContain("tasks 1/1 · specs 1 · log 0");
     expect(frame).toContain("esc close");
     view.handleInput("\u001b");
     await pending;

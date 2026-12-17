@@ -112,6 +112,7 @@ export async function repositoryGroup(
     currentWorkspaceId,
     mode,
     only,
+    liveSessionPaths: env.liveSessionPaths,
   });
   return {
     repositoryId: repository.id,

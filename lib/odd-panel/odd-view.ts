@@ -123,17 +123,6 @@ const ORDER: { readonly RECENT: OddOrder; readonly NAME: OddOrder } = Object.fre
   NAME: "name",
 });
 const ORDER_KEY = "s";
-// The reload key, the outcome state its footer token reports ('idle' keeps
-// the plain `r reload` hint) and where that token sits when the compact legend
-// has to give a hint up.
-const RELOAD_KEY = "r";
-// The outcome needs a few cells more than the idle `r`, and the reported
-// terminal is one where the idle token fits but the row is otherwise full. Placing
-// the reload token just above the external-open hint (40) makes the legend give
-// up `o open` for the answer instead of pruning the answer itself; it stays below
-// `t search` (45) and `s sort` (50), so a live action hint is still preferred over
-// a spent reload message on a still-narrower row.
-const RELOAD_PRIORITY = 41;
 // The answer a reload seam resolves when its request was SUPERSEDED.
 // "No stale result may land" means this view must do NOTHING at all with it: no
 // listing, no re-read, no scroll reset, no footer token, no repaint — the frame on
@@ -142,17 +131,6 @@ const RELOAD_PRIORITY = 41;
 // its own require of it, so the caller can name the sentinel without a second copy
 // of the key string.
 const RELOAD_SUPERSEDED = Symbol.for("odd-view.reload-superseded");
-
-// The listing key that alternates this session's checkouts
-// with every worktree. `a` is free — `t`, `o`, `s` and `r` are taken — and the mode
-// it names belongs to this view while the GROUPS belong to the caller, which is why
-// the key only reports the new value and reloads nothing itself. Since the panel is
-// ONE flat listing, the key decides WHICH checkouts are candidates and nothing
-// inside the list: no group is folded, added or removed by it. Its priority sits
-// below the live actions it rides beside (`t search` 45, `s sort` 50) and above
-// the spent reload outcome (41), so a narrow legend still names the toggle.
-const ALL_KEY = "a";
-const ALL_PRIORITY = 44;
 
 // While the filter box holds the keyboard the footer names THAT interaction
 // once: enter keeps the filter, Delete clears the whole query and Backspace
@@ -499,8 +477,7 @@ function createOddView(options: OddViewOptions = {}) {
   // The request is also readable (`requestedAll()` on the returned
   // surface) so the caller reloads `r` in the scope the reader is really in — one
   // owner for the request, one for the applied mode, no third copy to drift.
-  let allMode = options.initialAll === true;
-  let requestedAll = allMode;
+  // The panel always lists every worktree; the old session-only scope toggle is gone.
   // The initial mount may paint before the asynchronous discovery answers;
   // the view then shows a loading state instead of claiming an empty checkout.
   let loadingState = options.loading === true;
@@ -511,7 +488,6 @@ function createOddView(options: OddViewOptions = {}) {
     typeof options.initialDoc === "string" && options.initialDoc.length > 0
       ? options.initialDoc
       : null;
-  const notifyToggleAll = typeof options.onToggleAll === "function" ? options.onToggleAll : null;
   let docs = Array.isArray(options.docs) ? options.docs.slice() : [];
   const entries = new Map();
   const state = {
@@ -524,7 +500,6 @@ function createOddView(options: OddViewOptions = {}) {
   };
   let openError = null;
   // 'idle' | 'reloaded' | 'failed' — the outcome of the last `r` press.
-  let reloadState = "idle";
   let bodyRows = 1;
   // The per-instance document-name memo (see createLabelRows).
   const labelRows = createLabelRows(helpers);
@@ -591,15 +566,18 @@ function createOddView(options: OddViewOptions = {}) {
   // ACTIVE order decides the sequence of the filtered rows; the recency order
   // is whatever the loader returned, so this view only ever sorts a copy.
   function filterAndOrder(list) {
-    const q = state.query.trim().toLowerCase();
+    const terms = state.query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((term) => term.length > 0);
     const matched =
-      q === ""
+      terms.length === 0
         ? list
-        : list.filter((docEntry) =>
-            String((docEntry && docEntry.name) || "")
-              .toLowerCase()
-              .includes(q),
-          );
+        : list.filter((docEntry) => {
+            const name = String((docEntry && docEntry.name) || "").toLowerCase();
+            return terms.every((term) => name.includes(term));
+          });
     if (state.order !== ORDER.NAME) return matched;
     return matched.slice().sort(compareByName);
   }
@@ -615,7 +593,12 @@ function createOddView(options: OddViewOptions = {}) {
   // listing with no groups has no checkout column at all, so its frames stay
   // exactly as they were.
   function rowCells(docEntry, width) {
-    const meta = docEntry && typeof docEntry.checkout === "string" ? docEntry.checkout : "";
+    const meta =
+      docEntry && typeof docEntry.origin === "string" && docEntry.origin.length > 0
+        ? docEntry.origin
+        : docEntry && typeof docEntry.checkout === "string"
+          ? docEntry.checkout
+          : "";
     if (meta === "") return { width, meta };
     const nameWidth = width - measure(helpers, meta) - ROW_META_GAP;
     return { width: Math.max(0, nameWidth), meta };
@@ -715,6 +698,64 @@ function createOddView(options: OddViewOptions = {}) {
     });
     entry.text = text;
     entry.width = width;
+    entry.stats = oddDocumentStats(text);
+  }
+
+  function statsHeader(stats) {
+    const tasksValue = stats.tasksTotal === 0 ? "0/0" : `${stats.tasksDone}/${stats.tasksTotal}`;
+    return [
+      palette.label(theme, "tasks"),
+      " ",
+      palette.value(theme, tasksValue),
+      palette.label(theme, " · specs "),
+      palette.value(theme, String(stats.specs)),
+      palette.label(theme, " · log "),
+      palette.value(theme, String(stats.logs)),
+    ].join("");
+  }
+
+  /** Fixed header numbers of one ODD: task completion, specs, and log requests. */
+  function oddDocumentStats(text) {
+    let section = "";
+    let specs = 0;
+    let logs = 0;
+    let headerCells = null;
+    let tasksDone = 0;
+    let tasksTotal = 0;
+    for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      const heading = /^##\s+(.+?)\s*$/.exec(line);
+      if (heading) {
+        section = heading[1].toLowerCase();
+        headerCells = null;
+        continue;
+      }
+      if (section === "specs" && /^[-*]\s+S\d+\b/i.test(line)) specs += 1;
+      if (section === "log" && /^[-*]\s+L\d+\b/i.test(line)) logs += 1;
+      if (section !== "tasks" || !line.startsWith("|")) continue;
+      const inner = line.replace(/^\|/, "").replace(/\|$/, "");
+      const cells = inner.split("|").map((cell) => cell.trim());
+      if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
+      if (headerCells === null) {
+        headerCells = cells.map((cell) => cell.toLowerCase());
+        continue;
+      }
+      const idIndex = headerCells.indexOf("id");
+      const statusIndex = headerCells.findIndex((cell) => cell === "status" || cell === "commit");
+      if (idIndex < 0 || statusIndex < 0) continue;
+      const id = cells[idIndex] ?? "";
+      if (id === "") continue;
+      tasksTotal += 1;
+      const value = (cells[statusIndex] ?? "").trim();
+      const normalized = value.toLowerCase();
+      const done =
+        normalized.includes("✅") ||
+        /^done\b/i.test(value) ||
+        normalized.replace(/[`*_"']/g, "") === "[x]" ||
+        /^[0-9a-f]{4,}(?:\s*,\s*[0-9a-f]{4,})*$/i.test(value);
+      if (done) tasksDone += 1;
+    }
+    return { tasksDone, tasksTotal, specs, logs };
   }
 
   // One read per document per view: the entry keeps its text and rendered
@@ -724,7 +765,7 @@ function createOddView(options: OddViewOptions = {}) {
     const key = docEntry.path || docEntry.name;
     let entry = entries.get(key);
     if (entry) return entry;
-    entry = { status: "loading", lines: [], text: "", width: 0 };
+    entry = { status: "loading", lines: [], text: "", width: 0, stats: null };
     entries.set(key, entry);
     if (typeof loadDoc !== "function") {
       entry.status = "error";
@@ -835,22 +876,6 @@ function createOddView(options: OddViewOptions = {}) {
     };
   }
 
-  // The mode token names the ACTION the key would perform — the listing it
-  // would show next — so `a all worktrees` and `a session only` can never be read
-  // as the same binding. `allMode` is the APPLIED mode (see above), so the token
-  // always describes the rows on screen and never a load still in flight.
-  // Without the caller's reload seam the key cannot do anything, so its hint is
-  // not listed at all.
-  function allKey() {
-    if (notifyToggleAll === null) return null;
-    return {
-      key: ALL_KEY,
-      text: allMode ? `${ALL_KEY} session only` : `${ALL_KEY} all worktrees`,
-      short: allMode ? `${ALL_KEY} session` : `${ALL_KEY} all`,
-      priority: ALL_PRIORITY,
-    };
-  }
-
   // The reader legend is the static keys plus the scroll hints the shared
   // binding helper says this terminal can actually deliver.
   //
@@ -861,40 +886,10 @@ function createOddView(options: OddViewOptions = {}) {
   // its alias.
   function contentKeys() {
     const documentScroll = palette.scrollHint(scrollKeys.previewScrollKeys(), "scroll");
-    // They splice their live-state tokens in beside the actions: the
-    // order toggle next to the search hint, the reload outcome where `r` sits.
     const [selectKey, searchKey, ...actionKeys] = CONTENT_KEYS;
-    return [
-      selectKey,
-      documentScroll,
-      orderKey(),
-      allKey(),
-      searchKey,
-      reloadKey(),
-      ...actionKeys,
-    ].filter((entry) => entry !== null && entry !== undefined);
-  }
-
-  // A reload that finds the same
-  // directory changes no row, so the only way the key can report that it ran is
-  // its own token. Like `s sort: …` it names live state — the outcome of the
-  // LAST reload — and it never claims a success the reload did not report.
-  //
-  // The token keeps two spellings: the full one (`r reload failed`) wherever the
-  // whole legend fits, and the compact one (`r reloaded`, `r failed`) for the
-  // short tier, because the reported ~60-column row has room for the outcome only
-  // from `o open`'s cells (see RELOAD_PRIORITY).
-  function reloadKey() {
-    let text = `${RELOAD_KEY} reload`;
-    let short = RELOAD_KEY;
-    if (reloadState === "reloaded") {
-      text = `${RELOAD_KEY} reloaded`;
-      short = text;
-    } else if (reloadState === "failed") {
-      text = `${RELOAD_KEY} reload failed`;
-      short = `${RELOAD_KEY} failed`;
-    }
-    return { key: RELOAD_KEY, text, short, priority: RELOAD_PRIORITY };
+    return [selectKey, documentScroll, orderKey(), searchKey, ...actionKeys].filter(
+      (entry) => entry !== null && entry !== undefined,
+    );
   }
 
   // ←/→ scroll the list a screenful. There is no page to move to, so the
@@ -987,6 +982,10 @@ function createOddView(options: OddViewOptions = {}) {
     }
     clampScroll();
     const totalLines = entry && entry.status === "ready" ? entry.lines.length : 0;
+    const statsRow =
+      entry && entry.status === "ready" && entry.stats ? statsHeader(entry.stats) : "";
+    const headerRows = docEntry ? 1 : 0;
+    const docRows = Math.max(1, bodyRows - headerRows);
     const border = (text) => paint(theme, "border", text);
     const divider = border("│");
     const lines = [];
@@ -1019,7 +1018,7 @@ function createOddView(options: OddViewOptions = {}) {
     // `start-end/total` range restated the window's first line — always the line
     // just above the pane, and `1` at the top — so the useful number is kept and
     // the redundant one dropped.
-    const visibleThrough = Math.min(totalLines, Math.max(0, state.scroll) + Math.max(1, bodyRows));
+    const visibleThrough = Math.min(totalLines, Math.max(0, state.scroll) + Math.max(1, docRows));
     const scrollMark = totalLines > 0 ? `${visibleThrough}/${totalLines}` : "";
     const searchCell = withRight(helpers, searchText, scrollMark, inner);
     lines.push(`${border("│")} ${pad(helpers, searchCell, inner)} ${border("│")}`);
@@ -1073,7 +1072,7 @@ function createOddView(options: OddViewOptions = {}) {
     } else if (entry.status === "ready" && entry.lines.length === 0) {
       contentLines.push(paint(theme, "muted", "(empty document)"));
     } else if (entry.status === "ready") {
-      contentLines.push(...entry.lines.slice(state.scroll, state.scroll + bodyRows));
+      contentLines.push(...entry.lines.slice(state.scroll, state.scroll + docRows));
     } else {
       contentLines.push(paint(theme, "muted", "loading…"));
     }
@@ -1084,7 +1083,9 @@ function createOddView(options: OddViewOptions = {}) {
     }
     for (let row = 0; row < bodyRows; row += 1) {
       const left = pad(helpers, listLines[row] ?? "", listWidth);
-      const right = pad(helpers, contentLines[row] ?? "", rightWidth);
+      const rightText =
+        row === 0 && headerRows === 1 ? statsRow : (contentLines[row - headerRows] ?? "");
+      const right = pad(helpers, rightText, rightWidth);
       lines.push(`${border("│")} ${left} ${divider} ${right} ${border("│")}`);
     }
     lines.push(
@@ -1217,54 +1218,6 @@ function createOddView(options: OddViewOptions = {}) {
       toggleOrder();
       return;
     }
-    // `a` alternates this session's checkouts with every worktree. The
-    // MODE lives here; the groups belong to the caller, which is told once with
-    // the new value and reloads them (this view never runs git). The document
-    // being read is re-applied when the reloaded listing still carries it.
-    //
-    // The hint follows the data, so the ANSWER decides when it may flip. A
-    // caller that reloads asynchronously (a real git read) hands back a promise
-    // and the new mode is recorded when that load is APPLIED through
-    // `applyGroups(list, { all })` — or never, if it is dropped as stale. A
-    // caller with the listing already in hand answers synchronously and the hint
-    // flips at once, exactly as it always has. Either way `a` makes ONE call.
-    //
-    // A promise that resolves `false`, or rejects, is a FAILED load. The
-    // rows and the applied mode stay and the toggle is rolled back to the value it
-    // held BEFORE this press, so the next press asks again for the scope this one
-    // asked for instead of flipping to the opposite one — in every order, even
-    // when a second press (or a reload that landed) moved the mode meanwhile.
-    if (keyMatches(helpers, data, [ALL_KEY])) {
-      if (notifyToggleAll === null) return;
-      const focused = current();
-      const focusedKey = focused ? documentKey(focused) : null;
-      // The request this press starts from: what a failed load returns to.
-      const before = requestedAll;
-      requestedAll = !requestedAll;
-      const mode = requestedAll;
-      let answer = null;
-      try {
-        answer = notifyToggleAll(mode);
-      } catch {
-        // A throwing loader never breaks the view; the next listing answers.
-      }
-      if (!answer || typeof answer.then !== "function") {
-        allMode = mode;
-      } else {
-        const revert = () => {
-          // Only roll back while this press is still the LATEST one: a newer press
-          // owns the request now, and its own failure (or apply) decides.
-          if (requestedAll === mode) requestedAll = before;
-          repaint();
-        };
-        Promise.resolve(answer).then((applied) => {
-          if (applied === false) revert();
-        }, revert);
-      }
-      if (focusedKey !== null) reanchor(focusedKey);
-      repaint();
-      return;
-    }
     // `o` opens the focused document outside Pi through $VISUAL/$EDITOR:
     // the injected opener reports honestly, so a missing editor or a
     // failed spawn shows its error instead of failing silently.
@@ -1325,59 +1278,6 @@ function createOddView(options: OddViewOptions = {}) {
       repaint();
       return;
     }
-    // `r` re-lists AND re-reads. The listing is refreshed from disk, every
-    // cached document is dropped so the open one is read again (an edit cannot
-    // hide behind a cached body), and the outcome rides the footer token so a
-    // reload that changes no row is still visible. A reload that cannot re-read
-    // the directory keeps the documents it already has and reports the failure
-    // instead of appearing to do nothing. `reloadDocs` may answer a
-    // PROMISE — the interactive caller re-lists through the awaited Git reader,
-    // so a slow history walk is never a blocking read inside this key handler
-    // (the view keeps painting and the outcome lands when the listing does).
-    // The seam may instead resolve RELOAD_SUPERSEDED, which means its
-    // answer lost the race and the view does nothing with it — no row, no scroll,
-    // no footer token (see `settle` below).
-    if (keyMatches(helpers, data, [RELOAD_KEY])) {
-      if (typeof reloadDocs !== "function") return;
-      let result = null;
-      try {
-        result = reloadDocs();
-      } catch {
-        reloadState = "failed";
-        repaint();
-        return;
-      }
-      const settle = (next) => {
-        // A superseded answer is inert — not even a footer token moves,
-        // because what is painted belongs to a later reload than this one.
-        if (next === RELOAD_SUPERSEDED) return;
-        if (!next || next.ok !== true || !Array.isArray(next.docs)) {
-          reloadState = "failed";
-          repaint();
-          return;
-        }
-        docs = next.docs.slice();
-        entries.clear();
-        reloadState = "reloaded";
-        // The filter survives a reload: clamp the selection into the
-        // still-visible list, exactly like the issues viewer keeps its query.
-        const rows = shown();
-        if (state.index >= rows.length) state.index = Math.max(0, rows.length - 1);
-        state.scroll = 0;
-        ensureEntry(current());
-        repaint();
-      };
-      if (result && typeof result.then === "function") {
-        Promise.resolve(result)
-          .then(settle)
-          .catch(() => {
-            reloadState = "failed";
-            repaint();
-          });
-      } else {
-        settle(result);
-      }
-    }
   }
 
   function invalidate() {}
@@ -1426,8 +1326,6 @@ function createOddView(options: OddViewOptions = {}) {
   // key, the startup ranking) omits it and the applied mode stands.
   function applyGroups(next, applied: { all?: boolean } = {}) {
     if (!Array.isArray(next)) return;
-    if (applied.all === true) allMode = true;
-    else if (applied.all === false) allMode = false;
     const focused = current();
     let focusedKey = focused ? documentKey(focused) : null;
     groups = normalizeGroups(next);
@@ -1485,13 +1383,9 @@ function createOddView(options: OddViewOptions = {}) {
   // placeholder.
   ensureEntry(current());
 
-  // The scope the READER is asking for — the mode every `a` press asks
-  // the caller to load, returned to the value it held before a press whose load
-  // failed. The caller reloads `r` in it, so a pending request and a failed one
-  // both land on the scope the reader is really in, and the view stays the only
-  // owner of that request.
+  // Every worktree is always in scope now; callers that still ask receive `true`.
   function requestedScope() {
-    return requestedAll;
+    return true;
   }
 
   return {

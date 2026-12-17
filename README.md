@@ -69,8 +69,11 @@ session there when the turn ends.
 panel. The panel shows the worktrees of the project you are in by name, each with its live agent
 state (`working`, `blocked`, `idle`); `A` shows every project of the registry as one card each.
 `/files` (also `alt+p`) opens the changes panel to review the primary checkout or any registered
-worktree, annotate paths and insert them into the editor. Creating an ODD worktree prints its own
-notice block with the path and branch where the work belongs.
+worktree, annotate paths and insert them into the editor; its search splits on spaces as fzf-style
+AND terms. `/odd` (also `alt+o`) opens the ODD reader over every worktree, with fixed header data
+for the focused document (tasks done/total, specs, log requests), done/pending task markers, the
+workspace where the ODD was born or worked, and space-separated AND search. Creating an ODD
+worktree prints its own notice block with the path and branch where the work belongs.
 
 Only workers are isolated into their own child worktree and managed by the plugin. Verify is outside
 that machinery just like Explore: its launch, delegation row, guard, completion and continuation are
@@ -95,12 +98,13 @@ for validation, fallback and explicit `clone` / `private` modes.
 
 ## Command
 
-Two commands, each with its own key; every workspace and conversation action is a key inside its panel.
+Three commands, each with its own key; every workspace and conversation action is a key inside its panel.
 
 | Command | What it does |
 |---|---|
-| `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left, the focused one with its facts, ODD, conversations and a `candidates` sublist below Sessions (hidden when none; candidates keep only their child worktree name, never a repeated `worker` label). `A` all projects / this project · `C` cleanup · `/` search · `Enter` open a row, inspect a candidate's child worktree in `/files`, or take over an idle holder's lease · `I` integrate / `X` discard a candidate (both confirm) · `X` close a worktree or delete a conversation · `Tab` / `←` `→` panes · `Esc` close. Restoring a closed workspace asks first; transient notices show on the header line and never add rows under the legend. |
-| `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a registered worktree: browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`. |
+| `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left; the focused one on the right with its facts, conversations and a `candidates` tab shown only when candidates exist. With both lists, `Sessions (n) │ candidates (n)` are tabs: `Tab` switches between them and only the active list is shown; candidate rows show their recorded task label (falling back to the child id), capped at five visible rows with scroll hints. `A` all projects / this project · `C` cleanup · `/` search · `Enter` open a row, inspect a candidate's child worktree in `/files`, or blocked with a collision message when another session is working in that workspace · `I` integrate / `X` discard a candidate (both confirm) · `X` close a worktree or delete a conversation (close is hidden while a session works there; cleanup skips those worktrees even in force and exits without confirmation when nothing is left) · `Tab` / `←` `→` panes · `Esc` close. Restoring a closed workspace asks first; transient notices show on the header line and never add rows under the legend. |
+| `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a registered worktree: browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`; spaces split the search into AND terms (`README md`). |
+| `/odd` (also `alt+o`) | Opens the ODD reader across every worktree of the project: fixed header data for the focused document (`tasks x/n · specs n · log n`), done/pending task row markers, origin workspace label instead of a flat `main`, and space-separated AND search; close and reopen to refresh. |
 
 `Enter` on an archived row of the `/workspace` recovery group restores it, and the extension imports
 existing Pi sessions non-destructively once per start, with a single notice only when something was

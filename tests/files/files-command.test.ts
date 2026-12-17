@@ -241,6 +241,28 @@ describe("/files picker annotations and insertion", () => {
     await running;
   });
 
+  it("accepts spaces in the search query as fzf AND terms", async () => {
+    const fixture = await harness.repo();
+    const repo = await makePanelRepo(fixture);
+    const { commands } = loadFilesExtension();
+    const host = mountHost();
+    const running = commands.get("files")?.handler("", ctxFor(repo, host.ui));
+    await waitFor(() => host.mounts.length >= 1, "the scope mount");
+    host.mounts[0]?.component.handleInput("\r");
+    await waitFor(() => host.mounts.length >= 2, "the picker mount");
+    const picker = host.mounts[1]?.component;
+    expect(picker).toBeDefined();
+    if (!picker) return;
+    await waitFor(() => textOf(picker).includes("a.js"), "the listing");
+    for (const character of "read md") picker.handleInput(character);
+    const rendered = textOf(picker);
+    expect(rendered).toContain("› read md");
+    expect(rendered).toContain("README.md");
+    expect(rendered).not.toContain("a.js");
+    picker.handleInput("\u001b");
+    await running;
+  });
+
   it("a fragment and its comment become the ordered listing", async () => {
     const fixture = await harness.repo();
     const repo = await makePanelRepo(fixture);

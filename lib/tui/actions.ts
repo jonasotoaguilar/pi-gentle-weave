@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { listAgentStatusEntries } from "../agent-status.ts";
 import type { CleanupPreview } from "../cleanup/index.ts";
 import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
 import { WorkspaceBlockedError } from "../lifecycle/index.ts";
@@ -16,6 +17,7 @@ import { discardRetained, inspectRetained, integrateRetained } from "../reconcil
 import {
   getLease,
   isOwnerAlive,
+  isProcessAlive,
   processStartMarker,
   releaseLease,
   takeLease,
@@ -92,6 +94,16 @@ const UNAVAILABLE: ActionResult = {
   ok: false,
   message: "pi-workspaces: workspace state is unavailable for this session.",
 };
+
+/** Worktree directories of fresh, living Pi sessions (current or another); cleanup skips them. */
+function liveSessionPaths(): string[] {
+  const paths = new Set<string>();
+  for (const entry of listAgentStatusEntries()) {
+    if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    if (entry.cwd.length > 0) paths.add(entry.cwd);
+  }
+  return [...paths];
+}
 
 /**
  * What the panel asks the command to do once its overlay is closed. Session replacement tears down
@@ -337,6 +349,31 @@ export function createManagerActions(
           message: `pi-workspaces: workspace ${associated.displayName} is closed; restore it from /workspace before resuming this conversation.`,
         };
       }
+      if (associated !== null) {
+        let lease: ReturnType<typeof getLease>;
+        try {
+          lease = getLease(associated.id, { dbPath: registry.dbPath });
+        } catch (error) {
+          return { ok: false, message: message(error) };
+        }
+        if (lease !== null && lease.ownerSessionId !== state.sessionId) {
+          const alive = isOwnerAlive({
+            pid: lease.ownerPid,
+            startMarker: lease.ownerStartMarker,
+          });
+          if (alive) {
+            return {
+              ok: false,
+              message: `pi-workspaces: another session is already working in workspace ${associated.displayName}; opening another conversation there is blocked to avoid collisions. Close that session first.`,
+            };
+          }
+          try {
+            releaseLease(associated.id, lease.generation, { dbPath: registry.dbPath });
+          } catch {
+            // A stale lease left behind never blocks opening a conversation.
+          }
+        }
+      }
       if (controls === undefined) return { ok: false, message: SESSION_SWITCH_UNAVAILABLE };
       if (controls.canSwitch?.() === false) return { ok: false, message: SWITCH_WHILE_BUSY };
       if (session.file === null) {
@@ -408,6 +445,7 @@ export function createManagerActions(
           registry,
           config,
           currentWorkspaceId,
+          liveSessionPaths: liveSessionPaths(),
         };
         const preview = await engine.preview(request);
         return {
@@ -436,6 +474,7 @@ export function createManagerActions(
             registry,
             config,
             currentWorkspaceId,
+            liveSessionPaths: liveSessionPaths(),
           },
           token as CleanupPreview,
         );
@@ -463,6 +502,7 @@ export function createManagerActions(
           registry,
           config,
           currentWorkspaceId,
+          liveSessionPaths: liveSessionPaths(),
         };
         const preview = await engine.preview(request);
         const plan = preview.groups.flatMap((group) => group.workspaces)[0];
@@ -504,6 +544,7 @@ export function createManagerActions(
             registry,
             config,
             currentWorkspaceId,
+            liveSessionPaths: liveSessionPaths(),
           },
           preview,
         );

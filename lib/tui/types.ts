@@ -108,6 +108,8 @@ export interface PendingIntegrationRow {
   role: string;
   /** Parent workspace id; absent only in old fixtures. */
   parentWorkspaceId?: string | null;
+  /** Short task label recorded for the delegation that produced this candidate. */
+  taskLabel?: string | null;
   /** Parent workspace the retained change would be applied to. */
   workspaceName: string;
   /** Child worktree holding the retained change; null when it was already removed. */

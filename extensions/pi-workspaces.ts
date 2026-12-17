@@ -196,7 +196,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       const booted = state;
       setImmediate(() => {
         if (state !== booted) return;
-        runMergeCycle({ state: booted, force: true, fetch: false })
+        runMergeCycle({ state: booted, force: true, fetch: true })
           .then((outcome) => {
             if (state !== booted) return;
             notifyMergeCycle(booted, outcome, (message) => ctx.ui.notify(message, "info"));
@@ -429,7 +429,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // Only a command that can move a ref is worth asking the cycle about; anything else does
       // not even look at the project window.
       if (bashMayHaveMerged(event)) {
-        const outcome = await maybeRunMergeCycle({ state }).catch(() => null);
+        // A merge just ran through bash: fetch now and fast-forward local main immediately instead
+        // of waiting for the 5s project window, so the merged branch is visible right away.
+        const outcome = await runMergeCycle({ state, force: true, fetch: true }).catch(() => null);
         notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
       }
     }

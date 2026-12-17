@@ -8,7 +8,7 @@ import { sleepSync } from "./sleep.ts";
  * Every entry in MIGRATIONS upgrades exactly one version, so migrations are applied in order and
  * a partially migrated database is rolled back to its previous version.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const MIGRATIONS: readonly string[] = [
   `
@@ -140,6 +140,9 @@ const MIGRATIONS: readonly string[] = [
   `,
   `
   ALTER TABLE workspaces ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;
+  `,
+  `
+  ALTER TABLE delegations ADD COLUMN task_label TEXT;
   `,
 ];
 

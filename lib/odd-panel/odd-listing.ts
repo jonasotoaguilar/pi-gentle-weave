@@ -151,7 +151,9 @@ function entryOf(raw) {
   if (typeof raw.name !== "string" || raw.name.length === 0) return null;
   const target = absolutePath(typeof raw.docPath === "string" ? raw.docPath : raw.path);
   if (target === null) return null;
-  return { path: target, name: raw.name, mtimeMs: sortTime(raw.mtimeMs) };
+  const entry = { path: target, name: raw.name, mtimeMs: sortTime(raw.mtimeMs) };
+  if (typeof raw.origin === "string" && raw.origin.length > 0) entry.origin = raw.origin;
+  return entry;
 }
 
 // A root's path segments, innermost first, so a suffix of `depth` segments is the

@@ -175,6 +175,7 @@ async function runWorkspaces(
         currentWorkspaceId: input.currentWorkspaceId ?? null,
         mode,
         only: [plan.workspaceId],
+        liveSessionPaths: env.liveSessionPaths,
       })
     ).find((entry) => entry.workspaceId === plan.workspaceId);
     if (fresh === undefined) {
