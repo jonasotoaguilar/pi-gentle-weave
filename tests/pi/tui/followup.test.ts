@@ -239,6 +239,31 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     expect(view.calls).toContain("deleteWorktree:ws-active:token");
   });
 
+  it("Esc cancels a close confirmation and returns to the panel options", async () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE] }),
+      actionResults: {
+        previewWorktreeRemoval: {
+          ok: true,
+          message: "Closing deletes the worktree; branches are kept.",
+        },
+      },
+    });
+    view.input("X");
+    await view.settle();
+    expect(view.render()).toContain("Closing deletes the worktree");
+
+    view.input("\u001b");
+    expect(view.render()).not.toContain("Closing deletes the worktree");
+    expect(view.closed()).toBe(false);
+    expect(view.render()).toContain("[X] close");
+    expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
+
+    // A second Esc, now with no dialog open, still closes the panel as before.
+    view.input("\u001b");
+    expect(view.closed()).toBe(true);
+  });
+
   it("Enter on a closed row restores the worktree", async () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),

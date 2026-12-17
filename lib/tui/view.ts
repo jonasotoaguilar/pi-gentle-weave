@@ -24,7 +24,6 @@ import type {
   ManagerStatus,
   ManagerTheme,
   ManagerViewState,
-  PendingIntegrationRow,
   SessionRow,
   WorkspaceRow,
   WorkspaceTagFilter,
@@ -36,8 +35,7 @@ const COLUMN_GAP = " │ ";
 
 export type ManagerEntry =
   | { kind: "project"; project: { id: string; name: string }; count: number; expanded: boolean }
-  | { kind: "managed"; workspace: WorkspaceRow }
-  | { kind: "integration"; integration: PendingIntegrationRow };
+  | { kind: "managed"; workspace: WorkspaceRow };
 
 /** Structured list row, painted by the column once its width is known. */
 export interface EntryRow {
@@ -343,22 +341,6 @@ export function visibleEntries(
   } else {
     for (const workspace of ordered(members)) {
       push(entryFor(workspace), workspaceSummary(workspace, now), row(workspace));
-    }
-  }
-
-  if (data.integrations.length > 0) {
-    heading(`Pending integrations (${data.integrations.length})`);
-    for (const integration of data.integrations) {
-      push(
-        { kind: "integration", integration },
-        `⟳ ${integration.workspaceName} · ${integration.role} · ${integration.status}`,
-        {
-          glyph: "⟳",
-          role: "warning",
-          name: `${integration.workspaceName} · ${integration.role}`,
-          tail: integration.status,
-        },
-      );
     }
   }
 
@@ -744,19 +726,6 @@ function sessionColumn(
     lines.push(paint(theme, "accent", "◐ loading workspaces and worktrees…"));
     return lines;
   }
-  if (focused?.kind === "integration") {
-    lines.push(
-      paint(
-        theme,
-        "muted",
-        `retained ${focused.integration.role} result for ${focused.integration.workspaceName} · child worktree: ${focused.integration.childPath ?? "already removed"}`,
-      ),
-    );
-    lines.push(
-      paint(theme, "dim", "integrating never commits; both choices remove the child worktree"),
-    );
-    return lines;
-  }
   const workspace = focused !== null && focused.kind === "managed" ? focused.workspace : null;
   if (workspace === null) {
     lines.push(paint(theme, "muted", "(select a workspace to see its conversations)"));
@@ -892,7 +861,7 @@ function sessionLine(
 export function actionLegend(view: ManagerViewState, focused: ManagerEntry | null): string[] {
   if (view.pane === "sessions") {
     const selected =
-      focused === null || focused.kind === "integration" || focused.kind === "project"
+      focused === null || focused.kind === "project"
         ? null
         : (focused.workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
@@ -908,7 +877,6 @@ export function actionLegend(view: ManagerViewState, focused: ManagerEntry | nul
   ].join(" · ");
   const own = ((): string[] => {
     if (focused === null) return [];
-    if (focused.kind === "integration") return ["I integrate", "X discard"];
     if (focused.kind === "project") {
       return [focused.expanded ? "Enter fold" : "Enter open"];
     }

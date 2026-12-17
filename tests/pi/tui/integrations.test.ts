@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { harness, managerData, workspaceRow } from "./helpers.ts";
 
-const KEY = {
-  down: "\u001b[B",
-} as const;
-
 const WORKSPACE = workspaceRow({
   id: "ws-parent",
   displayName: "parent-work",
@@ -24,55 +20,29 @@ function withPending() {
   return managerData({ workspaces: [WORKSPACE], integrations: [PENDING] });
 }
 
-describe("/workspace pending integrations group", () => {
-  it("lists a retained result in the live list, and selection alone touches nothing", async () => {
+describe("pending integrations are not part of the workspace panel", () => {
+  it("never lists pending integration rows or their keys, even when data carries them", () => {
     const view = harness({ data: withPending() });
 
-    expect(view.render()).toContain("Pending integrations (1)");
-    expect(view.render()).toContain("parent-work · worker");
-
-    view.input(KEY.down);
-    await view.settle();
-    expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("[I] integrate · [X] discard");
+    const rendered = view.render();
+    expect(rendered).not.toContain("Pending integrations");
+    expect(rendered).not.toContain("parent-work · worker");
+    expect(rendered).not.toContain("[I] integrate");
+    expect(rendered).not.toContain("[X] discard");
+    expect(rendered).toContain("[X] close");
   });
 
-  it("I inspects the retained result, confirms, then integrates it", async () => {
+  it("search filters only workspaces and never surfaces pending integration rows", async () => {
     const view = harness({ data: withPending() });
-
-    view.input(KEY.down);
-    view.input("I");
-    await view.settle();
-    expect(view.calls).toContain("inspectIntegration:pi-1");
-    expect(view.render()).toContain("Integrate these changes into the parent worktree");
-
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("integrateIntegration:pi-1");
-  });
-
-  it("X confirms before discarding", async () => {
-    const view = harness({ data: withPending() });
-
-    view.input(KEY.down);
-    view.input("X");
-    await view.settle();
-    expect(view.calls).toEqual(["inspectIntegration:pi-1"]);
-    expect(view.render()).toContain("Discard these changes for good?");
-
-    view.input("y");
-    await view.settle();
-    expect(view.calls).toContain("discardIntegration:pi-1");
-  });
-
-  it("refuses to treat a pending integration as a workspace", async () => {
-    const view = harness({ data: withPending() });
-
-    view.input(KEY.down);
-    view.input("D");
+    view.input("/");
+    for (const char of "afas") view.input(char);
+    view.input("\r");
     await view.settle();
 
-    expect(view.calls).toEqual([]);
-    expect(view.render()).toContain("press I to integrate it or X to discard it");
+    const rendered = view.render();
+    expect(rendered).toContain('no workspace matches "afas"');
+    expect(rendered).not.toContain("Pending integrations");
+    expect(rendered).not.toContain("parent-work · worker");
+    expect(rendered).not.toContain("pending");
   });
 });

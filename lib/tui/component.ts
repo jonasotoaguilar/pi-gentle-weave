@@ -125,7 +125,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   const focusedWorkspace = () => {
     const entry = focusedEntry();
-    if (entry === null || entry.kind === "integration" || entry.kind === "project") return null;
+    if (entry === null || entry.kind === "project") return null;
     return entry.workspace;
   };
 
@@ -584,10 +584,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       cycleTagFilter();
       return;
     }
-    if (entry !== null && entry.kind === "integration") {
-      integrationKey(entry.integration, input);
-      return;
-    }
     if (pressedLetter(input, "A")) {
       toggleAllProjects();
       return;
@@ -625,11 +621,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   }
 
   /**
-   * A pending integration is decided, never mutated by selection: `I` integrates it into the parent
-   * worktree without committing, `X` discards it. Both ask first and both remove the child worktree
-   * once the retained change is settled. Filter, externals and cleanup stay reachable from the row.
-   */
-  /**
    * A switch is prepared inside the panel and performed by the command once it closes: session
    * replacement tears down the runtime this overlay is drawn on. The panel closes itself right after
    * the request is recorded, so the conversation the user picked is the one that starts.
@@ -646,37 +637,6 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       changed();
       if (result.ok) options.done();
     });
-  }
-
-  function integrationKey(integration: { id: string; workspaceName: string }, input: string): void {
-    if (pressedLetter(input, "A")) {
-      toggleAllProjects();
-      return;
-    }
-    if (pressedLetter(input, "C")) {
-      cleanupAction();
-      return;
-    }
-    if (pressedLetter(input, "I") || pressedLetter(input, "X")) {
-      const action = pressedLetter(input, "I") ? "integrate" : "discard";
-      void track(async () => {
-        const inspection = await actions.inspectIntegration(integration.id);
-        const verb =
-          action === "integrate"
-            ? "Integrate these changes into the parent worktree (nothing is committed)?"
-            : "Discard these changes for good?";
-        startConfirm(`${inspection.message} ${verb}`, () =>
-          action === "integrate"
-            ? actions.integrateIntegration(integration.id)
-            : actions.discardIntegration(integration.id),
-        );
-      });
-      return;
-    }
-    say(
-      false,
-      "this row is a pending integration: press I to integrate it or X to discard it; nothing was modified.",
-    );
   }
 
   function sessionsKey(input: string): void {
@@ -767,6 +727,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (confirm !== null) {
       if (matchKey(input, "escape") || pressedLetter(input, "N")) {
         cancelOverlay();
+        changed();
         return;
       }
       if (pressedLetter(input, "Y") || matchKey(input, "enter") || matchKey(input, "return")) {
@@ -795,8 +756,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     // The arrows follow the columns: right enters the conversations, left goes back. Tab does the
     // same and is the only one the legend names, so the hints stay short.
     if (matchKey(input, "right")) {
-      // The right pane is only reachable when a managed workspace is focused: an empty list,
-      // a project header or a pending integration has no conversations to show.
+      // The right pane is only reachable when a managed workspace is focused: an empty list
+      // or a project header has no conversations to show.
       if (view.pane !== "sessions" && focusedEntry()?.kind === "managed") {
         focusPane("sessions");
       }
