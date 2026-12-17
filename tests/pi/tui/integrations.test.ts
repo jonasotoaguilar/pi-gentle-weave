@@ -126,7 +126,7 @@ describe("candidates are a sublist of their workspace detail", () => {
     expect(candidates).not.toContain("first conversation");
   });
 
-  it("shows at most five candidate rows before scrolling", () => {
+  it("uses the full available list height for candidates without a five-row cap", () => {
     const many = Array.from({ length: 7 }, (_, index) => ({
       ...PENDING,
       id: `pi-${index + 1}`,
@@ -139,7 +139,6 @@ describe("candidates are a sublist of their workspace detail", () => {
     });
     const rendered = view.render();
     expect(rendered).toContain("Task 1");
-    expect(rendered).not.toContain("Task 6");
-    expect(rendered).toContain("more below");
+    expect(rendered).toContain("Task 7");
   });
 });
