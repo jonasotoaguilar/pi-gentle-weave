@@ -81,11 +81,15 @@ repository, and the code depends on them rather than working around them.
    inside an extension; only the SDK runtime recreates services for a new cwd. A session that starts in the primary
    checkout stays unbound and write-family tools are blocked there, and moving a conversation between workspaces
    moves its recorded state, never the process cwd.
-3. **The session file format is used read-only.** Project session discovery reads Pi's JSONL session files — the
-   `session` header for the id and recorded cwd, and a bounded tail for the last activity and the latest
-   `session_info` name — and never writes, truncates, renames or deletes one. Pi's format is consumed, not produced:
-   a file whose first line is not a `session` header is skipped with that reason, and an entry in the middle of a
-   large file is deliberately not read. If Pi changes the format, discovery skips files loudly instead of guessing.
+3. **The session file format is used read-only.** Project session discovery and the panel read Pi's JSONL session
+   files — the `session` header for the id, recorded cwd and creation time, a bounded head for the title and first
+   user message, and a bounded tail for the latest activity timestamp and latest `session_info` name — and never
+   write, truncate, rename or delete one. Activity is Pi's own entry timestamp (header time and file mtime as
+   fallbacks), never the registry import time. A header-only or notice-only file is a session that never started:
+   it is skipped and never registered or listed, and an existing registry row that proves unstarted is pruned.
+   Pi's format is consumed, not produced: a file whose first line is not a `session` header is skipped with that
+   reason, and an entry in the middle of a large file is deliberately not read. If Pi changes the format,
+   discovery skips files loudly instead of guessing.
 
 ## Session replacement is the routing mechanism (Pi 1.10)
 
@@ -114,7 +118,8 @@ Limits of this build:
 
 A prompt typed in the primary checkout runs there: no workspace is created, nothing is held and the
 session is not switched. The session stays unbound, reads work, and write-family tools are refused by
-the guard with a message naming the next step. The first write or edit of an `odd/tasks/<slug>.md`
+the guard with a message naming the next step unless every target path is gitignored by the checkout
+(an ignored path is never versioned). The first write or edit of an `odd/tasks/<slug>.md`
 creates or reuses that ODD's workspace, named from the ODD at creation, and the pending move switches
 the session there when the turn settles.
 

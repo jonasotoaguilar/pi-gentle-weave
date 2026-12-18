@@ -71,8 +71,11 @@ A closed/archived workspace is restored with `Enter` on its closed row (after a 
 which calls `lib/restore.ts`; the Pi bootstrap calls
 `discoverProjectSessions` once on `session_start` (`lib/discovery.ts`), resolving the Pi session
 directory from the current session file, `PI_CODING_AGENT_SESSION_DIR` or the `sessionDir` setting, in
-that order. A missing or unreadable session directory degrades to a quiet skip that only
-the `/workspace` panel reports it on `V`.
+that order. A session that never started (header-only or notice-only, with no user message and no
+name) is never imported or listed, existing rows that prove unstarted are pruned, and a known
+session's real activity comes from Pi's entry timestamps (`lib/session/title.ts`); the panel
+registers the active conversation on its first user turn (`lib/session/register.ts`). A missing or
+unreadable session directory degrades to a quiet skip that only the `/workspace` panel reports it on `V`.
 
 `relocateWorkspace` records the intended move as `pendingMove` when `relocation.deferred` is true.
 Startup reconciliation (`reconcileOnStartup`, called by the Pi bootstrap) applies every
@@ -140,8 +143,10 @@ Every invariant below is enforced in code and covered by a test.
 changesets use a temporary `GIT_INDEX_FILE`, so a workspace index, `HEAD`, branch, stash and
 working files are never modified (`tests/core/git/snapshot.test.ts`,
 `tests/core/git/changeset.test.ts`). In the primary checkout the write guard blocks the write-family
-tools and leaves read-only tools working (`tests/pi/guard.test.ts`), and a session that starts there
-creates no workspace (`tests/pi/session-start.test.ts`).
+tools for versioned targets and leaves read-only tools working (`tests/pi/guard.test.ts`); target
+paths that Git ignores are never versioned, so an all-gitignored write is allowed while tracked and
+untracked non-ignored paths stay blocked (`tests/pi/guard-ignored.test.ts`). A session that starts
+there creates no workspace (`tests/pi/session-start.test.ts`).
 
 **No worker commits.** Reconciliation merges the worker delta, stages the candidate and publishes
 the content; `HEAD` never moves and the parent reviews and commits
@@ -155,8 +160,9 @@ reclaimed (`tests/core/registry/locks.test.ts`), repository-provided hooks do no
 explicit trust (`tests/core/hooks/hooks.test.ts`) and an adoption of an unidentified checkout is
 refused (`tests/core/lifecycle/reconcile.test.ts`).
 
-**Sessions are never deleted.** Scoped cleanup removes settled delegated worktrees only and
-touches no conversation; the registry exposes no session deletion at all.
+**Session files are never deleted.** Scoped cleanup removes settled delegated worktrees only and
+touches no conversation file; the registry removes session rows only when they prove a conversation
+was never started or a routed switch was abandoned (`tests/core/session/discover.test.ts`).
 
 **One active writer per workspace.** A writer lease is fenced by a monotonic generation: a second
 live owner is refused, no automatic panel takeover is offered (the detail shows a compact warning

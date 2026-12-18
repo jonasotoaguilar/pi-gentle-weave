@@ -45,7 +45,7 @@ its result comes back.
 | Continuation | A retained worker can be continued in the same child worktree; its next completion supersedes the retained changeset |
 | Lifecycle | Create, adopt, rename, relocate, suspend, resume, archive, restore and remove workspaces, each journaled |
 | Cleanup | Previewed, scoped, and cascading to subagent worktrees and orphans; it refuses to remove anything holding unintegrated work |
-| Sessions | Existing Pi sessions are discovered and imported without ever being overwritten or deleted |
+| Sessions | Existing Pi sessions are discovered and imported without ever being overwritten or deleted; sessions that never started (header-only or notice-only) are never created or listed, activity is Pi's real entry timestamp, and a new conversation registers on its first user turn |
 | Observability | A `/workspace-status` report and an opt-in, bounded, payload-free debug log |
 
 ## Module layers
@@ -78,7 +78,8 @@ flowchart TB
 ## Starting in the primary checkout
 
 A session that starts in the primary checkout stays unbound: prompts run there, nothing is created
-and no switch happens, and the write guard refuses writes by naming the next step. Writing an ODD
+and no switch happens, and the write guard refuses versioned writes by naming the next step while
+allowing writes whose targets are all gitignored. Writing an ODD
 under `odd/tasks/` creates or reuses that ODD's workspace — named from the ODD at creation, with a
 worktree and branch from its slug — and that ODD worktree joins the session while the session itself stays where it is. Manual
 creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
