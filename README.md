@@ -22,6 +22,17 @@ workspace lifecycle.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
+- Keeps a global skill-hook catalog at `~/.agents/hooks.json` (override `PI_WORKSPACES_HOOKS_FILE`):
+  on the first `before_agent_start` with loaded skills it is created or updated with every skill Pi
+  loaded, flat by name (`enabled`, `path`, `prompt`, `pretool`, `posttool`); a skill's own
+  `hooks/triggers.json` only feeds it and updates are additive (user hooks, manual values and
+  `enabled: false` survive, no duplicates). `enabled: false` turns a hook off at session start,
+  `pretool` refuses the matching tool call once pointing at the skill, `posttool` steers a reminder
+  after the tool, and `prompt` matches the user's prompt. Delegated child sessions skip the catalog
+  and the triggers.
+- Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
+  deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
+  happens only on `session_compact`.
 - Provides a two-pane `/workspace` manager (`alt+e`) with project cards, ODD/candidate tabs, tag
   filters, fuzzy search, `/files` inspection (`Enter`) and `/odd` opening (`o`), plus cleanup/close
   and session actions; `/files` (`alt+p`) and `/odd` (`alt+o`) open their own panels.

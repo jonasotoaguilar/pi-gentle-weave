@@ -46,6 +46,13 @@ import {
   nativeTaskIdOfResult,
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
+import { oddChildSession } from "../lib/extension-support/context.ts";
+import {
+  commitReminderText,
+  isGitCommitCommand,
+  readHeadCommitLines,
+  shouldRemindCommit,
+} from "../lib/git/commit-size.ts";
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { isIgnoredPath } from "../lib/git/status.ts";
 import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
@@ -62,6 +69,22 @@ import { checkRequirements, type RequirementsResult } from "../lib/requirements.
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
+import { manifestsOf, prepareCatalog } from "../lib/skills/hook-catalog.ts";
+import {
+  createTriggerSession,
+  freshSkills,
+  noteBashCall,
+  noteBashCommand,
+  notePrompt,
+  noteSkillRead,
+  noteToolCall,
+  noteToolResult,
+  noteUserInput,
+  reminderText,
+  type SkillEntry,
+  setSkills,
+  type TriggerSession,
+} from "../lib/skills/skill-triggers.ts";
 import { candidateChangesToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -88,6 +111,8 @@ function errorMessage(error: unknown): string {
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
+  let triggerSession: TriggerSession | null = null;
+  let commitReminderFired = false;
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
@@ -108,6 +133,37 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     } catch {
       return [];
     }
+  }
+
+  /** Whether this is a delegated child session: children neither write the catalog nor fire skill triggers. */
+  function isChildSession(): boolean {
+    try {
+      return oddChildSession();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Steer a settled-skill reminder into the run; a host rejection never breaks the handler. */
+  function sendSkillHookReminders(reminders: Parameters<typeof reminderText>[0]): void {
+    if (reminders.length === 0) return;
+    try {
+      const text = reminderText(reminders);
+      if (text === "") return;
+      host.sendMessage(
+        { customType: "pi-workspaces.skill-hook", content: text, display: true },
+        { deliverAs: "steer" },
+      );
+    } catch {
+      // A skill-hook reminder is advisory only; it must never break the run.
+    }
+  }
+
+  /** One string field of a tool input, or undefined when the input carries none. */
+  function inputString(input: unknown, key: string): string | undefined {
+    if (typeof input !== "object" || input === null) return undefined;
+    const value = (input as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : undefined;
   }
 
   /** Whether the recorded verdict (I9) puts this session in degraded mode. */
@@ -157,6 +213,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // Clear the active state first: the detached startup cycle checks against this reference and
     // turns its completion and notification into a no-op once the session is closed.
     state = null;
+    triggerSession = null;
+    commitReminderFired = false;
     if (closing.repository !== null) {
       releaseMergeCycle(closing.repository.primaryPath, closing.sessionId);
     }
@@ -170,6 +228,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     closeState();
     const config = resolveConfig(host.getSettings());
     if (!config.enabled) return;
+    triggerSession = createTriggerSession();
+    commitReminderFired = false;
 
     const adapter = createGentleShellAdapter();
     adapter.discover(delegationToolDescriptors(safeTools()));
@@ -301,12 +361,46 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (integrationBlocks.length > 0) {
       result.message = {
         customType: INTEGRATION_MESSAGE_TYPE,
-        content: integrationBlocks.join("\n\n"),
+        content: integrationBlocks.join("\n"),
         display: true,
         details: { count: integrationBlocks.length },
       };
     }
+    // Skill hooks: fresh host-loaded skills refresh the global catalog and load its triggers;
+    // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
+    // no catalog or hook failure may break the turn or its system prompt.
+    try {
+      if (triggerSession !== null && !isChildSession()) {
+        const rawSkills = event.systemPromptOptions?.skills;
+        if (Array.isArray(rawSkills) && rawSkills.length > 0) {
+          const skills = rawSkills as SkillEntry[];
+          const fresh = freshSkills(triggerSession, skills);
+          if (fresh.length > 0) {
+            const document = prepareCatalog(fresh);
+            setSkills(triggerSession, skills, { manifests: manifestsOf(document) });
+          }
+        }
+        if (event.messageType === "user" && typeof event.prompt === "string") {
+          sendSkillHookReminders(notePrompt(triggerSession, event.prompt));
+        }
+      }
+    } catch {
+      // Skill hooks are advisory; the prompt and integration behavior above already stand.
+    }
     return Object.keys(result).length === 0 ? undefined : result;
+  });
+
+  host.on("input", (event) => {
+    // A `/skill:<name>` invocation settles that skill silently (the host loads it itself);
+    // input is never changed, handled, or transformed here.
+    try {
+      if (state !== null && triggerSession !== null && !isChildSession()) {
+        noteUserInput(triggerSession, event.text);
+      }
+    } catch {
+      // Settling is best-effort; the user's input passes through untouched either way.
+    }
+    return undefined;
   });
 
   host.on("context", (event) => {
@@ -345,6 +439,32 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state.toolTouched = true;
     if (event.toolName === "bash") state.bashTouched = true;
     renewLease(ctx);
+    // Skill pretool rules run before routing: a match refuses this one call with the reminder
+    // as the reason and settles the skill, so the next matching call is allowed through.
+    try {
+      if (triggerSession !== null && !isChildSession()) {
+        let reminders: ReturnType<typeof noteBashCall> = [];
+        if (event.toolName === "bash") {
+          const command = inputString(event.input, "command");
+          if (command !== undefined) reminders = noteBashCall(triggerSession, command);
+        } else if (
+          event.toolName === "read" ||
+          event.toolName === "write" ||
+          event.toolName === "edit"
+        ) {
+          const toolPath = inputString(event.input, "path");
+          if (toolPath !== undefined) {
+            reminders = noteToolCall(triggerSession, event.toolName, toolPath, ctx.cwd);
+          }
+        }
+        if (reminders.length > 0) {
+          const text = reminderText(reminders);
+          if (text !== "") return { block: true, reason: text };
+        }
+      }
+    } catch {
+      // A pretool failure falls through to the normal routing and guard below.
+    }
     // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
     // the tool runs, and the guard is skipped for that call.
     const routed = degraded()
@@ -443,6 +563,63 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("tool_result", async (event, ctx) => {
     if (state === null) return undefined;
+    // Skill hooks first: a successful read of a skill's SKILL.md settles it silently, then
+    // posttool rules steer a reminder (they never block). Everything here is fail-open and
+    // leaves the delegation handling below untouched.
+    try {
+      if (triggerSession !== null && !isChildSession()) {
+        if (event.toolName === "read" && event.isError !== true) {
+          const readPath = inputString(event.input, "path");
+          if (readPath !== undefined) noteSkillRead(triggerSession, readPath, ctx.cwd);
+        }
+        if (event.toolName === "bash") {
+          const command = inputString(event.input, "command");
+          if (command !== undefined) {
+            sendSkillHookReminders(noteBashCommand(triggerSession, command));
+          }
+        } else if (
+          event.toolName === "read" ||
+          event.toolName === "write" ||
+          event.toolName === "edit"
+        ) {
+          const toolPath = inputString(event.input, "path");
+          if (toolPath !== undefined) {
+            sendSkillHookReminders(
+              noteToolResult(triggerSession, event.toolName, toolPath, ctx.cwd),
+            );
+          }
+        }
+      }
+    } catch {
+      // Posttool reminders are advisory; the tool result handling below proceeds regardless.
+    }
+    // Commit-size reminder (once per session): a big `git commit` steers a reminder after the
+    // fact and never blocks or alters the result.
+    try {
+      if (event.toolName === "bash" && event.isError !== true && !commitReminderFired) {
+        const command = inputString(event.input, "command");
+        if (command !== undefined && isGitCommitCommand(command)) {
+          const lines = await readHeadCommitLines(ctx.cwd);
+          if (lines !== null && shouldRemindCommit(lines)) {
+            commitReminderFired = true;
+            try {
+              host.sendMessage(
+                {
+                  customType: "pi-workspaces.commit-reminder",
+                  content: commitReminderText(lines),
+                  display: true,
+                },
+                { deliverAs: "steer" },
+              );
+            } catch {
+              // The reminder already counts as fired; a host rejection changes nothing.
+            }
+          }
+        }
+      }
+    } catch {
+      // Measuring a commit must never break the tool result it observed.
+    }
     // A bash call can create a worktree (`git worktree add`). Catch it at the tool result, register
     // it for this session through Gentle Shell, and say so in the output so the model knows it
     // does not have to register it by hand.
@@ -513,7 +690,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       (part): part is string => typeof part === "string" && part !== "",
     );
     // The patched content is what the parent model reads and what the transcript keeps.
-    return { content: toolResultContent(event.content, appended.join("\n\n")) };
+    return { content: toolResultContent(event.content, appended.join("\n")) };
   });
 
   // A call blocked before execution skips `tool_result` but still ends with `tool_execution_end`;
@@ -528,6 +705,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (record.isError !== true || typeof record.toolCallId !== "string") return undefined;
     if (state.pendingLaunches?.has(record.toolCallId) !== true) return undefined;
     await rollbackRejectedLaunch({ state, toolCallId: record.toolCallId });
+    return undefined;
+  });
+
+  // A compaction resets only the commit-size reminder, so it can fire again afterwards; the
+  // skill-trigger session deliberately survives compaction untouched.
+  onExecutionEnd("session_compact", async () => {
+    if (state !== null) commitReminderFired = false;
     return undefined;
   });
 
@@ -613,13 +797,15 @@ function announceOddWorktree(
   const path = workspace?.path ?? "";
   const branch = workspace?.branch ?? workspace?.displayName ?? "";
   const oddPath = workspace?.primaryOdd?.path ?? workspace?.activeOdd ?? "";
-  const lines = ["ODD worktree created and registered", ""];
-  if (oddPath !== "") lines.push(`  odd     ${oddPath}`);
-  lines.push(`  path    ${path}`, `  branch  ${branch}`);
+  // Compact on purpose: every blank line, indent and alignment space is persisted into the
+  // transcript and costs model tokens on every later request.
+  const lines = ["ODD worktree created and registered"];
+  if (oddPath !== "") lines.push(`odd: ${oddPath}`);
+  lines.push(`path: ${path}`, `branch: ${branch}`);
   if (routed.registrationErrors.length > 0) {
-    lines.push("", `  registration warning: ${routed.registrationErrors.join("; ")}`);
+    lines.push(`registration warning: ${routed.registrationErrors.join("; ")}`);
   }
-  lines.push("", "Work on the ODD there.");
+  lines.push("Work on the ODD there.");
   try {
     host.sendMessage(
       {
@@ -838,7 +1024,7 @@ function toolResultContent(content: unknown, block: string): readonly unknown[] 
  */
 function messageContent(content: unknown, block: string): string | readonly unknown[] {
   if (typeof content === "string") {
-    return content.trim() === "" ? block : `${content.trim()}\n\n${block}`;
+    return content.trim() === "" ? block : `${content.trim()}\n${block}`;
   }
   return toolResultContent(content, block);
 }

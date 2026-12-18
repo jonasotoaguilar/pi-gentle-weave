@@ -1903,7 +1903,7 @@ function retainedBlock(retained: RetainedCompletion): string {
     return `pi-workspaces: the ${retained.delegation.role} finished with no changes to integrate; the isolated worktree ${retained.childPath} was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`;
   }
   const lines = [
-    `pi-workspaces: candidate changes ${retained.integrationId} in isolated worktree ${retained.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${retained.integrationId}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+    `pi-workspaces: candidate changes ${retained.integrationId} in isolated worktree ${retained.childPath}.`,
   ];
   if (retained.protectedPaths.length > 0) {
     lines.push(`Retained for diagnosis: ${fileList(retained.protectedPaths)}.`);
