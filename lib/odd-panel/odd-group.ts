@@ -219,7 +219,13 @@ function checkoutsOf(entries, repoRoot, scope, all) {
   }
   const checkouts = [{ root: mainRoot, name: MAIN }];
   for (const entry of worktrees.sort(compareCheckout)) {
-    checkouts.push({ root: entry.path, name: path.basename(entry.path) });
+    // The row tag names the branch the worktree holds (the branch where the ODD was born),
+    // never the worktree directory id; detached worktrees fall back to the directory name.
+    const branch = typeof entry.branch === "string" && entry.branch.length > 0 ? entry.branch : "";
+    checkouts.push({
+      root: entry.path,
+      name: branch !== "" ? branch : path.basename(entry.path),
+    });
   }
   return checkouts;
 }

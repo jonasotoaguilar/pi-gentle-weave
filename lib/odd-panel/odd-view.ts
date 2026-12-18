@@ -594,13 +594,16 @@ function createOddView(options: OddViewOptions = {}) {
   // listing with no groups has no checkout column at all, so its frames stay
   // exactly as they were.
   function rowCells(docEntry, width) {
-    const meta =
+    const raw =
       docEntry && typeof docEntry.origin === "string" && docEntry.origin.length > 0
         ? docEntry.origin
         : docEntry && typeof docEntry.checkout === "string"
           ? docEntry.checkout
           : "";
-    if (meta === "") return { width, meta };
+    if (raw === "") return { width, meta: "" };
+    // A long branch tag never crushes the document name: the tag takes at most half the pane.
+    const cap = Math.max(6, Math.floor(width * 0.5));
+    const meta = measure(helpers, raw) > cap ? fit(helpers, raw, cap) : raw;
     const nameWidth = width - measure(helpers, meta) - ROW_META_GAP;
     return { width: Math.max(0, nameWidth), meta };
   }

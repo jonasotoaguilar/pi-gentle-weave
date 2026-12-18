@@ -109,9 +109,9 @@ export interface ListRow {
   meta: string;
 }
 
-export function listRows(component: { render(width: number): string[] }): ListRow[] {
+export function listRows(component: { render(width: number): string[] }, width = 120): ListRow[] {
   const rows: ListRow[] = [];
-  for (const line of rowsOf(component)) {
+  for (const line of rowsOf(component, width)) {
     if (!line.startsWith("│ ")) continue;
     const left = line.split("│")[1] ?? "";
     const cell = left.trim();
@@ -128,12 +128,15 @@ export function listRows(component: { render(width: number): string[] }): ListRo
   return rows;
 }
 
-export function rowLabels(component: { render(width: number): string[] }): string[] {
-  return listRows(component).map((row) => row.label);
+export function rowLabels(component: { render(width: number): string[] }, width = 120): string[] {
+  return listRows(component, width).map((row) => row.label);
 }
 
-export function focusedRow(component: { render(width: number): string[] }): ListRow | undefined {
-  return listRows(component).find((row) => row.focused);
+export function focusedRow(
+  component: { render(width: number): string[] },
+  width = 120,
+): ListRow | undefined {
+  return listRows(component, width).find((row) => row.focused);
 }
 
 export async function makeOddRepo(fixture: TestRepo): Promise<string> {

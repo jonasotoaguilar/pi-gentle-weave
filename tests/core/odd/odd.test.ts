@@ -326,6 +326,20 @@ describe("parseOddDocument current format and legacy compatibility", () => {
     expect(parsed.tasks[1]?.status).toContain("done");
   });
 
+  it("counts mechanical/evidence tasks with prose statuses such as evidence only", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Task | Specs | Route | Commit |",
+      "|---|---|---|---|---|",
+      "| T1 | inventory | S1 | explorer | evidence only (L7) |",
+      "| T2 | design | S2 | worker | 4b9d3f2 |",
+      "| T3 | docs | S2 | inline | done — ready |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/mechanical.md");
+    expect(parsed.progress).toEqual({ done: 3, total: 3 });
+  });
+
   it("counts numeric short SHAs and done cells in a Commit column", () => {
     const markdown = [
       "## Tasks",

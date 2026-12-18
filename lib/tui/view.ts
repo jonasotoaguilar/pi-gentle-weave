@@ -160,15 +160,16 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
 }
 
 /**
- * Working-tree and branch movement, each number in its own role: lines added, lines removed,
- * commits ahead of the base and commits behind it. A zero field is not shown at all.
+ * Branch movement and line deltas, each number in its own role, in the order the panel shows:
+ * commits behind main, commits ahead, lines added, lines removed (`↓39 · ↑2 · +25 · -4`).
+ * A zero field is not shown at all.
  */
 function changeLine(theme: ManagerTheme, changes: NonNullable<WorkspaceRow["changes"]>): string {
   const parts: string[] = [];
+  if (changes.behind > 0) parts.push(paint(theme, "warning", `↓${changes.behind}`));
+  if (changes.ahead > 0) parts.push(paint(theme, "accent", `↑${changes.ahead}`));
   if (changes.added > 0) parts.push(paint(theme, "success", `+${changes.added}`));
   if (changes.removed > 0) parts.push(paint(theme, "error", `-${changes.removed}`));
-  if (changes.ahead > 0) parts.push(paint(theme, "accent", `↑${changes.ahead}`));
-  if (changes.behind > 0) parts.push(paint(theme, "warning", `↓${changes.behind}`));
   return parts.join(paint(theme, "dim", " · "));
 }
 
