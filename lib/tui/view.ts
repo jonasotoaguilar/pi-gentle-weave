@@ -2,9 +2,9 @@
  * Pure rendering for the `/workspace` manager (PRD 4.6).
  *
  * `renderManager` turns loaded data plus view state into terminal lines: one header line with the
- * scope and its counts, then a rail of workspaces and the detail of the selected one, with a
- * legend that only offers what the focus can do. It reads no files and mutates nothing, so a
- * render can never change workspace state.
+ * scope and its counts, then a reserved one-line message row, then a rail of workspaces and the
+ * detail of the selected one, with a legend that only offers what the focus can do. It reads no
+ * files and mutates nothing, so a render can never change workspace state.
  *
  * The rail is the session's project and its live workspaces. `A` widens it to every project, each
  * drawn as its own card, and `H` swaps the live workspaces for the paused, archived and missing
@@ -570,8 +570,18 @@ function headerLine(
     tagText;
   const leave = keyCap(theme, "esc");
   const leaveWidth = visibleWidth(leave);
-  // Every transient message shares this one header slot: errors, notices, confirmations and the
-  // busy line. Keys and legends stay at the bottom, so feedback never jumps or changes height.
+  const room = width - visibleWidth(left);
+  if (room <= leaveWidth + 2) return clip(left, width);
+  return `${left}${" ".repeat(room - leaveWidth)}${leave}`;
+}
+
+/**
+ * The one-line slot between the header and the body: errors, notices, confirmations and the busy
+ * line show here, and it stays blank otherwise. The header keeps its scope and `esc` in place and
+ * the panel never changes height, so feedback never jumps around or hides the title.
+ */
+function messageLine(input: RenderInput, width: number): string {
+  const { theme } = input;
   const message =
     input.confirm !== null && input.confirm !== undefined
       ? { tone: "warning" as const, text: `? ${input.confirm.message}` }
@@ -583,16 +593,8 @@ function headerLine(
         : input.busy === true && input.loading !== true
           ? { tone: "accent" as const, text: "working…" }
           : null;
-  if (message !== null) {
-    const text = paint(theme, message.tone, message.text);
-    const room = width - leaveWidth - 1;
-    if (room < 4) return clip(text, width);
-    const clipped = truncateToWidth(text, room, "…");
-    return `${clipped}${" ".repeat(Math.max(1, room - visibleWidth(clipped)))}${leave}`;
-  }
-  const room = width - visibleWidth(left);
-  if (room <= leaveWidth + 2) return clip(left, width);
-  return `${left}${" ".repeat(room - leaveWidth)}${leave}`;
+  if (message === null) return "";
+  return truncateToWidth(paint(theme, message.tone, message.text), width, "…");
 }
 
 export function renderManager(input: RenderInput): string[] {
@@ -609,6 +611,7 @@ export function renderManager(input: RenderInput): string[] {
 
   const bodyRows = bodyHeight(input);
   lines.push(headerLine(input, width, listCounts(data, view)));
+  lines.push(messageLine(input, width));
   if (width < NARROW_WIDTH) {
     lines.push(
       ...fitRows(
@@ -960,7 +963,8 @@ function sessionLine(
 
 /**
  * The legend follows focus and stays short: first what the selected row can do, then the few
- * keys that always work. Arrows and Esc are not listed; the tab strip shows its own arrows.
+ * keys that always work. Keys are glyphs (`↵` confirm, `⇆` focus, `↑↓` navigate); `Tab` and the
+ * column arrows keep working as accelerators without adding entries to the legend.
  */
 export function actionLegend(
   view: ManagerViewState,
@@ -974,18 +978,20 @@ export function actionLegend(
     const candidateTab =
       candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
     if (candidateTab) {
-      const switchHint = bothTabs ? "Tab sessions" : "Tab back";
-      return [["Enter inspect", "I integrate", "X discard", switchHint].join(" · ")];
+      const switchHint = bothTabs ? "⇆ sessions" : "⇆ back";
+      return [["↑↓ navigate", "↵ inspect", "I integrate", "X discard", switchHint].join(" · ")];
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const busy = workspace !== null && workspaceSessionBusy(workspace);
-    const resume = usable && !busy ? ["Enter resume"] : [];
+    const resume = usable && !busy ? ["↵ resume"] : [];
     const remove = usable ? ["X delete"] : [];
-    const switchHint = bothTabs ? "Tab candidates" : "Tab back";
-    return [[...resume, ...remove, switchHint].join(" · ")];
+    const switchHint = bothTabs ? "⇆ candidates" : "⇆ back";
+    return [["↑↓ navigate", ...resume, ...remove, switchHint].join(" · ")];
   }
   const general = [
+    "↑↓ navigate",
+    "⇆ focus",
     `F filter: ${view.tagFilter ?? "active"}`,
     view.allProjects ? "A this project" : "A all projects",
     "/ search",
@@ -994,23 +1000,23 @@ export function actionLegend(
   const own = ((): string[] => {
     if (focused === null) return [];
     if (focused.kind === "project") {
-      return [focused.expanded ? "Enter fold" : "Enter open"];
+      return [focused.expanded ? "↵ fold" : "↵ open"];
     }
     const { workspace } = focused;
     const hasOdd = workspace.odds.length > 0 || (workspace.oddTitle ?? null) !== null;
     const oddHint = hasOdd ? ["o odd"] : [];
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
-      return ["Enter files", ...oddHint];
+      return ["↵ files", ...oddHint];
     }
     if (tagsOf(workspace).close || workspace.closed === true) {
-      return ["Enter restore", ...oddHint, "X close"];
+      return ["↵ restore", ...oddHint, "X close"];
     }
     const liveSession =
       workspace.isCurrent === true || workspace.open === true || workspace.lease !== null;
     // Enter reviews the worktree in /files consistently on every row; sessions are entered with
-    // Tab/→. Suspend and archive are gone, and a workspace with a session working there never
+    // ⇆/Tab/→. Suspend and archive are gone, and a workspace with a session working there never
     // offers close.
-    return ["Enter files", ...oddHint, ...(liveSession ? [] : ["X close"])];
+    return ["↵ files", ...oddHint, ...(liveSession ? [] : ["X close"])];
   })();
   return own.length === 0 ? [general] : [own.join(" · "), general];
 }
@@ -1057,7 +1063,7 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
     lines.push(
       `${paint(theme, "accent", `${prompt.label}:`)} ${prompt.value}${keyCap(theme, "▏")}`,
     );
-    lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
+    lines.push(legendRow(theme, "↵ confirm · Esc cancel"));
     return lines;
   }
   const choice = input.choice;
@@ -1070,23 +1076,26 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
           : `  ${paint(theme, "muted", option)}`,
       );
     }
-    lines.push(legendRow(theme, "↑/↓ select · Enter continue · Esc cancel"));
-    return lines;
-  }
-  const confirm = input.confirm;
-  if (confirm !== null && confirm !== undefined) {
-    // The summary lives in the header slot above; only the keys occupy the footer here. The blank
-    // line keeps the panel at the same two-line footer height as the ordinary legend.
-    lines.push("");
-    lines.push(legendRow(theme, "Enter confirm · Esc cancel"));
+    lines.push(legendRow(theme, "↑↓ select · ↵ continue · Esc cancel"));
     return lines;
   }
   const candidateCount =
     focused !== null && focused.kind === "managed"
       ? candidatesOf(input.data, focused.workspace).length
       : 0;
+  const ordinaryLegend: string[] = [];
   for (const bar of actionLegend(view, focused, candidateCount)) {
-    for (const line of wrapHints(bar, input.width)) lines.push(legendRow(theme, line));
+    for (const line of wrapHints(bar, input.width)) {
+      ordinaryLegend.push(legendRow(theme, line));
+    }
   }
-  return lines;
+  const confirm = input.confirm;
+  if (confirm !== null && confirm !== undefined) {
+    // The summary lives in the reserved row under the header; only the keys occupy the footer.
+    // Padding after them matches the ordinary legend height so confirming never resizes the panel.
+    const keys = [legendRow(theme, "↵ confirm · Esc cancel")];
+    while (keys.length < ordinaryLegend.length) keys.push("");
+    return keys;
+  }
+  return ordinaryLegend;
 }

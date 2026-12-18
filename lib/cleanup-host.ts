@@ -112,18 +112,18 @@ export function describePreview(preview: CleanupPreview): string {
   const files = loss.dirtyFiles > 0 ? loss.dirtyFiles : workspaces.modified;
   if (files > 0) losses.push(`${files} modified ${files === 1 ? "file" : "files"}`);
   if (loss.uniqueCommits > 0) {
-    losses.push(`${loss.uniqueCommits} unique ${loss.uniqueCommits === 1 ? "commit" : "commits"}`);
+    losses.push(`${loss.uniqueCommits} ${loss.uniqueCommits === 1 ? "commit" : "commits"}`);
   }
   if (loss.isolatedChildren > 0) {
     losses.push(
-      `${loss.isolatedChildren} isolated child ${loss.isolatedChildren === 1 ? "worktree" : "worktrees"}`,
+      `${loss.isolatedChildren} child ${loss.isolatedChildren === 1 ? "worktree" : "worktrees"}`,
     );
   }
   if (loss.pendingIntegrations > 0) {
     losses.push(
-      `${loss.pendingIntegrations} pending ${loss.pendingIntegrations === 1 ? "integration" : "integrations"}`,
+      `${loss.pendingIntegrations} ${loss.pendingIntegrations === 1 ? "integration" : "integrations"}`,
     );
   }
   const lossText = losses.length === 0 ? "" : ` Losing ${losses.join(", ")}.`;
-  return `Remove ${worktrees}${projects}?${lossText} Branches are kept.`;
+  return `Remove ${worktrees}${projects}?${lossText}`;
 }

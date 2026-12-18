@@ -44,7 +44,7 @@ describe("candidates are a sublist of their workspace detail", () => {
     view.input("\t");
     view.input("\u001b[B");
     const rendered = view.render();
-    expect(rendered).toContain("[Enter] inspect");
+    expect(rendered).toContain("[↵] inspect");
     expect(rendered).toContain("[I] integrate");
     expect(rendered).toContain("[X] discard");
     view.input("\r");
@@ -91,7 +91,7 @@ describe("candidates are a sublist of their workspace detail", () => {
     expect(rendered).not.toContain("· worker");
   });
 
-  it("switches between Sessions and candidates with Tab only when both exist", () => {
+  it("switches between Sessions and candidates with Tab or the left/right arrows", () => {
     const withBoth = workspaceRow({
       id: "ws-parent",
       displayName: "parent-work",
@@ -108,14 +108,28 @@ describe("candidates are a sublist of their workspace detail", () => {
 
     view.input("\t");
     const focused = view.render();
-    expect(focused).toContain("[Tab] candidates");
+    expect(focused).toContain("[⇆] candidates");
     expect(focused).toContain("first conversation");
 
     view.input("\t");
     const candidates = view.render();
-    expect(candidates).toContain("[Tab] sessions");
+    expect(candidates).toContain("[⇆] sessions");
     expect(candidates).toContain("candidate 99da");
     expect(candidates).not.toContain("first conversation");
+
+    // The left/right arrows walk the same focus path as Tab, including the two tabs.
+    view.input("\u001b[D");
+    expect(view.state().candidateIndex).toBeNull();
+    view.input("\u001b[C");
+    expect(view.state().candidateIndex).toBe(0);
+    view.input("\u001b[D");
+    expect(view.state().candidateIndex).toBeNull();
+    view.input("\u001b[D");
+    expect(view.state().pane).toBe("workspaces");
+    view.input("\u001b[C");
+    expect(view.state().pane).toBe("sessions");
+    view.input("\u001b[C");
+    expect(view.state().candidateIndex).toBe(0);
   });
 
   it("uses the full available list height for candidates without a five-row cap", () => {

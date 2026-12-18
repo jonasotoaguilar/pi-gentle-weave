@@ -139,7 +139,7 @@ describe("/workspace manager focus and action bar", () => {
     const view = harness({ data: managerData({ workspaces: [ACTIVE] }) });
 
     const workspacesBar = view.render();
-    for (const hint of ["[Enter] files", "[C] cleanup"]) {
+    for (const hint of ["[↵] files", "[C] cleanup"]) {
       expect(workspacesBar).toContain(hint);
     }
 
@@ -147,7 +147,7 @@ describe("/workspace manager focus and action bar", () => {
     expect(view.state().pane).toBe("sessions");
     const sessionsBar = view.render();
     expect(sessionsBar).not.toContain("[N] new");
-    expect(sessionsBar).toContain("[Enter] resume");
+    expect(sessionsBar).toContain("[↵] resume");
     expect(sessionsBar).toContain("[X] delete");
     expect(sessionsBar).not.toContain("[C] cleanup");
   });

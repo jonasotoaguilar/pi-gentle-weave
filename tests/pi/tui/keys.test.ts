@@ -39,9 +39,13 @@ describe("/workspace manager key bindings", () => {
     view.input("\u001b[D");
     expect(view.state().pane).toBe("workspaces");
 
-    // The legend keeps naming Tab only: the arrows are an accelerator, not a new fact to learn.
-    expect(view.render()).not.toContain("[←]");
-    expect(view.render()).not.toContain("[→]");
+    // The legend names the single focus glyph; the column arrows stay hidden accelerators.
+    const rendered = view.render();
+    expect(rendered).toContain("[⇆] focus");
+    expect(rendered).toContain("[↑↓] navigate");
+    expect(rendered).not.toContain("[←]");
+    expect(rendered).not.toContain("[→]");
+    expect(rendered).not.toContain("[Tab]");
   });
 
   it("does not enter the empty right pane when no workspace is selected", () => {
@@ -120,7 +124,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
     view.input(KEY.down);
-    expect(view.render()).toContain("[Enter] files");
+    expect(view.render()).toContain("[↵] files");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("openWorkspaceFiles:ws-2:/tmp/managed/target");
@@ -283,7 +287,7 @@ describe("/workspace manager key bindings", () => {
     });
 
     view.input(KEY.tab);
-    expect(view.render()).not.toContain("[Enter] resume");
+    expect(view.render()).not.toContain("[↵] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
@@ -291,7 +295,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("nothing to resume");
 
     view.input(KEY.down);
-    expect(view.render()).toContain("[Enter] resume");
+    expect(view.render()).toContain("[↵] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("resumeSession:s-old");

@@ -209,7 +209,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     expect(rendered).toMatch(/✓ finished.*× close/);
     expect(rendered).toMatch(/path removed/i);
     expect(rendered).toContain("Enter restores");
-    expect(rendered).toContain("[Enter] restore");
+    expect(rendered).toContain("[↵] restore");
     expect(rendered).toContain("[X] close");
   });
 
@@ -220,7 +220,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
         previewWorktreeRemoval: {
           ok: true,
           message:
-            "Remove 1 worktree? Losing 2 modified files, 1 unique commit, 1 isolated child worktree, 1 pending integration. Branches are kept.",
+            "Remove 1 worktree? Losing 2 modified files, 1 unique commit, 1 isolated child worktree, 1 pending integration.",
         },
         deleteWorktree: { ok: true, message: "pi-workspaces: closed worktree" },
       },
@@ -231,7 +231,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     await view.settle();
     expect(view.calls).toContain("previewWorktreeRemoval:ws-active");
     expect(view.render()).toContain("Remove 1 worktree?");
-    expect(view.render()).toContain("Branches are kept.");
+    expect(view.render()).not.toContain("Branches");
     expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
     view.input(KEY.enter);
     await view.settle();
@@ -244,7 +244,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
       actionResults: {
         previewWorktreeRemoval: {
           ok: true,
-          message: "Remove 1 worktree? Branches are kept.",
+          message: "Remove 1 worktree?",
         },
       },
     });
@@ -608,8 +608,9 @@ describe("cleanup preview loss wording", () => {
     };
     const message = describePreview(preview as never);
     expect(message).toBe(
-      "Remove 1 worktree? Losing 2 modified files, 2 unique commits, 1 isolated child worktree, 1 pending integration. Branches are kept.",
+      "Remove 1 worktree? Losing 2 modified files, 2 commits, 1 child worktree, 1 integration.",
     );
+    expect(message.length).toBeLessThanOrEqual(116);
   });
   it("exits cleanup without confirmation when nothing needs cleanup", async () => {
     const view = harness({
@@ -626,7 +627,7 @@ describe("cleanup preview loss wording", () => {
     view.input(KEY.enter);
     await view.settle();
     const rendered = view.render();
-    expect(rendered).not.toContain("Enter confirm");
+    expect(rendered).not.toContain("[↵] confirm");
     expect(rendered).toContain("nothing to remove");
     expect(view.calls.some((call) => call.startsWith("executeCleanup"))).toBe(false);
   });
@@ -649,16 +650,31 @@ describe("cleanup preview loss wording", () => {
     expect(view.render()).toContain("[C] cleanup");
   });
 
-  it("shows confirmation summaries on the header line with only keys in the footer", async () => {
+  it("keeps the scope header and esc fixed while the confirmation uses the reserved row under it", async () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),
       initial: { tagFilter: "close" },
     });
+    const before = view.component.render(100);
+    const headerBefore = before[1] ?? "";
+    // The blank row between the header and the body is always there.
+    expect((before[2] ?? "").slice(2, -2).trim()).toBe("");
     view.input(KEY.enter);
     const lines = view.component.render(100);
-    expect(lines[1]).toContain("? Restore workspace");
+    const header = lines[1] ?? "";
+    expect(header).toContain("✦ ");
+    expect(header).toContain("esc");
+    expect(header.indexOf("esc")).toBe(headerBefore.indexOf("esc"));
+    expect(header).not.toContain("? Restore");
+    expect(lines[2]).toContain("? Restore workspace closed-work?");
+    expect(lines[2]).not.toContain("…");
     expect(lines.join("\n")).not.toContain("sessions become available again");
-    expect(lines[lines.length - 2]).toContain("[Enter] confirm");
+    // The confirmation never resizes the panel or adds a blank row above the keys.
+    expect(lines.length).toBe(before.length);
+    const keysRow = lines.findIndex((line) => line.includes("[↵] confirm"));
+    expect(keysRow).toBeGreaterThan(3);
+    expect(lines[keysRow - 1]).toContain("─");
+    expect(lines[keysRow - 1]).not.toContain("[F] filter:");
   });
 
   it("hides Enter resume and blocks switching while another session is active in the workspace", async () => {
@@ -675,7 +691,7 @@ describe("cleanup preview loss wording", () => {
     const view = harness({ data: managerData({ workspaces: [busy] }) });
     view.input(KEY.tab);
     const rendered = view.render();
-    expect(rendered).not.toContain("[Enter] resume");
+    expect(rendered).not.toContain("[↵] resume");
     expect(rendered).toContain("[X] delete");
     view.input(KEY.enter);
     await view.settle();
@@ -684,7 +700,7 @@ describe("cleanup preview loss wording", () => {
     expect(view.render()).not.toContain("blocked to avoid collisions");
   });
 
-  it("shows notices on the header line without adding body rows or moving the legend", async () => {
+  it("shows notices under the header without moving esc, adding body rows or moving the legend", async () => {
     const view = harness({
       data: managerData({ workspaces: [ACTIVE] }),
       actionResults: {
@@ -696,9 +712,58 @@ describe("cleanup preview loss wording", () => {
     await view.settle();
     const after = view.component.render(100);
     expect(after.length).toBe(before.length);
-    expect(after.join("\n")).toContain("pi-workspaces: removal was refused");
+    const header = after[1] ?? "";
+    expect(header).toContain("✦ ");
+    expect(header.indexOf("esc")).toBe((before[1] ?? "").indexOf("esc"));
+    expect(after[2]).toContain("pi-workspaces: removal was refused");
+    expect(after[2]).not.toContain("✦ ");
     expect(
       after.findIndex((line) => line.includes("pi-workspaces: removal was refused")),
     ).toBeLessThan(after.findIndex((line) => line.includes("[F] filter:")));
+  });
+
+  it("keeps every confirmation short enough to fit on its single line", async () => {
+    const sessionView = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-sessions",
+            sessions: [sessionRow({ id: "s-1", name: "First conversation" })],
+            sessionCount: 1,
+          }),
+        ],
+      }),
+    });
+    sessionView.input(KEY.tab);
+    sessionView.input("X");
+    const deleteLine = sessionView.component.render(120)[2];
+    expect(deleteLine).toContain("? Delete conversation First conversation?");
+    expect(deleteLine).not.toContain("…");
+
+    const candidateView = harness({
+      data: managerData({
+        workspaces: [ACTIVE],
+        integrations: [
+          {
+            id: "pi-1",
+            status: "pending",
+            role: "worker",
+            parentWorkspaceId: "ws-active",
+            workspaceName: "active-work",
+            childPath: "/tmp/.workers/99da",
+          } as never,
+        ],
+      }),
+      initial: { pane: "sessions", candidateIndex: 0 },
+    });
+    candidateView.input("I");
+    const integrateLine = candidateView.component.render(120)[2];
+    expect(integrateLine).toContain("? Integrate candidate 99da?");
+    expect(integrateLine).not.toContain("…");
+    candidateView.input("\u001b");
+    candidateView.input("X");
+    const discardLine = candidateView.component.render(120)[2];
+    expect(discardLine).toContain("? Discard candidate 99da?");
+    expect(discardLine).not.toContain("…");
   });
 });

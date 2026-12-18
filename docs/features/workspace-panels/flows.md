@@ -30,7 +30,7 @@ sequenceDiagram
         C->>A: openWorkspaceFiles / restore / close / cleanup callback
         A-->>C: ActionResult + optional outcome token
         C->>L: reload(allProjects) after actions that change state
-        C->>C: setNotice(...) on header line
+        C->>C: setNotice(...) on the message row under the header
     else sessions/candidates tabs
         C->>A: resumeSession / inspectCandidate / integrate / discard / deleteSession
         A-->>C: ActionResult; ok switch or files outcome calls done()
@@ -39,9 +39,9 @@ sequenceDiagram
     M->>M: /workspace performs recorded switch, opens /odd or /files target
 ```
 
-Failures are values (`ActionResult.ok=false`) rendered as header notices; the panel stays open and
-never throws into the host. Candidate integration/discard confirmations are short summaries and
-execute only after Enter. If another live session is active, resume Enter returns without a call or
+Failures are values (`ActionResult.ok=false`) rendered as notices on the message row under the
+header; the panel stays open and never throws into the host. Candidate integration/discard
+confirmations are short one-line summaries and execute only after Enter. If another live session is active, resume Enter returns without a call or
 notice.
 
 ## Candidate inspection in `/files`

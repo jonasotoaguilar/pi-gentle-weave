@@ -211,12 +211,11 @@ describe("panel actions", () => {
     const actions = actionsOf(extension);
 
     expect((await actions.previewCleanup("project", "clean")).message).toBe(
-      "Cleanup: nothing to remove in this project. (scope: the current project)",
+      "Cleanup: nothing to remove in this project.",
     );
     const forced = await actions.previewCleanup("project", "force");
-    const base = forced.message.split(" (scope:")[0] ?? "";
-    // Short summary: worktree count, what is lost, and that branches stay.
-    expect(base).toBe("Remove 1 worktree? Losing 1 modified file. Branches are kept.");
+    // Short summary: worktree count and what is lost.
+    expect(forced.message).toBe("Remove 1 worktree? Losing 1 modified file.");
     expect(fixture.registry.workspaces.get(root.id)?.lifecycle).not.toBe("archived");
   });
 });
