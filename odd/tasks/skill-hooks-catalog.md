@@ -35,3 +35,6 @@ Feature: `skill-hooks-catalog`. Branch `feat/skill-hooks-catalog`, base `main`.
 - **L5** (decisions): flat schema by name; additive union merge; catalog lists every host-loaded skill; commit metric = added+deleted excluding lock files; reminder message English and LLM-optimized.
 
 - **L6** (evidence): T1 `9ec89e2`, T2 `6e71500`, T4 `1ef0e30`; T3 docs commit 4. `npx vitest run` 1377 tests / 137 passed files; `npm run typecheck` clean; touched-file `biome check` clean. Slice boundary recorded: 3327 authored lines across 3 commits (feature code+tests+docs together; delivery shape pending when publishing). Audit findings left open: idle completion duplicate block in `context` (decision), system-prompt `\n\n` framing (Markdown needs the blank line before the heading).
+
+- **L7** (final): terse candidate_changes output and 3-line contract description in dd00305; full suite 1377 tests / 137 files pass, typecheck clean, biome clean on touched files.
+- **L8** (delivery): 3479 authored lines across 6 commits on skill-hooks-catalog since origin/main; slice boundary recorded (feature built as one delivery: pure libs, wiring, candidate_changes fix, docs; PR opened and merged as the delivery shape).
