@@ -28,6 +28,7 @@ const PURE_MODULES = [
   "registry",
   "roles",
   "session",
+  "skills",
 ];
 const PURE_FILES = ["config.ts", "ids.ts", "types.ts"];
 
