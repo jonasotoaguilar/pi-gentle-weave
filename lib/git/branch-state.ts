@@ -76,7 +76,10 @@ async function principalBranchFor(
   const key = cacheKey(repoPath, config);
   const cached = principalCache.get(key);
   if (cached !== undefined) return cached;
-  const resolved = await principalBranchName(repoPath, config);
+  const resolved = await principalBranchName(
+    repoPath,
+    typeof config === "string" ? { baseRef: config } : config,
+  );
   if (resolved !== null) principalCache.set(key, resolved);
   return resolved;
 }

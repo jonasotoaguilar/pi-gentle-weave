@@ -48,13 +48,13 @@ import {
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
+import { clearPrincipalBranchCache, primaryBranchFacts } from "../lib/git/branch-state.ts";
 import {
   commitReminderText,
   isGitCommitCommand,
   readHeadCommitLines,
   shouldRemindCommit,
 } from "../lib/git/commit-size.ts";
-import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
 import { isIgnoredPath } from "../lib/git/status.ts";
 import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
@@ -233,6 +233,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("session_start", async (_event, ctx) => {
     closeState();
+    clearPrincipalBranchCache();
     const config = resolveConfig(host.getSettings());
     if (!config.enabled) return;
     triggerSession = createTriggerSession();
@@ -470,18 +471,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     });
     return changed ? { messages } : undefined;
   });
-
-  /** The branch checked out in the primary checkout and the branch this repository treats as principal. */
-  async function primaryBranchFacts(
-    primaryPath: string,
-    config: WorkspaceConfig,
-  ): Promise<{ primaryBranch: string | null; principalBranch: string | null }> {
-    const [primaryBranch, principalBranch] = await Promise.all([
-      checkedOutBranch(primaryPath),
-      principalBranchName(primaryPath, config),
-    ]);
-    return { primaryBranch, principalBranch };
-  }
 
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
