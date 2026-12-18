@@ -1,0 +1,1016 @@
+/**
+ * The skill registry at `~/.pi/skills/skills.json` (S1, S2, S3, S5, S6, S7, S8, S11).
+ *
+ * Documents are keyed by the skill's absolute `SKILL.md` path, so two same-name skills can
+ * coexist (S2, S7). The registry is append-only: a skill that is no longer detected stays with
+ * `available: false` (S3); `available` is automatic (host-loaded only) and never user toggled
+ * (S5), `enabled` disables the whole skill (S4, consumed by the wiring), and `hooks.enabled`
+ * disables only that skill's hooks (S6). Project skills (`<cwd>/.pi/skills` and
+ * `<cwd>/.agents/skills`) live in the project's own registry (S8). Updates are additive unions:
+ * user hooks, unknown keys, and disabled values survive with no duplicates; an invalid JSON
+ * document is left byte-untouched (S11). Pure and Pi-independent; every function never throws.
+ */
+
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import * as path from "node:path";
+import type { SkillEntry, TriggerKind, TriggerManifest, TriggerWhen } from "./skill-triggers.ts";
+import {
+  emptyManifest,
+  KINDS,
+  manifestFileIn,
+  parseTriggersManifest,
+  readBoundedTextFile,
+  readManifestDefault,
+} from "./skill-triggers.ts";
+
+/** Environment variable overriding the global registry file location. */
+export const SKILLS_FILE_ENV = "PI_WORKSPACES_SKILLS_FILE";
+
+const MAX_REGISTRY_BYTES = 256 * 1024;
+const MAX_SKILL_FILE_BYTES = 64 * 1024;
+type ToolKind = TriggerKind;
+
+/** Where a skill belongs: the project's own registry, or the global one. */
+export type SkillScope = "global" | "project";
+
+/** The nested hook rules of one registry entry. */
+export interface SkillHooksEntry {
+  enabled: boolean;
+  prompt: string[];
+  pretool: Partial<Record<TriggerKind, string[]>>;
+  posttool: Partial<Record<TriggerKind, string[]>>;
+}
+
+/** A well-formed registry entry written by this module. */
+export interface SkillRegistryEntry {
+  name: string;
+  enabled: boolean;
+  available: boolean;
+  path: string;
+  hooks: SkillHooksEntry;
+}
+
+/** A registry document: absolute resolved `SKILL.md` path → entry (or a preserved user value). */
+export type SkillRegistryDocument = Record<string, unknown>;
+
+export interface SkillRegistryFileOptions {
+  /** Explicit registry file; wins over the environment override. */
+  file?: string;
+}
+
+export interface DiscoverSkillEntriesInput {
+  cwd: string;
+  roots?: { project?: readonly string[]; global?: readonly string[] };
+  home?: string;
+}
+
+export interface UpdateSkillRegistriesInput {
+  cwd: string;
+  loadedSkills: readonly SkillEntry[] | unknown;
+  globalFile?: string;
+  projectFile?: string;
+  /** Legacy catalog migration source; `null` disables migration (tests). Defaults to {@link legacyCatalogFile}. */
+  legacyFile?: string | null;
+  roots?: { project?: readonly string[]; global?: readonly string[] };
+  home?: string;
+  /** Name → manifest map; when supplied, no skill folder is read for that name's manifest. */
+  manifests?:
+    | Record<string, TriggerManifest | null | undefined>
+    | Map<string, TriggerManifest | null | undefined>;
+  /** Reads a registry (or legacy) file by path; defaults to {@link readRegistryText}. */
+  read?: (file: string) => string | null;
+  /** Writes a registry file; defaults to {@link writeRegistryFile}. */
+  write?: (file: string, text: string) => boolean;
+  /** Reads a manifest file by path; defaults to {@link readManifestDefault}. */
+  readManifest?: (file: string) => string | null;
+}
+
+export interface SkillRegistryUpdate {
+  /** The updated global document, or null when the existing global file was invalid (left untouched). */
+  global: SkillRegistryDocument | null;
+  /** The updated project document ({} when none exists), or null when the existing project file was invalid. */
+  project: SkillRegistryDocument | null;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    if (!seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+/** Resolve the global registry file: explicit option → `PI_WORKSPACES_SKILLS_FILE` (trimmed) → `~/.pi/skills/skills.json` (S1). */
+export function globalRegistryFile(options: SkillRegistryFileOptions = {}): string {
+  try {
+    if (typeof options?.file === "string" && options.file.trim().length > 0) {
+      return options.file.trim();
+    }
+  } catch {
+    // Fall through to the environment/default resolution.
+  }
+  try {
+    const fromEnv = process.env[SKILLS_FILE_ENV];
+    if (typeof fromEnv === "string" && fromEnv.trim().length > 0) return fromEnv.trim();
+  } catch {
+    // Fall through to the default location.
+  }
+  return path.join(homedir(), ".pi", "skills", "skills.json");
+}
+
+/** Resolve the project registry file: `<cwd>/.pi/skills/skills.json` (S8). */
+export function projectRegistryFile(cwd: string): string {
+  return path.resolve(cwd, ".pi", "skills", "skills.json");
+}
+
+/** The legacy catalog at `~/.agents/hooks.json`: read-only migration source, never written (S1). */
+export function legacyCatalogFile(): string {
+  return path.join(homedir(), ".agents", "hooks.json");
+}
+
+/** Read a registry file: regular file only, non-blocking, at most 256 KiB. Never throws. */
+export function readRegistryText(file: string): string | null {
+  return readBoundedTextFile(file, MAX_REGISTRY_BYTES);
+}
+
+/** Parse registry text; only a valid JSON plain object is a document, everything else is null. */
+export function parseRegistry(text: string | null | undefined): SkillRegistryDocument | null {
+  try {
+    if (typeof text !== "string") return null;
+    const parsed = JSON.parse(text) as unknown;
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Format a registry document as 2-space JSON with a trailing newline. */
+export function formatRegistry(doc: SkillRegistryDocument): string {
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/**
+ * Write registry text atomically: create the parent directory, write a temp file in it, then
+ * rename over the target. The temp file is cleaned up on failure. Returns success; never throws.
+ */
+export function writeRegistryFile(file: string, text: string): boolean {
+  let tempFile: string | undefined;
+  try {
+    if (!isNonEmptyString(file) || typeof text !== "string") return false;
+    const dir = path.dirname(file);
+    mkdirSync(dir, { recursive: true });
+    tempFile = path.join(dir, `.${path.basename(file)}.tmp-${process.pid}-${randomUUID()}`);
+    writeFileSync(tempFile, text, { flag: "wx" });
+    renameSync(tempFile, file);
+    tempFile = undefined;
+    return true;
+  } catch {
+    if (tempFile !== undefined) {
+      try {
+        unlinkSync(tempFile);
+      } catch {
+        // Best-effort cleanup only.
+      }
+    }
+    return false;
+  }
+}
+
+/** Whether `resolved` is strictly inside directory `root`. */
+function isInsideDir(root: string, resolved: string): boolean {
+  const rel = path.relative(root, resolved);
+  return (
+    rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  );
+}
+
+/** `"project"` iff the resolved path is inside `<cwd>/.pi/skills` or `<cwd>/.agents/skills`, else `"global"` (S8). */
+export function classifyScope(filePath: string, cwd: string): SkillScope {
+  try {
+    if (!isNonEmptyString(filePath)) return "global";
+    const base = path.resolve(isNonEmptyString(cwd) ? cwd : process.cwd());
+    const resolved = path.resolve(base, filePath);
+    if (isInsideDir(path.join(base, ".pi", "skills"), resolved)) return "project";
+    if (isInsideDir(path.join(base, ".agents", "skills"), resolved)) return "project";
+    return "global";
+  } catch {
+    return "global";
+  }
+}
+
+/** Whether a raw value is a well-formed registry entry (plain object, non-empty `name` and `path`). */
+function isWellFormedEntry(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value) && isNonEmptyString(value.name) && isNonEmptyString(value.path);
+}
+
+function normalizePhase(value: unknown): Partial<Record<ToolKind, string[]>> {
+  const phase: Partial<Record<ToolKind, string[]>> = {};
+  if (!isPlainObject(value)) return phase;
+  for (const kind of KINDS) {
+    const list = value[kind];
+    if (isStringArray(list)) phase[kind] = [...list];
+  }
+  return phase;
+}
+
+function emptyHooks(): SkillHooksEntry {
+  return { enabled: true, prompt: [], pretool: {}, posttool: {} };
+}
+
+/**
+ * Normalize a raw value into a registry entry, or null when malformed (not a plain object, or
+ * missing a non-empty string `name`/`path`). Tolerated defects default: `enabled` non-boolean →
+ * true, `available` non-boolean → false, hooks malformed → empty defaults (nothing invalid is
+ * preserved; unknown tool keys are dropped).
+ */
+function normalizeEntry(value: unknown): SkillRegistryEntry | null {
+  try {
+    if (!isWellFormedEntry(value)) return null;
+    const hooks = emptyHooks();
+    if (isPlainObject(value.hooks)) {
+      hooks.enabled = typeof value.hooks.enabled === "boolean" ? value.hooks.enabled : true;
+      hooks.prompt = isStringArray(value.hooks.prompt) ? [...value.hooks.prompt] : [];
+      hooks.pretool = normalizePhase(value.hooks.pretool);
+      hooks.posttool = normalizePhase(value.hooks.posttool);
+    }
+    return {
+      name: value.name as string,
+      enabled: typeof value.enabled === "boolean" ? value.enabled : true,
+      available: typeof value.available === "boolean" ? value.available : false,
+      path: value.path as string,
+      hooks,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The well-formed entries of a document, in document order. Malformed entries are skipped. */
+export function listRegistryEntries(
+  doc: SkillRegistryDocument | null | undefined,
+): SkillRegistryEntry[] {
+  const entries: SkillRegistryEntry[] = [];
+  try {
+    if (!isPlainObject(doc)) return entries;
+    for (const value of Object.values(doc)) {
+      const entry = normalizeEntry(value);
+      if (entry !== null) entries.push(entry);
+    }
+  } catch {
+    return entries;
+  }
+  return entries;
+}
+
+/** The well-formed entry stored under the key `path.resolve(filePath)`, or null. */
+export function entryForPath(
+  doc: SkillRegistryDocument | null | undefined,
+  filePath: string,
+): SkillRegistryEntry | null {
+  try {
+    if (!isPlainObject(doc) || !isNonEmptyString(filePath)) return null;
+    const key = path.resolve(filePath);
+    if (!Object.hasOwn(doc, key)) return null;
+    return normalizeEntry(doc[key]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the skill at `filePath` is enabled across the given documents: false only when some
+ * document holds an entry for the resolved path with `enabled === false`. Invalid or missing
+ * documents never disable anything (S4).
+ */
+export function isSkillEnabled(
+  documents: readonly (SkillRegistryDocument | null | undefined)[],
+  filePath: string,
+): boolean {
+  try {
+    if (!Array.isArray(documents) || !isNonEmptyString(filePath)) return true;
+    const key = path.resolve(filePath);
+    for (const doc of documents) {
+      if (!isPlainObject(doc) || !Object.hasOwn(doc, key)) continue;
+      const entry = doc[key];
+      if (isPlainObject(entry) && entry.enabled === false) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Trigger manifests keyed by entry `name`, for entries with `enabled === true`,
+ * `available === true`, and `hooks.enabled === true` only (S5, S6). `prompt` feeds the manifest
+ * prompt, `pretool` → `before` rules, `posttool` → `after` rules; malformed lists are skipped
+ * and unknown keys tolerated (S11).
+ */
+export function manifestsOfRegistry(
+  documents: readonly (SkillRegistryDocument | null | undefined)[],
+): Record<string, TriggerManifest> {
+  const manifests: Record<string, TriggerManifest> = {};
+  try {
+    if (!Array.isArray(documents)) return manifests;
+    for (const doc of documents) {
+      if (!isPlainObject(doc)) continue;
+      for (const value of Object.values(doc)) {
+        if (!isPlainObject(value)) continue;
+        if (!isNonEmptyString(value.name)) continue;
+        if (value.enabled !== true || value.available !== true) continue;
+        const hooks = value.hooks;
+        if (!isPlainObject(hooks) || hooks.enabled !== true) continue;
+        const manifest = emptyManifest();
+        manifest.prompt = isStringArray(hooks.prompt) ? [...hooks.prompt] : [];
+        for (const kind of KINDS) {
+          const phaseRules = (phase: unknown, when: TriggerWhen): void => {
+            if (!isPlainObject(phase)) return;
+            const list = phase[kind];
+            if (isStringArray(list)) manifest[kind].push({ when, match: [...list] });
+          };
+          phaseRules(hooks.pretool, "before");
+          phaseRules(hooks.posttool, "after");
+        }
+        setOwn(manifests, value.name, manifest);
+      }
+    }
+  } catch {
+    return manifests;
+  }
+  return manifests;
+}
+
+// ---------------------------------------------------------------------------
+// Disk discovery (mirrors Pi: a directory containing SKILL.md is one skill
+// and is not recursed into; direct .md children of a root are standalone
+// skills; subdirectories are recursed looking for SKILL.md).
+// ---------------------------------------------------------------------------
+
+/** Simple bounded frontmatter parse: the `name:` field of a leading `---` block, or null. */
+function frontmatterName(text: string): string | null {
+  try {
+    if (typeof text !== "string") return null;
+    const normalized = text
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n");
+    const lines = normalized.split("\n");
+    if ((lines[0] ?? "").trimEnd() !== "---") return null;
+    let closed = false;
+    let found: string | null = null;
+    let foundSet = false;
+    for (let i = 1; i < lines.length; i += 1) {
+      const line = lines[i] ?? "";
+      if (line.trim() === "---") {
+        closed = true;
+        break;
+      }
+      const match = /^name\s*:\s*(.*?)\s*$/.exec(line);
+      if (match === null) continue;
+      let value = match[1] ?? "";
+      if (value.startsWith('"') || value.startsWith("'")) {
+        const quote = value[0] as string;
+        const end = value.indexOf(quote, 1);
+        value = end > 0 ? value.slice(1, end) : value.slice(1);
+      } else {
+        const commentAt = value.indexOf(" #");
+        if (commentAt >= 0) value = value.slice(0, commentAt);
+        value = value.trim();
+      }
+      if (!foundSet) {
+        foundSet = true;
+        found = value.length > 0 ? value : null;
+      }
+    }
+    return closed ? found : null;
+  } catch {
+    return null;
+  }
+}
+
+function skillNameForFile(filePath: string): string | null {
+  const text = readBoundedTextFile(filePath, MAX_SKILL_FILE_BYTES);
+  return text === null ? null : frontmatterName(text);
+}
+
+interface DirEntLike {
+  name: string;
+  isDirectory(): boolean;
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+}
+
+function followedKind(entry: DirEntLike, fullPath: string): "dir" | "file" | null {
+  try {
+    if (entry.isSymbolicLink()) {
+      const stat = statSync(fullPath);
+      if (stat.isDirectory()) return "dir";
+      if (stat.isFile()) return "file";
+      return null;
+    }
+    if (entry.isDirectory()) return "dir";
+    if (entry.isFile()) return "file";
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function pushDiscovered(
+  out: { entry: SkillEntry; scope: SkillScope }[],
+  seenPaths: Set<string>,
+  filePath: string,
+  scope: SkillScope,
+): void {
+  try {
+    const resolved = path.resolve(filePath);
+    if (seenPaths.has(resolved)) return;
+    const name = skillNameForFile(resolved);
+    if (name === null) return;
+    seenPaths.add(resolved);
+    out.push({
+      entry: { name, filePath: resolved, baseDir: path.dirname(resolved) },
+      scope,
+    });
+  } catch {
+    // Unreadable skill file: skipped, discovery continues.
+  }
+}
+
+function scanSkillDir(
+  dir: string,
+  scope: SkillScope,
+  includeRootFiles: boolean,
+  visitedDirs: Set<string>,
+  seenPaths: Set<string>,
+  out: { entry: SkillEntry; scope: SkillScope }[],
+): void {
+  try {
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (visitedDirs.has(realDir)) return; // Symlink loop (or alias): do not descend twice.
+    visitedDirs.add(realDir);
+
+    let entries: DirEntLike[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true }) as unknown as DirEntLike[];
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    // A directory containing SKILL.md is one skill root: do not recurse further.
+    const skillFile = entries.find((entry) => entry.name === "SKILL.md");
+    if (skillFile !== undefined && followedKind(skillFile, path.join(dir, "SKILL.md")) === "file") {
+      pushDiscovered(out, seenPaths, path.join(dir, "SKILL.md"), scope);
+      return;
+    }
+
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      if (entry.name === "node_modules") continue;
+      const fullPath = path.join(dir, entry.name);
+      const kind = followedKind(entry, fullPath);
+      if (kind === "dir") {
+        scanSkillDir(fullPath, scope, false, visitedDirs, seenPaths, out);
+      } else if (kind === "file" && includeRootFiles && entry.name.endsWith(".md")) {
+        pushDiscovered(out, seenPaths, fullPath, scope);
+      }
+    }
+  } catch {
+    // Discovery of this directory failed; siblings and other roots still stand.
+  }
+}
+
+function resolveRoots(
+  cwdResolved: string,
+  home: string,
+  roots: { project?: readonly string[]; global?: readonly string[] } | undefined,
+): { project: string[]; global: string[] } {
+  const resolveList = (list: readonly string[] | undefined, defaults: string[]): string[] => {
+    if (list === undefined) return defaults;
+    if (!Array.isArray(list)) return [];
+    const out: string[] = [];
+    for (const root of list) {
+      if (isNonEmptyString(root)) out.push(path.resolve(cwdResolved, root));
+    }
+    return out;
+  };
+  return {
+    project: resolveList(roots?.project, [
+      path.join(cwdResolved, ".pi", "skills"),
+      path.join(cwdResolved, ".agents", "skills"),
+    ]),
+    global: resolveList(roots?.global, [
+      path.join(home, ".pi", "skills"),
+      path.join(home, ".agents", "skills"),
+    ]),
+  };
+}
+
+/**
+ * Scan the project and global skill roots on disk, mirroring Pi's discovery: a directory
+ * containing `SKILL.md` is one skill and is not recursed into; direct `.md` children of a root
+ * are standalone skills; subdirectories are recursed looking for `SKILL.md` (`node_modules` and
+ * dot-directories such as `.git` are skipped, symlink loops are not followed, order is
+ * deterministic). The name comes from the frontmatter `name:` field (bounded parse, ≤64 KiB);
+ * files without a valid non-empty name are skipped. `baseDir` is the skill directory
+ * (`dirname(filePath)` for standalone `.md` files). Each entry carries the scope of its root.
+ */
+export function discoverSkillEntries(
+  input: DiscoverSkillEntriesInput,
+): { entry: SkillEntry; scope: SkillScope }[] {
+  const out: { entry: SkillEntry; scope: SkillScope }[] = [];
+  try {
+    const cwdResolved = path.resolve(isNonEmptyString(input?.cwd) ? input.cwd : process.cwd());
+    const home = isNonEmptyString(input?.home) ? path.resolve(cwdResolved, input.home) : homedir();
+    const roots = resolveRoots(cwdResolved, home, input?.roots);
+    const seenPaths = new Set<string>();
+    for (const root of roots.project) {
+      scanSkillDir(root, "project", true, new Set<string>(), seenPaths, out);
+    }
+    for (const root of roots.global) {
+      scanSkillDir(root, "global", true, new Set<string>(), seenPaths, out);
+    }
+  } catch {
+    return out;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Registry update: disk skills + host-loaded skills, additive hooks merge,
+// legacy migration, append-only availability (S1-S3, S5, S7, S8, S11).
+// ---------------------------------------------------------------------------
+
+function phaseFromManifest(
+  manifest: TriggerManifest | null,
+  when: TriggerWhen,
+): Partial<Record<ToolKind, string[]>> {
+  const phase: Partial<Record<ToolKind, string[]>> = {};
+  if (!manifest) return phase;
+  const rawManifest = manifest as unknown as Record<string, unknown>;
+  for (const kind of KINDS) {
+    const rules = rawManifest[kind];
+    if (!Array.isArray(rules)) continue;
+    const collected: string[] = [];
+    for (const rule of rules) {
+      if (!isPlainObject(rule) || rule.when !== when || !Array.isArray(rule.match)) continue;
+      for (const item of rule.match) {
+        if (typeof item === "string") collected.push(item);
+      }
+    }
+    const deduped = uniqueStrings(collected);
+    if (deduped.length > 0) phase[kind] = deduped;
+  }
+  return phase;
+}
+
+function hooksFromManifest(manifest: TriggerManifest | null): SkillHooksEntry {
+  const rawPrompt = manifest ? (manifest as unknown as Record<string, unknown>).prompt : undefined;
+  const prompt = Array.isArray(rawPrompt)
+    ? uniqueStrings(rawPrompt.filter((item): item is string => typeof item === "string"))
+    : [];
+  return {
+    enabled: true,
+    prompt,
+    pretool: phaseFromManifest(manifest, "before"),
+    posttool: phaseFromManifest(manifest, "after"),
+  };
+}
+
+function manifestForSkill(
+  skill: SkillEntry,
+  options: {
+    manifests?: UpdateSkillRegistriesInput["manifests"] | undefined;
+    readManifest?: ((file: string) => string | null) | undefined;
+  },
+): TriggerManifest {
+  try {
+    if (options.manifests !== undefined) {
+      // A name present in the map (even null) wins; an absent name falls back to the folder.
+      if (options.manifests instanceof Map && options.manifests.has(skill.name)) {
+        return options.manifests.get(skill.name) ?? emptyManifest();
+      }
+      if (isPlainObject(options.manifests) && Object.hasOwn(options.manifests, skill.name)) {
+        return (
+          (options.manifests as Record<string, TriggerManifest | null | undefined>)[skill.name] ??
+          emptyManifest()
+        );
+      }
+    }
+    const read = options.readManifest ?? readManifestDefault;
+    return parseTriggersManifest(read(manifestFileIn(skill.baseDir))) ?? emptyManifest();
+  } catch {
+    return emptyManifest();
+  }
+}
+
+function unionStrings(existing: unknown[], additions: readonly string[]): unknown[] {
+  const out = [...existing];
+  const present = new Set<unknown>(out);
+  for (const value of additions) {
+    if (!present.has(value)) {
+      present.add(value);
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+function mergePhaseIntoHooks(
+  hooks: Record<string, unknown>,
+  key: "pretool" | "posttool",
+  freshPhase: Partial<Record<ToolKind, string[]>>,
+): void {
+  const existingPhase = hooks[key];
+  if (existingPhase === undefined) {
+    const copy: Record<string, unknown> = {};
+    for (const kind of KINDS) {
+      const additions = freshPhase[kind];
+      if (additions && additions.length > 0) copy[kind] = [...additions];
+    }
+    hooks[key] = copy;
+    return;
+  }
+  if (!isPlainObject(existingPhase)) return; // Malformed user value: preserve untouched.
+  const mergedPhase: Record<string, unknown> = { ...existingPhase };
+  for (const kind of KINDS) {
+    const additions = freshPhase[kind];
+    if (!additions || additions.length === 0) continue;
+    const current = mergedPhase[kind];
+    if (current === undefined) {
+      mergedPhase[kind] = [...additions];
+    } else if (Array.isArray(current)) {
+      mergedPhase[kind] = unionStrings(current, additions);
+    }
+    // Non-array user value for this tool: preserved untouched.
+  }
+  hooks[key] = mergedPhase;
+}
+
+function mergeIntoExistingRegistryEntry(
+  existingEntry: Record<string, unknown>,
+  name: string,
+  resolvedPath: string,
+  available: boolean,
+  freshHooks: SkillHooksEntry,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...existingEntry };
+  merged.name = name;
+  merged.enabled = typeof existingEntry.enabled === "boolean" ? existingEntry.enabled : true;
+  merged.available = available;
+  merged.path = resolvedPath;
+  const existingHooks = existingEntry.hooks;
+  if (isPlainObject(existingHooks)) {
+    const hooks: Record<string, unknown> = { ...existingHooks };
+    hooks.enabled = typeof existingHooks.enabled === "boolean" ? existingHooks.enabled : true;
+    if (existingHooks.prompt === undefined) {
+      hooks.prompt = [...freshHooks.prompt];
+    } else if (Array.isArray(existingHooks.prompt)) {
+      hooks.prompt = unionStrings(existingHooks.prompt, freshHooks.prompt);
+    }
+    // Non-array prompt: preserve the user value untouched.
+    mergePhaseIntoHooks(hooks, "pretool", freshHooks.pretool);
+    mergePhaseIntoHooks(hooks, "posttool", freshHooks.posttool);
+    merged.hooks = hooks;
+  } else {
+    merged.hooks = {
+      enabled: true,
+      prompt: [...freshHooks.prompt],
+      pretool: { ...freshHooks.pretool },
+      posttool: { ...freshHooks.posttool },
+    };
+  }
+  return merged;
+}
+
+function sanitizeLegacyPhase(value: unknown): Record<string, string[]> {
+  const phase: Record<string, string[]> = {};
+  if (!isPlainObject(value)) return phase;
+  for (const key of Object.keys(value)) {
+    const list = value[key];
+    if (isStringArray(list)) setOwn(phase, key, [...list]);
+  }
+  return phase;
+}
+
+/** Seed a fresh global document from the legacy catalog object (read-only migration, S1). */
+function seedFromLegacy(doc: SkillRegistryDocument, legacy: Record<string, unknown>): void {
+  for (const [name, old] of Object.entries(legacy)) {
+    if (!isNonEmptyString(name)) continue;
+    if (!isPlainObject(old) || !isNonEmptyString(old.path)) continue;
+    const resolved = path.resolve(old.path);
+    const entry: SkillRegistryEntry = {
+      name,
+      enabled: true,
+      available: false,
+      path: resolved,
+      hooks: {
+        enabled: old.enabled !== false,
+        prompt: isStringArray(old.prompt) ? [...old.prompt] : [],
+        pretool: sanitizeLegacyPhase(old.pretool) as SkillHooksEntry["pretool"],
+        posttool: sanitizeLegacyPhase(old.posttool) as SkillHooksEntry["posttool"],
+      },
+    };
+    setOwn(doc, resolved, entry);
+  }
+}
+
+interface ScopeDocState {
+  file: string;
+  text: string | null;
+  doc: SkillRegistryDocument | null;
+}
+
+function readScopeDoc(file: string, read: (file: string) => string | null): ScopeDocState {
+  let text: string | null = null;
+  try {
+    text = read(file);
+  } catch {
+    text = null;
+  }
+  if (text === null) return { file, text: null, doc: {} };
+  const parsed = parseRegistry(text);
+  if (parsed === null) return { file, text, doc: null };
+  const doc: SkillRegistryDocument = {};
+  for (const [key, value] of Object.entries(parsed)) setOwn(doc, key, value);
+  return { file, text, doc };
+}
+
+interface NormalizedSkill {
+  entry: SkillEntry;
+  resolvedPath: string;
+  scope: SkillScope;
+  loaded: boolean;
+}
+
+function normalizeLoadedSkills(cwd: string, loadedSkills: unknown): NormalizedSkill[] {
+  const out: NormalizedSkill[] = [];
+  try {
+    if (!Array.isArray(loadedSkills)) return out;
+    for (const raw of loadedSkills) {
+      if (!isPlainObject(raw)) continue;
+      if (!isNonEmptyString(raw.name) || !isNonEmptyString(raw.filePath)) continue;
+      const filePath = raw.filePath;
+      const baseDir = isNonEmptyString(raw.baseDir) ? raw.baseDir : path.dirname(filePath);
+      out.push({
+        entry: { name: raw.name, filePath, baseDir },
+        resolvedPath: path.resolve(filePath),
+        scope: classifyScope(filePath, cwd),
+        loaded: true,
+      });
+    }
+  } catch {
+    return out;
+  }
+  return out;
+}
+
+function applySkillsToDoc(
+  state: ScopeDocState,
+  skills: NormalizedSkill[],
+  options: {
+    manifests?: UpdateSkillRegistriesInput["manifests"] | undefined;
+    readManifest?: ((file: string) => string | null) | undefined;
+  },
+): void {
+  const doc = state.doc;
+  if (doc === null) return;
+  const seen = new Set<string>();
+  for (const skill of skills) {
+    seen.add(skill.resolvedPath);
+    const manifest = manifestForSkill(skill.entry, options);
+    const freshHooks = hooksFromManifest(manifest);
+    if (!Object.hasOwn(doc, skill.resolvedPath)) {
+      setOwn(doc, skill.resolvedPath, {
+        name: skill.entry.name,
+        enabled: true,
+        available: skill.loaded,
+        path: skill.resolvedPath,
+        hooks: freshHooks,
+      });
+      continue;
+    }
+    const existing = doc[skill.resolvedPath];
+    if (isPlainObject(existing)) {
+      setOwn(
+        doc,
+        skill.resolvedPath,
+        mergeIntoExistingRegistryEntry(
+          existing,
+          skill.entry.name,
+          skill.resolvedPath,
+          skill.loaded,
+          freshHooks,
+        ),
+      );
+    }
+    // A non-object existing value at the key: preserved untouched.
+  }
+  // Append-only: every other well-formed entry stays, with available forced to false (S3, S5).
+  for (const [key, value] of Object.entries(doc)) {
+    if (seen.has(key)) continue;
+    if (isWellFormedEntry(value)) {
+      const copy: Record<string, unknown> = { ...value };
+      copy.available = false;
+      setOwn(doc, key, copy);
+    }
+    // Malformed existing entries are preserved untouched.
+  }
+}
+
+function finalizeScopeDoc(
+  state: ScopeDocState,
+  write: (file: string, text: string) => boolean,
+  createWhenEmpty: boolean,
+): SkillRegistryDocument | null {
+  if (state.doc === null) return null;
+  if (!createWhenEmpty && state.text === null && Object.keys(state.doc).length === 0) {
+    return state.doc;
+  }
+  let formatted: string;
+  try {
+    formatted = formatRegistry(state.doc);
+  } catch {
+    return state.doc;
+  }
+  if (state.text !== formatted) {
+    try {
+      write(state.file, formatted);
+    } catch {
+      // Reporting the updated document still stands; writing is best-effort here.
+    }
+  }
+  return state.doc;
+}
+
+/**
+ * Update both registries from the host-loaded skills plus a disk scan: new skills are recorded
+ * keyed by resolved path, existing entries keep their key order, unknown keys, user hook values,
+ * and disabled flags while fresh manifest rules merge additively (S11); entries not seen in this
+ * update stay append-only with `available: false` (S3). A missing global file is seeded once
+ * from the legacy catalog (read-only, S1). Each document is written back formatted only when its
+ * text changed; the project file is never created without project entries (S8). A scope whose
+ * existing file is invalid JSON / not a plain object yields null and is left byte-untouched.
+ * Never throws.
+ */
+export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillRegistryUpdate {
+  try {
+    const cwd = isNonEmptyString(input?.cwd) ? input.cwd : process.cwd();
+    const home = isNonEmptyString(input?.home) ? path.resolve(cwd, input.home) : homedir();
+    const globalFile = isNonEmptyString(input?.globalFile)
+      ? input.globalFile
+      : isNonEmptyString(input?.home)
+        ? path.join(home, ".pi", "skills", "skills.json")
+        : globalRegistryFile();
+    const projectFile = isNonEmptyString(input?.projectFile)
+      ? input.projectFile
+      : projectRegistryFile(cwd);
+    const read = input?.read ?? readRegistryText;
+    const write = input?.write ?? writeRegistryFile;
+
+    const globalState = readScopeDoc(globalFile, read);
+    const projectState = readScopeDoc(projectFile, read);
+
+    // One-time legacy migration into a missing global registry (never writes/deletes legacy).
+    if (globalState.text === null && globalState.doc !== null && input?.legacyFile !== null) {
+      const legacyPath =
+        typeof input?.legacyFile === "string" && input.legacyFile.length > 0
+          ? input.legacyFile
+          : isNonEmptyString(input?.home)
+            ? path.join(home, ".agents", "hooks.json")
+            : legacyCatalogFile();
+      try {
+        const legacyText = read(legacyPath);
+        const legacy = parseRegistry(legacyText);
+        if (legacy !== null) seedFromLegacy(globalState.doc, legacy);
+      } catch {
+        // Unreadable/invalid legacy catalog: continue the normal update from an empty seed.
+      }
+    }
+
+    const loaded = normalizeLoadedSkills(cwd, input?.loadedSkills);
+    const hostLoadedPaths = new Set(loaded.map((skill) => skill.resolvedPath));
+
+    let disk: NormalizedSkill[] = [];
+    try {
+      disk = discoverSkillEntries({
+        cwd,
+        ...(input?.roots !== undefined ? { roots: input.roots } : {}),
+        home,
+      }).map((found) => ({
+        entry: found.entry,
+        resolvedPath: path.resolve(found.entry.filePath),
+        scope: found.scope,
+        loaded: hostLoadedPaths.has(path.resolve(found.entry.filePath)),
+      }));
+    } catch {
+      disk = [];
+    }
+
+    const manifestOptions = { manifests: input?.manifests, readManifest: input?.readManifest };
+
+    for (const scope of ["global", "project"] as const) {
+      const state = scope === "global" ? globalState : projectState;
+      if (state.doc === null) continue;
+      const loadedForScope = loaded.filter((skill) => skill.scope === scope);
+      const loadedPaths = new Set(loadedForScope.map((skill) => skill.resolvedPath));
+      const diskForScope = disk.filter(
+        (skill) => skill.scope === scope && !loadedPaths.has(skill.resolvedPath),
+      );
+      applySkillsToDoc(state, [...loadedForScope, ...diskForScope], manifestOptions);
+    }
+
+    return {
+      global: finalizeScopeDoc(globalState, write, true),
+      project: finalizeScopeDoc(projectState, write, false),
+    };
+  } catch {
+    return { global: null, project: null };
+  }
+}
+
+/**
+ * Set one flag on the entry at `path.resolve(skillPath)` in a registry file, for the `/skills`
+ * panel: `enabled` toggles the whole skill, `hooksEnabled` toggles only its hooks (S6). Writes
+ * the document formatted via atomic write, preserving unknown keys, and never touches
+ * `available` or hook rules. Returns false (no write) when the file is missing/invalid or the
+ * entry is absent/malformed. Never throws.
+ */
+export function setSkillFlag(
+  file: string,
+  skillPath: string,
+  flag: "enabled" | "hooksEnabled",
+  value: boolean,
+): boolean {
+  try {
+    if (!isNonEmptyString(file) || !isNonEmptyString(skillPath)) return false;
+    if (flag !== "enabled" && flag !== "hooksEnabled") return false;
+    if (typeof value !== "boolean") return false;
+    const text = readRegistryText(file);
+    if (text === null) return false;
+    const parsed = parseRegistry(text);
+    if (parsed === null) return false;
+    const key = path.resolve(skillPath);
+    if (!Object.hasOwn(parsed, key)) return false;
+    const existing = parsed[key];
+    if (!isWellFormedEntry(existing)) return false;
+
+    const doc: SkillRegistryDocument = {};
+    for (const [entryKey, entryValue] of Object.entries(parsed)) setOwn(doc, entryKey, entryValue);
+    const entry: Record<string, unknown> = { ...existing };
+    if (flag === "enabled") {
+      entry.enabled = value;
+    } else {
+      const hooks: Record<string, unknown> = isPlainObject(existing.hooks)
+        ? { ...existing.hooks }
+        : {};
+      hooks.enabled = value;
+      entry.hooks = hooks;
+    }
+    setOwn(doc, key, entry);
+    return writeRegistryFile(file, formatRegistry(doc));
+  } catch {
+    return false;
+  }
+}
