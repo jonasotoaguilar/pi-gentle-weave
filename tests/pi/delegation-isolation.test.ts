@@ -271,7 +271,7 @@ describe("worker reuse of an existing isolated worktree", () => {
     const block = blockText(await complete("follow-worker", "task-follow", "completed"));
 
     expect(block).toContain(`in isolated worktree ${child.path}`);
-    expect(block).toContain("candidate_changes");
+    expect(block).not.toContain("candidate_changes");
     const integrations = h.registry.integrations.listForWorkspace(child.id);
     const own = integrations.filter(
       (integration) => integration.delegationId === followDelegation.id,
@@ -319,7 +319,7 @@ describe("mode-aware completion text", () => {
     const id = integration?.id ?? "missing integration id";
 
     expect(block).toBe(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}.`,
     );
     expect(block).not.toContain("inspect");
     expect(block).not.toContain("Work done in");
@@ -374,7 +374,7 @@ describe("mode-aware completion text", () => {
 
     expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}.`,
     );
     expect(content).not.toContain("inspect");
   });

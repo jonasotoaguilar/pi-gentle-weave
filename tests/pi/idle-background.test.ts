@@ -152,8 +152,7 @@ describe("idle background completion", () => {
     const displayed = messageText(woke);
     expect(displayed).toContain(started.childPath);
     expect(displayed).toContain(integration.id);
-    expect(displayed).toContain('candidate_changes({ action: "integrate" | "discard"');
-    expect(displayed).toContain("Verify the changes there");
+    expect(displayed).not.toContain("candidate_changes(");
     expect(displayed).not.toContain("inspect");
 
     // The model context sees the integration block on the persisted result message exactly once.
@@ -169,7 +168,7 @@ describe("idle background completion", () => {
     const visibleContent = String(visible[0]?.content ?? "");
     expect(visibleContent.split(INTEGRATION_BLOCK).length - 1).toBe(1);
     expect(visibleContent).toContain(integration.id);
-    expect(visibleContent).toContain("candidate_changes");
+    expect(visibleContent).not.toContain("candidate_changes");
 
     const secondContext = await pi.fire("context", { type: "context", messages: visible }, ctx);
     const stillVisible = contextMessages(secondContext) ?? visible;

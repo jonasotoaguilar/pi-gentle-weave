@@ -296,7 +296,7 @@ describe("completion retention", () => {
     expect(integrations[0]?.status).toBe("pending");
     const id = integrations[0]?.id ?? "missing integration id";
     expect(block).toBe(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`,
     );
     expect(block).not.toContain("execution status");
     expect(block).not.toContain(parent.path);
@@ -329,7 +329,7 @@ describe("completion retention", () => {
     const id = integrations[0]?.id ?? "missing integration id";
     expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "${id}" }). Integrate never commits; integrate and discard remove the isolated worktree.`,
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`,
     );
     expect(content).not.toContain("execution status");
     expect(content).not.toContain("docs.md");
@@ -348,7 +348,7 @@ describe("completion retention", () => {
 
       expect(block).toContain("pi-workspaces: candidate changes ");
       expect(block).toContain(child.childPath);
-      expect(block).toContain("candidate_changes");
+      expect(block).not.toContain("candidate_changes");
       expect(block).not.toContain("execution status");
       const integrations = await integrationFor(child.childWorkspaceId);
       expect(integrations).toHaveLength(1);
@@ -473,7 +473,7 @@ describe("completion retention", () => {
 
     const block = await complete(`task-strict-${strict}`, "completed");
 
-    expect(block).toContain("candidate_changes");
+    expect(block).not.toContain("candidate_changes");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(1);
   });
 });

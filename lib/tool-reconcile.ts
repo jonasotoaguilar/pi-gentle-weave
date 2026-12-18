@@ -118,14 +118,34 @@ async function requireRootSession(state: RuntimeState, integrationId: string): P
     ) {
       const parentId = delegation.parentWorkspaceId ?? child?.parentWorkspaceId ?? null;
       const parent = parentId === null ? null : state.registry.workspaces.get(parentId);
-      const primaryPath = state.repository?.primaryPath ?? state.binding.primaryPath;
-      if (parent !== null && primaryPath !== null) {
-        const [parentPath, primaryCanonical] = await Promise.all([
-          canonicalPath(parent.path),
-          canonicalPath(primaryPath),
-        ]);
-        if (parentPath === primaryCanonical) return;
+      if (parent !== null) {
+        // A managed root workspace associated with this launching session is its own
+        // parent worktree too: the session may be bound to the primary checkout while
+        // still carrying that root association (e.g. it wrote the ODD from primary).
+        const associatedWorkspaceIds = new Set(
+          state.registry.associations
+            .listForSession(state.sessionId)
+            .map((association) => association.workspaceId),
+        );
+        if (parent.kind === "root" && associatedWorkspaceIds.has(parent.id)) return;
+        const primaryPath = state.repository?.primaryPath ?? state.binding.primaryPath;
+        if (primaryPath !== null) {
+          const [parentPath, primaryCanonical] = await Promise.all([
+            canonicalPath(parent.path),
+            canonicalPath(primaryPath),
+          ]);
+          if (parentPath === primaryCanonical) return;
+        }
       }
+      // This session DID launch the result; the refusal is about the parent workspace,
+      // so say that instead of claiming the session did not launch it.
+      throw new Error(
+        `${CANDIDATE_CHANGES_TOOL} belongs to the session that launched this result (${state.sessionId}); this session launched this result, but its parent workspace ${
+          parent === null
+            ? "was not recorded"
+            : `(${parent.displayName} ${parent.id} at ${parent.path}) is not associated with this session`
+        } and is not the primary checkout, so the retained result was left untouched.`,
+      );
     }
     if (delegation !== null) {
       throw new Error(
@@ -213,11 +233,14 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
     name: CANDIDATE_CHANGES_TOOL,
     label: "Candidate changes",
     description:
-      "Integrate or discard candidate changes retained in an isolated worker worktree. Actions: integrate (apply to the parent worktree, never commits), discard (drop them). Both remove the isolated worktree. Review the worktree path directly first. Parent only.",
+      "Integrate or discard candidate changes a finished worker left in its isolated worktree.\n" +
+      "Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.\n" +
+      "integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.\n" +
+      "Never remove a candidate worktree by hand or delete its branch.",
     exposure: "codemode",
     promptSnippet: `Integrate or discard candidate changes (${CANDIDATE_CHANGES_TOOL})`,
     promptGuidelines: [
-      `Use ${CANDIDATE_CHANGES_TOOL} to integrate or discard candidate changes; it never commits.`,
+      `Use ${CANDIDATE_CHANGES_TOOL} to integrate or discard a worker's candidate changes (it never commits); never remove a candidate worktree manually.`,
     ],
     parameters: {
       type: "object",
@@ -227,7 +250,8 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
         action: { type: "string", enum: [...ACTIONS] },
         id: {
           type: "string",
-          description: "Integration id named by the completion block of the finished worker.",
+          description:
+            "Integration id named by the worker's completion block (not the worktree path).",
         },
       },
     },

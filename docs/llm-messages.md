@@ -101,11 +101,17 @@ semantics; the child path appears only in worker metadata (`details.gentleAgents
 kept once as a debug/manual fallback.
 
 ```text
-pi-workspaces: candidate changes <id> in isolated worktree <childPath>. Verify the changes there, then integrate or discard: candidate_changes({ action: "integrate" | "discard", id: "<id>" }). Integrate never commits; integrate and discard remove the isolated worktree.
+pi-workspaces: candidate changes <id> in isolated worktree <childPath>.
 ```
 
-The block says "verify" only; whether the parent verifies inline or delegates a verify agent is its own
-decision (orchestrator instructions already cover it). Do not add a separate review action.
+The block carries only the variable facts: the integration id and the child worktree path (plus
+`Retained for diagnosis: ...` when there are protected paths). Every static rule — verify the
+candidate before deciding, apply corrections in its own worktree, what `integrate`/`discard` do,
+both remove the worktree, never remove it by hand — lives once in the `candidate_changes` tool
+description instead of repeating on every completion. Whether the parent verifies inline or
+delegates a verify agent stays the orchestrator instructions' business; the tool description
+only says what verifying means (review the diff, run its checks). Do not add a separate review
+action.
 
 `candidate_changes` has only `integrate` and `discard`: with the worktree path the model reviews
 changes with ordinary tools (`git diff`, `git status`), so a separate review action is redundant.
@@ -117,10 +123,36 @@ in the `subagent_run` tool result; background attaches it to the `gentle-agents.
 Tool description (`candidate_changes`, codemode exposure):
 
 ```text
-Integrate or discard candidate changes retained in an isolated worker worktree.
-Actions: integrate (apply to the parent worktree, never commits), discard (drop them).
-Both remove the isolated worktree. Review the worktree path directly first. Parent only.
+Integrate or discard candidate changes a finished worker left in its isolated worktree.
+Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.
+integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.
+Never remove a candidate worktree by hand or delete its branch.
 ```
+
+## Tool descriptions
+
+The description is the contract the model reads before deciding whether and how to call a tool, and it is
+re-sent with every request (A). Write it as an imperative spec covering: what the tool does; when to use it
+and when not to; each parameter's meaning; hard boundaries ("never …") paired with the allowed action; and
+caveats. Sources: Anthropic's *Define tools* reference and *Writing effective tools for agents* (A),
+anthropics/claude-plugins-official `tool-design.md` (A), Vercel Academy *Descriptions That Work* (C: 5-section
+contract and doubled negatives against "bash gravity"), and arXiv:2602.14878 (B) on MCP description smells
+(97.1% had at least one smell; 56% failed to state purpose; augmented descriptions raised task success by a
+median 5.85pp but steps by 67%, so compact complete beats verbose).
+
+- State purpose and result first; disambiguate against sibling tools by name.
+- Use imperative verbs ("Integrate or discard…", "Call it from…"), no politeness filler.
+- State the hard anti-pattern with the allowed alternative: "never remove the candidate worktree by hand …"
+  next to "Always settle a candidate with this tool".
+- Describe every parameter in the schema, including what it is NOT ("not the worktree path").
+- Describe only the tool's contract: what it does, when to use it (the precondition, not the verify procedure), parameters, side effects and hard boundaries. Never put the agent's job workflow in it: no command recipes (git diff, rm, …), no how-to-verify, no steps the verifier already knows.
+- Keep it compact and single-spaced: schemas and descriptions are tokens on every request.
+- Length budget: 3-4 sentences / roughly 100-150 tokens (Anthropic: at least 3-4 sentences; arXiv:2602.14878:
+  compact variants keep reliability at lower token cost). This repo's `candidate_changes` description is
+  ~498 chars / ~125 tokens; codemode-exposed tools cost less per request because Pi does not declare
+  them to the model unless activated (it lists only a one-line entry), but the text still pays when read
+  through `api()`/`describeTool()` or a declared loadout.
+- Prove the shipped text with a golden-string test (`tests/pi/tool-reconcile.test.ts`).
 
 Guard refusal:
 
@@ -135,9 +167,9 @@ Announcement (`pi-workspaces.odd-worktree`, TUI block; human-facing title, model
 
 ```text
 ODD worktree created and registered
-  odd     <oddPath>
-  path    <path>
-  branch  <branch>
+odd: <oddPath>
+path: <path>
+branch: <branch>
 Work on the ODD there.
 ```
 
@@ -145,8 +177,9 @@ Work on the ODD there.
 
 - Put the action/next step last in every guard/error; put the identifier first when it is the key
   fact.
-- Use aligned `label  value` lines for facts in TUI/custom blocks; use one-line imperative
-  sentences for model instructions.
+- Use compact `label: value` lines without indentation, alignment padding, blank lines or trailing
+  newlines for facts in TUI/custom blocks: every space and newline is persisted and costs model
+  tokens on every later request. Use one-line imperative sentences for model instructions.
 - Prefer stable prefixes (`pi-workspaces blocked this write:`, `pi-workspaces refused this …:`)
   so tests can anchor exact substrings.
 - Machine-readable fields (`code`, `id`, `path`, `status`, `action`) belong in `details`; prose

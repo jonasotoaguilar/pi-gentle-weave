@@ -208,7 +208,10 @@ describe("candidate_changes", () => {
     expect(tool.exposure).toBe("codemode");
     expect(pi.activeTools.has("candidate_changes")).toBe(false);
     expect(tool.description).toBe(
-      "Integrate or discard candidate changes retained in an isolated worker worktree. Actions: integrate (apply to the parent worktree, never commits), discard (drop them). Both remove the isolated worktree. Review the worktree path directly first. Parent only.",
+      "Integrate or discard candidate changes a finished worker left in its isolated worktree.\n" +
+        "Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.\n" +
+        "integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.\n" +
+        "Never remove a candidate worktree by hand or delete its branch.",
     );
     const parameters = tool.parameters as { properties?: { action?: { enum?: string[] } } };
     expect(parameters.properties?.action?.enum).toEqual(["integrate", "discard"]);

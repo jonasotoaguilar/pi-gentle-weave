@@ -89,6 +89,85 @@ async function launch(agent = "worker", toolCallId = `launch-${++counter}`): Pro
   };
 }
 
+interface PrimaryToManagedRootResult {
+  root: WorkspaceRecord;
+  child: WorkspaceRecord;
+  integrationId: string;
+  delegationId: string;
+}
+
+/**
+ * A primary-bound session (`session-1`, cwd = primary checkout) launches a delegation whose
+ * parent is a managed root workspace named by `workspace_root` — the shape the real defect
+ * recorded: the launching session is associated with that root, but the live binding stays
+ * primary. Completes the worker so a retained integration exists.
+ */
+async function launchPrimaryIntoManagedRoot(options: {
+  branch: string;
+  callId: string;
+  associateSession: boolean;
+  edit: string;
+}): Promise<PrimaryToManagedRootResult> {
+  await git(h.repo, ["checkout", "-q", "-b", options.branch]);
+  await start(h.repo);
+  expect(installed?.state()?.binding.kind).toBe("primary");
+  const root = await managedParent();
+  expect(root.kind).toBe("root");
+  expect(root.path).not.toBe(h.repo);
+  if (options.associateSession) {
+    h.registry.sessions.upsert({
+      id: "session-1",
+      repositoryId: root.repositoryId,
+      name: "primary owner",
+    });
+    h.registry.associations.append({
+      sessionId: "session-1",
+      workspaceId: root.id,
+      cwd: root.path,
+    });
+  }
+  const input: Record<string, unknown> = {
+    agent: "worker",
+    task: "implement",
+    mode: "task",
+    workspace_root: root.path,
+  };
+  const call = await pi.fire(
+    "tool_call",
+    { type: "tool_call", toolName: RUN_TOOL, toolCallId: options.callId, input },
+    ctx,
+  );
+  expect(call).toBeUndefined();
+  const child = h.registry.workspaces.list({ provenance: "delegated" })[0];
+  if (child === undefined) throw new Error("expected child workspace");
+  expect(child.parentWorkspaceId).toBe(root.id);
+  const delegation = h.registry.delegations.list({ childWorkspaceId: child.id })[0];
+  if (delegation === undefined) throw new Error("expected delegation");
+  expect(delegation.parentWorkspaceId).toBe(root.id);
+  expect(delegation.launchingSessionId).toBe("session-1");
+  await writeFileAt(child.path, "src.ts", options.edit);
+  const result = await pi.fire(
+    "tool_result",
+    {
+      type: "tool_result",
+      toolName: RUN_TOOL,
+      toolCallId: options.callId,
+      input,
+      content: [{ type: "text", text: "Subagent worker finished." }],
+      details: { gentleAgents: { taskId: `task-${options.callId}`, status: "completed" } },
+      isError: false,
+    },
+    ctx,
+  );
+  expect(blockText(result)).toContain(child.path);
+  const integration = h.registry.integrations.listForWorkspace(child.id)[0];
+  if (integration === undefined) throw new Error("expected retained integration");
+  // The deciding session is still the primary one that launched the delegation.
+  expect(installed?.state()?.binding.kind).toBe("primary");
+  expect(installed?.state()?.sessionId).toBe("session-1");
+  return { root, child, integrationId: integration.id, delegationId: delegation.id };
+}
+
 function blockText(result: unknown): string {
   const content = (result as { content?: Array<{ text?: string }> } | undefined)?.content ?? [];
   return content.at(-1)?.text ?? "";
@@ -344,6 +423,86 @@ describe("primary-checkout delegation", () => {
     expect(await readIndexBytes(h.repo)).toEqual(before.index);
   });
 
+  it("lets a primary session integrate its own result launched into an associated managed root", async () => {
+    const { root, child, integrationId } = await launchPrimaryIntoManagedRoot({
+      branch: "feature/associated-root",
+      callId: "associated-root-launch",
+      associateSession: true,
+      edit: "associated root edit\n",
+    });
+
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
+    const executed = await tool.execute(
+      `reconcile-${++counter}`,
+      { action: "integrate", id: integrationId },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const text = executed.content
+      .map((item) =>
+        typeof item === "object" && item !== null && "text" in item
+          ? String((item as { text: unknown }).text)
+          : "",
+      )
+      .join("\n");
+
+    expect(text).toContain("applied");
+    // Applied to the managed root parent, not to the primary checkout.
+    expect(await readFile(join(root.path, "src.ts"), "utf8")).toBe("associated root edit\n");
+    expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");
+    expect(existsSync(child.path)).toBe(false);
+    expect(h.registry.integrations.get(integrationId)?.status).toBe("merged");
+  });
+
+  it("refuses a primary launcher whose parent root is not associated with its session, truthfully", async () => {
+    const { root, child, integrationId } = await launchPrimaryIntoManagedRoot({
+      branch: "feature/unassociated-root",
+      callId: "unassociated-root-launch",
+      associateSession: false,
+      edit: "unassociated root edit\n",
+    });
+    expect(
+      h.registry.associations
+        .listForSession("session-1")
+        .some((row) => row.workspaceId === root.id),
+    ).toBe(false);
+
+    const tool = pi.tools.get("candidate_changes");
+    if (tool === undefined) throw new Error("candidate_changes is not registered");
+    for (const action of ["integrate", "discard"] as const) {
+      let caught: unknown;
+      try {
+        await tool.execute(
+          `unassociated-${action}`,
+          { action, id: integrationId },
+          undefined,
+          undefined,
+          ctx,
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      // The anchor existing refusal tests rely on still matches...
+      expect(message).toMatch(/session|launch/i);
+      // ...but the cause is stated truthfully: this session DID launch it; the parent
+      // workspace is simply not associated with (owned by) this session.
+      expect(message).toContain("launched this result");
+      expect(message).toMatch(/not associated with this session/);
+      expect(message).not.toContain("did not launch it");
+    }
+
+    // Rejected input left the retained result untouched.
+    expect(h.registry.integrations.get(integrationId)?.status).toBe("pending");
+    expect(existsSync(child.path)).toBe(true);
+    expect(await readFile(join(child.path, "src.ts"), "utf8")).toBe("unassociated root edit\n");
+    expect(await readFile(join(root.path, "src.ts"), "utf8")).toBe("base source\n");
+    expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");
+  });
+
   it("refuses integrate from primary after switching back to the principal branch", async () => {
     await git(h.repo, ["checkout", "-q", "-b", "feature/primary-switch"]);
     await start(h.repo);
@@ -570,10 +729,7 @@ describe("native task id retention", () => {
       expect(block).toContain(launched.childPath);
       expect(block).toContain(`isolated worktree ${launched.childPath}`);
       expect(block).toContain(`candidate changes ${id} in isolated worktree ${launched.childPath}`);
-      expect(block).toContain('candidate_changes({ action: "integrate" | "discard"');
-      expect(block).toContain(
-        "Integrate never commits; integrate and discard remove the isolated worktree.",
-      );
+      expect(block).not.toContain("candidate_changes(");
       expect(block).not.toContain("inspect");
       expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("base source\n");
     },
@@ -827,7 +983,7 @@ describe("native task id retention", () => {
     expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(bgChild.path);
     expect(content).toContain(`isolated worktree ${bgChild.path}`);
-    expect(content).toContain('candidate_changes({ action: "integrate" | "discard"');
+    expect(content).not.toContain("candidate_changes(");
     expect(content).not.toContain("inspect");
     expect(h.registry.delegations.get(bgDelegation.id)?.taskId).toBe("task-bg-1");
     expect(h.registry.delegations.get(bgDelegation.id)?.executionStatus).toBe("succeeded");
