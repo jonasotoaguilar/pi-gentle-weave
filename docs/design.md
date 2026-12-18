@@ -277,23 +277,39 @@ compact warning and hiding resume/close while another session is active. A dead 
 released through the lease API and an action carrying a stale generation is rejected. The write
 guard blocks writes when the session does not hold its lease.
 
-## Skill hooks and the global catalog
+## Skill registry and hooks
 
-A finished worker's skill reminders ride a global catalog at `~/.agents/hooks.json` (override
-`PI_WORKSPACES_HOOKS_FILE`). On the first `before_agent_start` that carries loaded skills
-(`systemPromptOptions.skills`) the extension reads the catalog, folds in each fresh skill's own
-`hooks/triggers.json` (parsed as data, never executed) and writes it back formatted only when its
-bytes changed. The document is flat by hook name (the skill name): `enabled`, `path` (`SKILL.md`),
-`prompt` (phrases matched against the user's prompt), `pretool` and `posttool` (objects keyed by
-`bash`, `read`, `write`, `edit`) with match strings. Updates are additive: user-added hooks, manual
-values, unknown keys and `enabled: false` survive; nothing is deleted or duplicated. Bytes that are
-not a valid JSON object are left untouched and contribute no triggers; a malformed entry is skipped
-without breaking its siblings. `enabled: false` turns a hook off at session start, `pretool` refuses
-the matching call once with the reminder as the reason, `posttool` steers a reminder after the tool
-and `prompt` matches the user's prompt; matching settles a skill once per session and a successful
-`read` of its `SKILL.md` or `/skill:<name>` settles it earlier. Delegated child sessions skip both
-the catalog and the triggers. Modules: `lib/skills/skill-triggers.ts`, `lib/skills/hook-catalog.ts`
-and the wiring in `extensions/pi-workspaces.ts`.
+A finished worker's skill reminders ride a registry at `~/.pi/skills/skills.json` (override
+`PI_WORKSPACES_SKILLS_FILE`). The document is keyed by each skill's resolved `SKILL.md` path; an
+entry carries `name`, `enabled`, `available`, `path`, and a `hooks` object with `enabled`, `prompt`
+(phrases matched against the user's prompt), `pretool` and `posttool` (objects keyed by `bash`,
+`read`, `write`, `edit`) with match strings. Every `before_agent_start` whose
+`systemPromptOptions.skills` is an array (empty included) refreshes both scope documents: the host
+loaded skills plus a disk scan of `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `<home>/.pi/skills`
+and `<home>/.agents/skills`. A skill whose resolved path is inside the project roots is recorded in
+`<cwd>/.pi/skills/skills.json` (created only when the project has entries); everything else,
+including package skills, is recorded in the global file. `available` is automatic: `true` only
+while Pi loads that exact path, `false` once it is no longer detected; entries are append-only and
+never deleted. A same-name collision records both entries and only the path Pi loaded is available.
+A missing global file is seeded once from a legacy `~/.agents/hooks.json` (read-only, never
+deleted). Each skill's own `hooks/triggers.json` (parsed as data, never executed) only feeds its
+entry and updates are additive: user-added hooks, manual values, unknown keys and disabled flags
+survive; nothing is deleted or duplicated. Bytes that are not a valid JSON object are left
+untouched and contribute no triggers or filtering; a malformed entry is skipped without breaking
+its siblings. `enabled: false` filters the skill out of `event.systemPromptOptions.skills` (gone
+from the agent context, still loaded in Pi) and turns its hooks off; `hooks.enabled: false` keeps
+the skill visible and turns only its hooks off; `available: false` disables its hooks
+automatically. `pretool` refuses the matching call once with the reminder as the reason,
+`posttool` steers a reminder after the tool and `prompt` matches the user's prompt; matching
+settles a skill once per session and a successful `read` of its `SKILL.md` or `/skill:<name>`
+settles it earlier. A toggle disables its skill for the next turn and prunes its trigger state so a
+later re-enable re-indexes it. Delegated child sessions skip both the registry and the triggers.
+Modules: `lib/skills/skill-triggers.ts`, `lib/skills/skill-registry.ts`, the `/skills` panel
+(`lib/skills/skills-panel.ts`, `lib/skills/skills-command.ts`) and the wiring in
+`extensions/pi-workspaces.ts`. The `/skills` command lists the available entries of both scope
+registries with their scope badge, opens a read-only detail (path, status, configured hooks) and
+toggles only `enabled` or `hooks.enabled` on the entry's own scope file; `available` is never
+editable from the panel.
 
 ## Commit-size reminder
 
