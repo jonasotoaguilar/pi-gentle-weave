@@ -8,26 +8,41 @@ import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
 let scratch = "";
-let hooksFile = "";
+let homeDir = "";
+let registryFile = "";
+let previousSkillsFile: string | undefined;
 let previousHooksFile: string | undefined;
+let previousHome: string | undefined;
 let previousChildEnv: string | undefined;
 let fixture: LifecycleFixture;
 let installed: InstalledExtension | null = null;
 
 beforeAll(() => {
+  previousSkillsFile = process.env.PI_WORKSPACES_SKILLS_FILE;
   previousHooksFile = process.env.PI_WORKSPACES_HOOKS_FILE;
+  previousHome = process.env.HOME;
   previousChildEnv = process.env.GENTLE_PI_AGENTS_CHILD;
   // These tests drive a parent session (the child case sets the flag itself); a delegated
   // worker running the suite would otherwise inherit it and skip every hook.
   delete process.env.GENTLE_PI_AGENTS_CHILD;
   scratch = mkdtempSync(join(tmpdir(), "pi-ws-skill-hooks-"));
-  hooksFile = join(scratch, ".agents", "hooks.json");
-  process.env.PI_WORKSPACES_HOOKS_FILE = hooksFile;
+  // Isolate HOME so registry discovery and the legacy migration never read a real
+  // ~/.pi or ~/.agents, and point the global registry at the scratch file (S1).
+  homeDir = join(scratch, "home");
+  mkdirSync(homeDir, { recursive: true });
+  process.env.HOME = homeDir;
+  registryFile = join(scratch, "skills.json");
+  process.env.PI_WORKSPACES_SKILLS_FILE = registryFile;
+  delete process.env.PI_WORKSPACES_HOOKS_FILE;
 });
 
 afterAll(() => {
+  if (previousSkillsFile === undefined) delete process.env.PI_WORKSPACES_SKILLS_FILE;
+  else process.env.PI_WORKSPACES_SKILLS_FILE = previousSkillsFile;
   if (previousHooksFile === undefined) delete process.env.PI_WORKSPACES_HOOKS_FILE;
   else process.env.PI_WORKSPACES_HOOKS_FILE = previousHooksFile;
+  if (previousHome === undefined) delete process.env.HOME;
+  else process.env.HOME = previousHome;
   if (previousChildEnv === undefined) delete process.env.GENTLE_PI_AGENTS_CHILD;
   else process.env.GENTLE_PI_AGENTS_CHILD = previousChildEnv;
   rmSync(scratch, { recursive: true, force: true });
@@ -35,7 +50,10 @@ afterAll(() => {
 
 beforeEach(async () => {
   fixture = await setupLifecycle();
-  rmSync(hooksFile, { force: true });
+  rmSync(registryFile, { force: true });
+  rmSync(join(scratch, "skills"), { recursive: true, force: true });
+  rmSync(join(homeDir, ".pi"), { recursive: true, force: true });
+  rmSync(join(homeDir, ".agents"), { recursive: true, force: true });
 });
 
 afterEach(async () => {
@@ -73,23 +91,23 @@ async function startSession(): Promise<{ pi: FakePi; ctx: FakeContext }> {
   return { pi, ctx };
 }
 
+function makeBeforeStartEvent(skills: SkillFixture[], prompt: string) {
+  return {
+    type: "before_agent_start",
+    messageType: "user",
+    systemPrompt: "",
+    prompt,
+    systemPromptOptions: { skills },
+  };
+}
+
 function beforeStart(
   pi: FakePi,
   ctx: FakeContext,
   skills: SkillFixture[],
   prompt: string,
 ): Promise<unknown> {
-  return pi.fire(
-    "before_agent_start",
-    {
-      type: "before_agent_start",
-      messageType: "user",
-      systemPrompt: "",
-      prompt,
-      systemPromptOptions: { skills },
-    },
-    ctx,
-  );
+  return pi.fire("before_agent_start", makeBeforeStartEvent(skills, prompt), ctx);
 }
 
 function skillHookMessages(pi: FakePi) {
@@ -100,12 +118,31 @@ function deliverAs(message: FakePi["sentMessages"][number]): string | undefined 
   return (message.options as unknown as { deliverAs?: string } | undefined)?.deliverAs;
 }
 
-function readCatalog(): Record<string, Record<string, unknown>> {
-  return JSON.parse(readFileSync(hooksFile, "utf8")) as Record<string, Record<string, unknown>>;
+function readRegistry(): Record<string, Record<string, unknown>> {
+  return JSON.parse(readFileSync(registryFile, "utf8")) as Record<string, Record<string, unknown>>;
 }
 
-describe("skill hook catalog wiring", () => {
-  it("creates the catalog from loaded skills and steers on a prompt match", async () => {
+function seedRegistry(entries: Record<string, unknown>): void {
+  mkdirSync(dirname(registryFile), { recursive: true });
+  writeFileSync(registryFile, `${JSON.stringify(entries, null, 2)}\n`);
+}
+
+function registryEntry(
+  skill: SkillFixture,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    name: skill.name,
+    enabled: true,
+    available: true,
+    path: skill.filePath,
+    hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+    ...overrides,
+  };
+}
+
+describe("skill registry wiring", () => {
+  it("creates the registry from loaded skills and steers on a prompt match (S1, S2)", async () => {
     const alpha = makeSkill("alpha", {
       prompt: ["rocket launch"],
       bash: [
@@ -119,24 +156,29 @@ describe("skill hook catalog wiring", () => {
 
     await beforeStart(pi, ctx, [alpha, beta], "please rocket launch today");
 
-    expect(existsSync(hooksFile)).toBe(true);
-    const text = readFileSync(hooksFile, "utf8");
-    expect(text.startsWith('{\n  "alpha"')).toBe(true);
+    expect(existsSync(registryFile)).toBe(true);
+    const text = readFileSync(registryFile, "utf8");
+    expect(text.startsWith(`{\n  "${alpha.filePath}"`)).toBe(true);
     expect(text.endsWith("}\n")).toBe(true);
-    const catalog = readCatalog();
-    expect(catalog["alpha"]).toEqual({
+    const registry = readRegistry();
+    expect(registry[alpha.filePath]).toEqual({
+      name: "alpha",
       enabled: true,
+      available: true,
       path: alpha.filePath,
-      prompt: ["rocket launch"],
-      pretool: { bash: ["git push"] },
-      posttool: { bash: ["gh pr create"], read: ["**/*.md"] },
+      hooks: {
+        enabled: true,
+        prompt: ["rocket launch"],
+        pretool: { bash: ["git push"] },
+        posttool: { bash: ["gh pr create"], read: ["**/*.md"] },
+      },
     });
-    expect(catalog["beta"]).toEqual({
+    expect(registry[beta.filePath]).toEqual({
+      name: "beta",
       enabled: true,
+      available: true,
       path: beta.filePath,
-      prompt: [],
-      pretool: {},
-      posttool: {},
+      hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
     });
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
@@ -144,53 +186,62 @@ describe("skill hook catalog wiring", () => {
     expect(messages[0]?.display).toBe(true);
     expect(deliverAs(messages[0] as FakePi["sentMessages"][number])).toBe("steer");
 
-    // No fresh skills on a later turn: the catalog is not rewritten.
-    rmSync(hooksFile, { force: true });
+    // The detector runs on every host-supplied list (S5): deleting the file and firing again
+    // with the same skills recreates it, with no second reminder for the settled skill.
+    rmSync(registryFile, { force: true });
     await beforeStart(pi, ctx, [alpha, beta], "unrelated words");
-    expect(existsSync(hooksFile)).toBe(false);
+    expect(existsSync(registryFile)).toBe(true);
+    expect(readRegistry()[alpha.filePath]).toMatchObject({ available: true });
+    expect(skillHookMessages(pi)).toHaveLength(1);
   });
 
-  it("keeps hand-added hooks and enabled:false through the update, and only the enabled one fires", async () => {
+  it("keeps hand-added hooks and hooks.enabled:false through the update, and only the enabled one fires (S6, S11)", async () => {
     const manual = makeSkill("manual-skill");
-    const off = makeSkill("off-skill", {
+    const hooksOff = makeSkill("hooks-off-skill", {
       prompt: ["off phrase"],
       bash: [{ when: "before", match: ["off-tool"] }],
     });
-    mkdirSync(dirname(hooksFile), { recursive: true });
-    writeFileSync(
-      hooksFile,
-      `${JSON.stringify(
-        {
-          "manual-skill": {
-            enabled: true,
-            path: manual.filePath,
-            prompt: ["manual phrase"],
-            pretool: { bash: ["manual-tool"] },
-            posttool: {},
-          },
-          "off-skill": {
-            enabled: false,
-            path: off.filePath,
-            prompt: ["off phrase"],
-            pretool: { bash: ["off-tool"] },
-            posttool: {},
-          },
+    seedRegistry({
+      [manual.filePath]: registryEntry(manual, {
+        hooks: {
+          enabled: true,
+          prompt: ["manual phrase"],
+          pretool: { bash: ["manual-tool"] },
+          posttool: {},
         },
-        null,
-        2,
-      )}\n`,
-    );
+      }),
+      [hooksOff.filePath]: registryEntry(hooksOff, {
+        hooks: {
+          enabled: false,
+          prompt: ["off phrase"],
+          pretool: { bash: ["off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
     const { pi, ctx } = await startSession();
 
-    await beforeStart(pi, ctx, [manual, off], "manual phrase plus off phrase");
+    const event = makeBeforeStartEvent([manual, hooksOff], "manual phrase plus off phrase");
+    await pi.fire("before_agent_start", event, ctx);
 
-    const catalog = readCatalog();
-    expect(catalog["manual-skill"]).toMatchObject({
+    const registry = readRegistry();
+    expect(registry[manual.filePath]).toMatchObject({
       enabled: true,
-      prompt: ["manual phrase"],
-      pretool: { bash: ["manual-tool"] },
+      available: true,
+      hooks: {
+        enabled: true,
+        prompt: ["manual phrase"],
+        pretool: { bash: ["manual-tool"] },
+      },
     });
-    expect(catalog["off-skill"]?.["enabled"]).toBe(false);
+    expect(registry[hooksOff.filePath]).toMatchObject({
+      enabled: true,
+      hooks: { enabled: false },
+    });
+    // hooks.enabled:false keeps the skill in the agent context (S6).
+    const contextSkills = event.systemPromptOptions.skills as unknown[];
+    expect(contextSkills).toHaveLength(2);
+    expect(contextSkills[1]).toBe(hooksOff);
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toBe(
@@ -202,6 +253,200 @@ describe("skill hook catalog wiring", () => {
       ctx,
     );
     expect(offCall).toBeUndefined();
+  });
+
+  it("enabled:false removes the skill from the agent context and its hooks do not fire (S4)", async () => {
+    const gone = makeSkill("gone-skill", {
+      prompt: ["gone phrase"],
+      bash: [{ when: "before", match: ["gone-tool"] }],
+    });
+    const keeper = makeSkill("keeper", { prompt: ["keeper phrase"] });
+    seedRegistry({
+      [gone.filePath]: registryEntry(gone, {
+        enabled: false,
+        hooks: {
+          enabled: true,
+          prompt: ["gone phrase"],
+          pretool: { bash: ["gone-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    const { pi, ctx } = await startSession();
+
+    const event = makeBeforeStartEvent([gone, keeper], "gone phrase and keeper phrase");
+    await pi.fire("before_agent_start", event, ctx);
+
+    // The disabled skill is filtered out of the host array (same object references kept);
+    // the prompt reminder for the remaining skill still fires.
+    const contextSkills = event.systemPromptOptions.skills as unknown[];
+    expect(contextSkills).toHaveLength(1);
+    expect(contextSkills[0]).toBe(keeper);
+    expect(readRegistry()[gone.filePath]).toMatchObject({ enabled: false, available: true });
+    const messages = skillHookMessages(pi);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toBe(
+      `Read and follow the skill \`keeper\`: \`${keeper.filePath}\``,
+    );
+    const goneCall = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "gone-1",
+        input: { command: "gone-tool" },
+      },
+      ctx,
+    );
+    expect(goneCall).toBeUndefined();
+  });
+
+  it("a mid-session re-enable re-indexes the skill and its hooks fire again (S4)", async () => {
+    const skill = makeSkill("flip-skill", { prompt: ["flip phrase"] });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        enabled: false,
+        hooks: { enabled: true, prompt: ["flip phrase"], pretool: {}, posttool: {} },
+      }),
+    });
+    const { pi, ctx } = await startSession();
+
+    const first = makeBeforeStartEvent([skill], "flip phrase");
+    await pi.fire("before_agent_start", first, ctx);
+    expect(first.systemPromptOptions.skills as unknown[]).toHaveLength(0);
+    expect(skillHookMessages(pi)).toHaveLength(0);
+
+    // The user re-enables the skill in the registry file mid-session.
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        enabled: true,
+        hooks: { enabled: true, prompt: ["flip phrase"], pretool: {}, posttool: {} },
+      }),
+    });
+    const second = makeBeforeStartEvent([skill], "flip phrase");
+    await pi.fire("before_agent_start", second, ctx);
+    expect((second.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+    const messages = skillHookMessages(pi);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toBe(
+      `Read and follow the skill \`flip-skill\`: \`${skill.filePath}\``,
+    );
+  });
+
+  it("hooks.enabled:false keeps the skill in context but fires no trigger (S6)", async () => {
+    const skill = makeSkill("quiet-skill", {
+      prompt: ["quiet phrase"],
+      bash: [{ when: "before", match: ["quiet-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: false,
+          prompt: ["quiet phrase"],
+          pretool: { bash: ["quiet-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    const { pi, ctx } = await startSession();
+
+    const event = makeBeforeStartEvent([skill], "quiet phrase");
+    await pi.fire("before_agent_start", event, ctx);
+
+    expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+    expect(readRegistry()[skill.filePath]).toMatchObject({
+      enabled: true,
+      available: true,
+      hooks: { enabled: false },
+    });
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    const call = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "quiet-1",
+        input: { command: "quiet-tool" },
+      },
+      ctx,
+    );
+    expect(call).toBeUndefined();
+  });
+
+  it("keeps a deleted skill's entry with available:false and stops its hooks (S3, S5)", async () => {
+    const skill = makeSkill("deleted-skill", {
+      prompt: ["deleted phrase"],
+      bash: [{ when: "before", match: ["deleted-tool"] }],
+    });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    expect(readRegistry()[skill.filePath]).toMatchObject({ available: true });
+    const blocked = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "del-1",
+        input: { command: "deleted-tool" },
+      },
+      ctx,
+    );
+    expect(blocked).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`deleted-skill\`: \`${skill.filePath}\``,
+    });
+
+    // The skill is gone: the host loads nothing any more (empty list still updates, S5).
+    await beforeStart(pi, ctx, [], "deleted phrase");
+    expect(readRegistry()[skill.filePath]).toEqual({
+      name: "deleted-skill",
+      enabled: true,
+      available: false,
+      path: skill.filePath,
+      hooks: {
+        enabled: true,
+        prompt: ["deleted phrase"],
+        pretool: { bash: ["deleted-tool"] },
+        posttool: {},
+      },
+    });
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    const afterDelete = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "del-2",
+        input: { command: "deleted-tool" },
+      },
+      ctx,
+    );
+    expect(afterDelete).toBeUndefined();
+  });
+
+  it("records a collision with the loaded winner available and the disk loser unavailable (S7)", async () => {
+    const winner = makeSkill("dup");
+    const loserBase = join(homeDir, ".agents", "skills", "dup-loser");
+    mkdirSync(loserBase, { recursive: true });
+    const loserPath = join(loserBase, "SKILL.md");
+    writeFileSync(loserPath, "---\nname: dup\n---\n# dup loser\n");
+    const { pi, ctx } = await startSession();
+
+    await beforeStart(pi, ctx, [winner], "hello");
+
+    const registry = readRegistry();
+    expect(registry[winner.filePath]).toMatchObject({
+      name: "dup",
+      enabled: true,
+      available: true,
+      path: winner.filePath,
+    });
+    expect(registry[loserPath]).toMatchObject({
+      name: "dup",
+      enabled: true,
+      available: false,
+      path: loserPath,
+    });
   });
 
   it("resets the skill-trigger session on compaction so a hook fires again", async () => {
@@ -226,15 +471,17 @@ describe("skill hook catalog wiring", () => {
     expect(await call("gate-4")).toBeUndefined();
   });
 
-  it("leaves an invalid JSON catalog byte-untouched and contributes no triggers", async () => {
+  it("leaves an invalid JSON registry byte-untouched, contributes no triggers, and never hides skills (S4, S11)", async () => {
     const skill = makeSkill("broken", { prompt: ["broken phrase"] });
-    mkdirSync(dirname(hooksFile), { recursive: true });
-    writeFileSync(hooksFile, "{not json");
+    mkdirSync(dirname(registryFile), { recursive: true });
+    writeFileSync(registryFile, "{not json");
     const { pi, ctx } = await startSession();
 
-    await beforeStart(pi, ctx, [skill], "broken phrase");
+    const event = makeBeforeStartEvent([skill], "broken phrase");
+    await pi.fire("before_agent_start", event, ctx);
 
-    expect(readFileSync(hooksFile, "utf8")).toBe("{not json");
+    expect(readFileSync(registryFile, "utf8")).toBe("{not json");
+    expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
     expect(skillHookMessages(pi)).toHaveLength(0);
   });
 
@@ -344,13 +591,15 @@ describe("skill hook catalog wiring", () => {
     expect(skillHookMessages(pi)).toHaveLength(1);
   });
 
-  it("skips the catalog and triggers in a delegated child session", async () => {
+  it("skips the registry and triggers in a delegated child session (S11)", async () => {
     const skill = makeSkill("child-skill", { prompt: ["child phrase"] });
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     try {
       const { pi, ctx } = await startSession();
-      await beforeStart(pi, ctx, [skill], "child phrase");
-      expect(existsSync(hooksFile)).toBe(false);
+      const event = makeBeforeStartEvent([skill], "child phrase");
+      await pi.fire("before_agent_start", event, ctx);
+      expect(existsSync(registryFile)).toBe(false);
+      expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
       expect(skillHookMessages(pi)).toHaveLength(0);
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;

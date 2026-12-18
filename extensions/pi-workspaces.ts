@@ -69,7 +69,12 @@ import { checkRequirements, type RequirementsResult } from "../lib/requirements.
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
-import { manifestsOf, prepareCatalog } from "../lib/skills/hook-catalog.ts";
+import {
+  entryForPath,
+  listRegistryEntries,
+  manifestsOfRegistry,
+  updateSkillRegistries,
+} from "../lib/skills/skill-registry.ts";
 import {
   createTriggerSession,
   freshSkills,
@@ -135,7 +140,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
-  /** Whether this is a delegated child session: children neither write the catalog nor fire skill triggers. */
+  /** Whether this is a delegated child session: children neither write the registry nor fire skill triggers. */
   function isChildSession(): boolean {
     try {
       return oddChildSession();
@@ -366,18 +371,62 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         details: { count: integrationBlocks.length },
       };
     }
-    // Skill hooks: fresh host-loaded skills refresh the global catalog and load its triggers;
+    // Skill hooks: host-loaded skills refresh the skill registries and load their triggers;
     // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
-    // no catalog or hook failure may break the turn or its system prompt.
+    // no registry or hook failure may break the turn or its system prompt.
     try {
       if (triggerSession !== null && !isChildSession()) {
         const rawSkills = event.systemPromptOptions?.skills;
-        if (Array.isArray(rawSkills) && rawSkills.length > 0) {
+        if (Array.isArray(rawSkills)) {
           const skills = rawSkills as SkillEntry[];
-          const fresh = freshSkills(triggerSession, skills);
-          if (fresh.length > 0) {
-            const document = prepareCatalog(fresh);
-            setSkills(triggerSession, skills, { manifests: manifestsOf(document) });
+          // (S1, S3, S5) Refresh both registries on every host-supplied list — even an empty
+          // one, so skills Pi no longer loads flip to `available: false` and stop firing.
+          const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
+          const documents = [updated.global, updated.project];
+          const entryForSkill = (filePath: string) =>
+            entryForPath(updated.global, filePath) ?? entryForPath(updated.project, filePath);
+          // (S4) A skill the user disabled (`enabled: false`) leaves the agent context but
+          // stays loaded in Pi; an invalid/unreadable document (no entry) never hides a skill.
+          const keptForContext = skills.filter(
+            (skill) =>
+              typeof skill?.filePath !== "string" ||
+              entryForSkill(skill.filePath)?.enabled !== false,
+          );
+          if (event.systemPromptOptions !== undefined) {
+            event.systemPromptOptions.skills = keptForContext;
+          }
+          // Prune skills that are no longer trigger-active (S4, S5, S6): the whole skill is
+          // disabled, only its hooks are disabled, or it is no longer available. Removing the
+          // name from every trace lets a mid-session re-enable re-index it on the next turn.
+          // A loaded skill with no registry entry (invalid document) is never pruned.
+          const isInactive = (entry: ReturnType<typeof entryForPath>): boolean =>
+            entry !== null &&
+            (entry.enabled === false || entry.available !== true || entry.hooks.enabled === false);
+          const activeNames = new Set<string>();
+          const inactiveNames = new Set<string>();
+          for (const skill of skills) {
+            if (typeof skill?.name !== "string" || skill.name === "") continue;
+            const entry = typeof skill.filePath === "string" ? entryForSkill(skill.filePath) : null;
+            if (isInactive(entry)) inactiveNames.add(skill.name);
+            else activeNames.add(skill.name);
+          }
+          for (const entry of [
+            ...listRegistryEntries(updated.global),
+            ...listRegistryEntries(updated.project),
+          ]) {
+            if (activeNames.has(entry.name)) continue;
+            if (isInactive(entry)) inactiveNames.add(entry.name);
+          }
+          for (const name of inactiveNames) {
+            if (activeNames.has(name)) continue;
+            triggerSession.pending.delete(name);
+            triggerSession.settled.delete(name);
+            triggerSession.known.delete(name);
+          }
+          if (freshSkills(triggerSession, keptForContext).length > 0) {
+            setSkills(triggerSession, keptForContext, {
+              manifests: manifestsOfRegistry(documents),
+            });
           }
         }
         if (event.messageType === "user" && typeof event.prompt === "string") {
