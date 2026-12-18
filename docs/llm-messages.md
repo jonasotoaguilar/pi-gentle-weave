@@ -219,7 +219,7 @@ Findings from the initial audit; fix alongside the message rename/trim work:
 | `pi-workspaces.odd-worktree` | missing ODD path in message; "created and registered" may be partly duplicate | keep short path/branch/work line per S4/S23 |
 | `lib/prompt/blocks.ts` | stale "moves session when the turn settles" vs odd-route "never moves" (docs/design.md aligned; code block route pending) | align code |
 | terminology | `workspace`/`worktree`/`child`/`managed workspace`/`candidate changes` overlap | apply glossary above |
-| `lib/guard.ts` tool coverage | write guard inspects built-in write-family path fields only; `bash` and arbitrary MCP/codemode mutating tools are outside it by design (bash protection is the ODD route/adoption-by-effect) | keep documented limitation in docs/design.md / README; any new mutating tool with a `path`/`file_path` field is covered automatically by the guard scope check |
+| `lib/guard.ts` tool coverage | write guard inspects built-in write-family path fields, plus heuristic bash write detection (`lib/bash-writes.ts`): redirections, chains, heredocs, file utilities, mutating git commands and literal inline Python/Node writes; reads, unknown plugins/CLIs and downloads are allowed, and dynamic shell/script targets stay a documented limitation; arbitrary MCP/codemode mutating tools remain outside it | keep the heuristic limitation documented; any new mutating tool with a `path`/`file_path` field is covered automatically by the guard scope check |
 
 ## References
 

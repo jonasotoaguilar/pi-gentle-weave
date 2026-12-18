@@ -34,6 +34,7 @@ import type {
   PiToolInfo,
   PiToolResultEvent,
 } from "../lib/api.ts";
+import { bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
@@ -568,14 +569,28 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
     }
     // Only a primary checkout on its principal branch blocks versioned writes; a target that Git
-    // ignores is never versioned, so it is proven ignored here before the guard decides.
+    // ignores is never versioned, so it is proven ignored here before the guard decides. Bash
+    // commands are analyzed once here for their resolved write targets, and only when this branch
+    // can block anything, so tools pay no cost on other bindings or branches.
+    const branchBlocksWrites =
+      branchFacts !== null &&
+      branchFacts.primaryBranch !== null &&
+      branchFacts.principalBranch !== null &&
+      branchFacts.primaryBranch === branchFacts.principalBranch;
+    const bashTargets =
+      event.toolName === "bash" && state.binding.kind === "primary" && branchBlocksWrites
+        ? bashWriteTargets(inputString(event.input, "command") ?? "", ctx.cwd)
+        : null;
     const ignoredTargets =
-      state.binding.kind === "primary"
+      state.binding.kind === "primary" &&
+      branchBlocksWrites &&
+      (bashTargets === null || bashTargets.length > 0)
         ? await gitIgnoredTargets({
             toolInput: event.input,
             cwd: ctx.cwd,
             roots: protectedPaths,
             isIgnored: isIgnoredPath,
+            ...(bashTargets === null ? {} : { targets: bashTargets }),
           })
         : [];
     const guard = evaluateWriteGuard({

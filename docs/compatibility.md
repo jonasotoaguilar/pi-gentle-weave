@@ -117,9 +117,11 @@ Limits of this build:
 ## Prompts in the primary checkout
 
 A prompt typed in the primary checkout runs there: no workspace is created, nothing is held and the
-session is not switched. The session stays unbound, reads work, and write-family tools are refused by
-the guard with a message naming the next step unless every target path is gitignored by the checkout
-(an ignored path is never versioned). The first write or edit of an `odd/tasks/<slug>.md`
+session is not switched. The session stays unbound, reads work, and write-family tools plus detected
+bash writes (heuristic analyzer: redirections, chains, heredocs, file utilities, mutating git and
+literal inline interpreter writes) are refused by the guard with a message naming the next step
+unless every target path is gitignored by the checkout (an ignored path is never versioned); unknown
+CLIs and commands that only download are never blocked. The first write or edit of an `odd/tasks/<slug>.md`
 creates or reuses that ODD's workspace, named from the ODD at creation, and the pending move switches
 the session there when the turn settles.
 

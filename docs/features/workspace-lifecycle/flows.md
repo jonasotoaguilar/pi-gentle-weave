@@ -70,9 +70,13 @@ sequenceDiagram
 
 The primary checkout blocks write-family tools on its principal branch/unknown and allows
 non-principal branch cases per guard logic; managed workspaces require the session's lease and reject
-stale generations (`lib/guard.ts`, `lib/registry/lease.ts`, `tests/pi/guard.test.ts`). Notes:
-`bash` is not content-inspected as a write tool by this guard; adoption by effect registers externally
-created worktrees via session/tool scanning (`lib/adoption.ts`, `extensions/pi-workspaces.ts`).
+stale generations (`lib/guard.ts`, `lib/registry/lease.ts`, `tests/pi/guard.test.ts`). Bash calls
+pass through the heuristic analyzer in `lib/bash-writes.ts`: redirections, chains, heredocs, file
+utilities, mutating git commands and literal inline Python/Node writes that target a protected root
+are blocked with the same binding/branch decisions, while read-only commands, unknown plugins/CLIs
+and commands that only download are never blocked. Dynamic targets the analyzer cannot resolve stay
+a documented limitation. Adoption by effect registers externally created worktrees via session/tool
+scanning (`lib/adoption.ts`, `extensions/pi-workspaces.ts`).
 
 ## Session discovery and binding
 

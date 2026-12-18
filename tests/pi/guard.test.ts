@@ -207,10 +207,7 @@ describe("evaluateWriteGuard", () => {
     }
   });
 
-  // bash is deliberately not a write-capable tool for this guard: the parent
-  // plugin's bash protection (ODD route / adoption by effect) belongs to the
-  // route, not to this argument-free backstop, so the guard must not block it.
-  it("does not block bash in any binding", () => {
+  it("does not block read-only bash in any binding", () => {
     expect(isWriteCapableTool("bash")).toBe(false);
     const bindings: SessionBinding[] = [
       { kind: "primary", primaryPath: "/repo" },
@@ -221,7 +218,15 @@ describe("evaluateWriteGuard", () => {
     ];
     for (const binding of bindings) {
       expect(
-        evaluateWriteGuard({ enabled: true, toolName: "bash", binding, hasLease: false }),
+        evaluateWriteGuard({
+          enabled: true,
+          toolName: "bash",
+          binding,
+          hasLease: false,
+          primaryBranch: "main",
+          principalBranch: "main",
+          toolInput: { command: "git status && cat README.md" },
+        }),
       ).toBeNull();
     }
   });
@@ -323,5 +328,148 @@ describe("evaluateWriteGuard", () => {
     expect(reason.split("\n").length).toBeLessThanOrEqual(2);
     expect(reason).not.toMatch(/warning/i);
     expect(reason).not.toContain("launcher");
+  });
+});
+
+describe("bash writes in the primary-checkout guard (heuristic)", () => {
+  const primaryBase = {
+    enabled: true,
+    toolName: "bash",
+    binding: { kind: "primary", primaryPath: "/repo" } as SessionBinding,
+    hasLease: false,
+    primaryBranch: "main",
+    principalBranch: "main",
+    cwd: "/repo",
+    protectedPaths: ["/repo"],
+  };
+
+  it("blocks detected bash writes inside the primary checkout on the principal branch", () => {
+    for (const command of [
+      "echo x > README.md",
+      "echo x >> src/a.ts",
+      "cat <<'EOF' > notes.md\nhello\nEOF",
+      "sed -i 's/a/b/' README.md",
+      "rm README.md",
+      "touch new.txt",
+      "git commit -m x",
+      "python3 - <<'PY'\nfrom pathlib import Path\np = Path(\"lib/tui/view.ts\")\np.write_text(p.read_text())\nPY",
+      "sh -c 'echo x > README.md'",
+    ]) {
+      const result = evaluateWriteGuard({ ...primaryBase, toolInput: { command } });
+      expect(result?.block, command).toBe(true);
+      expect(result?.reason, command).toBe(primaryCheckoutReason("main"));
+    }
+  });
+
+  it("allows read-only bash, unknown CLI/downloads and writes outside the protected checkout", () => {
+    for (const command of [
+      "ls -la",
+      "git status && cat README.md",
+      "grep -rn '>' src",
+      "command -v touch git",
+      "bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT",
+      "bash -o noexec -c 'printf x > tracked.ts'",
+      "npm install",
+      "npx some-plugin --fix",
+      "curl -o file.tgz https://example.com/file.tgz",
+      "python3 plugin_cli.py --write-something",
+      "echo x > /tmp/notes.md",
+      "cp README.md /tmp/copy.md",
+      "cd /tmp && echo x > notes.md",
+    ]) {
+      expect(evaluateWriteGuard({ ...primaryBase, toolInput: { command } }), command).toBeNull();
+    }
+  });
+
+  it("allows bash writes when the primary checkout is on another branch", () => {
+    expect(
+      evaluateWriteGuard({
+        ...primaryBase,
+        primaryBranch: "fix/typo",
+        toolInput: { command: "echo x > README.md" },
+      }),
+    ).toBeNull();
+  });
+
+  it("fails closed for a detected write when the primary branch cannot be read", () => {
+    expect(
+      evaluateWriteGuard({
+        ...primaryBase,
+        primaryBranch: null,
+        toolInput: { command: "touch README.md" },
+      }),
+    ).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+    expect(
+      evaluateWriteGuard({
+        ...primaryBase,
+        primaryBranch: null,
+        toolInput: { command: "cat README.md" },
+      }),
+    ).toBeNull();
+  });
+
+  it("applies the same binding decisions to bash writes and reads", () => {
+    const managedRoot = "/tmp/managed/workspace-1";
+    const managedBase = {
+      enabled: true,
+      toolName: "bash",
+      binding: managed(),
+      cwd: managedRoot,
+      protectedPaths: [managedRoot],
+    };
+    expect(
+      evaluateWriteGuard({
+        ...managedBase,
+        hasLease: false,
+        toolInput: { command: "echo x > notes.md" },
+      })?.block,
+    ).toBe(true);
+    expect(
+      evaluateWriteGuard({
+        ...managedBase,
+        hasLease: true,
+        toolInput: { command: "echo x > notes.md" },
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...managedBase,
+        hasLease: false,
+        toolInput: { command: "cat notes.md" },
+      }),
+    ).toBeNull();
+    const missingBase = {
+      enabled: true,
+      toolName: "bash",
+      binding: {
+        kind: "missing",
+        workspace: workspaceRecord(),
+        path: "/tmp/gone",
+        reasons: [],
+      } as SessionBinding,
+      hasLease: false,
+      cwd: "/tmp/gone",
+      protectedPaths: ["/tmp/gone"],
+    };
+    expect(
+      evaluateWriteGuard({ ...missingBase, toolInput: { command: "touch file.txt" } }),
+    ).toEqual({ block: true, reason: MISSING_WORKSPACE_REASON });
+    expect(evaluateWriteGuard({ ...missingBase, toolInput: { command: "ls" } })).toBeNull();
+  });
+
+  it("exempts bash writes whose targets are all gitignored on the principal branch", () => {
+    expect(
+      evaluateWriteGuard({
+        ...primaryBase,
+        toolInput: { command: "echo x > .pi/doc.md" },
+        ignoredTargets: ["/repo/.pi/doc.md"],
+      }),
+    ).toBeNull();
+    const mixed = evaluateWriteGuard({
+      ...primaryBase,
+      toolInput: { command: "echo x > .pi/doc.md && echo y > README.md" },
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(mixed?.block).toBe(true);
   });
 });

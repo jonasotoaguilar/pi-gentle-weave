@@ -19,12 +19,13 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PiToolCallResult } from "./api.ts";
+import { bashWriteTargets } from "./bash-writes.ts";
 import type { SessionBinding } from "./runtime.ts";
 
 /**
  * Built-in write-family tool names (Pi `edit`, `write`, plus patch-like tools).
- * `bash` is deliberately absent: the parent plugin's bash protection belongs to the ODD
- * route / adoption by effect, not to this argument-free guard, so the guard never blocks it.
+ * `bash` is intentionally not in this name list: its writes are decided separately by the
+ * conservative command analyzer in `bash-writes.ts`, so reads and unknown CLIs pass.
  */
 export const BUILTIN_WRITE_TOOLS: readonly string[] = [
   "edit",
@@ -145,6 +146,8 @@ export interface GitIgnoredTargetsInput {
   roots: readonly string[];
   /** Whether `path` (relative to `root`) is ignored by that checkout's Git rules. */
   isIgnored(root: string, path: string): Promise<boolean>;
+  /** Precomputed canonical targets (bash commands); omitted for path-based write tools. */
+  targets?: readonly string[];
 }
 
 /**
@@ -153,8 +156,11 @@ export interface GitIgnoredTargetsInput {
  * failing closed.
  */
 export async function gitIgnoredTargets(input: GitIgnoredTargetsInput): Promise<string[]> {
-  const targets = writeTargetPaths(input.toolInput, input.cwd);
-  if (targets === null || input.roots.length === 0) return [];
+  const targets =
+    input.targets !== undefined
+      ? input.targets.map((target) => canonicalizeAbsolute(target))
+      : writeTargetPaths(input.toolInput, input.cwd);
+  if (targets === null || targets.length === 0 || input.roots.length === 0) return [];
   const roots = input.roots.map((root) => ({
     root,
     canonical: canonicalizeAbsolute(root),
@@ -222,12 +228,100 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
   });
 }
 
+const MANAGED_NO_LEASE_REASON =
+  "pi-workspaces blocked this write: this session holds no writer lease for the managed workspace (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or write an ODD under odd/tasks/ to get a separate workspace. Nothing was written; read-only tools keep working.";
+
+function bashCommand(toolInput: unknown): string | null {
+  if (!record(toolInput)) return null;
+  return typeof toolInput.command === "string" ? toolInput.command : null;
+}
+
+/** Roots a binding protects when the caller did not list every workspace root. */
+function bindingRoots(binding: SessionBinding): string[] {
+  switch (binding.kind) {
+    case "primary":
+      return [binding.primaryPath];
+    case "managed":
+      return [binding.workspace.path];
+    case "missing":
+      return binding.path === null ? [] : [binding.path];
+    case "unmanaged":
+    case "unavailable":
+      return [];
+  }
+}
+
+/**
+ * Bash writes use the same refusal decisions as write tools, but only when the analyzer can point
+ * at a write inside a protected checkout. Read-only commands, unknown CLIs and writes outside the
+ * protected roots pass without any block.
+ */
+function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null {
+  // Fast path: bindings that allow every write never need command analysis.
+  switch (input.binding.kind) {
+    case "primary": {
+      const current = input.primaryBranch ?? null;
+      const principal = input.principalBranch ?? null;
+      if (current !== null && principal !== null && current !== principal) return null;
+      break;
+    }
+    case "managed":
+      if (input.hasLease) return null;
+      break;
+    case "unmanaged":
+    case "unavailable":
+      return null;
+    case "missing":
+      break;
+  }
+  const command = bashCommand(input.toolInput);
+  if (command === null || command.trim() === "") return null;
+  const targets = bashWriteTargets(command, input.cwd ?? process.cwd());
+  if (targets.length === 0) return null;
+  const roots = (
+    input.protectedPaths !== undefined && input.protectedPaths.length > 0
+      ? input.protectedPaths
+      : bindingRoots(input.binding)
+  ).map((root) => canonicalizeAbsolute(root));
+  if (roots.length === 0) return null;
+  const canonicalTargets = targets.map((target) => canonicalizeAbsolute(target));
+  const insideProtected = canonicalTargets.some((target) =>
+    roots.some((root) => targetInside(root, target)),
+  );
+  if (!insideProtected) return null;
+  const current = input.primaryBranch ?? null;
+  const principal = input.principalBranch ?? null;
+  if (
+    input.binding.kind === "primary" &&
+    current !== null &&
+    principal !== null &&
+    current === principal
+  ) {
+    const ignored = input.ignoredTargets ?? [];
+    if (ignored.length > 0) {
+      const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
+      if (canonicalTargets.every((target) => ignoredSet.has(target))) return null;
+    }
+  }
+  switch (input.binding.kind) {
+    case "primary": {
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      return refusal === null ? null : { block: true, reason: refusal };
+    }
+    case "missing":
+      return { block: true, reason: MISSING_WORKSPACE_REASON };
+    case "managed":
+      return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
+  }
+}
+
 /**
  * Decide whether one tool call must be blocked. Returns null when the call may run.
  * `event.input` is never read or modified here.
  */
 export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | null {
   if (!input.enabled) return null;
+  if (input.toolName === "bash") return evaluateBashWriteGuard(input);
   if (!isWriteCapableTool(input.toolName)) return null;
   // Writes whose targets resolve outside this repository's checkout and worktrees are not this
   // guard's business (for example /tmp notes); symlinks are resolved first so a foreign path
@@ -255,13 +349,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
     case "missing":
       return { block: true, reason: MISSING_WORKSPACE_REASON };
     case "managed":
-      return input.hasLease
-        ? null
-        : {
-            block: true,
-            reason:
-              "pi-workspaces blocked this write: this session holds no writer lease for the managed workspace (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or write an ODD under odd/tasks/ to get a separate workspace. Nothing was written; read-only tools keep working.",
-          };
+      return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
     case "unmanaged":
     case "unavailable":
       // No protected checkout was identified; the session was told writes are unisolated.

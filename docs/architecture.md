@@ -28,7 +28,7 @@ directory named after the host inside a host plugin. The pure modules are Pi-ind
 (Node >= 22.19, `node:sqlite`, the Git CLI) and never import Pi; `tests/architecture.test.ts` enforces
 that rule over the module directories instead of encoding it in the directory names. The files in
 `lib/` that do touch the Pi extension API are the host-facing ones (`api.ts`, `bootstrap.ts`,
-`commands.ts`, `config-host.ts`, `delegation.ts`, `discovery.ts`, `guard.ts`, `manager.ts`,
+`bash-writes.ts`, `commands.ts`, `config-host.ts`, `delegation.ts`, `discovery.ts`, `guard.ts`, `manager.ts`,
 `prompt-host.ts`, `restore.ts`, `routing.ts`, `runtime.ts`, `tool-reconcile.ts`, `tui/`), and a
 Pi-facing file whose name would collide with a module folder takes the `-host` suffix
 (`lib/config-host.ts` next to `lib/config.ts`, `lib/cleanup-host.ts` next to `lib/cleanup/`).
@@ -143,9 +143,12 @@ Every invariant below is enforced in code and covered by a test.
 changesets use a temporary `GIT_INDEX_FILE`, so a workspace index, `HEAD`, branch, stash and
 working files are never modified (`tests/core/git/snapshot.test.ts`,
 `tests/core/git/changeset.test.ts`). In the primary checkout the write guard blocks the write-family
-tools for versioned targets and leaves read-only tools working (`tests/pi/guard.test.ts`); target
-paths that Git ignores are never versioned, so an all-gitignored write is allowed while tracked and
-untracked non-ignored paths stay blocked (`tests/pi/guard-ignored.test.ts`). A session that starts
+tools for versioned targets and leaves read-only tools working (`tests/pi/guard.test.ts`); the
+heuristic bash analyzer (`lib/bash-writes.ts`) applies the same refusal to detected shell writes
+into protected roots while leaving reads, unknown CLIs and downloads alone
+(`tests/core/bash-writes.test.ts`); target paths that Git ignores are never versioned, so an
+all-gitignored write is allowed while tracked and untracked non-ignored paths stay blocked
+(`tests/pi/guard-ignored.test.ts`). A session that starts
 there creates no workspace (`tests/pi/session-start.test.ts`).
 
 **No worker commits.** Reconciliation merges the worker delta, stages the candidate and publishes

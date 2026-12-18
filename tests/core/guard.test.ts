@@ -74,6 +74,28 @@ describe("evaluateWriteGuard decision matrix (decisions unchanged by the message
         evaluateWriteGuard({ ...base, toolInput: { path: join(outside, "escape", "src.ts") } })
           ?.block,
       ).toBe(true);
+      // Bash writes use the same scope: foreign paths pass, inside and symlink escapes block.
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "bash",
+          toolInput: { command: "echo x > src.ts" },
+        })?.block,
+      ).toBe(true);
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "bash",
+          toolInput: { command: `echo x > ${join(outside, "escape", "src.ts")}` },
+        })?.block,
+      ).toBe(true);
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "bash",
+          toolInput: { command: `echo x > ${join(outside, "notes.md")}` },
+        }),
+      ).toBeNull();
       // Any protected target blocks; unknown targets fail closed.
       expect(
         evaluateWriteGuard({
