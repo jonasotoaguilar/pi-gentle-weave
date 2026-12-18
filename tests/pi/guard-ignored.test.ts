@@ -131,4 +131,21 @@ describe("primary-checkout guard and gitignored paths", () => {
     );
     expect(read).toBeUndefined();
   });
+
+  it.each([
+    ["command lookup", "command -v touch git"],
+    ["syntax-only heredoc", "bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT"],
+  ])("allows read-only bash: %s", async (_label, command) => {
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "bash", toolCallId: "bash-read", input: { command } },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+  });
 });

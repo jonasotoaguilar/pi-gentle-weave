@@ -16,6 +16,7 @@ describe("bash write analysis: output redirections and chains", () => {
     expect(writeTargets("echo x > /dev/null")).toEqual([]);
     expect(writeTargets("echo x 1>out.txt 2>/dev/null")).toEqual(["/repo/out.txt"]);
     expect(writeTargets("echo x &> out.txt")).toEqual(["/repo/out.txt"]);
+    expect(writeTargets("echo x >& out.txt")).toEqual(["/repo/out.txt"]);
     expect(writeTargets('echo x > "my file.txt"')).toEqual(["/repo/my file.txt"]);
   });
 
@@ -25,6 +26,7 @@ describe("bash write analysis: output redirections and chains", () => {
     expect(writeTargets("cat <<'EOF'\n> README.md\nEOF")).toEqual([]);
     expect(writeTargets("ls # > README.md")).toEqual([]);
     expect(writeTargets("echo hi >&2")).toEqual([]);
+    expect(writeTargets("echo hi 1>&2")).toEqual([]);
     expect(writeTargets("echo hi 2>&1")).toEqual([]);
   });
 
@@ -157,6 +159,11 @@ describe("bash write analysis: wrappers, nested shells and inline interpreters",
     expect(writeTargets("env FOO=1 sh -c 'touch a.txt'")).toEqual(["/repo/a.txt"]);
     expect(writeTargets("timeout 5 touch a.txt")).toEqual(["/repo/a.txt"]);
     expect(writeTargets("command rm a.txt")).toEqual(["/repo/a.txt"]);
+    expect(writeTargets("command -p touch a.txt")).toEqual(["/repo/a.txt"]);
+    expect(writeTargets("command -v touch git")).toEqual([]);
+    expect(writeTargets("command -V touch")).toEqual([]);
+    expect(writeTargets("bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT")).toEqual([]);
+    expect(writeTargets("sh -n -c 'echo x > README.md'")).toEqual([]);
   });
 
   it("detects literal file writes in inline Python, including heredocs", () => {

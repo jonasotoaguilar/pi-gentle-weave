@@ -313,7 +313,7 @@ function lex(command: string): Token[] {
   ): void => {
     const token: RedirectToken = { kind: "redir", op };
     // Input reads, fd duplication and heredoc delimiters never name a written file.
-    if (target !== undefined && !HEREDOCS.has(op) && op !== "<" && op !== "<&" && op !== ">&") {
+    if (target !== undefined && !HEREDOCS.has(op) && op !== "<" && op !== "<&") {
       token.target = target;
     }
     if (heredocDelimiter !== undefined) {
@@ -426,7 +426,7 @@ function lex(command: string): Token[] {
         pushRedirect(op, undefined, delimiterOf(target.word), op === "<<-");
       } else if (op === "<<<") {
         pushRedirect(op, target.word);
-      } else if (op === "<" || op === ">&" || op === "<&") {
+      } else if (op === "<" || op === "<&") {
         pushRedirect(op, undefined);
       } else {
         pushRedirect(op, target.word);
@@ -570,6 +570,12 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       if (OUTPUT_REDIRECTS.has(redirect.op) && redirect.target !== undefined) {
         const expanded = expandWord(redirect.target, base);
         if (!expanded.dynamic && expanded.text !== "") addTarget(expanded.text, base);
+      } else if (redirect.op === ">&" && redirect.target !== undefined) {
+        // `2>&1` and `>&-` duplicate/close descriptors; `>& file` redirects both streams to a file.
+        const expanded = expandWord(redirect.target, base);
+        if (!expanded.dynamic && expanded.text !== "" && !/^(?:\d+|-)$/.test(expanded.text)) {
+          addTarget(expanded.text, base);
+        }
       } else if (HEREDOCS.has(redirect.op)) {
         stdinScripts.push(redirect.heredocBody ?? "");
       } else if (redirect.op === "<<<" && redirect.target !== undefined) {
@@ -638,7 +644,28 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
     while (commandWords.length > 0) {
       const first = commandWords[0] as ExpandedWord;
       const name = basename(first.text);
-      if (name === "command" || name === "builtin" || name === "nohup" || name === "time") {
+      if (name === "command") {
+        let skip = 1;
+        let lookup = false;
+        while (skip < commandWords.length) {
+          const token = (commandWords[skip] as ExpandedWord).text;
+          if (token === "--") {
+            skip += 1;
+            break;
+          }
+          if (token.startsWith("-") && token !== "-") {
+            if (/[vV]/.test(token.slice(1))) lookup = true;
+            skip += 1;
+            continue;
+          }
+          break;
+        }
+        // `command -v`/`-V` only reports how a name resolves; it never runs it.
+        if (lookup) return;
+        commandWords = commandWords.slice(skip);
+        continue;
+      }
+      if (name === "builtin" || name === "nohup" || name === "time") {
         let skip = 1;
         while (
           skip < commandWords.length &&
@@ -805,6 +832,7 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       let code: string | undefined;
       let codeDynamic = false;
       let script: string | undefined;
+      let noExec = false;
       let k = 0;
       while (k < args.length) {
         const arg = args[k] as string;
@@ -812,9 +840,21 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
           k += 1;
           break;
         }
+        if (arg === "--noexec") {
+          noExec = true;
+          k += 1;
+          continue;
+        }
+        if (arg === "-o" || arg === "+o") {
+          k += 2;
+          continue;
+        }
         if (arg.startsWith("-") && arg !== "-") {
-          if (arg.includes("c")) {
-            const rest = arg.slice(Math.max(arg.indexOf("c") + 1, 0));
+          const cluster = arg.startsWith("--") ? "" : arg.slice(1);
+          if (cluster.includes("n")) noExec = true;
+          const cIndex = cluster.indexOf("c");
+          if (cIndex >= 0) {
+            const rest = cluster.slice(cIndex + 1);
             if (rest !== "") {
               code = rest;
               codeDynamic = argDynamic[k] === true;
@@ -833,6 +873,8 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
         }
         break;
       }
+      // Syntax checking (`-n` / `--noexec`) reads the script without running any command.
+      if (noExec) return;
       if (code === undefined) {
         script = args[k];
         if (script === undefined || script === "-") {
