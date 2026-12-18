@@ -91,6 +91,12 @@ export interface WriteGuardInput {
   cwd?: string;
   /** Repository checkout/worktree roots that stay guarded; targets outside every root pass. */
   protectedPaths?: readonly string[];
+  /**
+   * Canonical absolute target paths proven gitignored in their checkout. When every target of the
+   * call is in this list, the primary principal-branch refusal does not apply: an ignored path is
+   * never versioned, so writing it cannot commit to the principal branch.
+   */
+  ignoredTargets?: readonly string[];
 }
 
 /** Resolve an absolute path through the realpath of its existing parent (a new file has none). */
@@ -117,6 +123,51 @@ function targetInside(root: string, target: string): boolean {
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Canonical absolute target paths of a write-family call, or null when they cannot be read. */
+export function writeTargetPaths(toolInput: unknown, cwd: string): string[] | null {
+  const targets = writeTargets(toolInput);
+  if (targets === null) return null;
+  return [
+    ...new Set(
+      targets.map((target) =>
+        canonicalizeAbsolute(isAbsolute(target) ? target : resolve(cwd, target)),
+      ),
+    ),
+  ];
+}
+
+export interface GitIgnoredTargetsInput {
+  toolInput: unknown;
+  cwd: string;
+  /** Repository checkout/worktree roots that own the targets. */
+  roots: readonly string[];
+  /** Whether `path` (relative to `root`) is ignored by that checkout's Git rules. */
+  isIgnored(root: string, path: string): Promise<boolean>;
+}
+
+/**
+ * Canonical target paths of the call when every target lies inside a root and is gitignored by it;
+ * an empty list when any target is unreadable, outside the roots or not ignored, so the guard keeps
+ * failing closed.
+ */
+export async function gitIgnoredTargets(input: GitIgnoredTargetsInput): Promise<string[]> {
+  const targets = writeTargetPaths(input.toolInput, input.cwd);
+  if (targets === null || input.roots.length === 0) return [];
+  const roots = input.roots.map((root) => ({
+    root,
+    canonical: canonicalizeAbsolute(root),
+  }));
+  const ignored: string[] = [];
+  for (const target of targets) {
+    const match = roots.find((entry) => targetInside(entry.canonical, target));
+    if (match === undefined || match.canonical === target) return [];
+    const relativePath = relative(match.canonical, target).split(sep).join("/");
+    if (relativePath === "" || !(await input.isIgnored(match.root, relativePath))) return [];
+    ignored.push(target);
+  }
+  return ignored;
 }
 
 /** Path-like fields a write-family call may carry; null when the target cannot be read. */
@@ -186,7 +237,14 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
   switch (input.binding.kind) {
     case "primary": {
       const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
-      return refusal === null ? null : { block: true, reason: refusal };
+      if (refusal === null) return null;
+      const targets = writeTargetPaths(input.toolInput, input.cwd ?? process.cwd());
+      const ignored = input.ignoredTargets ?? [];
+      if (targets !== null && ignored.length > 0) {
+        const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
+        if (targets.every((target) => ignoredSet.has(target))) return null;
+      }
+      return { block: true, reason: refusal };
     }
     case "missing":
       return { block: true, reason: MISSING_WORKSPACE_REASON };

@@ -48,7 +48,8 @@ import {
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
-import { evaluateWriteGuard } from "../lib/guard.ts";
+import { isIgnoredPath } from "../lib/git/status.ts";
+import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import {
   type MergeCycleOutcome,
@@ -396,6 +397,17 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         protectedPaths.push(workspace.path);
       }
     }
+    // Only a primary checkout on its principal branch blocks versioned writes; a target that Git
+    // ignores is never versioned, so it is proven ignored here before the guard decides.
+    const ignoredTargets =
+      state.binding.kind === "primary"
+        ? await gitIgnoredTargets({
+            toolInput: event.input,
+            cwd: ctx.cwd,
+            roots: protectedPaths,
+            isIgnored: isIgnoredPath,
+          })
+        : [];
     const guard = evaluateWriteGuard({
       enabled: true,
       toolName: event.toolName,
@@ -406,6 +418,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       toolInput: event.input,
       cwd: ctx.cwd,
       protectedPaths,
+      ignoredTargets,
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({
