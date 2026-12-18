@@ -420,6 +420,30 @@ describe("sessions and one-time identity", () => {
     expect(updated.lastActivityAt).toBe(clock.now());
   });
 
+  it("stores an explicit activity time exactly and defaults to now otherwise", () => {
+    const repository = seedRepository();
+    const created = registry.sessions.upsert({
+      id: "s-activity",
+      repositoryId: repository.id,
+      lastActivityAt: 500,
+    });
+    expect(created.lastActivityAt).toBe(500);
+
+    clock.advance(100);
+    expect(
+      registry.sessions.upsert({
+        id: "s-activity",
+        repositoryId: repository.id,
+        lastActivityAt: 700,
+      }).lastActivityAt,
+    ).toBe(700);
+
+    clock.advance(100);
+    expect(
+      registry.sessions.upsert({ id: "s-activity", repositoryId: repository.id }).lastActivityAt,
+    ).toBe(clock.now());
+  });
+
   it("never overwrites an existing identity through compare-and-set", () => {
     const repository = seedRepository();
     seedSession("s-3", repository.id);

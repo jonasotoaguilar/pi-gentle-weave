@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sessionTitle } from "../../../lib/session/title.ts";
+import { readSessionFacts, sessionTitle } from "../../../lib/session/title.ts";
 
 let dir: string;
 
@@ -64,5 +64,101 @@ describe("sessionTitle", () => {
     expect(sessionTitle(await session())).toBeNull();
     expect(sessionTitle(join(dir, "missing.jsonl"))).toBeNull();
     expect(sessionTitle(null)).toBeNull();
+  });
+});
+
+describe("readSessionFacts", () => {
+  const at = (iso: string) => ({ timestamp: iso });
+  const headerAt = (timestamp: string) =>
+    JSON.stringify({ type: "session", version: 3, id: "s", cwd: "/x", timestamp });
+  const write = async (...lines: string[]): Promise<string> => {
+    const file = join(dir, `facts-${Math.random().toString(36).slice(2)}.jsonl`);
+    await writeFile(file, `${lines.join("\n")}\n`);
+    return file;
+  };
+
+  it("marks a header-only session as not started", async () => {
+    const file = await write(headerAt("2024-12-03T14:00:00.000Z"));
+    const facts = await readSessionFacts(file);
+    expect(facts).toMatchObject({
+      started: false,
+      name: null,
+      title: null,
+      lastActivityAt: Date.parse("2024-12-03T14:00:00.000Z"),
+    });
+  });
+
+  it("marks a notice-only session as not started", async () => {
+    const file = await write(
+      headerAt("2024-12-03T14:00:00.000Z"),
+      JSON.stringify({
+        type: "message",
+        ...at("2024-12-03T14:01:00.000Z"),
+        message: { role: "user", content: "pi-workspaces: bound to workspace w" },
+      }),
+      JSON.stringify({
+        type: "custom_message",
+        customType: "pi-workspaces.odd-worktree",
+        ...at("2024-12-03T14:02:00.000Z"),
+      }),
+    );
+    const facts = await readSessionFacts(file);
+    expect(facts?.started).toBe(false);
+    expect(facts?.title).toBeNull();
+    expect(facts?.lastActivityAt).toBe(Date.parse("2024-12-03T14:02:00.000Z"));
+  });
+
+  it("reports a started session title and latest entry timestamp", async () => {
+    const file = await write(
+      headerAt("2024-12-03T14:00:00.000Z"),
+      JSON.stringify({
+        type: "message",
+        ...at("2024-12-03T14:01:00.000Z"),
+        message: { role: "user", content: "real question" },
+      }),
+      JSON.stringify({
+        type: "message",
+        ...at("2024-12-03T15:30:00.000Z"),
+        message: { role: "assistant", content: "answer" },
+      }),
+    );
+    const facts = await readSessionFacts(file);
+    expect(facts).toMatchObject({
+      started: true,
+      name: null,
+      title: "real question",
+      lastActivityAt: Date.parse("2024-12-03T15:30:00.000Z"),
+    });
+  });
+
+  it("reads the latest session_info name and activity from the tail of a large session", async () => {
+    const filler = JSON.stringify({
+      type: "message",
+      ...at("2024-12-03T14:05:00.000Z"),
+      message: { role: "assistant", content: "x".repeat(1024) },
+    });
+    const lines = [
+      headerAt("2024-12-03T14:00:00.000Z"),
+      JSON.stringify({
+        type: "message",
+        ...at("2024-12-03T14:01:00.000Z"),
+        message: { role: "user", content: "first words" },
+      }),
+      ...Array.from({ length: 400 }, () => filler),
+      JSON.stringify({ type: "session_info", name: "renamed late", ...at("2025-01-01T10:00:00.000Z") }),
+    ];
+    const file = await write(...lines);
+    const facts = await readSessionFacts(file);
+    expect(facts).toMatchObject({
+      started: true,
+      name: "renamed late",
+      title: "renamed late",
+      lastActivityAt: Date.parse("2025-01-01T10:00:00.000Z"),
+    });
+  });
+
+  it("returns null for a missing file or a null path", async () => {
+    expect(await readSessionFacts(join(dir, "gone.jsonl"))).toBeNull();
+    expect(await readSessionFacts(null)).toBeNull();
   });
 });
