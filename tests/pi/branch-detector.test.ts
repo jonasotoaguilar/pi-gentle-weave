@@ -64,6 +64,42 @@ describe("branch detector drives primary-checkout protection", () => {
     expect((await bash("bash-back", "echo x > tracked.ts"))?.block).toBe(true);
   });
 
+  it.each([
+    ["malformed", "could not be read"],
+    ["unborn", "could not be read"],
+    ["alias", "has 'main' checked out"],
+  ])("keeps primary writes blocked with %s HEAD", async (kind, message) => {
+    writeFileSync(join(fixture.repo, "tracked.ts"), "export const tracked = 1;\n");
+    await git(fixture.repo, ["add", "tracked.ts"]);
+    await git(fixture.repo, ["commit", "-q", "-m", "tracked"]);
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    if (kind === "malformed") {
+      writeFileSync(join(fixture.repo, ".git", "HEAD"), "ref: refs/heads/bad branch\n");
+    } else if (kind === "unborn") {
+      await git(fixture.repo, ["switch", "--orphan", "unborn-probe"]);
+    } else {
+      await git(fixture.repo, ["symbolic-ref", "refs/heads/probe-alias", "refs/heads/main"]);
+      await git(fixture.repo, ["symbolic-ref", "HEAD", "refs/heads/probe-alias"]);
+    }
+
+    const bash = (command: string, toolCallId: string) =>
+      pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "bash", toolCallId, input: { command } },
+        ctx,
+      );
+    expect(await bash("printf probe > probe.txt", "write")).toMatchObject({
+      block: true,
+      reason: expect.stringContaining(message),
+    });
+    expect(await bash("git status -sb", "read")).toBeUndefined();
+  });
+
   it("keeps failing closed on detached HEAD for detected writes while reads pass", async () => {
     writeFileSync(join(fixture.repo, "tracked.ts"), "export const tracked = 1;\n");
     await git(fixture.repo, ["add", "tracked.ts"]);

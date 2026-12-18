@@ -77,6 +77,27 @@ describe("branch-state detector", () => {
     });
   });
 
+  it("treats malformed, unborn and detached HEADs as unknown", async () => {
+    const { repo } = await harness.repo();
+    await commitAll(repo);
+    await git(repo, ["switch", "-q", "--orphan", "unborn-probe"]);
+    expect(readHeadBranch(repo)).toBeNull();
+    await git(repo, ["switch", "-q", "main"]);
+    await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/bad branch\n");
+    expect(readHeadBranch(repo)).toBeNull();
+  });
+
+  it("resolves symbolic branch aliases to the target branch and reads packed refs", async () => {
+    const { repo } = await harness.repo();
+    await commitAll(repo);
+    await git(repo, ["symbolic-ref", "refs/heads/probe-alias", "refs/heads/main"]);
+    await git(repo, ["symbolic-ref", "HEAD", "refs/heads/probe-alias"]);
+    expect(readHeadBranch(repo)).toBe("main");
+    await git(repo, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await git(repo, ["pack-refs", "--all"]);
+    expect(readHeadBranch(repo)).toBe("main");
+  });
+
   it("stays cheap per call because it reads HEAD instead of spawning git", async () => {
     const { repo } = await harness.repo();
     await commitAll(repo);

@@ -40,19 +40,100 @@ function gitDirOf(checkoutPath: string): string | null {
   }
 }
 
+/** Git's ref-name shape rules, enough to reject malformed HEAD refs like `bad branch`. */
+function isValidBranchName(name: string): boolean {
+  if (name === "" || name === "@" || name.startsWith("-")) return false;
+  for (let index = 0; index < name.length; index += 1) {
+    const code = name.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  if (/[~^:?*[\]\\]/.test(name)) return false;
+  if (name.includes("..") || name.includes("@{") || name.includes("//")) return false;
+  if (name.startsWith("/") || name.endsWith("/") || name.endsWith(".")) return false;
+  return name
+    .split("/")
+    .every(
+      (part) =>
+        part !== "" && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock"),
+    );
+}
+
+/** Shared git directory of a linked worktree (`commondir`), or the checkout's own git dir. */
+function commonGitDirOf(gitDir: string): string {
+  try {
+    const raw = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    if (raw !== "") return isAbsolute(raw) ? raw : resolve(gitDir, raw);
+  } catch {
+    // Primary checkouts have no commondir file.
+  }
+  return gitDir;
+}
+
+function packedRefExists(commonDir: string, refName: string): boolean {
+  try {
+    const packed = readFileSync(join(commonDir, "packed-refs"), "utf8");
+    for (const line of packed.split("\n")) {
+      const trimmed = line.trim();
+      if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("^")) continue;
+      const parts = trimmed.split(/\s+/);
+      if (parts[1] === refName) return true;
+    }
+  } catch {
+    // No packed-refs file means only loose refs exist.
+  }
+  return false;
+}
+
+/**
+ * Resolve a branch ref to its ultimate branch name, following symbolic aliases (a branch that
+ * points at `refs/heads/main` is main), and requiring the ref to exist so an unborn branch fails
+ * closed. Returns null for unborn, dangling, cyclic or malformed refs.
+ */
+function resolveBranchRef(commonDir: string, branch: string): string | null {
+  let current = branch;
+  const seen = new Set<string>();
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (!isValidBranchName(current) || seen.has(current)) return null;
+    seen.add(current);
+    let content: string | null = null;
+    try {
+      content = readFileSync(
+        join(commonDir, "refs", "heads", ...current.split("/")),
+        "utf8",
+      ).trim();
+    } catch {
+      content = null;
+    }
+    if (content !== null) {
+      if (content.startsWith("ref:")) {
+        const target = content.slice("ref:".length).trim();
+        if (!target.startsWith("refs/heads/")) return null;
+        current = target.slice("refs/heads/".length);
+        continue;
+      }
+      return /^[0-9a-f]{40,64}$/i.test(content) ? current : null;
+    }
+    if (packedRefExists(commonDir, `refs/heads/${current}`)) return current;
+    return null;
+  }
+  return null;
+}
+
 /**
  * The branch checked out at `checkoutPath`, read from `.git/HEAD`. Returns null for a detached
- * HEAD or any unreadable/corrupt state, which callers treat as unknown (fail closed).
+ * HEAD, an unborn branch, a malformed HEAD or any unreadable state, which callers treat as unknown
+ * (fail closed). Symbolic branch aliases resolve to their target branch.
  */
 export function readHeadBranch(checkoutPath: string): string | null {
   try {
     const gitDir = gitDirOf(checkoutPath);
     if (gitDir === null) return null;
-    const head = readFileSync(join(gitDir, "HEAD"), "utf8");
-    const match = /^ref:\s*refs\/heads\/(.+?)\s*$/.exec(head);
+    const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+    const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
     if (match === null) return null;
     const branch = (match[1] ?? "").trim();
-    return branch === "" ? null : branch;
+    if (!isValidBranchName(branch)) return null;
+    return resolveBranchRef(commonGitDirOf(gitDir), branch);
   } catch {
     return null;
   }
