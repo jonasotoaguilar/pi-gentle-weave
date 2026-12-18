@@ -204,6 +204,28 @@ describe("skill hook catalog wiring", () => {
     expect(offCall).toBeUndefined();
   });
 
+  it("resets the skill-trigger session on compaction so a hook fires again", async () => {
+    const gate = makeSkill("gate", { bash: [{ when: "before", match: ["release-it"] }] });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [gate], "hello");
+    const call = (id: string) =>
+      pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "bash", toolCallId: id, input: { command: "release-it" } },
+        ctx,
+      );
+    const refusal = {
+      block: true,
+      reason: `Read and follow the skill \`gate\`: \`${gate.filePath}\``,
+    };
+    expect(await call("gate-1")).toEqual(refusal);
+    expect(await call("gate-2")).toBeUndefined();
+    await pi.fire("session_compact", { type: "session_compact" }, ctx);
+    await beforeStart(pi, ctx, [gate], "hello again");
+    expect(await call("gate-3")).toEqual(refusal);
+    expect(await call("gate-4")).toBeUndefined();
+  });
+
   it("leaves an invalid JSON catalog byte-untouched and contributes no triggers", async () => {
     const skill = makeSkill("broken", { prompt: ["broken phrase"] });
     mkdirSync(dirname(hooksFile), { recursive: true });
