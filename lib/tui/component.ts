@@ -479,9 +479,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
-      startConfirm(`Restore workspace ${workspaceLabel(workspace)} from its kept branch?`, () =>
-        restore(workspace.id),
-      );
+      startConfirm(`Restore workspace ${workspaceLabel(workspace)}?`, () => restore(workspace.id));
       return;
     }
     openFilesAction(workspace);
@@ -718,8 +716,8 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     const name = candidateLabel(integration);
     const message =
       action === "integrate"
-        ? `Integrate ${name}? Its changes apply to the parent worktree; nothing is committed.`
-        : `Discard ${name}? Its changes are dropped for good.`;
+        ? `Integrate ${name}? Nothing is committed.`
+        : `Discard ${name}? Its changes are lost.`;
     startConfirm(message, () => decide(integration.id));
   }
 
@@ -786,7 +784,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         say(false, "another Pi has that conversation open; close it there before deleting it.");
         return;
       }
-      startConfirm(`Delete conversation ${session.name}? This cannot be undone.`, () =>
+      startConfirm(`Delete conversation ${session.name}? Cannot be undone.`, () =>
         actions.deleteSession(session.id),
       );
     }
@@ -867,18 +865,38 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       focusPane("workspaces");
       return;
     }
-    // The arrows follow the columns: right enters the conversations, left goes back. Tab does the
-    // same and is the only one the legend names, so the hints stay short.
+    // The left/right arrows move one step along the focus path: workspaces → sessions → candidates,
+    // and back. They follow the same two tabs Tab switches when a workspace has candidates, so the
+    // legend names only ⇆ without listing the hidden accelerators.
     if (matchKey(input, "right")) {
       // The right pane is only reachable when a managed workspace is focused: an empty list
       // or a project header has no conversations to show.
-      if (view.pane !== "sessions" && focusedEntry()?.kind === "managed") {
-        focusPane("sessions");
+      if (view.pane === "workspaces") {
+        if (focusedEntry()?.kind === "managed") focusPane("sessions");
+        return;
+      }
+      if (
+        sessions().length > 0 &&
+        candidates().length > 0 &&
+        (view.candidateIndex ?? null) === null
+      ) {
+        view.candidateIndex = 0;
+        changed();
       }
       return;
     }
     if (matchKey(input, "left")) {
-      if (view.pane !== "workspaces") focusPane("workspaces");
+      if (view.pane === "workspaces") return;
+      if (
+        sessions().length > 0 &&
+        candidates().length > 0 &&
+        (view.candidateIndex ?? null) !== null
+      ) {
+        view.candidateIndex = null;
+        changed();
+        return;
+      }
+      focusPane("workspaces");
       return;
     }
     if (matchKey(input, "up")) {

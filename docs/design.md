@@ -202,7 +202,7 @@ Known limits:
 
 > **Historical panel design note:** this section described an earlier lifecycle-tab panel. Current
 > behavior (single project/all-projects workspace list, tag summary and `F` filter, `Sessions │
-candidates` tabs, `Enter` opening `/files`, compact header notices/confirms, live-session guards,
+candidates` tabs, `Enter` opening `/files`, compact notices/confirms under the header, live-session guards,
 > `/odd` and `/files` panels) is documented in
 > [features/workspace-panels/README.md](features/workspace-panels/README.md). The historical
 description below is kept for design context only.

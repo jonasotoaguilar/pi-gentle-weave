@@ -86,10 +86,6 @@ export function resolveOddTarget(
   return workspacePath !== null ? join(workspacePath, oddPath) : join(primaryPath, oddPath);
 }
 
-function scopeLabel(scope: CleanupScope): string {
-  return scope === "project" ? "the current project" : "all registered projects";
-}
-
 const UNAVAILABLE: ActionResult = {
   ok: false,
   message: "pi-workspaces: workspace state is unavailable for this session.",
@@ -496,7 +492,7 @@ export function createManagerActions(
         const preview = await engine.preview(request);
         return {
           ok: true,
-          message: `${describePreview(preview)} (scope: ${scopeLabel(scope)})`,
+          message: describePreview(preview),
           token: preview,
         };
       } catch (error) {

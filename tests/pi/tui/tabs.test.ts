@@ -153,7 +153,7 @@ describe("panel legend follows the selected row (S7)", () => {
 
   it("offers on a live workspace only what it can do, plus the few general keys", () => {
     const text = legend(harness({ data: data() }));
-    for (const key of ["[Enter] files", "[A] all projects"]) {
+    for (const key of ["[↵] files", "[A] all projects"]) {
       expect(text).toContain(key);
     }
     // Conversations are started with /new, not from the panel.
