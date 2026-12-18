@@ -31,9 +31,7 @@ describe("bash write analysis: output redirections and chains", () => {
   it("follows chains, group commands and command substitutions", () => {
     expect(writeTargets("ls -la; echo x > README.md")).toEqual(["/repo/README.md"]);
     expect(writeTargets("git status && echo x > README.md")).toEqual(["/repo/README.md"]);
-    expect(writeTargets("cat README.md | grep x || touch notes.txt")).toEqual([
-      "/repo/notes.txt",
-    ]);
+    expect(writeTargets("cat README.md | grep x || touch notes.txt")).toEqual(["/repo/notes.txt"]);
     expect(writeTargets("false || (echo x > README.md)")).toEqual(["/repo/README.md"]);
     expect(writeTargets("{ echo x > README.md; }")).toEqual(["/repo/README.md"]);
     expect(writeTargets("echo $(touch README.md)")).toEqual(["/repo/README.md"]);
@@ -171,15 +169,17 @@ describe("bash write analysis: wrappers, nested shells and inline interpreters",
       "PY",
     ].join("\n");
     expect(writeTargets(script)).toEqual(["/repo/lib/tui/view.ts"]);
-    expect(writeTargets(`python3 -c 'from pathlib import Path; Path("README.md").write_text("x")'`))
-      .toEqual(["/repo/README.md"]);
+    expect(
+      writeTargets(`python3 -c 'from pathlib import Path; Path("README.md").write_text("x")'`),
+    ).toEqual(["/repo/README.md"]);
     expect(writeTargets(`python3 -c 'open("README.md", "w").write("x")'`)).toEqual([
       "/repo/README.md",
     ]);
     expect(writeTargets(`python3 -c 'import shutil; shutil.rmtree("src")'`)).toEqual(["/repo/src"]);
     expect(writeTargets(`python3 -c 'print(open("README.md").read())'`)).toEqual([]);
-    expect(writeTargets(`python3 -c 'from pathlib import Path; Path("/tmp/x").write_text("x")'`))
-      .toEqual(["/tmp/x"]);
+    expect(
+      writeTargets(`python3 -c 'from pathlib import Path; Path("/tmp/x").write_text("x")'`),
+    ).toEqual(["/tmp/x"]);
     expect(writeTargets("python3 script.py")).toEqual([]);
     expect(writeTargets(`python3 -c '# open("README.md","w")'`)).toEqual([]);
     expect(writeTargets(`python3 -c 'print("open(\\"README.md\\",\\"w\\")")'`)).toEqual([]);
@@ -195,9 +195,9 @@ describe("bash write analysis: wrappers, nested shells and inline interpreters",
     expect(
       writeTargets(`node -e 'console.log(require("fs").readFileSync("README.md","utf8"))'`),
     ).toEqual([]);
-    expect(writeTargets(`node -e 'const fs=require("fs"); fs.writeFileSync("/tmp/x","y")'`)).toEqual(
-      ["/tmp/x"],
-    );
+    expect(
+      writeTargets(`node -e 'const fs=require("fs"); fs.writeFileSync("/tmp/x","y")'`),
+    ).toEqual(["/tmp/x"]);
     expect(writeTargets("node script.js")).toEqual([]);
   });
 
@@ -238,4 +238,3 @@ describe("bash write analysis: stays cheap for the tool hook", () => {
     expect(elapsedMs).toBeLessThan(1500);
   });
 });
-

@@ -82,4 +82,53 @@ describe("primary-checkout guard and gitignored paths", () => {
     )) as { block?: boolean } | undefined;
     expect(tracked?.block).toBe(true);
   });
+
+  it("applies the bash write guard with gitignored exemptions and leaves reads alone", async () => {
+    writeFileSync(join(fixture.repo, ".gitignore"), ".pi/\n");
+    writeFileSync(join(fixture.repo, "tracked.ts"), "export const tracked = 1;\n");
+    await git(fixture.repo, ["add", ".gitignore", "tracked.ts"]);
+    await git(fixture.repo, ["commit", "-q", "-m", "ignore pi dir"]);
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const ignored = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "bash-1",
+        input: { command: "echo x > .pi/doc.md" },
+      },
+      ctx,
+    );
+    expect(ignored).toBeUndefined();
+
+    const blocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "bash-2",
+        input: { command: "echo x > tracked.ts" },
+      },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toContain("primary checkout");
+
+    const read = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "bash-3",
+        input: { command: "git status && cat tracked.ts" },
+      },
+      ctx,
+    );
+    expect(read).toBeUndefined();
+  });
 });

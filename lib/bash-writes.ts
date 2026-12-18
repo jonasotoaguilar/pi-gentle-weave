@@ -32,10 +32,7 @@ interface RedirectToken {
   heredocBody?: string;
 }
 
-type Token =
-  | { kind: "word"; word: Word }
-  | { kind: "op"; op: string }
-  | RedirectToken;
+type Token = { kind: "word"; word: Word } | { kind: "op"; op: string } | RedirectToken;
 
 interface EvalState {
   cwd: string | null;
@@ -80,12 +77,9 @@ function canonicalizeAbsolute(absolute: string): string {
 
 const isSpace = (ch: string | undefined): boolean =>
   ch !== undefined && (ch === " " || ch === "\t" || ch === "\r");
-const isDigit = (ch: string | undefined): boolean =>
-  ch !== undefined && ch >= "0" && ch <= "9";
-const isNameStart = (ch: string | undefined): boolean =>
-  ch !== undefined && /[A-Za-z_]/.test(ch);
-const isNameChar = (ch: string | undefined): boolean =>
-  ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= "0" && ch <= "9";
+const isNameStart = (ch: string | undefined): boolean => ch !== undefined && /[A-Za-z_]/.test(ch);
+const isNameChar = (ch: string | undefined): boolean => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 const isWordDelimiter = (ch: string | undefined): boolean =>
   ch === undefined ||
   /\s/.test(ch) ||
@@ -169,7 +163,14 @@ function readDollar(command: string, start: number): { part: Part | null; next: 
     while (isNameChar(command[end])) end += 1;
     return { part: { kind: "var", name: command.slice(start + 1, end) }, next: end };
   }
-  if (isDigit(next) || next === "@" || next === "*" || next === "#" || next === "?" || next === "$") {
+  if (
+    isDigit(next) ||
+    next === "@" ||
+    next === "*" ||
+    next === "#" ||
+    next === "?" ||
+    next === "$"
+  ) {
     return { part: { kind: "dynamic" }, next: start + 2 };
   }
   return { part: null, next: start + 1 };
@@ -292,10 +293,7 @@ function parseWord(command: string, start: number): { word: Word; next: number }
   return { word: { parts }, next: i };
 }
 
-function parseRedirectTarget(
-  command: string,
-  start: number,
-): { word?: Word; next: number } {
+function parseRedirectTarget(command: string, start: number): { word?: Word; next: number } {
   let i = start;
   while (isSpace(command[i])) i += 1;
   if (i >= command.length || command[i] === "\n") return { next: i };
@@ -642,7 +640,10 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       const name = basename(first.text);
       if (name === "command" || name === "builtin" || name === "nohup" || name === "time") {
         let skip = 1;
-        while (skip < commandWords.length && (commandWords[skip] as ExpandedWord).text.startsWith("-")) {
+        while (
+          skip < commandWords.length &&
+          (commandWords[skip] as ExpandedWord).text.startsWith("-")
+        ) {
           skip += 1;
         }
         commandWords = commandWords.slice(skip);
@@ -775,7 +776,13 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       base.cwd = resolve(base.cwd, expandHome(target));
       return;
     }
-    if (cmd === "export" || cmd === "local" || cmd === "declare" || cmd === "typeset" || cmd === "readonly") {
+    if (
+      cmd === "export" ||
+      cmd === "local" ||
+      cmd === "declare" ||
+      cmd === "typeset" ||
+      cmd === "readonly"
+    ) {
       for (let k = 0; k < args.length; k += 1) {
         const arg = args[k] as string;
         const match = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(arg);
@@ -1203,7 +1210,12 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
         k += 1;
         continue;
       }
-      if (arg === "-c" || arg === "--namespace" || arg === "--super-prefix" || arg === "--config-env") {
+      if (
+        arg === "-c" ||
+        arg === "--namespace" ||
+        arg === "--super-prefix" ||
+        arg === "--config-env"
+      ) {
         k += 2;
         continue;
       }
@@ -1376,7 +1388,8 @@ function tokenizeCode(code: string, language: "python" | "js"): CodeToken[] {
     if (quote === "'" || quote === '"' || (language === "js" && quote === "`")) {
       const prefix = code.slice(i, quotePos).toLowerCase();
       const isTemplate = language === "js" && quote === "`";
-      const triple = language === "python" && code.slice(quotePos, quotePos + 3) === quote.repeat(3);
+      const triple =
+        language === "python" && code.slice(quotePos, quotePos + 3) === quote.repeat(3);
       let j = quotePos + (triple ? 3 : 1);
       let value = "";
       let dynamic = false;
