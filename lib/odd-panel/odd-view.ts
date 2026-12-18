@@ -953,8 +953,9 @@ function createOddView(options: OddViewOptions = {}) {
     const totalLines = entry && entry.status === "ready" ? entry.lines.length : 0;
     const statsRow =
       entry && entry.status === "ready" && entry.stats ? statsHeader(entry.stats) : "";
-    const headerRows = docEntry ? 1 : 0;
-    const docRows = Math.max(1, bodyRows - headerRows);
+    // The stats row now rides the search row (right side of the `│` divider), so the body keeps
+    // every row for the list and the document.
+    const docRows = Math.max(1, bodyRows);
     const border = (text) => paint(theme, "border", text);
     const divider = border("│");
     const lines = [];
@@ -989,8 +990,13 @@ function createOddView(options: OddViewOptions = {}) {
     // the redundant one dropped.
     const visibleThrough = Math.min(totalLines, Math.max(0, state.scroll) + Math.max(1, docRows));
     const scrollMark = totalLines > 0 ? `${visibleThrough}/${totalLines}` : "";
-    const searchCell = withRight(helpers, searchText, scrollMark, inner);
-    lines.push(`${border("│")} ${pad(helpers, searchCell, inner)} ${border("│")}`);
+    // Search lives in the left pane and stops at the `│` divider: the query is clipped to that
+    // width, and the right side carries the document stats and reading position.
+    const searchCell = fit(helpers, searchText, listWidth);
+    const rightHeader = docEntry ? withRight(helpers, statsRow, scrollMark, rightWidth) : "";
+    lines.push(
+      `${border("│")} ${pad(helpers, searchCell, listWidth)} ${divider} ${pad(helpers, fit(helpers, rightHeader, rightWidth), rightWidth)} ${border("│")}`,
+    );
 
     const listLines = [];
     if (loadingState && documentCount() === 0) {
@@ -1034,7 +1040,13 @@ function createOddView(options: OddViewOptions = {}) {
         contentLines.push(paint(theme, "muted", EMPTY_LIST));
         contentLines.push(paint(theme, "dim", EMPTY_HINT));
       } else {
-        contentLines.push(paint(theme, "muted", `(no matches for filter "${state.query}")`));
+        contentLines.push(
+          fit(
+            helpers,
+            paint(theme, "muted", `(no matches for filter "${state.query}")`),
+            rightWidth,
+          ),
+        );
       }
     } else if (entry.status === "error") {
       contentLines.push(paint(theme, "error", `unreadable: ${entry.error}`));
@@ -1052,9 +1064,7 @@ function createOddView(options: OddViewOptions = {}) {
     }
     for (let row = 0; row < bodyRows; row += 1) {
       const left = pad(helpers, listLines[row] ?? "", listWidth);
-      const rightText =
-        row === 0 && headerRows === 1 ? statsRow : (contentLines[row - headerRows] ?? "");
-      const right = pad(helpers, rightText, rightWidth);
+      const right = pad(helpers, contentLines[row] ?? "", rightWidth);
       lines.push(`${border("│")} ${left} ${divider} ${right} ${border("│")}`);
     }
     lines.push(

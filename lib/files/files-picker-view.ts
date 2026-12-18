@@ -221,15 +221,15 @@ const ADDED_STATES = Object.freeze(["added", "new"]);
 // both are resolved per paint from the constants below instead of living in the
 // static legend.
 const TAB_SELECT_ENTRY = Object.freeze({
-  key: "tab",
-  text: "tab select",
-  short: "tab",
+  key: "⇄",
+  text: "⇄ altern select",
+  short: "⇄ select",
   priority: 80,
 });
 const TAB_DESELECT_ENTRY = Object.freeze({
-  key: "tab",
-  text: "tab deselect",
-  short: "tab",
+  key: "⇄",
+  text: "⇄ altern deselect",
+  short: "⇄ deselect",
   priority: 80,
 });
 const CTRL_N_ENTRY = Object.freeze({
@@ -316,15 +316,15 @@ const PREVIEW_MOVE_ENTRY = Object.freeze({
   priority: 90,
 });
 const PREVIEW_TAB_SELECT_ENTRY = Object.freeze({
-  key: "tab",
-  text: "tab select",
-  short: "tab",
+  key: "⇄",
+  text: "⇄ altern select",
+  short: "⇄ select",
   priority: 80,
 });
 const PREVIEW_TAB_DESELECT_ENTRY = Object.freeze({
-  key: "tab",
-  text: "tab deselect",
-  short: "tab",
+  key: "⇄",
+  text: "⇄ altern deselect",
+  short: "⇄ deselect",
   priority: 80,
 });
 // `c` opens the comment of the fragment the line focus rests

@@ -140,17 +140,21 @@ describe("panel tags, header counts and filters", () => {
         workspaces: [PRIMARY, ACTIVE, FINISHED, CLOSED, CLOSED_FINISHED, other],
       }),
     });
-    const currentScope = view.render();
+    const headerOf = (text: string) =>
+      text.split("\n").find((line: string) => line.includes("✦")) ?? "";
+    // The active filter shows only its own count in the header; other counts stay hidden.
+    const currentScope = headerOf(view.render());
     expect(currentScope).toContain("2 active");
-    expect(currentScope).toContain("2 finished");
-    expect(currentScope).toContain("2 close");
+    expect(currentScope).not.toContain("finished");
+    expect(currentScope).not.toContain("close");
 
+    // A widens the scope but keeps the active status filter: only the active count shows.
     view.input("a");
     await view.settle();
-    const allScope = view.render();
+    const allScope = headerOf(view.render());
     expect(allScope).toContain("3 active");
-    expect(allScope).toContain("2 finished");
-    expect(allScope).toContain("2 close");
+    expect(allScope).not.toContain("finished");
+    expect(allScope).not.toContain("close");
   });
 
   it("F cycles active -> finished -> close -> all -> active without duplicates and clamps selection", () => {
@@ -161,28 +165,35 @@ describe("panel tags, header counts and filters", () => {
       initial: { tagFilter: "active", workspaceIndex: 4 },
     });
     const show = () => view.render();
-    expect(show()).toContain("[f] filter: active");
+    expect(show()).toContain("[f] status");
     expect(show()).toContain("active-work");
     expect(show()).toContain("primary checkout");
     expect(show()).not.toContain("finished-work");
     expect(show()).not.toContain("closed-work");
 
     view.input("F");
-    expect(show()).toContain("[f] filter: finished");
+    expect(show()).toContain("[f] status");
     expect(show()).toContain("finished-work");
     expect(show()).toContain("closed-done");
     expect(show()).not.toContain("active-work");
     expect(show()).not.toContain("closed-work");
 
     view.input("F");
-    expect(show()).toContain("[f] filter: close");
+    expect(show()).toContain("[f] status");
     expect(show()).toContain("closed-work");
     expect(show()).toContain("closed-done");
     expect(show()).not.toContain("finished-work");
     expect(show()).not.toContain("active-work");
 
     view.input("F");
-    expect(show()).toContain("[f] filter: all");
+    expect(show()).toContain("[f] status");
+    const allHeader =
+      show()
+        .split("\n")
+        .find((line) => line.includes("✦")) ?? "";
+    expect(allHeader).toContain("active");
+    expect(allHeader).toContain("finished");
+    expect(allHeader).toContain("close");
     const allRows = show();
     for (const row of [
       "⌂ primary checkout",
@@ -194,7 +205,7 @@ describe("panel tags, header counts and filters", () => {
       expect(allRows.split(row).length - 1).toBe(1);
     }
     view.input("F");
-    expect(show()).toContain("[f] filter: active");
+    expect(show()).toContain("[f] status");
     expect(view.state().workspaceIndex).toBeLessThan(5);
   });
 });
@@ -528,7 +539,7 @@ describe("panel live colors are consistent across scopes", () => {
 });
 
 describe("cleanup preview loss wording", () => {
-  it("describes dirty/untracked files, unique commits, isolated children and pending integrations", () => {
+  it("describes only uncommitted modified files; commits and children are not lost", () => {
     const preview = {
       scope: "project" as const,
       mode: "force" as const,
@@ -607,9 +618,7 @@ describe("cleanup preview loss wording", () => {
       },
     };
     const message = describePreview(preview as never);
-    expect(message).toBe(
-      "Remove 1 worktree? Losing 2 modified files, 2 commits, 1 child worktree, 1 integration.",
-    );
+    expect(message).toBe("Remove 1 worktree? Losing 2 modified files.");
     expect(message.length).toBeLessThanOrEqual(116);
   });
   it("exits cleanup without confirmation when nothing needs cleanup", async () => {
@@ -674,7 +683,7 @@ describe("cleanup preview loss wording", () => {
     const keysRow = lines.findIndex((line) => line.includes("[enter] confirm"));
     expect(keysRow).toBeGreaterThan(3);
     expect(lines[keysRow - 1]).toContain("─");
-    expect(lines[keysRow - 1]).not.toContain("[f] filter:");
+    expect(lines[keysRow - 1]).not.toContain("[f] status");
   });
 
   it("hides Enter resume and blocks switching while another session is active in the workspace", async () => {
@@ -719,7 +728,7 @@ describe("cleanup preview loss wording", () => {
     expect(after[2]).not.toContain("✦ ");
     expect(
       after.findIndex((line) => line.includes("pi-workspaces: removal was refused")),
-    ).toBeLessThan(after.findIndex((line) => line.includes("[f] filter:")));
+    ).toBeLessThan(after.findIndex((line) => line.includes("[f] status")));
   });
 
   it("keeps every confirmation short enough to fit on its single line", async () => {

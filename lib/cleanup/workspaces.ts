@@ -223,9 +223,6 @@ export async function workspacePlans(input: WorkspacePlansInput): Promise<Worksp
         loss.readable = false;
       }
       if (dirty && input.mode === "clean") reasons.push("uncommitted changes");
-      if (input.mode === "clean" && loss.notBackedUpFiles > 0) {
-        reasons.push("ignored local artifacts not backed up");
-      }
       const reclaimableBytes = reasons.length === 0 ? await measureWorkspaceBytes(path) : null;
       plans.push({
         unmanaged: true,
@@ -277,10 +274,9 @@ function reasonsFor(
 
 function cleanupLossReasons(loss: WorkspaceLossReport): string[] {
   const reasons: string[] = [];
+  // Normal cleanup only guards uncommitted work: the branch keeps every commit, so commits ahead
+  // of main are never a reason to keep a worktree (S-cleanup).
   if (loss.dirty || loss.untracked || loss.conflicted) reasons.push("uncommitted changes");
-  if (loss.notBackedUpFiles > 0) reasons.push("ignored local artifacts not backed up");
-  if (loss.isolatedChildren > 0) reasons.push("active child workspaces");
-  if (loss.pendingIntegrations > 0) reasons.push("pending integrations");
   return reasons;
 }
 

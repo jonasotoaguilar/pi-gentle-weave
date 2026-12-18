@@ -617,36 +617,45 @@ async function readGitFacts(
   }
 }
 
-/** Uncommitted line counts and commits ahead of and behind the base ref, when readable. */
+/**
+ * Commits and changed lines the workspace branch carries over the current principal branch,
+ * computed like `/files`: merge-base against the base ref, then the committed delta from that
+ * merge-base to HEAD. Unique commits belong to the branch (kept on removal), so they show as
+ * `↑ahead` and line totals, never as uncommitted loss.
+ */
 async function readChanges(
   workspace: WorkspaceRecord,
   baseRef: string | null,
 ): Promise<WorkspaceRow["changes"]> {
   let added = 0;
   let removed = 0;
-  const numstat = await runGit(workspace.path, ["diff", "--numstat", "HEAD"], {
-    allowFailure: true,
-  });
-  if (numstat.code === 0) {
-    for (const line of numstat.stdout.split("\n")) {
-      const [a, r] = line.split("\t");
-      if (a === undefined || r === undefined) continue;
-      const n = Number(a);
-      const m = Number(r);
-      if (Number.isFinite(n)) added += n;
-      if (Number.isFinite(m)) removed += m;
-    }
-  }
   let ahead = 0;
   let behind = 0;
   const base = baseRef;
   if (base !== null) {
+    const mergeBase = await runGit(workspace.path, ["merge-base", base, "HEAD"], {
+      allowFailure: true,
+    });
+    const mergeRef = mergeBase.code === 0 ? mergeBase.stdout.trim() : "";
+    if (mergeRef !== "") {
+      const numstat = await runGit(workspace.path, ["diff", "--numstat", mergeRef, "HEAD"], {
+        allowFailure: true,
+      });
+      if (numstat.code === 0) {
+        for (const line of numstat.stdout.split("\n")) {
+          const [a, r] = line.split("\t");
+          if (a === undefined || r === undefined) continue;
+          const n = Number(a);
+          const m = Number(r);
+          if (Number.isFinite(n)) added += n;
+          if (Number.isFinite(m)) removed += m;
+        }
+      }
+    }
     const count = await runGit(
       workspace.path,
       ["rev-list", "--left-right", "--count", `${base}...HEAD`],
-      {
-        allowFailure: true,
-      },
+      { allowFailure: true },
     );
     if (count.code === 0) {
       const [left, right] = count.stdout.trim().split(/\s+/);

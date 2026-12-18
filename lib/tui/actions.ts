@@ -11,7 +11,7 @@ import { rm } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { listAgentStatusEntries } from "../agent-status.ts";
 import type { CleanupPreview } from "../cleanup/index.ts";
-import { describePreview, loadCleanupEngine } from "../cleanup-host.ts";
+import { describePreview, describeWorktreeRemoval, loadCleanupEngine } from "../cleanup-host.ts";
 import { WorkspaceBlockedError } from "../lifecycle/index.ts";
 import { discardRetained, inspectRetained, integrateRetained } from "../reconcile/index.ts";
 import {
@@ -562,7 +562,7 @@ export function createManagerActions(
         }
         return {
           ok: true,
-          message: describePreview(preview),
+          message: describeWorktreeRemoval(plan),
           // Panel close is always a force close: it warns about every loss, then cascades.
           token: { preview, mode: "force" as const },
         };

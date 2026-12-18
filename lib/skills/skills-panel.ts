@@ -25,7 +25,8 @@
 
 import {
   count,
-  highlight,
+  description,
+  emphasize,
   key,
   label,
   legendRow,
@@ -111,13 +112,16 @@ const FRAME_ROLE = "border";
 const FRAME_SIDE = "│";
 // The shortest frame worth drawing, matching the picker view's minimum width.
 const MIN_WIDTH = 24;
-// Chrome rows: top rule, legend row, bottom rule — plus at least one body row.
-const CHROME_ROWS = 3;
-const MIN_PANEL_ROWS = CHROME_ROWS + 1;
-// The detail view stacks every configured hook rule, so the panel may grow
-// taller than the command's own cap when a caller hands it more rows.
-const MAX_PANEL_ROWS = 36;
-const DEFAULT_ROWS = 24;
+// Fixed compact height of the bottom command panel: the list view spends two
+// header rows and one blank row on top of the frame, the detail view has its
+// own compact header inside the body (S1/S2 of the v2 pass).
+const MAX_PANEL_ROWS = 10;
+const DEFAULT_ROWS = 10;
+// List chrome: top rule, two header rows, one blank row, legend row, bottom rule.
+const LIST_CHROME_ROWS = 6;
+// Detail chrome: top rule, legend row, bottom rule.
+const DETAIL_CHROME_ROWS = 3;
+const MIN_PANEL_ROWS = 5;
 // Fixed tool order for the read-only hook listing.
 const TOOLS = ["bash", "read", "write", "edit"] as const;
 
@@ -327,9 +331,23 @@ function statusTextOf(scoped: ScopedSkillEntry, hooksEnabled: boolean): string {
 }
 
 /** One plain-text stretch of a body row and the theme role that paints it. */
+type RowRole =
+  | "value"
+  | "label"
+  | "count"
+  | "muted"
+  | "error"
+  | "warning"
+  | "success"
+  | "accent"
+  | "key"
+  | "badgeGlobal"
+  | "badgeProject"
+  | "override";
+
 interface RowSegment {
   text: string;
-  role: "value" | "label" | "count" | "error";
+  role: RowRole;
 }
 
 /** Mount the `/skills` panel. See the module header for the contract it keeps. */
@@ -446,7 +464,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   }
 
   // The picker-view frame: `╭─ <title> ─── esc ─╮` on top, side borders on every
-  // body row, and a plain `╰───╯` rule at the bottom (S2).
+  // body row, and a plain `╰───╯` rule at the bottom.
   function frameTop(width: number, titleText: string): string {
     const shown = clipPlain(titleText, Math.max(1, width - 11));
     const left = `${paint(theme, FRAME_ROLE, "╭─")} ${title(theme, shown)} `;
@@ -462,6 +480,14 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   function frameRow(paintedContent: string): string {
     const side = paint(theme, FRAME_ROLE, FRAME_SIDE);
     return `${side} ${paintedContent} ${side}`;
+  }
+
+  function bgBand(paintedContent: string): string {
+    try {
+      return String(theme.bg("selectedBg", paintedContent));
+    } catch {
+      return paintedContent;
+    }
   }
 
   // Clip plain segments to the inner width first (paint-last): the segment that
@@ -489,74 +515,175 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     switch (segment.role) {
       case "label":
         return label(theme, segment.text);
+      case "muted":
+        return description(theme, segment.text);
       case "count":
         return count(theme, segment.text);
       case "error":
         return paint(theme, "error", segment.text);
+      case "warning":
+        return paint(theme, "warning", segment.text);
+      case "success":
+        return paint(theme, "customMessageLabel", segment.text);
+      case "accent":
+        return emphasize(theme, paint(theme, "accent", segment.text));
+      case "key":
+        return key(theme, segment.text);
+      case "badgeGlobal":
+        return description(theme, segment.text);
+      case "badgeProject":
+        return emphasize(theme, paint(theme, "customMessageLabel", segment.text));
+      case "override":
+        return emphasize(theme, paint(theme, "mdHeading", segment.text));
       default:
         return value(theme, segment.text);
     }
   }
 
   // One framed body row: plain text measured, clipped and padded to the inner
-  // width, then painted — the focused row whole on the highlight band (S2).
-  function composedRow(segments: readonly RowSegment[], inner: number, isFocused = false): string {
+  // width, then painted — a focused row keeps its token colours inside the
+  // selected-background band (S2).
+  function composedRow(
+    segments: readonly RowSegment[],
+    inner: number,
+    isFocused = false,
+    kind: "body" | "header" = "body",
+  ): string {
     const kept = clipSegments(segments, inner);
-    if (isFocused) {
-      const plain = padPlain(kept.map((segment) => segment.text).join(""), inner);
-      return frameRow(highlight(theme, plain, true));
-    }
     const used = kept.reduce((total, segment) => total + measure(helpers, segment.text), 0);
-    const painted = kept.map(paintSegment).join("");
-    return frameRow(`${painted}${" ".repeat(Math.max(0, inner - used))}`);
+    const pad = " ".repeat(Math.max(0, inner - used));
+    if (kind === "header") return frameRow(`${kept.map(paintSegment).join("")}${pad}`);
+    const painted = `${kept.map(paintSegment).join("")}${pad}`;
+    if (isFocused) return frameRow(bgBand(painted));
+    return frameRow(painted);
+  }
+
+  function blankRow(inner: number): string {
+    return frameRow(" ".repeat(Math.max(0, inner)));
+  }
+
+  function compactPath(text: string): string {
+    return text.replace(/^\/home\/[^/]+\//, "~/");
+  }
+
+  function scopeBadge(scoped: ScopedSkillEntry): string {
+    return `[${scoped.scope}]`;
+  }
+
+  function badgeRole(scoped: ScopedSkillEntry): RowSegment["role"] {
+    return scoped.scope === "project" ? "badgeProject" : "badgeGlobal";
+  }
+
+  function onOffRole(value: boolean): RowSegment["role"] {
+    return value ? "value" : "warning";
+  }
+
+  function totalsOf(available: readonly ScopedSkillEntry[]) {
+    let enabled = 0;
+    let hooksOff = 0;
+    let globalCount = 0;
+    let projectCount = 0;
+    for (const scoped of available) {
+      if (effectiveEnabledOf(scoped)) enabled += 1;
+      if (safeHooks(scoped.entry).enabled === false) hooksOff += 1;
+      if (scoped.scope === "project") projectCount += 1;
+      else globalCount += 1;
+    }
+    return {
+      total: available.length,
+      enabled,
+      disabled: available.length - enabled,
+      hooksOff,
+      globalCount,
+      projectCount,
+    };
+  }
+
+  function statHeaderRows(inner: number, available: readonly ScopedSkillEntry[]): string[] {
+    const totals = totalsOf(available);
+    const row1: RowSegment[] = [
+      { text: "total: ", role: "label" },
+      { text: `${totals.total} skills`, role: "value" },
+      { text: " · enabled: ", role: "label" },
+      { text: String(totals.enabled), role: "value" },
+      { text: " · disabled: ", role: "label" },
+      { text: String(totals.disabled), role: totals.disabled > 0 ? "warning" : "value" },
+      { text: " · hooks off: ", role: "label" },
+      { text: String(totals.hooksOff), role: totals.hooksOff > 0 ? "warning" : "value" },
+    ];
+    const row2: RowSegment[] = [
+      { text: "scopes: ", role: "label" },
+      { text: "[global]", role: "badgeGlobal" },
+      { text: ` ${totals.globalCount}`, role: "value" },
+      { text: " · ", role: "muted" },
+      { text: "[project]", role: "badgeProject" },
+      { text: ` ${totals.projectCount}`, role: "value" },
+    ];
+    return [composedRow(row1, inner, false, "header"), composedRow(row2, inner, false, "header")];
   }
 
   function listRow(scoped: ScopedSkillEntry, isFocused: boolean, inner: number): string {
     const entry = scoped.entry;
     const hooks = safeHooks(entry);
+    const chips: RowSegment[] = [];
+    if (!effectiveEnabledOf(scoped)) chips.push({ text: "disabled", role: "warning" });
+    if (hasProjectOverrideOf(scoped)) chips.push({ text: "override", role: "override" });
+    if (hooks.enabled === false) chips.push({ text: "hooks off", role: "warning" });
+    const badge = ` ${scopeBadge(scoped)}`;
+    const badgeWidth = 9;
+    const chipBudget = 30;
+    const nameWidth = Math.min(34, Math.max(8, inner - 2 - 2 - badgeWidth - 1 - chipBudget));
+    const name = clipPlain(textOf(entry.name), nameWidth);
+    const namePad = " ".repeat(Math.max(0, nameWidth - measure(helpers, name)));
     const segments: RowSegment[] = [
-      { text: isFocused ? "▸ " : "  ", role: "value" },
-      { text: textOf(entry.name), role: "value" },
-      { text: ` ${scoped.scope}`, role: "label" },
+      { text: isFocused ? "▸ " : "  ", role: "key" },
+      { text: name, role: "value" },
+      { text: `${namePad}  `, role: "value" },
+      { text: badge, role: badgeRole(scoped) },
+      { text: " ".repeat(Math.max(0, badgeWidth - measure(helpers, badge))), role: "value" },
+      { text: " ", role: "value" },
     ];
-    if (!effectiveEnabledOf(scoped)) segments.push({ text: " disabled", role: "count" });
-    if (hasProjectOverrideOf(scoped)) segments.push({ text: " project override", role: "count" });
-    if (hooks.enabled === false) segments.push({ text: " hooks off", role: "count" });
+    chips.forEach((chip, index) => {
+      if (index > 0) segments.push({ text: " · ", role: "muted" });
+      segments.push(chip);
+    });
     return composedRow(segments, inner, isFocused);
   }
 
-  function listBody(inner: number, bodyBudget: number): string[] {
-    if (entries.length === 0) {
-      return [composedRow([{ text: EMPTY_TEXT, role: "label" }], inner)];
+  function listBody(
+    inner: number,
+    bodyBudget: number,
+    available: readonly ScopedSkillEntry[],
+  ): string[] {
+    if (available.length === 0) {
+      return [composedRow([{ text: EMPTY_TEXT, role: "muted" }], inner)];
     }
     const focusedIndex = clampedSelected();
-    const costs = entries.map(() => 1);
-    // Reserve a row for each scroll hint the window needs, iterating like the
-    // picker view so the focused row always stays inside the visible window.
+    const costs = available.map(() => 1);
     const reserveHints = bodyBudget >= 3;
-    let visible = Math.min(entries.length, Math.max(1, bodyBudget));
+    let visible = Math.min(available.length, Math.max(1, bodyBudget));
     let window = scrollWindow(costs, { budget: visible, index: focusedIndex });
     for (let step = 0; step < 4; step += 1) {
       const hints =
         reserveHints && bodyBudget >= 3
-          ? (window.start > 0 ? 1 : 0) + (window.end < entries.length ? 1 : 0)
+          ? (window.start > 0 ? 1 : 0) + (window.end < available.length ? 1 : 0)
           : 0;
-      const next = Math.max(1, Math.min(entries.length, bodyBudget - hints));
+      const next = Math.max(1, Math.min(available.length, bodyBudget - hints));
       if (next === visible) break;
       visible = next;
       window = scrollWindow(costs, { budget: visible, index: focusedIndex });
     }
     const rows: string[] = [];
     if (reserveHints && window.start > 0 && rows.length < bodyBudget) {
-      rows.push(composedRow([{ text: `↑ ${window.start} more`, role: "count" }], inner));
+      rows.push(composedRow([{ text: `↑ ${window.start} more`, role: "muted" }], inner));
     }
     for (let index = window.start; index < window.end && rows.length < bodyBudget; index += 1) {
-      const scoped = entries[index] as ScopedSkillEntry;
+      const scoped = available[index] as ScopedSkillEntry;
       rows.push(listRow(scoped, index === focusedIndex, inner));
     }
-    if (reserveHints && window.end < entries.length && rows.length < bodyBudget) {
+    if (reserveHints && window.end < available.length && rows.length < bodyBudget) {
       rows.push(
-        composedRow([{ text: `↓ ${entries.length - window.end} more`, role: "count" }], inner),
+        composedRow([{ text: `↓ ${available.length - window.end} more`, role: "muted" }], inner),
       );
     }
     return rows;
@@ -565,80 +692,111 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   function detailHeaderRows(scoped: ScopedSkillEntry, inner: number): string[] {
     const entry = scoped.entry;
     const hooks = safeHooks(entry);
+    const effective = effectiveEnabledOf(scoped);
+    const globalValue = globalEnabledOf(scoped);
+    const projectValue = projectEnabledOf(scoped);
+    const stateWord = (value: boolean | null): string =>
+      value === null ? "default" : value ? "on" : "off";
+    const stateRole = (value: boolean | null): RowSegment["role"] =>
+      value === null ? "muted" : value ? "value" : "warning";
+    const row1: RowSegment[] = [
+      { text: "scope: ", role: "label" },
+      { text: scopeBadge(scoped), role: badgeRole(scoped) },
+      { text: "  status: ", role: "label" },
+      { text: effective ? "enabled" : "disabled", role: onOffRole(effective) },
+      { text: " · hooks ", role: "label" },
+      { text: hooks.enabled ? "on" : "off", role: onOffRole(hooks.enabled) },
+    ];
+    const row2: RowSegment[] = [
+      { text: "global: ", role: "label" },
+      { text: stateWord(globalValue), role: stateRole(globalValue) },
+      { text: " · project: ", role: "label" },
+      { text: stateWord(projectValue), role: stateRole(projectValue) },
+      { text: " · override: ", role: "label" },
+      {
+        text: hasProjectOverrideOf(scoped) ? "project" : "none",
+        role: hasProjectOverrideOf(scoped) ? "override" : "muted",
+      },
+    ];
+    const pathSegments: RowSegment[] = [
+      { text: "available: ", role: "label" },
+      { text: entry.available === true ? "yes" : "no", role: "value" },
+      { text: " (automatic)  ", role: "muted" },
+      { text: "path: ", role: "label" },
+      { text: compactPath(textOf(entry.path)), role: "value" },
+    ];
     return [
-      composedRow(
-        [
-          { text: "scope: ", role: "label" },
-          { text: scoped.scope, role: "value" },
-        ],
-        inner,
-      ),
-      composedRow(
-        [
-          { text: "status: ", role: "label" },
-          {
-            text: statusTextOf(scoped, hooks.enabled),
-            role: "value",
-          },
-        ],
-        inner,
-      ),
-      composedRow(
-        [
-          { text: "available: ", role: "label" },
-          {
-            text: `${entry.available === true ? "yes" : "no"} (automatic, read-only)`,
-            role: "value",
-          },
-        ],
-        inner,
-      ),
-      composedRow(
-        [
-          { text: "path: ", role: "label" },
-          { text: textOf(entry.path), role: "value" },
-        ],
-        inner,
-      ),
+      composedRow(row1, inner, false, "header"),
+      composedRow(row2, inner, false, "header"),
+      composedRow(pathSegments, inner, false, "header"),
     ];
   }
 
-  function detailHookSegments(scoped: ScopedSkillEntry): RowSegment[][] {
+  function detailHookRows(scoped: ScopedSkillEntry): RowSegment[][] {
     const hooks = safeHooks(scoped.entry);
-    const rows: RowSegment[][] = [[{ text: "prompt:", role: "label" }]];
-    if (hooks.prompt.length === 0) {
-      rows.push([{ text: "  (none)", role: "count" }]);
-    } else {
-      for (const rule of hooks.prompt) rows.push([{ text: `  - ${rule}`, role: "value" }]);
+    const rows: RowSegment[][] = [];
+    const total =
+      hooks.prompt.length +
+      TOOLS.reduce(
+        (sum, tool) =>
+          sum + (hooks.pretool[tool]?.length ?? 0) + (hooks.posttool[tool]?.length ?? 0),
+        0,
+      );
+    if (total === 0) return [[{ text: "no hooks configured", role: "muted" }]];
+    if (hooks.prompt.length > 0) {
+      rows.push([
+        { text: "prompt", role: "accent" },
+        { text: `  ${hooks.prompt.length}`, role: "muted" },
+      ]);
+      for (const rule of hooks.prompt) {
+        rows.push([
+          { text: "  • ", role: "accent" },
+          { text: rule, role: "value" },
+        ]);
+      }
     }
     for (const phase of ["pretool", "posttool"] as const) {
-      rows.push([{ text: `${phase}:`, role: "label" }]);
-      for (const tool of TOOLS) {
+      const activeTools = TOOLS.filter((tool) => (hooks[phase][tool]?.length ?? 0) > 0);
+      if (activeTools.length === 0) continue;
+      const count = activeTools.reduce((sum, tool) => sum + (hooks[phase][tool]?.length ?? 0), 0);
+      rows.push([
+        { text: phase, role: "accent" },
+        { text: `  ${count}`, role: "muted" },
+      ]);
+      for (const tool of activeTools) {
         const rules = hooks[phase][tool] ?? [];
-        if (rules.length === 0) {
-          rows.push([
-            { text: `  ${tool}: `, role: "label" },
-            { text: "(none)", role: "count" },
-          ]);
-        } else {
-          rows.push([{ text: `  ${tool}:`, role: "label" }]);
-          for (const rule of rules) rows.push([{ text: `    - ${rule}`, role: "value" }]);
-        }
+        rules.forEach((rule, index) => {
+          const segments: RowSegment[] =
+            index === 0
+              ? [
+                  { text: "  ", role: "value" },
+                  { text: tool.padEnd(6), role: "label" },
+                  { text: "• ", role: "accent" },
+                  { text: rule, role: "value" },
+                ]
+              : [
+                  { text: `  ${" ".repeat(6)}  `, role: "value" },
+                  { text: rule, role: "value" },
+                ];
+          rows.push(segments);
+        });
       }
     }
     return rows;
   }
 
-  function detailBody(inner: number, bodyBudget: number): { rows: string[]; scrollable: boolean } {
-    const current = detail ?? focused();
+  function detailBody(
+    inner: number,
+    bodyBudget: number,
+    scoped: ScopedSkillEntry,
+  ): { rows: string[]; scrollable: boolean } {
     lastHooksRows = 0;
-    if (current === null) return { rows: [], scrollable: false };
-    const header = detailHeaderRows(current, inner);
+    const header = detailHeaderRows(scoped, inner);
     if (bodyBudget <= header.length) {
       return { rows: header.slice(0, Math.max(0, bodyBudget)), scrollable: false };
     }
     const hooksBudget = bodyBudget - header.length;
-    const hooks = detailHookSegments(current);
+    const hooks = detailHookRows(scoped);
     const reserveHints = hooksBudget >= 3;
     let visible = Math.min(hooks.length, Math.max(1, hooksBudget));
     let offset = Math.max(0, Math.min(detailOffset, Math.max(0, hooks.length - visible)));
@@ -656,7 +814,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     lastHooksRows = visible;
     const rows: string[] = [...header];
     if (reserveHints && offset > 0) {
-      rows.push(composedRow([{ text: `↑ ${offset} more`, role: "count" }], inner));
+      rows.push(composedRow([{ text: `↑ ${offset} more`, role: "muted" }], inner));
     }
     for (const segments of hooks.slice(offset, offset + visible)) {
       rows.push(composedRow(segments, inner));
@@ -664,7 +822,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     if (reserveHints && offset + visible < hooks.length) {
       rows.push(
         composedRow(
-          [{ text: `↓ ${hooks.length - (offset + visible)} more`, role: "count" }],
+          [{ text: `↓ ${hooks.length - (offset + visible)} more`, role: "muted" }],
           inner,
         ),
       );
@@ -694,41 +852,44 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       return [padPlain(clipPlain(`${TITLE} — enlarge the terminal`, w), w)];
     }
     const inner = Math.max(1, w - 4);
-    const bodyBudget = available - CHROME_ROWS - (status === null ? 0 : 1);
-    if (bodyBudget < 1) {
-      return [padPlain(clipPlain(`${TITLE} — enlarge the terminal`, w), w)];
-    }
-    let body: string[];
-    let detailScrollable = false;
-    if (view === "detail") {
-      const result = detailBody(inner, bodyBudget);
-      body = result.rows;
-      detailScrollable = result.scrollable;
-    } else {
-      body = listBody(inner, bodyBudget);
-    }
-    const titleText =
-      view === "detail"
-        ? `${TITLE} · ${sanitize(textOf((detail ?? focused())?.entry.name ?? TITLE))}`
-        : TITLE;
-    const footer =
-      view === "detail"
-        ? detailScrollable
-          ? [SCROLL_FOOTER_ENTRY, ...DETAIL_FOOTER]
-          : DETAIL_FOOTER
-        : LIST_FOOTER;
-    return [
-      frameTop(w, titleText),
-      ...body,
-      ...(status === null
+    const statusRow =
+      status === null
         ? []
         : [
             composedRow(
-              [{ text: sanitize(status.text), role: status.kind === "error" ? "error" : "count" }],
+              [
+                {
+                  text: `${status.kind === "error" ? "✗" : "✓"} ${sanitize(status.text)}`,
+                  role: status.kind === "error" ? "error" : "success",
+                },
+              ],
               inner,
             ),
-          ]),
-      legendFrame(inner, footer),
+          ];
+    if (view === "detail") {
+      const current = detail ?? focused();
+      if (current === null) return [];
+      const bodyBudget = Math.max(1, available - DETAIL_CHROME_ROWS - statusRow.length);
+      const result = detailBody(inner, bodyBudget, current);
+      const footer = result.scrollable ? [SCROLL_FOOTER_ENTRY, ...DETAIL_FOOTER] : DETAIL_FOOTER;
+      const titleText = `${TITLE} · ${sanitize(textOf(current.entry.name))}`;
+      return [
+        frameTop(w, titleText),
+        ...result.rows,
+        ...statusRow,
+        legendFrame(inner, footer),
+        frameBottom(w),
+      ];
+    }
+    const bodyBudget = Math.max(1, available - LIST_CHROME_ROWS - statusRow.length);
+    const body = listBody(inner, bodyBudget, entries);
+    return [
+      frameTop(w, TITLE),
+      ...statHeaderRows(inner, entries),
+      blankRow(inner),
+      ...body,
+      ...statusRow,
+      legendFrame(inner, LIST_FOOTER),
       frameBottom(w),
     ];
   }
@@ -776,7 +937,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   function scrollDetail(delta: number): boolean {
     const current = detail ?? focused();
     if (current === null || lastHooksRows <= 0) return false;
-    const total = detailHookSegments(current).length;
+    const total = detailHookRows(current).length;
     const maxStart = Math.max(0, total - lastHooksRows);
     const next = Math.max(0, Math.min(maxStart, detailOffset + delta));
     if (next === detailOffset) return false;

@@ -558,11 +558,17 @@ function headerLine(
 ): string {
   const { theme, data, view } = input;
   const scope = view.allProjects ? "all projects" : (currentProjectName(data) ?? "this project");
-  const tagText = [
-    paint(theme, "success", `${counts.tags.active} active`),
-    paint(theme, "customMessageLabel", `${counts.tags.finished} finished`),
-    paint(theme, "warning", `${counts.tags.close} close`),
-  ].join(paint(theme, "dim", " · "));
+  // The header states the active status filter's own count; only `all` lists every total.
+  const filter = view.tagFilter ?? "active";
+  const tagParts = [
+    { tag: "active", lbl: paint(theme, "success", `${counts.tags.active} active`) },
+    {
+      tag: "finished",
+      lbl: paint(theme, "customMessageLabel", `${counts.tags.finished} finished`),
+    },
+    { tag: "close", lbl: paint(theme, "warning", `${counts.tags.close} close`) },
+  ].filter((part) => filter === "all" || part.tag === filter);
+  const tagText = tagParts.map((part) => part.lbl).join(paint(theme, "dim", " · "));
   const left =
     paint(theme, "accent", "✦ ") +
     theme.bold(paint(theme, "text", scope)) +
@@ -978,21 +984,21 @@ export function actionLegend(
     const candidateTab =
       candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
     if (candidateTab) {
-      const switchHint = bothTabs ? "tab sessions" : "tab back";
-      return [["↑↓ navigate", "enter inspect", "i integrate", "x discard", switchHint].join(" · ")];
+      const switchHint = bothTabs ? "⇄ altern sessions" : "⇄ altern back";
+      return [["↑↓ move", "enter inspect", "i integrate", "x discard", switchHint].join(" · ")];
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const busy = workspace !== null && workspaceSessionBusy(workspace);
     const resume = usable && !busy ? ["enter resume"] : [];
     const remove = usable ? ["x delete"] : [];
-    const switchHint = bothTabs ? "tab candidates" : "tab back";
-    return [["↑↓ navigate", ...resume, ...remove, switchHint].join(" · ")];
+    const switchHint = bothTabs ? "⇄ altern candidates" : "⇄ altern back";
+    return [["↑↓ move", ...resume, ...remove, switchHint].join(" · ")];
   }
   const general = [
-    "↑↓ navigate",
-    "tab focus",
-    `f filter: ${view.tagFilter ?? "active"}`,
+    "↑↓ move",
+    "⇄ altern focus",
+    "f status",
     view.allProjects ? "a this project" : "a all projects",
     "/ search",
     "c cleanup",

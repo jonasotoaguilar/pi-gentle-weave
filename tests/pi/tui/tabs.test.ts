@@ -164,7 +164,7 @@ describe("panel legend follows the selected row (S7)", () => {
     // Suspend and archive left the panel: a worktree ends when its work is merged.
     expect(text).not.toContain("[s] suspend");
     expect(text).not.toContain("[d] archive");
-    expect(text).toContain("[f] filter: active");
+    expect(text).toContain("[f] status");
     expect(text).not.toContain("externals");
   });
 

@@ -102,28 +102,31 @@ export function describePreview(preview: CleanupPreview): string {
   const loss = plans.reduce(
     (sum, plan) => ({
       dirtyFiles: sum.dirtyFiles + (plan.loss?.dirtyFiles ?? plan.dirtyFiles),
-      uniqueCommits: sum.uniqueCommits + plan.uniqueCommits,
-      isolatedChildren: sum.isolatedChildren + plan.isolatedChildren,
-      pendingIntegrations: sum.pendingIntegrations + plan.pendingIntegrations,
     }),
-    { dirtyFiles: 0, uniqueCommits: 0, isolatedChildren: 0, pendingIntegrations: 0 },
+    { dirtyFiles: 0 },
   );
   const losses: string[] = [];
   const files = loss.dirtyFiles > 0 ? loss.dirtyFiles : workspaces.modified;
   if (files > 0) losses.push(`${files} modified ${files === 1 ? "file" : "files"}`);
-  if (loss.uniqueCommits > 0) {
-    losses.push(`${loss.uniqueCommits} ${loss.uniqueCommits === 1 ? "commit" : "commits"}`);
-  }
-  if (loss.isolatedChildren > 0) {
-    losses.push(
-      `${loss.isolatedChildren} child ${loss.isolatedChildren === 1 ? "worktree" : "worktrees"}`,
-    );
-  }
-  if (loss.pendingIntegrations > 0) {
-    losses.push(
-      `${loss.pendingIntegrations} ${loss.pendingIntegrations === 1 ? "integration" : "integrations"}`,
-    );
-  }
   const lossText = losses.length === 0 ? "" : ` Losing ${losses.join(", ")}.`;
   return `Remove ${worktrees}${projects}?${lossText}`;
+}
+
+/**
+ * One specific worktree close: always one worktree, so no count. Only uncommitted work would be
+ * lost (the branch keeps every commit); when there is none, say so.
+ */
+export function describeWorktreeRemoval(plan: {
+  dirtyFiles?: number | undefined;
+  lines?: { added: number; removed: number } | undefined;
+  loss?: { dirtyFiles?: number | undefined } | undefined;
+}): string {
+  const files = plan.loss?.dirtyFiles ?? plan.dirtyFiles ?? 0;
+  if (files === 0) return "Remove worktree? No uncommitted changes; nothing is lost.";
+  const added = plan.lines?.added ?? 0;
+  const removed = plan.lines?.removed ?? 0;
+  if (added > 0 || removed > 0) {
+    return `Remove worktree? Losing +${added} -${removed} uncommitted changes.`;
+  }
+  return `Remove worktree? Losing ${files} uncommitted ${files === 1 ? "file" : "files"}.`;
 }
