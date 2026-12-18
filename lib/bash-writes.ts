@@ -846,6 +846,11 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
           continue;
         }
         if (arg === "-o" || arg === "+o") {
+          if (arg === "-o" && args[k + 1] === "noexec") noExec = true;
+          k += 2;
+          continue;
+        }
+        if (arg === "-O" || arg === "+O" || arg === "--rcfile" || arg === "--init-file") {
           k += 2;
           continue;
         }

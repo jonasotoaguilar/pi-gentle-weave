@@ -135,6 +135,7 @@ describe("primary-checkout guard and gitignored paths", () => {
   it.each([
     ["command lookup", "command -v touch git"],
     ["syntax-only heredoc", "bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT"],
+    ["named noexec option", "bash -o noexec -c 'printf x > tracked.ts'"],
   ])("allows read-only bash: %s", async (_label, command) => {
     const pi = createFakePi({ settings: {} });
     installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });

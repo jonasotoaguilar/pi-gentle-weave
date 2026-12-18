@@ -16,9 +16,9 @@ S5: "Seria posible cubrir y agregar esos casos a ese guard?"
 
 ## Tasks
 
-- T1 S1-S5: Add a pure bash write analyzer with thorough chain/quote/heredoc/substitution tests — commit
-- T2 S1-S5: Wire bash analysis into the write guard and its ignore-target path, keeping binding decisions and allowed commands intact — commit
-- T3 S1-S5: Update guard docs and run lint/typecheck/test plus independent verification — commit
+- T1 S1-S5: Add a pure bash write analyzer with thorough chain/quote/heredoc/substitution tests — commit 22e7603 (slice: 1981 authored lines; recorded over the 400-line advisory slice, delivery shape to be chosen when publishing)
+- T2 S1-S5: Wire bash analysis into the write guard and its ignore-target path, keeping binding decisions and allowed commands intact — commit 6e85ea4 (379 authored lines; analyzer fast path keeps write/edit and non-blocking bindings free of extra work)
+- T3 S1-S5: Update guard docs, measure latency, run lint/typecheck/test plus independent verification — pending commit
 
 ## Log
 
@@ -26,3 +26,5 @@ L1: "Seria posible cubrir y agregar esos casos a ese guard?"
 L2: "hay que pensar y probar bien, bash es mas complejo, con cadenas y combinacion. Para no bloquear cosas que no son cambios u demas. No queremos falsos positivos o bloquear cosas que estan permitidas"
 L3: "el guard es solo para bloquear escritura si son a main, no queremos bloquear otros comandos de lecturas o de plugins o cli ajenas que no conocemos o que desarguen"
 L4: User chose heuristic policy: "Heurístico: detectar escrituras y bloquearlas" — shell redirections, in-place editors, file ops, mutating git, inline interpreter writes and heredocs; allow the rest.
+L5: "igual revisar y probar cuanto demora, tampoco queremos que estos hooks o detecterores retrasen las tools bash/writre/edit normales"
+L6: "si es muy complejo o aumenta muchos los ms de las tools revisar opciones diferentes u otros ideas para encararlos"

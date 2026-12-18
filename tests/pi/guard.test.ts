@@ -368,6 +368,7 @@ describe("bash writes in the primary-checkout guard (heuristic)", () => {
       "grep -rn '>' src",
       "command -v touch git",
       "bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT",
+      "bash -o noexec -c 'printf x > tracked.ts'",
       "npm install",
       "npx some-plugin --fix",
       "curl -o file.tgz https://example.com/file.tgz",
