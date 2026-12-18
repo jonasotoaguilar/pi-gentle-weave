@@ -208,10 +208,9 @@ describe("candidate_changes", () => {
     expect(tool.exposure).toBe("codemode");
     expect(pi.activeTools.has("candidate_changes")).toBe(false);
     expect(tool.description).toBe(
-      "Integrate or discard candidate changes a finished worker left in its isolated worktree.\n" +
-        "Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.\n" +
-        "integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.\n" +
-        "Never remove a candidate worktree by hand or delete its branch.",
+      "Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.\n" +
+        "Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.\n" +
+        "integrate never commits and never stages.",
     );
     const parameters = tool.parameters as { properties?: { action?: { enum?: string[] } } };
     expect(parameters.properties?.action?.enum).toEqual(["integrate", "discard"]);
@@ -242,7 +241,7 @@ describe("candidate_changes", () => {
     expect(await readFile(join(parent.path, "feature.ts"), "utf8")).toBe("child work\n");
     expect((await git(parent.path, ["rev-parse", "HEAD"])).trim()).toBe(before);
     expect(existsSync(worker.childPath)).toBe(false);
-    expect(text).toContain("applied");
+    expect(text).toBe(`integrated: +1 -0 changes merged in ${parent.path}`);
   });
 
   it("discard drops the retained change and removes the child worktree", async () => {
@@ -253,7 +252,7 @@ describe("candidate_changes", () => {
 
     expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
     expect(existsSync(worker.childPath)).toBe(false);
-    expect(text.toLowerCase()).toContain("discard");
+    expect(text).toBe("discarded: +1 -0 changes deleted");
   });
 
   it("refuses integrate and discard while the continued attempt runs", async () => {

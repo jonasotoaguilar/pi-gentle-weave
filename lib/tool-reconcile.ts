@@ -14,12 +14,14 @@
  */
 
 import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
+import { runGit } from "./git/index.ts";
 import { canonicalPath } from "./lifecycle/env.ts";
 import {
   discardRetained,
   integrateRetained,
   type RetainedDecisionResult,
 } from "./reconcile/index.ts";
+import { loadChangesetRecord } from "./reconcile/store.ts";
 import type { RuntimeState } from "./runtime.ts";
 
 export const CANDIDATE_CHANGES_TOOL = "candidate_changes";
@@ -189,9 +191,64 @@ function paramsOf(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function decisionReport(decision: RetainedDecisionResult): string {
+interface CandidateChangeStats {
+  additions: number;
+  deletions: number;
+}
+
+interface DecisionMeta {
+  /** Parent workspace path the changeset is merged into; null when the record is gone. */
+  parentPath: string | null;
+  /** Added/deleted line counts of the retained delta; null when they cannot be read. */
+  stats: CandidateChangeStats | null;
+}
+
+/** Line counts of the retained delta (`baseTreeHash` → `resultTreeHash`), computed BEFORE deciding. */
+async function retainedDecisionMeta(
+  state: RuntimeState,
+  integrationId: string,
+): Promise<DecisionMeta> {
+  try {
+    const record = await loadChangesetRecord(state.stateDir, integrationId);
+    if (record === null) return { parentPath: null, stats: null };
+    const meta: DecisionMeta = { parentPath: record.repoPath, stats: null };
+    const diff = await runGit(
+      record.repoPath,
+      ["diff", "--numstat", record.descriptor.baseTreeHash, record.descriptor.resultTreeHash],
+      { allowFailure: true },
+    );
+    if (diff.code !== 0) return meta;
+    let additions = 0;
+    let deletions = 0;
+    for (const line of diff.stdout.split("\n")) {
+      const [added, deleted] = line.split("\t");
+      const add = Number.parseInt(added ?? "", 10);
+      const del = Number.parseInt(deleted ?? "", 10);
+      if (Number.isFinite(add)) additions += add;
+      if (Number.isFinite(del)) deletions += del;
+    }
+    meta.stats = { additions, deletions };
+    return meta;
+  } catch {
+    return { parentPath: null, stats: null };
+  }
+}
+
+function decisionReport(decision: RetainedDecisionResult, meta: DecisionMeta): string {
   // A refused decision touched nothing: the reason is the whole report.
   if (decision.refusedReason !== null) return decision.refusedReason;
+  const counts = meta.stats === null ? "" : `+${meta.stats.additions} -${meta.stats.deletions} `;
+  const clean =
+    !decision.idempotent &&
+    decision.conflictPaths.length === 0 &&
+    decision.unexpectedChanges.length === 0 &&
+    decision.childRetainedReason === null;
+  if (clean && decision.action === "integrate" && decision.applied && meta.parentPath !== null) {
+    return `integrated: ${counts}changes merged in ${meta.parentPath}`;
+  }
+  if (clean && decision.action === "discard") {
+    return `discarded: ${counts}changes deleted`;
+  }
   const lines = [
     `Integration ${decision.integrationId}: ${decision.action} finished with status ${decision.status}.`,
   ];
@@ -233,10 +290,9 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
     name: CANDIDATE_CHANGES_TOOL,
     label: "Candidate changes",
     description:
-      "Integrate or discard candidate changes a finished worker left in its isolated worktree.\n" +
-      "Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.\n" +
-      "integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.\n" +
-      "Never remove a candidate worktree by hand or delete its branch.",
+      "Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.\n" +
+      "Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.\n" +
+      "integrate never commits and never stages.",
     exposure: "codemode",
     promptSnippet: `Integrate or discard candidate changes (${CANDIDATE_CHANGES_TOOL})`,
     promptGuidelines: [
@@ -265,6 +321,7 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
         throw new Error(`${CANDIDATE_CHANGES_TOOL} needs the pi-workspaces registry.`);
       }
       await requireRootSession(state, integrationId);
+      const meta = await retainedDecisionMeta(state, integrationId);
       const options = {
         registry,
         config: state.config,
@@ -279,7 +336,7 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
         action === "integrate"
           ? await integrateRetained({ ...options, verifier: null })
           : await discardRetained(options);
-      return text(decisionReport(decision), {
+      return text(decisionReport(decision, meta), {
         integrationId,
         status: decision.status,
         applied: decision.applied,

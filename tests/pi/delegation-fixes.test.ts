@@ -334,7 +334,7 @@ describe("primary-checkout delegation", () => {
     };
 
     const integrated = await reconcile({ action: "integrate", id: integration.id });
-    expect(integrated).toContain("applied");
+    expect(integrated).toContain("integrated:");
     expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("primary reconcile edit\n");
     expect((await git(h.repo, ["symbolic-ref", "--short", "HEAD"])).trim()).toBe(
       "feature/primary-reconcile",
@@ -448,7 +448,7 @@ describe("primary-checkout delegation", () => {
       )
       .join("\n");
 
-    expect(text).toContain("applied");
+    expect(text).toContain("integrated:");
     // Applied to the managed root parent, not to the primary checkout.
     expect(await readFile(join(root.path, "src.ts"), "utf8")).toBe("associated root edit\n");
     expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");

@@ -123,11 +123,20 @@ in the `subagent_run` tool result; background attaches it to the `gentle-agents.
 Tool description (`candidate_changes`, codemode exposure):
 
 ```text
-Integrate or discard candidate changes a finished worker left in its isolated worktree.
-Call it after verifying the candidate and applying corrections in that worktree, from the session that launched the worker; a different session, or one working inside a worker or verify worktree, is refused.
-integrate applies the changes to the parent worktree (never commits, never stages); discard drops them; both remove the isolated worktree.
-Never remove a candidate worktree by hand or delete its branch.
+Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.
+Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.
+integrate never commits and never stages.
 ```
+
+Tool output on a clean decision:
+
+```text
+integrated: +<n> -<n> changes merged in <parentPath>
+discarded: +<n> -<n> changes deleted
+```
+
+A refusal returns its reason only; conflicts, retained diagnosis paths or an idempotent replay keep the
+detailed report.
 
 ## Tool descriptions
 
@@ -149,7 +158,7 @@ median 5.85pp but steps by 67%, so compact complete beats verbose).
 - Keep it compact and single-spaced: schemas and descriptions are tokens on every request.
 - Length budget: 3-4 sentences / roughly 100-150 tokens (Anthropic: at least 3-4 sentences; arXiv:2602.14878:
   compact variants keep reliability at lower token cost). This repo's `candidate_changes` description is
-  ~498 chars / ~125 tokens; codemode-exposed tools cost less per request because Pi does not declare
+  ~361 chars / ~91 tokens; codemode-exposed tools cost less per request because Pi does not declare
   them to the model unless activated (it lists only a one-line entry), but the text still pays when read
   through `api()`/`describeTool()` or a declared loadout.
 - Prove the shipped text with a golden-string test (`tests/pi/tool-reconcile.test.ts`).
