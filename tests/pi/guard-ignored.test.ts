@@ -55,4 +55,31 @@ describe("primary-checkout guard and gitignored paths", () => {
     )) as { block?: boolean } | undefined;
     expect(untracked?.block).toBe(true);
   });
+
+  it("keeps failing closed for ignored and versioned writes on a detached HEAD", async () => {
+    writeFileSync(join(fixture.repo, ".gitignore"), ".pi/\n");
+    await git(fixture.repo, ["add", ".gitignore"]);
+    await git(fixture.repo, ["commit", "-q", "-m", "ignore pi dir"]);
+    await git(fixture.repo, ["checkout", "--detach", "-q"]);
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const ignored = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-1", input: { path: ".pi/doc.md" } },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(ignored?.block).toBe(true);
+    expect(ignored?.reason).toContain("could not be read");
+
+    const tracked = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "edit", toolCallId: "call-2", input: { path: ".gitignore" } },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(tracked?.block).toBe(true);
+  });
 });

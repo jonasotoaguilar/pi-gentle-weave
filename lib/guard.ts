@@ -238,11 +238,17 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
     case "primary": {
       const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
       if (refusal === null) return null;
-      const targets = writeTargetPaths(input.toolInput, input.cwd ?? process.cwd());
-      const ignored = input.ignoredTargets ?? [];
-      if (targets !== null && ignored.length > 0) {
-        const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
-        if (targets.every((target) => ignoredSet.has(target))) return null;
+      // The ignored-target exemption applies only when the branch is known to be the principal
+      // one; an unreadable branch keeps failing closed for every target.
+      const current = input.primaryBranch ?? null;
+      const principal = input.principalBranch ?? null;
+      if (current !== null && principal !== null && current === principal) {
+        const targets = writeTargetPaths(input.toolInput, input.cwd ?? process.cwd());
+        const ignored = input.ignoredTargets ?? [];
+        if (targets !== null && ignored.length > 0) {
+          const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
+          if (targets.every((target) => ignoredSet.has(target))) return null;
+        }
       }
       return { block: true, reason: refusal };
     }

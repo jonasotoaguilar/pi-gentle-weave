@@ -110,6 +110,20 @@ describe("evaluateWriteGuard", () => {
     expect(managedNoLease?.block).toBe(true);
   });
 
+  it("keeps failing closed for gitignored targets when the branch cannot be read", () => {
+    const result = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: null,
+      principalBranch: "main",
+      toolInput: { path: "/repo/.pi/doc.md" },
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+  });
+
   it("allows the same write when the primary checkout is on another branch", () => {
     expect(
       evaluateWriteGuard({
