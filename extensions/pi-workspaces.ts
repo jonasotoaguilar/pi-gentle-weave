@@ -708,10 +708,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     return undefined;
   });
 
-  // A compaction resets only the commit-size reminder, so it can fire again afterwards; the
-  // skill-trigger session deliberately survives compaction untouched.
+  // A compaction resets the commit-size reminder and the skill-trigger session, so both can fire
+  // again afterwards: a compacted session re-reads its skills.
   onExecutionEnd("session_compact", async () => {
-    if (state !== null) commitReminderFired = false;
+    if (state !== null) {
+      commitReminderFired = false;
+      triggerSession = createTriggerSession();
+    }
     return undefined;
   });
 
