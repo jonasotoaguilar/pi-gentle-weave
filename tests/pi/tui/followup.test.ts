@@ -161,28 +161,28 @@ describe("panel tags, header counts and filters", () => {
       initial: { tagFilter: "active", workspaceIndex: 4 },
     });
     const show = () => view.render();
-    expect(show()).toContain("[F] filter: active");
+    expect(show()).toContain("[f] filter: active");
     expect(show()).toContain("active-work");
     expect(show()).toContain("primary checkout");
     expect(show()).not.toContain("finished-work");
     expect(show()).not.toContain("closed-work");
 
     view.input("F");
-    expect(show()).toContain("[F] filter: finished");
+    expect(show()).toContain("[f] filter: finished");
     expect(show()).toContain("finished-work");
     expect(show()).toContain("closed-done");
     expect(show()).not.toContain("active-work");
     expect(show()).not.toContain("closed-work");
 
     view.input("F");
-    expect(show()).toContain("[F] filter: close");
+    expect(show()).toContain("[f] filter: close");
     expect(show()).toContain("closed-work");
     expect(show()).toContain("closed-done");
     expect(show()).not.toContain("finished-work");
     expect(show()).not.toContain("active-work");
 
     view.input("F");
-    expect(show()).toContain("[F] filter: all");
+    expect(show()).toContain("[f] filter: all");
     const allRows = show();
     for (const row of [
       "⌂ primary checkout",
@@ -194,7 +194,7 @@ describe("panel tags, header counts and filters", () => {
       expect(allRows.split(row).length - 1).toBe(1);
     }
     view.input("F");
-    expect(show()).toContain("[F] filter: active");
+    expect(show()).toContain("[f] filter: active");
     expect(view.state().workspaceIndex).toBeLessThan(5);
   });
 });
@@ -208,9 +208,9 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     const rendered = view.render();
     expect(rendered).toMatch(/✓ finished.*× close/);
     expect(rendered).toMatch(/path removed/i);
-    expect(rendered).toContain("Enter restores");
-    expect(rendered).toContain("[↵] restore");
-    expect(rendered).toContain("[X] close");
+    expect(rendered).toContain("enter restores");
+    expect(rendered).toContain("[enter] restore");
+    expect(rendered).toContain("[x] close");
   });
 
   it("X is labelled close and confirms with the core loss warning before force-closing", async () => {
@@ -225,8 +225,8 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
         deleteWorktree: { ok: true, message: "pi-workspaces: closed worktree" },
       },
     });
-    expect(view.render()).toContain("[X] close");
-    expect(view.render()).not.toContain("[X] delete");
+    expect(view.render()).toContain("[x] close");
+    expect(view.render()).not.toContain("[x] delete");
     view.input("X");
     await view.settle();
     expect(view.calls).toContain("previewWorktreeRemoval:ws-active");
@@ -255,7 +255,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
     view.input("\u001b");
     expect(view.render()).not.toContain("Remove 1 worktree?");
     expect(view.closed()).toBe(false);
-    expect(view.render()).toContain("[X] close");
+    expect(view.render()).toContain("[x] close");
     expect(view.calls.some((call) => call.startsWith("deleteWorktree"))).toBe(false);
 
     // A second Esc, now with no dialog open, still closes the panel as before.
@@ -627,7 +627,7 @@ describe("cleanup preview loss wording", () => {
     view.input(KEY.enter);
     await view.settle();
     const rendered = view.render();
-    expect(rendered).not.toContain("[↵] confirm");
+    expect(rendered).not.toContain("[enter] confirm");
     expect(rendered).toContain("nothing to remove");
     expect(view.calls.some((call) => call.startsWith("executeCleanup"))).toBe(false);
   });
@@ -647,7 +647,7 @@ describe("cleanup preview loss wording", () => {
     view.input("\u001b");
     expect(view.render()).not.toContain("Cleanup: remove 1 worktree");
     expect(view.closed()).toBe(false);
-    expect(view.render()).toContain("[C] cleanup");
+    expect(view.render()).toContain("[c] cleanup");
   });
 
   it("keeps the scope header and esc fixed while the confirmation uses the reserved row under it", async () => {
@@ -671,10 +671,10 @@ describe("cleanup preview loss wording", () => {
     expect(lines.join("\n")).not.toContain("sessions become available again");
     // The confirmation never resizes the panel or adds a blank row above the keys.
     expect(lines.length).toBe(before.length);
-    const keysRow = lines.findIndex((line) => line.includes("[↵] confirm"));
+    const keysRow = lines.findIndex((line) => line.includes("[enter] confirm"));
     expect(keysRow).toBeGreaterThan(3);
     expect(lines[keysRow - 1]).toContain("─");
-    expect(lines[keysRow - 1]).not.toContain("[F] filter:");
+    expect(lines[keysRow - 1]).not.toContain("[f] filter:");
   });
 
   it("hides Enter resume and blocks switching while another session is active in the workspace", async () => {
@@ -691,8 +691,8 @@ describe("cleanup preview loss wording", () => {
     const view = harness({ data: managerData({ workspaces: [busy] }) });
     view.input(KEY.tab);
     const rendered = view.render();
-    expect(rendered).not.toContain("[↵] resume");
-    expect(rendered).toContain("[X] delete");
+    expect(rendered).not.toContain("[enter] resume");
+    expect(rendered).toContain("[x] delete");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
@@ -719,7 +719,7 @@ describe("cleanup preview loss wording", () => {
     expect(after[2]).not.toContain("✦ ");
     expect(
       after.findIndex((line) => line.includes("pi-workspaces: removal was refused")),
-    ).toBeLessThan(after.findIndex((line) => line.includes("[F] filter:")));
+    ).toBeLessThan(after.findIndex((line) => line.includes("[f] filter:")));
   });
 
   it("keeps every confirmation short enough to fit on its single line", async () => {

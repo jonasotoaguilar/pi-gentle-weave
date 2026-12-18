@@ -44,9 +44,9 @@ describe("candidates are a sublist of their workspace detail", () => {
     view.input("\t");
     view.input("\u001b[B");
     const rendered = view.render();
-    expect(rendered).toContain("[↵] inspect");
-    expect(rendered).toContain("[I] integrate");
-    expect(rendered).toContain("[X] discard");
+    expect(rendered).toContain("[enter] inspect");
+    expect(rendered).toContain("[i] integrate");
+    expect(rendered).toContain("[x] discard");
     view.input("\r");
     await view.settle();
     expect(view.calls).toContain("inspectCandidate:pi-1:/tmp/.workers/99da");
@@ -108,12 +108,12 @@ describe("candidates are a sublist of their workspace detail", () => {
 
     view.input("\t");
     const focused = view.render();
-    expect(focused).toContain("[⇆] candidates");
+    expect(focused).toContain("[tab] candidates");
     expect(focused).toContain("first conversation");
 
     view.input("\t");
     const candidates = view.render();
-    expect(candidates).toContain("[⇆] sessions");
+    expect(candidates).toContain("[tab] sessions");
     expect(candidates).toContain("candidate 99da");
     expect(candidates).not.toContain("first conversation");
 

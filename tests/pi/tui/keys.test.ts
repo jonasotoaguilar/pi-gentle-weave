@@ -41,7 +41,7 @@ describe("/workspace manager key bindings", () => {
 
     // The legend names the single focus glyph; the column arrows stay hidden accelerators.
     const rendered = view.render();
-    expect(rendered).toContain("[⇆] focus");
+    expect(rendered).toContain("[tab] focus");
     expect(rendered).toContain("[↑↓] navigate");
     expect(rendered).not.toContain("[←]");
     expect(rendered).not.toContain("[→]");
@@ -124,7 +124,7 @@ describe("/workspace manager key bindings", () => {
     });
     const view = harness({ data: managerData({ workspaces: [WORKSPACE, target] }) });
     view.input(KEY.down);
-    expect(view.render()).toContain("[↵] files");
+    expect(view.render()).toContain("[enter] files");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("openWorkspaceFiles:ws-2:/tmp/managed/target");
@@ -287,7 +287,7 @@ describe("/workspace manager key bindings", () => {
     });
 
     view.input(KEY.tab);
-    expect(view.render()).not.toContain("[↵] resume");
+    expect(view.render()).not.toContain("[enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toEqual([]);
@@ -295,7 +295,7 @@ describe("/workspace manager key bindings", () => {
     expect(view.render()).toContain("nothing to resume");
 
     view.input(KEY.down);
-    expect(view.render()).toContain("[↵] resume");
+    expect(view.render()).toContain("[enter] resume");
     view.input(KEY.enter);
     await view.settle();
     expect(view.calls).toContain("resumeSession:s-old");

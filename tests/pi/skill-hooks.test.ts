@@ -127,6 +127,23 @@ function seedRegistry(entries: Record<string, unknown>): void {
   writeFileSync(registryFile, `${JSON.stringify(entries, null, 2)}\n`);
 }
 
+function projectRegistryPath(): string {
+  return join(fixture.repo, ".pi", "skills", "skills.json");
+}
+
+function seedProjectRegistry(entries: Record<string, unknown>): void {
+  const file = projectRegistryPath();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(entries, null, 2)}\n`);
+}
+
+function readProjectRegistry(): Record<string, Record<string, unknown>> {
+  return JSON.parse(readFileSync(projectRegistryPath(), "utf8")) as Record<
+    string,
+    Record<string, unknown>
+  >;
+}
+
 function registryEntry(
   skill: SkillFixture,
   overrides: Record<string, unknown> = {},
@@ -299,6 +316,106 @@ describe("skill registry wiring", () => {
       ctx,
     );
     expect(goneCall).toBeUndefined();
+  });
+
+  it("a project override disables a global skill only here: filtered from context, hooks silent, global untouched (S5)", async () => {
+    const skill = makeSkill("proj-off", {
+      prompt: ["proj off phrase"],
+      bash: [{ when: "before", match: ["proj-off-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: true,
+          prompt: ["proj off phrase"],
+          pretool: { bash: ["proj-off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, enabled: false },
+    });
+    const { pi, ctx } = await startSession();
+    const event = makeBeforeStartEvent([skill], "proj off phrase");
+    await pi.fire("before_agent_start", event, ctx);
+    expect(event.systemPromptOptions.skills as unknown[]).toHaveLength(0);
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    const call = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "po-1",
+        input: { command: "proj-off-tool" },
+      },
+      ctx,
+    );
+    expect(call).toBeUndefined();
+    // The global entry stays enabled and available; the minimal override survives untouched.
+    expect(readRegistry()[skill.filePath]).toMatchObject({ enabled: true, available: true });
+    expect(readProjectRegistry()[skill.filePath]).toEqual({
+      name: skill.name,
+      path: skill.filePath,
+      enabled: false,
+    });
+  });
+
+  it("a project override enables a globally disabled skill here: in context and hooks fire (S5)", async () => {
+    const skill = makeSkill("proj-on", { prompt: ["proj on phrase"] });
+    const toolSkill = makeSkill("proj-on-bash", {
+      bash: [{ when: "before", match: ["proj-on-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        enabled: false,
+        hooks: { enabled: true, prompt: ["proj on phrase"], pretool: {}, posttool: {} },
+      }),
+      [toolSkill.filePath]: registryEntry(toolSkill, {
+        enabled: false,
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["proj-on-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, enabled: true },
+      [toolSkill.filePath]: { name: toolSkill.name, path: toolSkill.filePath, enabled: true },
+    });
+    const { pi, ctx } = await startSession();
+    const event = makeBeforeStartEvent([skill, toolSkill], "proj on phrase");
+    await pi.fire("before_agent_start", event, ctx);
+    expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+    expect((event.systemPromptOptions.skills as unknown[])[1]).toBe(toolSkill);
+    // The global entries stay disabled; availability/hooks come from them.
+    expect(readRegistry()[skill.filePath]).toMatchObject({ enabled: false, available: true });
+    expect(readProjectRegistry()[skill.filePath]).toEqual({
+      name: skill.name,
+      path: skill.filePath,
+      enabled: true,
+    });
+    const messages = skillHookMessages(pi);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toBe(
+      `Read and follow the skill \`proj-on\`: \`${skill.filePath}\``,
+    );
+    const call = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "pon-1",
+        input: { command: "proj-on-tool" },
+      },
+      ctx,
+    );
+    expect(call).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`proj-on-bash\`: \`${toolSkill.filePath}\``,
+    });
   });
 
   it("a mid-session re-enable re-indexes the skill and its hooks fire again (S4)", async () => {

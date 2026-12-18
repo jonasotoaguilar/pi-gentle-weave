@@ -298,7 +298,10 @@ deleted). Each skill's own `hooks/triggers.json` (parsed as data, never executed
 entry and updates are additive: user-added hooks, manual values, unknown keys and disabled flags
 survive; nothing is deleted or duplicated. Bytes that are not a valid JSON object are left
 untouched and contribute no triggers or filtering; a malformed entry is skipped without breaking
-its siblings. `enabled: false` filters the skill out of `event.systemPromptOptions.skills` (gone
+its siblings. A project registry entry for the same skill path overrides `enabled`: the project value wins over the
+global entry for that cwd in both context filtering and hooks, and a minimal project override holds
+only `{ name, path, enabled }` without hiding the owning entry's availability or hooks.
+`enabled: false` filters the skill out of `event.systemPromptOptions.skills` (gone
 from the agent context, still loaded in Pi) and turns its hooks off; `hooks.enabled: false` keeps
 the skill visible and turns only its hooks off; `available: false` disables its hooks
 automatically. `pretool` refuses the matching call once with the reminder as the reason,
@@ -308,10 +311,13 @@ settles it earlier. A toggle disables its skill for the next turn and prunes its
 later re-enable re-indexes it. Delegated child sessions skip both the registry and the triggers.
 Modules: `lib/skills/skill-triggers.ts`, `lib/skills/skill-registry.ts`, the `/skills` panel
 (`lib/skills/skills-panel.ts`, `lib/skills/skills-command.ts`) and the wiring in
-`extensions/pi-workspaces.ts`. The `/skills` command lists the available entries of both scope
-registries with their scope badge, opens a read-only detail (path, status, configured hooks) and
-toggles only `enabled` or `hooks.enabled` on the entry's own scope file; `available` is never
-editable from the panel.
+`extensions/pi-workspaces.ts`. The `/skills` command opens as a bottom section in Pi's input slot
+(`ctx.ui.custom(factory)` with no options, framed with theme roles like `/image-generation`), lists
+the available entries of both scope registries with their scope badge, opens a read-only detail
+(path, effective status, configured hooks) and toggles `g` (global `enabled`), `p` (project
+override in `<cwd>/.pi/skills/skills.json`, winning for that cwd) or `h` (`hooks.enabled`); the
+registries are refreshed from the last host-loaded skill list before opening and `available` is
+never editable from the panel.
 
 ## Commit-size reminder
 

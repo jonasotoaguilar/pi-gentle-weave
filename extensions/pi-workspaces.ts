@@ -72,6 +72,7 @@ import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
   entryForPath,
+  isSkillEnabled,
   listRegistryEntries,
   manifestsOfRegistry,
   updateSkillRegistries,
@@ -120,6 +121,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let state: RuntimeState | null = null;
   let triggerSession: TriggerSession | null = null;
   let commitReminderFired = false;
+  // The last host-loaded skill list `before_agent_start` observed, so `/skills`
+  // can refresh both registries from it before loading (skills-panel-redesign S4).
+  let lastLoadedSkills: unknown = null;
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
@@ -222,6 +226,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state = null;
     triggerSession = null;
     commitReminderFired = false;
+    lastLoadedSkills = null;
     if (closing.repository !== null) {
       releaseMergeCycle(closing.repository.primaryPath, closing.sessionId);
     }
@@ -381,6 +386,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (triggerSession !== null && !isChildSession()) {
         const rawSkills = event.systemPromptOptions?.skills;
         if (Array.isArray(rawSkills)) {
+          // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
+          lastLoadedSkills = rawSkills;
           const skills = rawSkills as SkillEntry[];
           // (S1, S3, S5) Refresh both registries on every host-supplied list — even an empty
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
@@ -388,37 +395,47 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           const documents = [updated.global, updated.project];
           const entryForSkill = (filePath: string) =>
             entryForPath(updated.global, filePath) ?? entryForPath(updated.project, filePath);
-          // (S4) A skill the user disabled (`enabled: false`) leaves the agent context but
-          // stays loaded in Pi; an invalid/unreadable document (no entry) never hides a skill.
+          // (S4, S5) A skill effectively disabled for this cwd leaves the agent context but
+          // stays loaded in Pi: the project override wins over the global entry, while
+          // availability/hooks come from the owning entry. An invalid/unreadable document
+          // (no boolean anywhere) never hides a skill.
           const keptForContext = skills.filter(
             (skill) =>
-              typeof skill?.filePath !== "string" ||
-              entryForSkill(skill.filePath)?.enabled !== false,
+              typeof skill?.filePath !== "string" || isSkillEnabled(documents, skill.filePath),
           );
           if (event.systemPromptOptions !== undefined) {
             event.systemPromptOptions.skills = keptForContext;
           }
           // Prune skills that are no longer trigger-active (S4, S5, S6): the whole skill is
-          // disabled, only its hooks are disabled, or it is no longer available. Removing the
-          // name from every trace lets a mid-session re-enable re-index it on the next turn.
-          // A loaded skill with no registry entry (invalid document) is never pruned.
-          const isInactive = (entry: ReturnType<typeof entryForPath>): boolean =>
+          // effectively disabled for this cwd (project override wins), only its hooks are
+          // disabled, or it is no longer available. Removing the name from every trace lets a
+          // mid-session re-enable re-index it on the next turn. A loaded skill with no
+          // registry entry (invalid document) is never pruned.
+          const isInactive = (entry: ReturnType<typeof entryForPath>, filePath: string): boolean =>
             entry !== null &&
-            (entry.enabled === false || entry.available !== true || entry.hooks.enabled === false);
+            (!isSkillEnabled(documents, filePath) ||
+              entry.available !== true ||
+              entry.hooks.enabled === false);
           const activeNames = new Set<string>();
           const inactiveNames = new Set<string>();
           for (const skill of skills) {
             if (typeof skill?.name !== "string" || skill.name === "") continue;
             const entry = typeof skill.filePath === "string" ? entryForSkill(skill.filePath) : null;
-            if (isInactive(entry)) inactiveNames.add(skill.name);
+            const filePath = typeof skill.filePath === "string" ? skill.filePath : "";
+            if (isInactive(entry, filePath)) inactiveNames.add(skill.name);
             else activeNames.add(skill.name);
           }
+          // Registry-only names: the global entry owns a skill that also has a (possibly
+          // minimal) project override, so project entries for globally owned paths are the
+          // override, not a second skill, and are evaluated through the global entry above.
           for (const entry of [
             ...listRegistryEntries(updated.global),
-            ...listRegistryEntries(updated.project),
+            ...listRegistryEntries(updated.project).filter(
+              (candidate) => entryForPath(updated.global, candidate.path) === null,
+            ),
           ]) {
             if (activeNames.has(entry.name)) continue;
-            if (isInactive(entry)) inactiveNames.add(entry.name);
+            if (isInactive(entry, entry.path)) inactiveNames.add(entry.name);
           }
           for (const name of inactiveNames) {
             if (activeNames.has(name)) continue;
@@ -804,7 +821,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   registerWorkspaceCommands(host, { state: () => state });
-  registerSkillsCommand(host);
+  registerSkillsCommand(host, {
+    refresh: (cwd) => {
+      if (Array.isArray(lastLoadedSkills)) {
+        updateSkillRegistries({ cwd, loadedSkills: lastLoadedSkills });
+      }
+    },
+  });
   host.registerTool(candidateChangesToolDefinition({ state: () => state }));
 
   return {

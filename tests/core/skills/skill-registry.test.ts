@@ -24,6 +24,7 @@ import {
   projectRegistryFile,
   readRegistryText,
   SKILLS_FILE_ENV,
+  setProjectEnabledOverride,
   setSkillFlag,
   updateSkillRegistries,
   writeRegistryFile,
@@ -203,6 +204,44 @@ describe("listRegistryEntries / entryForPath / isSkillEnabled (S2, S4)", () => {
     expect(isSkillEnabled([null, undefined], "/a/SKILL.md")).toBe(true);
     expect(isSkillEnabled([], "/a/SKILL.md")).toBe(true);
     expect(isSkillEnabled([on, off], "/a/SKILL.md")).toBe(false);
+  });
+
+  it("isSkillEnabled lets a later document's boolean win: project override beats global (S5)", () => {
+    const off = { "/a/SKILL.md": { name: "a", path: "/a/SKILL.md", enabled: false } };
+    const on = { "/a/SKILL.md": { name: "a", path: "/a/SKILL.md", enabled: true } };
+    const nonBoolean = { "/a/SKILL.md": { name: "a", path: "/a/SKILL.md", enabled: "yes" } };
+    const noEntry = { "/b/SKILL.md": { name: "b", path: "/b/SKILL.md", enabled: false } };
+    expect(isSkillEnabled([off, on], "/a/SKILL.md")).toBe(true);
+    expect(isSkillEnabled([on, off], "/a/SKILL.md")).toBe(false);
+    expect(isSkillEnabled([off, {}], "/a/SKILL.md")).toBe(false);
+    expect(isSkillEnabled([off, noEntry], "/a/SKILL.md")).toBe(false);
+    expect(isSkillEnabled([off, nonBoolean], "/a/SKILL.md")).toBe(false);
+    expect(isSkillEnabled([on, nonBoolean], "/a/SKILL.md")).toBe(true);
+    expect(isSkillEnabled([null, on], "/a/SKILL.md")).toBe(true);
+    expect(isSkillEnabled([null, off], "/a/SKILL.md")).toBe(false);
+  });
+
+  it("manifestsOfRegistry uses effective enabled with hooks/available from the owning entry (S5)", () => {
+    const skillPath = "/ext/alpha/SKILL.md";
+    const globalEntry = {
+      name: "alpha",
+      enabled: true,
+      available: true,
+      path: skillPath,
+      hooks: {
+        enabled: true,
+        prompt: ["alpha phrase"],
+        pretool: { bash: ["alpha-cmd"] },
+        posttool: {},
+      },
+    };
+    const globalDoc = { [skillPath]: globalEntry };
+    const overrideOff = { [skillPath]: { name: "alpha", path: skillPath, enabled: false } };
+    const overrideOn = { [skillPath]: { name: "alpha", path: skillPath, enabled: true } };
+    const globalOff = { [skillPath]: { ...globalEntry, enabled: false } };
+    expect(manifestsOfRegistry([globalDoc, overrideOff]).alpha).toBeUndefined();
+    expect(manifestsOfRegistry([globalOff, overrideOn]).alpha?.prompt).toEqual(["alpha phrase"]);
+    expect(manifestsOfRegistry([globalOff, overrideOff]).alpha).toBeUndefined();
   });
 });
 
@@ -782,5 +821,139 @@ describe("setSkillFlag (S6)", () => {
     writeFileSync(invalid, "{bad");
     expect(setSkillFlag(invalid, skillPath, "enabled", false)).toBe(false);
     expect(readFileSync(invalid, "utf8")).toBe("{bad");
+  });
+});
+
+describe("project enabled override (S5)", () => {
+  it("preserves a minimal project override for a global skill untouched through updates", () => {
+    const { cwd, home, globalFile, projectFile } = updateFixture();
+    const skillPath = "/ext/loaded-one/SKILL.md";
+    const override = { name: "loaded-one", path: skillPath, enabled: false };
+    mkdirSync(path.dirname(projectFile), { recursive: true });
+    writeFileSync(projectFile, formatRegistry({ [skillPath]: override }));
+    const result = updateSkillRegistries({
+      cwd,
+      home,
+      globalFile,
+      projectFile,
+      legacyFile: null,
+      roots: { project: [], global: [] },
+      loadedSkills: [loadedSkill()],
+      manifests: {},
+    });
+    expect(result.project?.[skillPath]).toEqual(override);
+    expect(Object.keys(result.project?.[skillPath] as object).sort()).toEqual([
+      "enabled",
+      "name",
+      "path",
+    ]);
+    expect(result.global?.[skillPath]).toMatchObject({ enabled: true, available: true });
+    expect(JSON.parse(readFileSync(projectFile, "utf8"))).toEqual({ [skillPath]: override });
+
+    // Even with no loaded skills the override is not flipped to available:false.
+    const again = updateSkillRegistries({
+      cwd,
+      home,
+      globalFile,
+      projectFile,
+      legacyFile: null,
+      roots: { project: [], global: [] },
+      loadedSkills: [],
+      manifests: {},
+    });
+    expect(again.project?.[skillPath]).toEqual(override);
+  });
+
+  it("setProjectEnabledOverride creates a minimal entry in a missing file and never touches the global file", () => {
+    const dir = tempDir();
+    const projectFile = path.join(dir, "proj", "skills.json");
+    const globalFile = path.join(dir, "global.json");
+    writeFileSync(globalFile, '{"untouched":true}\n');
+    const skillPath = "/ext/loaded-one/SKILL.md";
+    expect(setProjectEnabledOverride(projectFile, skillPath, "loaded-one", false)).toBe(true);
+    expect(JSON.parse(readFileSync(projectFile, "utf8"))).toEqual({
+      [skillPath]: { name: "loaded-one", path: skillPath, enabled: false },
+    });
+    expect(readFileSync(globalFile, "utf8")).toBe('{"untouched":true}\n');
+    // Formatting is the registry format.
+    expect(readFileSync(projectFile, "utf8")).toBe(
+      formatRegistry(JSON.parse(readFileSync(projectFile, "utf8"))),
+    );
+  });
+
+  it("setProjectEnabledOverride updates an existing override preserving keys, without adding available/hooks", () => {
+    const dir = tempDir();
+    const projectFile = path.join(dir, "skills.json");
+    const skillPath = "/ext/loaded-one/SKILL.md";
+    writeFileSync(
+      projectFile,
+      formatRegistry({
+        [skillPath]: { name: "loaded-one", path: skillPath, enabled: false, note: "keep" },
+        "/other/SKILL.md": { name: "other", path: "/other/SKILL.md", enabled: true },
+      }),
+    );
+    expect(setProjectEnabledOverride(projectFile, skillPath, "loaded-one", true)).toBe(true);
+    const doc = JSON.parse(readFileSync(projectFile, "utf8"));
+    expect(doc[skillPath]).toEqual({
+      name: "loaded-one",
+      path: skillPath,
+      enabled: true,
+      note: "keep",
+    });
+    expect(doc["/other/SKILL.md"]).toEqual({
+      name: "other",
+      path: "/other/SKILL.md",
+      enabled: true,
+    });
+  });
+
+  it("setProjectEnabledOverride with null removes a minimal override but resets a full entry to enabled:true", () => {
+    const dir = tempDir();
+    const projectFile = path.join(dir, "skills.json");
+    const globalPath = "/ext/global-one/SKILL.md";
+    const projectPath = "/proj/proj-one/SKILL.md";
+    writeFileSync(
+      projectFile,
+      formatRegistry({
+        [globalPath]: { name: "global-one", path: globalPath, enabled: false },
+        [projectPath]: {
+          name: "proj-one",
+          path: projectPath,
+          enabled: false,
+          available: true,
+          hooks: { enabled: true, prompt: ["x"], pretool: {}, posttool: {} },
+        },
+      }),
+    );
+    expect(setProjectEnabledOverride(projectFile, globalPath, "global-one", null)).toBe(true);
+    let doc = JSON.parse(readFileSync(projectFile, "utf8"));
+    expect(doc[globalPath]).toBeUndefined();
+    expect(doc[projectPath]?.enabled).toBe(false);
+    expect(setProjectEnabledOverride(projectFile, projectPath, "proj-one", null)).toBe(true);
+    doc = JSON.parse(readFileSync(projectFile, "utf8"));
+    expect(doc[projectPath]).toMatchObject({ enabled: true, available: true });
+    expect(doc[projectPath]?.hooks).toEqual({
+      enabled: true,
+      prompt: ["x"],
+      pretool: {},
+      posttool: {},
+    });
+    // Removing an absent override is a refusal without writes.
+    const before = readFileSync(projectFile, "utf8");
+    expect(setProjectEnabledOverride(projectFile, globalPath, "global-one", null)).toBe(false);
+    expect(readFileSync(projectFile, "utf8")).toBe(before);
+  });
+
+  it("setProjectEnabledOverride leaves an invalid file byte-untouched and refuses nameless creation", () => {
+    const dir = tempDir();
+    const invalid = path.join(dir, "invalid.json");
+    writeFileSync(invalid, "{bad");
+    expect(setProjectEnabledOverride(invalid, "/ext/a/SKILL.md", "a", false)).toBe(false);
+    expect(readFileSync(invalid, "utf8")).toBe("{bad");
+    const missing = path.join(dir, "missing.json");
+    expect(setProjectEnabledOverride(missing, "/ext/a/SKILL.md", "", false)).toBe(false);
+    expect(existsSync(missing)).toBe(false);
+    expect(setProjectEnabledOverride(missing, "/ext/a/SKILL.md", "a", null)).toBe(false);
+    expect(existsSync(missing)).toBe(false);
   });
 });

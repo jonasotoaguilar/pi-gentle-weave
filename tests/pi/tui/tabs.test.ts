@@ -153,7 +153,7 @@ describe("panel legend follows the selected row (S7)", () => {
 
   it("offers on a live workspace only what it can do, plus the few general keys", () => {
     const text = legend(harness({ data: data() }));
-    for (const key of ["[↵] files", "[A] all projects"]) {
+    for (const key of ["[enter] files", "[a] all projects"]) {
       expect(text).toContain(key);
     }
     // Conversations are started with /new, not from the panel.
@@ -162,18 +162,18 @@ describe("panel legend follows the selected row (S7)", () => {
       expect(text).toContain(key);
     }
     // Suspend and archive left the panel: a worktree ends when its work is merged.
-    expect(text).not.toContain("[S] suspend");
-    expect(text).not.toContain("[D] archive");
-    expect(text).toContain("[F] filter: active");
+    expect(text).not.toContain("[s] suspend");
+    expect(text).not.toContain("[d] archive");
+    expect(text).toContain("[f] filter: active");
     expect(text).not.toContain("externals");
   });
 
   it("says what A does next: all projects, then this project only", async () => {
     const view = harness({ data: data() });
-    expect(legend(view)).toContain("[A] all projects");
+    expect(legend(view)).toContain("[a] all projects");
     view.input("a");
     await view.settle();
-    expect(legend(view)).toContain("[A] this project");
+    expect(legend(view)).toContain("[a] this project");
   });
 
   it("stays short: at most eight key hints in the whole legend", () => {
