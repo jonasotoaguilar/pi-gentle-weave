@@ -1,21 +1,38 @@
 /**
- * The `/skills` panel (T3, S9, S10): a boxed card over the available skills of
- * both scopes, with a read-only detail view and toggles for the whole skill
- * (`enabled`, S4) and only its hooks (`hooks.enabled`, S6).
+ * The `/skills` panel (skills-panel-redesign T2, S1/S2/S4): a bottom section in
+ * Pi's input slot over the available skills of both scopes, with a read-only
+ * detail view and toggles for the whole skill (`enabled`) and only its hooks
+ * (`hooks.enabled`).
+ *
+ * The frame follows the `/image-generation` picker view: a rounded top rule
+ * carrying the title on the left and `esc` on the right, dense body rows
+ * between side borders, the focused row on the highlight band with the `▸`
+ * glyph, scroll counts when the list overflows the row budget, and the key
+ * legend on the last content row above the bottom rule. Every token is painted
+ * through the theme roles in `lib/shared/tui-paint.ts` — no colour or escape
+ * sequence is named here.
  *
  * The panel is pure-ish: entries, their loader, the theme, the TUI helpers and
  * the render/close callbacks are injected, and the only disk write it can make
  * is `setSkillFlag` on the registry file of the entry's own scope. `available`
- * is automatic (S5): no key here can change it, and the list only ever shows
+ * is automatic: no key here can change it, and the list only ever shows
  * entries where it is `true`. Rendering is paint-last — plain text is measured,
- * clipped and padded first, then painted through the card/paint helpers — and
- * never throws, whatever a malformed entry or a hostile theme does.
+ * clipped and padded first, then painted — and never throws, whatever a
+ * malformed entry or a hostile theme does.
  */
 
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: sanitizes terminal escape and control characters from registry text
 
-import { CARD_TONE, cardBottom, cardInnerWidth, cardLine, cardTop } from "../cards/shell-card.ts";
-import { highlight, label, legendRow, paint, value } from "../shared/tui-paint.ts";
+import {
+  count,
+  highlight,
+  key,
+  label,
+  legendRow,
+  paint,
+  title,
+  value,
+} from "../shared/tui-paint.ts";
 import { measure, scrollWindow } from "../shared/view-layout.ts";
 import { type SkillRegistryEntry, type SkillScope, setSkillFlag } from "./skill-registry.ts";
 
@@ -64,21 +81,19 @@ export interface SkillsPanelComponent {
 }
 
 const TITLE = "Skills";
-const LIST_SUBTITLE = "Available skills";
 const EMPTY_TEXT = "No available skills.";
-// The tone every informational card uses; its frame role is the theme's plain `border`.
-const TONE = CARD_TONE.INFO;
 const FRAME_ROLE = "border";
 const FRAME_SIDE = "│";
-// Rows the card spends on chrome: top rule, one blank row, footer legend, bottom rule.
-const CHROME_ROWS = 4;
-const MIN_CARD_HEIGHT = CHROME_ROWS + 2;
-const MIN_WIDTH = 20;
-// The detail view stacks every configured hook rule, so the card may grow
-// taller than the files scope step's budget.
-const MAX_CARD_HEIGHT = 36;
+// The shortest frame worth drawing, matching the picker view's minimum width.
+const MIN_WIDTH = 24;
+// Chrome rows: top rule, legend row, bottom rule — plus at least one body row.
+const CHROME_ROWS = 3;
+const MIN_PANEL_ROWS = CHROME_ROWS + 1;
+// The detail view stacks every configured hook rule, so the panel may grow
+// taller than the command's own cap when a caller hands it more rows.
+const MAX_PANEL_ROWS = 36;
 const DEFAULT_ROWS = 24;
-// Fixed tool order for the read-only hook listing (S10).
+// Fixed tool order for the read-only hook listing.
 const TOOLS = ["bash", "read", "write", "edit"] as const;
 
 const LIST_FOOTER = Object.freeze([
@@ -91,6 +106,7 @@ const DETAIL_FOOTER = Object.freeze([
   { key: "h", text: "h toggle hooks", short: "h hooks", priority: 90 },
   { key: "esc", text: "esc back", short: "esc", priority: 80 },
 ]);
+const SCROLL_FOOTER_ENTRY = { key: "↑↓", text: "↑↓ scroll", short: "↑↓", priority: 70 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -134,7 +150,7 @@ export function sortScopedSkills(
   }
 }
 
-/** Only the entries Pi currently loads (`available === true`, S5/S9), in list order. */
+/** Only the entries Pi currently loads (`available === true`), in list order. */
 export function availableScopedSkills(
   entries: readonly ScopedSkillEntry[] | null | undefined,
 ): ScopedSkillEntry[] {
@@ -233,6 +249,12 @@ function onOff(value: boolean): string {
   return value ? "on" : "off";
 }
 
+/** One plain-text stretch of a body row and the theme role that paints it. */
+interface RowSegment {
+  text: string;
+  role: "value" | "label" | "count" | "error";
+}
+
 /** Mount the `/skills` panel. See the module header for the contract it keeps. */
 export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanelComponent {
   const opts: SkillsPanelOptions = options !== null && typeof options === "object" ? options : {};
@@ -254,15 +276,14 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   let view: "list" | "detail" = "list";
   let detail: ScopedSkillEntry | null = null;
   let detailOffset = 0;
-  let lastBodyRows = 10;
+  let lastHooksRows = 0;
   let status: { text: string; kind: "info" | "error" } | null = null;
   let completed = false;
   let disposed = false;
 
-  // The measurement seam the card substrate takes: the same injected helpers the
-  // rows are measured with, so a paint and a clip can never disagree.
+  // Plain-text truncation through the injected helpers, falling back to a
+  // codepoint slice: measuring and clipping always agree before anything paints.
   const metrics = {
-    visibleWidth: (text: string) => measure(helpers, text),
     truncateToWidth(text: string, width: number, ellipsis?: string) {
       try {
         if (typeof helpers.truncateToWidth === "function") {
@@ -276,21 +297,6 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       return chars.length > width
         ? `${chars.slice(0, Math.max(0, width - 1)).join("")}${ellipsis === undefined ? "" : ellipsis}`
         : String(text);
-    },
-    wrapTextWithAnsi(text: string, width: number) {
-      try {
-        if (typeof helpers.wrapTextWithAnsi === "function") {
-          const rows = helpers.wrapTextWithAnsi(text, width);
-          if (Array.isArray(rows)) return rows;
-        }
-      } catch {
-        // Fall through to the plain codepoint split.
-      }
-      const chars = [...String(text)];
-      const rows: string[] = [];
-      for (let at = 0; at < chars.length; at += Math.max(1, width))
-        rows.push(chars.slice(at, at + Math.max(1, width)).join(""));
-      return rows.length > 0 ? rows : [""];
     },
   };
 
@@ -332,7 +338,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     }
   }
 
-  function cardHeight(): number {
+  function availableRowsValue(): number {
     let available: unknown = rowsAvailable;
     if (typeof available === "function") {
       try {
@@ -343,7 +349,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     }
     const value = Number(available);
     if (!Number.isFinite(value) || value <= 0) return DEFAULT_ROWS;
-    return Math.max(0, Math.min(MAX_CARD_HEIGHT, Math.floor(value)));
+    return Math.max(0, Math.min(MAX_PANEL_ROWS, Math.floor(value)));
   }
 
   function clipPlain(text: string, room: number): string {
@@ -357,154 +363,291 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     return text + " ".repeat(Math.max(0, width - measure(helpers, text)));
   }
 
-  // One row of the card's body, framed with the same chrome `cardLine` draws.
+  // The picker-view frame: `╭─ <title> ─── esc ─╮` on top, side borders on every
+  // body row, and a plain `╰───╯` rule at the bottom (S2).
+  function frameTop(width: number, titleText: string): string {
+    const shown = clipPlain(titleText, Math.max(1, width - 11));
+    const left = `${paint(theme, FRAME_ROLE, "╭─")} ${title(theme, shown)} `;
+    const right = ` ${key(theme, "esc")} ${paint(theme, FRAME_ROLE, "─╮")}`;
+    const fill = Math.max(0, width - measure(helpers, left) - measure(helpers, right));
+    return `${left}${paint(theme, FRAME_ROLE, "─".repeat(fill))}${right}`;
+  }
+
+  function frameBottom(width: number): string {
+    return paint(theme, FRAME_ROLE, `╰${"─".repeat(Math.max(0, width - 2))}╯`);
+  }
+
   function frameRow(paintedContent: string): string {
     const side = paint(theme, FRAME_ROLE, FRAME_SIDE);
     return `${side} ${paintedContent} ${side}`;
   }
 
-  function plainRow(text: string, inner: number): string {
-    return frameRow(value(theme, padPlain(clipPlain(text, inner), inner)));
-  }
-
-  function listRowPlain(scoped: ScopedSkillEntry, isFocused: boolean): string {
-    const entry = scoped.entry;
-    const hooks = safeHooks(entry);
-    const flags = `${entry.enabled === false ? " disabled" : ""}${hooks.enabled === false ? " hooks off" : ""}`;
-    return `${isFocused ? "▸ " : "  "}${textOf(entry.name)} [${scoped.scope}]${flags}`;
-  }
-
-  function listBody(width: number, inner: number, bodyRows: number): string[] {
-    const lines: string[] = [];
-    if (entries.length === 0) {
-      if (bodyRows > 0) {
-        lines.push(frameRow(label(theme, padPlain(clipPlain(EMPTY_TEXT, inner), inner))));
-      }
-    } else if (bodyRows > 0) {
-      const focusedIndex = clampedSelected();
-      const costs = entries.map(() => 1);
-      let window = scrollWindow(costs, { budget: bodyRows, index: focusedIndex });
-      // Indicators cost two rows; reserve them only when there is something to
-      // point at and enough body left for them to be honest.
-      if ((window.above || window.below) && bodyRows >= 4) {
-        window = scrollWindow(costs, { budget: bodyRows - 2, index: focusedIndex });
-      }
-      if (window.above && lines.length < bodyRows) {
-        lines.push(cardLine(`  ↑ ${window.start} more`, TONE, theme, width, metrics, "muted"));
-      }
-      for (let index = window.start; index < window.end; index += 1) {
-        const scoped = entries[index] as ScopedSkillEntry;
-        const isFocused = index === focusedIndex;
-        const plain = padPlain(clipPlain(listRowPlain(scoped, isFocused), inner), inner);
-        lines.push(
-          isFocused ? frameRow(highlight(theme, plain, true)) : frameRow(value(theme, plain)),
-        );
-      }
-      if (window.below && lines.length < bodyRows) {
-        lines.push(
-          cardLine(`  ↓ ${entries.length - window.end} more`, TONE, theme, width, metrics, "muted"),
-        );
+  // Clip plain segments to the inner width first (paint-last): the segment that
+  // crosses the edge loses its tail to the ellipsis, later segments drop.
+  function clipSegments(segments: readonly RowSegment[], inner: number): RowSegment[] {
+    const kept: RowSegment[] = [];
+    let room = Math.max(0, inner);
+    for (const segment of segments) {
+      if (room <= 0) break;
+      const text = sanitize(segment.text);
+      if (text === "") continue;
+      const size = measure(helpers, text);
+      if (size <= room) {
+        kept.push({ text, role: segment.role });
+        room -= size;
+      } else {
+        kept.push({ text: metrics.truncateToWidth(text, room, "…"), role: segment.role });
+        room = 0;
       }
     }
-    while (lines.length < bodyRows) lines.push(cardLine("", TONE, theme, width, metrics));
-    return lines.slice(0, bodyRows);
+    return kept;
   }
 
-  function detailLines(scoped: ScopedSkillEntry): string[] {
+  function paintSegment(segment: RowSegment): string {
+    switch (segment.role) {
+      case "label":
+        return label(theme, segment.text);
+      case "count":
+        return count(theme, segment.text);
+      case "error":
+        return paint(theme, "error", segment.text);
+      default:
+        return value(theme, segment.text);
+    }
+  }
+
+  // One framed body row: plain text measured, clipped and padded to the inner
+  // width, then painted — the focused row whole on the highlight band (S2).
+  function composedRow(segments: readonly RowSegment[], inner: number, isFocused = false): string {
+    const kept = clipSegments(segments, inner);
+    if (isFocused) {
+      const plain = padPlain(kept.map((segment) => segment.text).join(""), inner);
+      return frameRow(highlight(theme, plain, true));
+    }
+    const used = kept.reduce((total, segment) => total + measure(helpers, segment.text), 0);
+    const painted = kept.map(paintSegment).join("");
+    return frameRow(`${painted}${" ".repeat(Math.max(0, inner - used))}`);
+  }
+
+  function listRow(scoped: ScopedSkillEntry, isFocused: boolean, inner: number): string {
     const entry = scoped.entry;
     const hooks = safeHooks(entry);
-    const lines: string[] = [
-      `${textOf(entry.name)} [${scoped.scope}]`,
-      `path: ${textOf(entry.path)}`,
-      `enabled: ${onOff(entry.enabled !== false)}`,
-      `hooks.enabled: ${onOff(hooks.enabled)}`,
-      `available: ${entry.available === true ? "true" : "false"} (automatic, read-only)`,
-      "",
-      "prompt:",
+    const segments: RowSegment[] = [
+      { text: isFocused ? "▸ " : "  ", role: "value" },
+      { text: textOf(entry.name), role: "value" },
+      { text: ` ${scoped.scope}`, role: "label" },
     ];
+    if (entry.enabled === false) segments.push({ text: " disabled", role: "count" });
+    if (hooks.enabled === false) segments.push({ text: " hooks off", role: "count" });
+    return composedRow(segments, inner, isFocused);
+  }
+
+  function listBody(inner: number, bodyBudget: number): string[] {
+    if (entries.length === 0) {
+      return [composedRow([{ text: EMPTY_TEXT, role: "label" }], inner)];
+    }
+    const focusedIndex = clampedSelected();
+    const costs = entries.map(() => 1);
+    // Reserve a row for each scroll hint the window needs, iterating like the
+    // picker view so the focused row always stays inside the visible window.
+    const reserveHints = bodyBudget >= 3;
+    let visible = Math.min(entries.length, Math.max(1, bodyBudget));
+    let window = scrollWindow(costs, { budget: visible, index: focusedIndex });
+    for (let step = 0; step < 4; step += 1) {
+      const hints =
+        reserveHints && bodyBudget >= 3
+          ? (window.start > 0 ? 1 : 0) + (window.end < entries.length ? 1 : 0)
+          : 0;
+      const next = Math.max(1, Math.min(entries.length, bodyBudget - hints));
+      if (next === visible) break;
+      visible = next;
+      window = scrollWindow(costs, { budget: visible, index: focusedIndex });
+    }
+    const rows: string[] = [];
+    if (reserveHints && window.start > 0 && rows.length < bodyBudget) {
+      rows.push(composedRow([{ text: `↑ ${window.start} more`, role: "count" }], inner));
+    }
+    for (let index = window.start; index < window.end && rows.length < bodyBudget; index += 1) {
+      const scoped = entries[index] as ScopedSkillEntry;
+      rows.push(listRow(scoped, index === focusedIndex, inner));
+    }
+    if (reserveHints && window.end < entries.length && rows.length < bodyBudget) {
+      rows.push(
+        composedRow([{ text: `↓ ${entries.length - window.end} more`, role: "count" }], inner),
+      );
+    }
+    return rows;
+  }
+
+  function detailHeaderRows(scoped: ScopedSkillEntry, inner: number): string[] {
+    const entry = scoped.entry;
+    const hooks = safeHooks(entry);
+    const enabled = entry.enabled !== false;
+    return [
+      composedRow(
+        [
+          { text: "scope: ", role: "label" },
+          { text: scoped.scope, role: "value" },
+        ],
+        inner,
+      ),
+      composedRow(
+        [
+          { text: "status: ", role: "label" },
+          {
+            text: `${enabled ? "enabled" : "disabled"} · hooks ${onOff(hooks.enabled)}`,
+            role: "value",
+          },
+        ],
+        inner,
+      ),
+      composedRow(
+        [
+          { text: "available: ", role: "label" },
+          {
+            text: `${entry.available === true ? "yes" : "no"} (automatic, read-only)`,
+            role: "value",
+          },
+        ],
+        inner,
+      ),
+      composedRow(
+        [
+          { text: "path: ", role: "label" },
+          { text: textOf(entry.path), role: "value" },
+        ],
+        inner,
+      ),
+    ];
+  }
+
+  function detailHookSegments(scoped: ScopedSkillEntry): RowSegment[][] {
+    const hooks = safeHooks(scoped.entry);
+    const rows: RowSegment[][] = [[{ text: "prompt:", role: "label" }]];
     if (hooks.prompt.length === 0) {
-      lines.push("  (none)");
+      rows.push([{ text: "  (none)", role: "count" }]);
     } else {
-      for (const rule of hooks.prompt) lines.push(`  - ${rule}`);
+      for (const rule of hooks.prompt) rows.push([{ text: `  - ${rule}`, role: "value" }]);
     }
     for (const phase of ["pretool", "posttool"] as const) {
-      lines.push(`${phase}:`);
+      rows.push([{ text: `${phase}:`, role: "label" }]);
       for (const tool of TOOLS) {
         const rules = hooks[phase][tool] ?? [];
         if (rules.length === 0) {
-          lines.push(`  ${tool}: (none)`);
+          rows.push([
+            { text: `  ${tool}: `, role: "label" },
+            { text: "(none)", role: "count" },
+          ]);
         } else {
-          lines.push(`  ${tool}:`);
-          for (const rule of rules) lines.push(`    - ${rule}`);
+          rows.push([{ text: `  ${tool}:`, role: "label" }]);
+          for (const rule of rules) rows.push([{ text: `    - ${rule}`, role: "value" }]);
         }
       }
     }
-    return lines;
+    return rows;
   }
 
-  function detailBody(inner: number, bodyRows: number): string[] {
+  function detailBody(inner: number, bodyBudget: number): { rows: string[]; scrollable: boolean } {
     const current = detail ?? focused();
-    const all = current === null ? [] : detailLines(current);
-    const maxStart = Math.max(0, all.length - bodyRows);
-    if (detailOffset > maxStart) detailOffset = maxStart;
-    if (detailOffset < 0) detailOffset = 0;
-    const lines = all
-      .slice(detailOffset, detailOffset + bodyRows)
-      .map((line) => plainRow(line, inner));
-    return lines;
+    lastHooksRows = 0;
+    if (current === null) return { rows: [], scrollable: false };
+    const header = detailHeaderRows(current, inner);
+    if (bodyBudget <= header.length) {
+      return { rows: header.slice(0, Math.max(0, bodyBudget)), scrollable: false };
+    }
+    const hooksBudget = bodyBudget - header.length;
+    const hooks = detailHookSegments(current);
+    const reserveHints = hooksBudget >= 3;
+    let visible = Math.min(hooks.length, Math.max(1, hooksBudget));
+    let offset = Math.max(0, Math.min(detailOffset, Math.max(0, hooks.length - visible)));
+    for (let step = 0; step < 4; step += 1) {
+      const hints =
+        reserveHints && hooksBudget >= 3
+          ? (offset > 0 ? 1 : 0) + (offset + visible < hooks.length ? 1 : 0)
+          : 0;
+      const next = Math.max(1, Math.min(hooks.length, hooksBudget - hints));
+      if (next === visible) break;
+      visible = next;
+      offset = Math.max(0, Math.min(detailOffset, Math.max(0, hooks.length - visible)));
+    }
+    detailOffset = offset;
+    lastHooksRows = visible;
+    const rows: string[] = [...header];
+    if (reserveHints && offset > 0) {
+      rows.push(composedRow([{ text: `↑ ${offset} more`, role: "count" }], inner));
+    }
+    for (const segments of hooks.slice(offset, offset + visible)) {
+      rows.push(composedRow(segments, inner));
+    }
+    if (reserveHints && offset + visible < hooks.length) {
+      rows.push(
+        composedRow(
+          [{ text: `↓ ${hooks.length - (offset + visible)} more`, role: "count" }],
+          inner,
+        ),
+      );
+    }
+    return { rows, scrollable: hooks.length > hooksBudget };
   }
 
-  function footerRow(inner: number): string {
-    const legend = legendRow(
-      theme,
-      view === "detail" ? DETAIL_FOOTER : LIST_FOOTER,
-      inner,
-      (text: string) => measure(helpers, text),
-    );
-    return frameRow(padPlain(legend, inner));
+  function legendFrame(
+    inner: number,
+    entriesFooter: readonly {
+      key: string;
+      text: string;
+      short: string;
+      priority: number;
+    }[],
+  ): string {
+    const legend = legendRow(theme, entriesFooter, inner, (text: string) => measure(helpers, text));
+    const padding = Math.max(0, inner - measure(helpers, legend));
+    return frameRow(`${legend}${" ".repeat(padding)}`);
   }
 
   function renderInner(width: number): string[] {
     const w = Number.isFinite(Number(width)) ? Math.floor(Number(width)) : 0;
     if (w <= 0) return [];
-    const height = cardHeight();
-    if (height <= 0) return [];
-    if (w < MIN_WIDTH || height < MIN_CARD_HEIGHT) {
+    const available = availableRowsValue();
+    if (w < MIN_WIDTH || available < MIN_PANEL_ROWS) {
       return [padPlain(clipPlain(`${TITLE} — enlarge the terminal`, w), w)];
     }
-    const inner = cardInnerWidth(w);
-    const bodyRows = Math.max(0, height - CHROME_ROWS - (status === null ? 0 : 1));
-    lastBodyRows = Math.max(1, bodyRows);
-    const body =
+    const inner = Math.max(1, w - 4);
+    const bodyBudget = available - CHROME_ROWS - (status === null ? 0 : 1);
+    if (bodyBudget < 1) {
+      return [padPlain(clipPlain(`${TITLE} — enlarge the terminal`, w), w)];
+    }
+    let body: string[];
+    let detailScrollable = false;
+    if (view === "detail") {
+      const result = detailBody(inner, bodyBudget);
+      body = result.rows;
+      detailScrollable = result.scrollable;
+    } else {
+      body = listBody(inner, bodyBudget);
+    }
+    const titleText =
       view === "detail"
-        ? (() => {
-            const rows = detailBody(inner, bodyRows);
-            while (rows.length < bodyRows) rows.push(cardLine("", TONE, theme, w, metrics));
-            return rows.slice(0, bodyRows);
-          })()
-        : listBody(w, inner, bodyRows);
-    const subtitle =
+        ? `${TITLE} · ${sanitize(textOf((detail ?? focused())?.entry.name ?? TITLE))}`
+        : TITLE;
+    const footer =
       view === "detail"
-        ? sanitize(textOf((detail ?? focused())?.entry.name ?? TITLE))
-        : LIST_SUBTITLE;
+        ? detailScrollable
+          ? [SCROLL_FOOTER_ENTRY, ...DETAIL_FOOTER]
+          : DETAIL_FOOTER
+        : LIST_FOOTER;
     return [
-      cardTop({ title: TITLE, subtitle, tone: TONE }, theme, w, undefined, metrics),
-      cardLine("", TONE, theme, w, metrics),
+      frameTop(w, titleText),
       ...body,
       ...(status === null
         ? []
         : [
-            cardLine(
-              sanitize(status.text),
-              TONE,
-              theme,
-              w,
-              metrics,
-              status.kind === "error" ? "error" : "muted",
+            composedRow(
+              [{ text: sanitize(status.text), role: status.kind === "error" ? "error" : "count" }],
+              inner,
             ),
           ]),
-      footerRow(inner),
-      cardBottom(TONE, theme, w, undefined, metrics),
+      legendFrame(inner, footer),
+      frameBottom(w),
     ];
   }
 
@@ -550,9 +693,9 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
 
   function scrollDetail(delta: number): boolean {
     const current = detail ?? focused();
-    if (current === null) return false;
-    const total = detailLines(current).length;
-    const maxStart = Math.max(0, total - lastBodyRows);
+    if (current === null || lastHooksRows <= 0) return false;
+    const total = detailHookSegments(current).length;
+    const maxStart = Math.max(0, total - lastHooksRows);
     const next = Math.max(0, Math.min(maxStart, detailOffset + delta));
     if (next === detailOffset) return false;
     detailOffset = next;
@@ -566,7 +709,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     try {
       onClose?.();
     } catch {
-      // A settled overlay is not a failed panel.
+      // A settled panel is not a failed panel.
     }
   }
 
@@ -602,7 +745,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     if (!ok) {
       const base = sanitize(current.file).split(/[\\/]/).pop() ?? "registry";
       status = {
-        text: `Could not update ${base}; ${flag === "enabled" ? "enabled" : "hooks.enabled"} unchanged`,
+        text: `could not update ${base}; ${flag === "enabled" ? "enabled" : "hooks.enabled"} unchanged`,
         kind: "error",
       };
       repaint();
@@ -651,7 +794,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
           return;
         }
         // The toggles: space/e flips the whole skill, h/t only its hooks.
-        // No key anywhere mutates `available` (S5) or edits hook rules (S10).
+        // No key anywhere mutates `available` or edits hook rules.
         if (data === " " || data === "e" || keyMatches(data, ["space"])) {
           toggle("enabled");
           return;

@@ -120,6 +120,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let state: RuntimeState | null = null;
   let triggerSession: TriggerSession | null = null;
   let commitReminderFired = false;
+  // The last host-loaded skill list `before_agent_start` observed, so `/skills`
+  // can refresh both registries from it before loading (skills-panel-redesign S4).
+  let lastLoadedSkills: unknown = null;
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
@@ -222,6 +225,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state = null;
     triggerSession = null;
     commitReminderFired = false;
+    lastLoadedSkills = null;
     if (closing.repository !== null) {
       releaseMergeCycle(closing.repository.primaryPath, closing.sessionId);
     }
@@ -381,6 +385,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (triggerSession !== null && !isChildSession()) {
         const rawSkills = event.systemPromptOptions?.skills;
         if (Array.isArray(rawSkills)) {
+          // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
+          lastLoadedSkills = rawSkills;
           const skills = rawSkills as SkillEntry[];
           // (S1, S3, S5) Refresh both registries on every host-supplied list — even an empty
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
@@ -804,7 +810,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   registerWorkspaceCommands(host, { state: () => state });
-  registerSkillsCommand(host);
+  registerSkillsCommand(host, {
+    refresh: (cwd) => {
+      if (Array.isArray(lastLoadedSkills)) {
+        updateSkillRegistries({ cwd, loadedSkills: lastLoadedSkills });
+      }
+    },
+  });
   host.registerTool(candidateChangesToolDefinition({ state: () => state }));
 
   return {
