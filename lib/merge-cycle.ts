@@ -26,7 +26,12 @@ import { canonicalPath } from "./lifecycle/env.ts";
 import { defaultGitOps } from "./lifecycle/gitops.ts";
 import { removeWorkspace } from "./lifecycle/removal.ts";
 import { collectWorkState } from "./lifecycle/workstate.ts";
-import { workspaceFinished } from "./odd/index.ts";
+import {
+  oddCommitShas,
+  type ParsedOddTaskFile,
+  progressAllTasksDone,
+  readWorkspaceOdd,
+} from "./odd/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -177,8 +182,13 @@ async function runMergeCycle(
     } catch {
       return null;
     }
-    if (!(await workspaceFinished(workspace, { repositoryPath: primary }))) return null;
-    if (!(await worktreeInLocalMain(workspace.path, localMainRef, primary))) return null;
+    const parsed = await readWorkspaceOdd(workspace, { repositoryPath: primary });
+    if (parsed === null || !progressAllTasksDone(parsed.progress)) return null;
+    const merged =
+      (await branchCommitsInLocalMain(workspace.branch, localMainRef, primary)) ||
+      (await listedCommitsInLocalMain(parsed, localMainRef, primary)) ||
+      (await worktreeInLocalMain(workspace.path, localMainRef, primary));
+    if (!merged) return null;
     return workspace;
   });
 
@@ -242,6 +252,42 @@ async function agentStatusIsLive(
     if (entry.pid === null || isProcessAlive(entry.pid)) return true;
   }
   return false;
+}
+
+/**
+ * Whether every commit of the workspace's branch is already reachable from local main. This is
+ * the branch-commit comparison the auto-close uses when the branch still exists.
+ */
+async function branchCommitsInLocalMain(
+  branch: string | null,
+  localMainRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  if (branch === null || branch.trim() === "") return false;
+  const result = await runGit(primaryPath, ["rev-list", branch, "--not", localMainRef], {
+    allowFailure: true,
+  });
+  return result.code === 0 && result.stdout.trim() === "";
+}
+
+/**
+ * Whether every commit SHA recorded in the ODD task rows is an ancestor of local main. Foreign or
+ * unresolvable hashes simply fail this proof; the branch/HEAD checks still decide.
+ */
+async function listedCommitsInLocalMain(
+  parsed: ParsedOddTaskFile,
+  localMainRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  const shas = oddCommitShas(parsed.tasks);
+  if (shas.length === 0) return false;
+  for (const sha of shas) {
+    const ancestor = await runGit(primaryPath, ["merge-base", "--is-ancestor", sha, localMainRef], {
+      allowFailure: true,
+    });
+    if (ancestor.code !== 0) return false;
+  }
+  return true;
 }
 
 /**

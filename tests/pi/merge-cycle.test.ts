@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { createChildWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { maybeRunMergeCycle, releaseMergeCycle } from "../../lib/merge-cycle.ts";
+import { workspaceTags } from "../../lib/odd/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
@@ -72,6 +73,33 @@ async function associateOdd(workspace: WorkspaceRecord, statuses: readonly strin
 async function completedWork(): Promise<WorkspaceRecord> {
   const workspace = await createRootWorkspace(fixture.context());
   await associateOdd(workspace, ["done", "done"]);
+  await workOn(workspace.path);
+  return workspace;
+}
+
+function bulletOddMarkdown(taskLines: readonly string[]): string {
+  return [
+    "# Feature",
+    "",
+    "## Specs",
+    "",
+    "- **S1** — something",
+    "",
+    "## Tasks",
+    "",
+    ...taskLines.map((line, index) => `- T${index + 1} [x] S1 — work ${index + 1}. ${line}`),
+    "",
+  ].join("\n");
+}
+
+async function workspaceWithBulletOdd(taskLines: readonly string[]): Promise<WorkspaceRecord> {
+  const workspace = await createRootWorkspace(fixture.context());
+  fixture.registry.workspaces.setOdd(workspace.id, {
+    primaryOdd: { path: ODD_PATH, aliases: [] },
+    activeOdd: ODD_PATH,
+  });
+  await writeFileAt(workspace.path, ODD_PATH, bulletOddMarkdown(taskLines));
+  await commitAll(workspace.path, "record ODD progress");
   await workOn(workspace.path);
   return workspace;
 }
@@ -272,6 +300,61 @@ describe("merge cycle", () => {
     expect(outcome?.removed).toEqual([]);
     expect(existsSync(workspace.path)).toBe(true);
     expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(headBefore);
+  });
+
+  it("auto-closes a finished current-format ODD whose branch is merged and tags it close", async () => {
+    const workspace = await workspaceWithBulletOdd([
+      "Route: inline. Commit: `abc1234`",
+      "Route: inline. Commit: `def5678`",
+    ]);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    const record = fixture.registry.workspaces.get(workspace.id);
+    expect(record?.closed).toBe(true);
+    const tags = await workspaceTags(record ?? workspace, { repositoryPath: fixture.repo });
+    expect(tags.close).toBe(true);
+    expect(tags.finished).toBe(true);
+    expect(tags.tags).toEqual(["close", "finished"]);
+  });
+
+  it("does not auto-close a checked task without a commit SHA even when its branch is merged", async () => {
+    const workspace = await workspaceWithBulletOdd(["Route: inline. Commit: pending"]);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    const tags = await workspaceTags(fixture.registry.workspaces.get(workspace.id) ?? workspace, {
+      repositoryPath: fixture.repo,
+    });
+    expect(tags.finished).toBe(false);
+  });
+
+  it("keeps a finished commit-hash ODD open until its commits and branch are merged in local main", async () => {
+    const workspace = await workspaceWithBulletOdd([
+      "Route: inline. Commit: `abc1234`",
+      "Route: inline. Commit: `def5678`",
+    ]);
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    const record = fixture.registry.workspaces.get(workspace.id) ?? workspace;
+    expect((await workspaceTags(record)).finished).toBe(true);
+    expect((await workspaceTags(record)).close).toBe(false);
+  });
+
+  it("auto-closes a squash-merged current-format ODD by content equivalence", async () => {
+    const workspace = await workspaceWithBulletOdd(["Route: inline. Commit: `abc1234`"]);
+    await git(fixture.repo, ["merge", "--squash", workspace.branch ?? ""]);
+    await commitAll(fixture.repo, "squash merge");
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
   });
 
   it("forces a fetch and merge cycle at session start and after a bash merge tool result", async () => {
