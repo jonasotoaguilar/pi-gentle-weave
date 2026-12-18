@@ -15,9 +15,9 @@ S8: "y saber si es un worktree igual es facil porque tiene un .git" — `.git` d
 
 ## Tasks
 
-- T1 S1-S5: Add branch-state module (HEAD reader, cached principal branch, facts) with RED-first tests — commit
-- T2 S1-S6: Wire detector into extension guard, delegation, reconcile and loader; add branch-switch regression tests — commit
-- T3 S1-S6: Update docs, measure latency, run checks and independent verification — commit
+- T1 S1-S5: Add branch-state module (HEAD reader, cached principal branch, facts) with RED-first tests — commit a216f76
+- T2 S1-S6: Wire detector into extension guard, delegation, reconcile and loader; add branch-switch regression tests — commit d13703b
+- T3 S1-S6: Update docs, measure latency, run checks and independent verification — pending commit
 
 ## Log
 
@@ -25,4 +25,5 @@ L1: "estos para el detector lo mejor seria leer .git/HEAD no? y en base a eso ve
 L2: "bien, adelante con las mejoras"
 L4: "igual es sencillo porque lo hace siempre en checkout principal si la sesion es ahi, si la sesion es en un worktree ese detector y hooks nunca se activan de hecho"
 L5: "y saber si es un worktree igual es facil porque tiene un .git"
+L6: Measured: old branch probe via git 2.31 ms/call → new warm primaryBranchFacts 0.0048 ms/call (~480x faster); readHeadBranch 0.0031 ms/call. Full suite 1414 tests pass.
 L3: "igual lo haria como detector aparte, porque tanto este como otros se basan en la rama, no seria mejor hacer un detector de rama, si checkout principal esta en main u otra, si esta main todos estos hooks de proteccion se activan, si no esta en main no se activan, y que deteecto lso cambios, si sale de main se apagan, o si vuelve a main se encienden. Asi dejamos aparte la comprobacion de la rama de estos hook, y el detector de rama se encarga de prenderlo/apargarlo, eso mejoraria los tiempos y diseno? que pioensas, o ya estamos bien?"

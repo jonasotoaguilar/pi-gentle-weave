@@ -75,8 +75,12 @@ pass through the heuristic analyzer in `lib/bash-writes.ts`: redirections, chain
 utilities, mutating git commands and literal inline Python/Node writes that target a protected root
 are blocked with the same binding/branch decisions, while read-only commands, unknown plugins/CLIs
 and commands that only download are never blocked. Dynamic targets the analyzer cannot resolve stay
-a documented limitation. Adoption by effect registers externally created worktrees via session/tool
-scanning (`lib/adoption.ts`, `extensions/pi-workspaces.ts`).
+a documented limitation. Branch facts come from `lib/git/branch-state.ts`: `.git/HEAD` is read
+directly per tool call (following a `gitdir:` file for linked worktrees) and only the principal
+branch is cached, so branch switches made outside Pi are seen on the next call, detached/unreadable
+HEAD keeps failing closed, and worktree sessions never run branch-dependent checks. Adoption by
+effect registers externally created worktrees via session/tool scanning (`lib/adoption.ts`,
+`extensions/pi-workspaces.ts`).
 
 ## Session discovery and binding
 
