@@ -22,14 +22,21 @@ workspace lifecycle.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
-- Keeps a global skill-hook catalog at `~/.agents/hooks.json` (override `PI_WORKSPACES_HOOKS_FILE`):
-  on the first `before_agent_start` with loaded skills it is created or updated with every skill Pi
-  loaded, flat by name (`enabled`, `path`, `prompt`, `pretool`, `posttool`); a skill's own
-  `hooks/triggers.json` only feeds it and updates are additive (user hooks, manual values and
-  `enabled: false` survive, no duplicates). `enabled: false` turns a hook off at session start,
-  `pretool` refuses the matching tool call once pointing at the skill, `posttool` steers a reminder
-  after the tool, and `prompt` matches the user's prompt. Delegated child sessions skip the catalog
-  and the triggers.
+- Keeps a skill registry at `~/.pi/skills/skills.json` (override `PI_WORKSPACES_SKILLS_FILE`),
+  keyed by each skill's resolved `SKILL.md` path: `name`, `enabled`, `available`, `path`, and
+  `hooks` (`enabled`, `prompt`, `pretool`, `posttool`). Every `before_agent_start` with a
+  host-supplied skill list refreshes it: a skill Pi currently loads is `available: true`, one no
+  longer detected stays recorded with `available: false` (entries are never deleted), and a
+  same-name collision records both with only the winner Pi loaded as available. Project skills in
+  `<cwd>/.pi/skills` and `<cwd>/.agents/skills` go to `<cwd>/.pi/skills/skills.json`; everything
+  else (user `.pi`/`.agents` skills, packages) goes to the global file, and a missing global file
+  is seeded read-only from a legacy `~/.agents/hooks.json`. A skill's own `hooks/triggers.json`
+  only feeds its entry and updates are additive (user hooks, manual values, unknown keys and
+  disabled flags survive, no duplicates). `enabled: false` removes the skill from the agent
+  context (`systemPromptOptions.skills`) and turns its hooks off; `hooks.enabled: false` turns only
+  its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
+  matching tool call once pointing at the skill, `posttool` steers a reminder after the tool, and
+  `prompt` matches the user's prompt. Delegated child sessions skip the registry and the triggers.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
@@ -111,13 +118,14 @@ for validation, fallback and explicit `clone` / `private` modes.
 
 ## Command
 
-Three commands, each with its own key; every workspace and conversation action is a key inside its panel.
+Each command opens its own panel; every workspace and conversation action is a key inside it.
 
 | Command | What it does |
 |---|---|
 | `/workspace` (also `alt+e`) | Opens the manager for the current project: its worktrees on the left; the focused one on the right with its facts, conversations and a `candidates` tab shown only when candidates exist. With both lists, `Sessions (n) │ candidates (n)` are tabs: `Tab` (or `←`/`→`) switches between them and only the active list is shown; candidate rows show their recorded task label (falling back to the child id) and fill the available list height with scroll hints when they overflow. `A` all projects / this project · `C` cleanup · `/` search (space-separated fuzzy AND terms) · `Enter` opens the focused worktree row (including the primary checkout) or a candidate directly in `/files`; on a closed row it restores after confirmation · `Tab`/`→` enters the conversations pane, where Enter resumes (hidden and disabled, as a silent no-op, while another session is active in that workspace; only delete stays available) · `I` integrate / `X` discard a candidate (both confirm) · `X` close a worktree or delete a conversation (close is hidden while a session works there; cleanup skips those worktrees even in force and exits without confirmation when nothing is left). The legend names keys as glyphs (`↵` confirm, `⇆` focus/tab switch, `↑↓` navigate) while `Tab` and the arrows stay compatible accelerators; the scope header keeps its place and `esc` its column, errors, notices and confirmation summaries show on one reserved row under it (blank when idle), and the footer keeps keys and menus. Restoring asks first and every confirmation is a short single-line summary; the panel never changes height. |
 | `/files` (also `alt+p`) | Opens the changes panel for the primary checkout or a principal/root worktree (worker child candidates are never listed here; `/workspace` candidate Enter opens their picker directly): browse files, preview changes, annotate, insert the chosen paths into the editor and open one in `$EDITOR`; spaces split the search into AND terms (`README md`). `/files <arg>` rejects any argument with `Unknown option`. |
 | `/odd` (also `alt+o`) | Opens the ODD reader across every worktree of the project: fixed header data for the focused document (`tasks x/n · specs n · log n`), done/pending task row markers, origin workspace label instead of a flat `main`, and space-separated AND search; close and reopen to refresh. |
+| `/skills` | Opens the skill registry panel: lists the `available` skills from both the global (`~/.pi/skills/skills.json`) and project (`<cwd>/.pi/skills/skills.json`) registries, each with a `global` / `project` scope badge and `disabled` / `hooks off` markers. `↑↓` move, `Enter` opens the detail (name, scope, skill path, `enabled` and `hooks.enabled` status, and the configured `prompt` / `pretool` / `posttool` hooks read-only — no hook editing or creation), `esc` goes back to the list and closes from it. In the detail `space` (or `e`) toggles the whole skill (`enabled: false` removes it from the agent context and turns its hooks off) and `h` (or `t`) toggles only its hooks; both write the registry file of that skill's own scope. `available` is automatic and cannot be changed from the panel. |
 
 `Enter` on a closed workspace row restores it after a short confirmation, and the extension imports
 existing started Pi sessions non-destructively once per start, with a single notice only when
