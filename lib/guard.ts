@@ -1,8 +1,10 @@
 /**
  * Primary-checkout write guard (PRD 4.1).
  *
- * The guard only governs paths inside this repository's primary checkout and its worktrees: a
- * write whose target path(s) resolve outside them (for example a /tmp note) is allowed. It reads
+ * For a primary binding the guard protects only the primary checkout itself: a write inside any
+ * other worktree passes even while the primary checkout is on the principal branch. Other
+ * bindings keep governing every root in `protectedPaths`. A write whose target path(s) resolve
+ * outside the guarded roots (for example a /tmp note) is allowed. It reads
  * only path-like fields to decide that scope and never rewrites tool arguments; symlinks and
  * relative paths are resolved first so a foreign path cannot smuggle a write back into the
  * primary checkout. Calls with no readable target path fail closed.
@@ -42,16 +44,12 @@ const WRITE_FAMILY_PREFIXES: readonly string[] = ["write", "edit", "patch"];
 
 /** Refusal for a write in the primary checkout, which has the principal branch checked out. */
 export function primaryCheckoutReason(branch: string): string {
-  return (
-    `pi-workspaces blocked this write: the primary checkout has '${branch}' checked out, so a ` +
-    `write here would commit to '${branch}'. Write an ODD at odd/tasks/<feature>.md (that creates ` +
-    "its worktree) or switch the primary checkout to another branch. Nothing was written; read-only tools keep working."
-  );
+  return `Blocked: the primary checkout has '${branch}' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.`;
 }
 
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
-  "pi-workspaces blocked this write: the branch checked out in the primary checkout could not be read, so writes stay blocked there. Run /workspace-status, switch the primary checkout to another branch, or write an ODD at odd/tasks/<feature>.md (that creates its worktree). Nothing was written; read-only tools keep working.";
+  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Run /workspace-status or work in a worktree.";
 
 /** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
 export function primaryBranchRefusal(
@@ -65,7 +63,7 @@ export function primaryBranchRefusal(
 }
 
 export const MISSING_WORKSPACE_REASON =
-  "pi-workspaces blocked this write: the workspace recorded for this conversation is missing, so writes stay disabled to avoid recording work in the wrong checkout. Run /workspace-status for the recorded state, then restore the workspace from /workspace (or run git worktree add for its branch), or write an ODD under odd/tasks/ to get a workspace. Nothing was written; read-only tools keep working.";
+  "Blocked: the recorded workspace is missing. Run /workspace-status to restore it, or work in a worktree.";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -211,12 +209,20 @@ function writeTargets(toolInput: unknown): string[] | null {
 }
 
 /**
- * True when the call's target paths are all outside the repository's checkout and worktrees.
- * Unknown targets (for example a raw patch body) return false so the guard fails closed.
+ * Roots a primary binding actually guards: only the primary checkout itself, never another
+ * registered worktree that the caller also listed in `protectedPaths`.
+ */
+function primaryGuardRoots(input: WriteGuardInput): string[] | null {
+  return input.binding.kind === "primary" ? [input.binding.primaryPath] : null;
+}
+
+/**
+ * True when the call's target paths are all outside the guarded roots. Unknown targets (for
+ * example a raw patch body) return false so the guard fails closed.
  */
 function targetsOutsideRepository(input: WriteGuardInput): boolean {
   if (input.toolInput === undefined) return false;
-  const roots = input.protectedPaths ?? [];
+  const roots = primaryGuardRoots(input) ?? input.protectedPaths ?? [];
   if (roots.length === 0) return false;
   const targets = writeTargets(input.toolInput);
   if (targets === null) return false;
@@ -229,7 +235,7 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
 }
 
 const MANAGED_NO_LEASE_REASON =
-  "pi-workspaces blocked this write: this session holds no writer lease for the managed workspace (another writer may own it). Run /workspace-status to see who holds it, then take the workspace over from /workspace or write an ODD under odd/tasks/ to get a separate workspace. Nothing was written; read-only tools keep working.";
+  "Blocked: this session holds no writer lease for the workspace. Take it over in /workspace or use a worktree.";
 
 function bashCommand(toolInput: unknown): string | null {
   if (!record(toolInput)) return null;
@@ -279,9 +285,10 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
   const targets = bashWriteTargets(command, input.cwd ?? process.cwd());
   if (targets.length === 0) return null;
   const roots = (
-    input.protectedPaths !== undefined && input.protectedPaths.length > 0
+    primaryGuardRoots(input) ??
+    (input.protectedPaths !== undefined && input.protectedPaths.length > 0
       ? input.protectedPaths
-      : bindingRoots(input.binding)
+      : bindingRoots(input.binding))
   ).map((root) => canonicalizeAbsolute(root));
   if (roots.length === 0) return null;
   const canonicalTargets = targets.map((target) => canonicalizeAbsolute(target));

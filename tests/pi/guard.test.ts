@@ -40,9 +40,9 @@ describe("evaluateWriteGuard", () => {
     });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("primary checkout");
-    expect(result?.reason).toContain("pi-workspaces");
+    expect(result?.reason).toContain("Blocked:");
     expect(result?.reason).toContain("the primary checkout has 'main' checked out");
-    expect(result?.reason).toContain("Nothing was written; read-only tools keep working.");
+    expect(result?.reason).not.toContain("Nothing was written; read-only tools keep working.");
   });
 
   it("offers exactly the two ways out and asks for no ODD", () => {
@@ -56,7 +56,7 @@ describe("evaluateWriteGuard", () => {
         principalBranch: "main",
       });
       expect(result?.block).toBe(true);
-      expect(result?.reason).toContain("switch the primary checkout to another branch");
+      expect(result?.reason).toContain("switch branches");
       expect(result?.reason).toContain("Write an ODD at odd/tasks/<feature>.md");
       expect(result?.reason).not.toContain("create the ODD first");
       expect(result?.reason).not.toMatch(/warning/i);
@@ -137,6 +137,57 @@ describe("evaluateWriteGuard", () => {
     ).toBeNull();
   });
 
+  it("for a primary binding on the principal branch, allows writes to a registered ODD worktree in protectedPaths", () => {
+    const worktree = "/home/jona/dev/projects/.pi-worktrees/example/feature";
+    const base = {
+      enabled: true,
+      binding: { kind: "primary", primaryPath: "/repo" } as SessionBinding,
+      hasLease: false,
+      primaryBranch: "main",
+      principalBranch: "main",
+      cwd: "/repo",
+      protectedPaths: ["/repo", worktree],
+    };
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        toolInput: { path: `${worktree}/src.ts` },
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "bash",
+        toolInput: { command: `echo x > ${worktree}/src.ts` },
+      }),
+    ).toBeNull();
+    // The same calls inside the primary checkout itself stay blocked.
+    expect(
+      evaluateWriteGuard({ ...base, toolName: "write", toolInput: { path: "/repo/src.ts" } })
+        ?.block,
+    ).toBe(true);
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "bash",
+        toolInput: { command: "echo x > src.ts" },
+      })?.block,
+    ).toBe(true);
+    // Unreadable targets still fail closed, and another branch still allows the primary checkout.
+    expect(
+      evaluateWriteGuard({ ...base, toolName: "write", toolInput: { patch: "raw" } })?.block,
+    ).toBe(true);
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        primaryBranch: "fix/typo",
+        toolName: "write",
+        toolInput: { path: "/repo/src.ts" },
+      }),
+    ).toBeNull();
+  });
+
   it("fails closed when the primary checkout branch cannot be read", () => {
     const result = evaluateWriteGuard({
       enabled: true,
@@ -147,7 +198,9 @@ describe("evaluateWriteGuard", () => {
       principalBranch: "main",
     });
     expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
-    expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain(
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain("could not be read");
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain("/workspace-status");
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON).not.toContain(
       "Nothing was written; read-only tools keep working.",
     );
   });
@@ -161,7 +214,8 @@ describe("evaluateWriteGuard", () => {
       hasLease: false,
     });
     expect(noLease?.block).toBe(true);
-    expect(noLease?.reason).toContain("/workspace-status");
+    expect(noLease?.reason).toContain("/workspace");
+    expect(noLease?.reason?.length).toBeLessThanOrEqual(160);
     // Missing workspace: blocked as before.
     const missing = evaluateWriteGuard({
       enabled: true,
@@ -312,7 +366,10 @@ describe("evaluateWriteGuard", () => {
   });
 
   it("keeps the message templates stable for the commands and diagnostics", () => {
-    expect(primaryCheckoutReason("main")).toContain("pi-workspaces");
+    expect(primaryCheckoutReason("main")).toContain("Blocked:");
+    expect(primaryCheckoutReason("main").length).toBeLessThanOrEqual(160);
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON.length).toBeLessThanOrEqual(160);
+    expect(MISSING_WORKSPACE_REASON.length).toBeLessThanOrEqual(160);
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace");
     expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
     expect(MISSING_WORKSPACE_REASON).not.toContain("press V");
@@ -322,9 +379,9 @@ describe("evaluateWriteGuard", () => {
     const reason = primaryCheckoutReason("main");
     expect(reason).toContain("primary checkout");
     expect(reason).toContain("odd/tasks/<feature>.md");
-    expect(reason).toContain("switch the primary checkout to another branch");
-    expect(reason).toContain("that creates its worktree");
-    expect(reason).toContain("Nothing was written; read-only tools keep working.");
+    expect(reason).toContain("switch branches");
+    expect(reason).toContain("worktree");
+    expect(reason).not.toContain("Nothing was written; read-only tools keep working.");
     expect(reason.split("\n").length).toBeLessThanOrEqual(2);
     expect(reason).not.toMatch(/warning/i);
     expect(reason).not.toContain("launcher");
