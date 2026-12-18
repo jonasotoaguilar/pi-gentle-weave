@@ -277,6 +277,33 @@ compact warning and hiding resume/close while another session is active. A dead 
 released through the lease API and an action carrying a stale generation is rejected. The write
 guard blocks writes when the session does not hold its lease.
 
+## Skill hooks and the global catalog
+
+A finished worker's skill reminders ride a global catalog at `~/.agents/hooks.json` (override
+`PI_WORKSPACES_HOOKS_FILE`). On the first `before_agent_start` that carries loaded skills
+(`systemPromptOptions.skills`) the extension reads the catalog, folds in each fresh skill's own
+`hooks/triggers.json` (parsed as data, never executed) and writes it back formatted only when its
+bytes changed. The document is flat by hook name (the skill name): `enabled`, `path` (`SKILL.md`),
+`prompt` (phrases matched against the user's prompt), `pretool` and `posttool` (objects keyed by
+`bash`, `read`, `write`, `edit`) with match strings. Updates are additive: user-added hooks, manual
+values, unknown keys and `enabled: false` survive; nothing is deleted or duplicated. Bytes that are
+not a valid JSON object are left untouched and contribute no triggers; a malformed entry is skipped
+without breaking its siblings. `enabled: false` turns a hook off at session start, `pretool` refuses
+the matching call once with the reminder as the reason, `posttool` steers a reminder after the tool
+and `prompt` matches the user's prompt; matching settles a skill once per session and a successful
+`read` of its `SKILL.md` or `/skill:<name>` settles it earlier. Delegated child sessions skip both
+the catalog and the triggers. Modules: `lib/skills/skill-triggers.ts`, `lib/skills/hook-catalog.ts`
+and the wiring in `extensions/pi-workspaces.ts`.
+
+## Commit-size reminder
+
+After a `bash` `git commit` succeeds, the extension measures the new `HEAD` commit with
+`git show --numstat --format=` (added + deleted lines, lock files excluded). When the total exceeds
+400 authored changed lines it sends one `pi-workspaces.commit-reminder` steer naming the limits
+(recommended max 400, hard limit 800); it never blocks. It fires at most once per session and resets
+only on `session_compact`. Modules: `lib/git/commit-size.ts` and the `tool_result`/`session_compact`
+wiring in `extensions/pi-workspaces.ts`.
+
 ## Where the details live
 
 | Question | Document |
