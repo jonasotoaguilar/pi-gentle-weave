@@ -166,6 +166,7 @@ describe("bash write analysis: wrappers, nested shells and inline interpreters",
     expect(writeTargets("sh -n -c 'echo x > README.md'")).toEqual([]);
     expect(writeTargets("bash -o noexec -c 'printf x > tracked.ts'")).toEqual([]);
     expect(writeTargets("bash --noexec -c 'printf x > tracked.ts'")).toEqual([]);
+    expect(writeTargets("bash -O extglob -o noexec -c 'printf x > tracked.ts'")).toEqual([]);
   });
 
   it("detects literal file writes in inline Python, including heredocs", () => {
