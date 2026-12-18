@@ -175,7 +175,7 @@ function resolveScrollAction(helpers, data) {
  * The footer entries for the scroll keys the readers share.
  *
  * The legend always names ctrl+j/k, the default pair, and the alternates
- * (ctrl+shift+j/k, PgUp/PgDn, J/K, ctrl+d/u) keep
+ * (ctrl+shift+j/k, pgup/pgdn, J/K, ctrl+d/u) keep
  * working without a token. Only the first entry reaches the one collapsed
  * `scroll` token, so the footer stays a single labelled target.
  *
@@ -186,7 +186,7 @@ function previewScrollKeys() {
   const primary = { text: "ctrl+j/k scroll", short: "ctrl+j/k", priority: 52 };
   return [
     primary,
-    { text: "PgUp/PgDn", short: "PgUp/Dn", priority: 24 },
+    { text: "pgup/pgdn", short: "pgup/dn", priority: 24 },
     { text: "ctrl+d/u half", short: "ctrl+d/u", priority: 12 },
   ];
 }

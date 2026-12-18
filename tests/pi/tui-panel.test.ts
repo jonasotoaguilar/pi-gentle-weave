@@ -91,8 +91,8 @@ describe("panel legend offers only usable keys", () => {
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     const rendered = view.render();
-    expect(rendered).toContain("[↵] files");
-    expect(rendered).not.toContain("[↵] take over");
+    expect(rendered).toContain("[enter] files");
+    expect(rendered).not.toContain("[enter] take over");
     expect(rendered).toContain("⚠");
     expect(rendered).not.toContain("another session is writing here");
   });
@@ -115,7 +115,7 @@ describe("panel lease guard", () => {
     });
     const view = harness({ data: managerData({ workspaces: [held] }) });
     view.input("\t");
-    expect(view.render()).not.toContain("[↵] resume");
+    expect(view.render()).not.toContain("[enter] resume");
     view.input(KEY.enter);
     const rendered = view.render();
     expect(rendered).not.toContain("another session is already working in workspace held-ws");
@@ -240,7 +240,7 @@ describe("takeover lease action", () => {
       open: true,
     });
     const view = harness({ data: managerData({ workspaces: [busy] }) });
-    expect(view.render()).not.toContain("[X] close");
+    expect(view.render()).not.toContain("[x] close");
     view.input("X");
     expect(view.render()).toContain("cannot close workspace busy-ws");
     expect(view.render()).toContain("a session is working there");
