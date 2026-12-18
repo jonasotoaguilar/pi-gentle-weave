@@ -14,9 +14,9 @@ S7: "igual aprovechá de revisar el detector de tasks y demás" — shared parsi
 
 ## Tasks
 
-- T1 S1-S4,S7: Unify ODD parsing (current bullets + legacy tables, commit-SHA done, specs/logs) across `lib/odd/parse.ts`, `lib/odd-panel/odd-view.ts`, `odd-markdown.ts`; tests + docs — commit
-- T2 S3,S5,S6: Align finished tag and merge-cycle auto-close with commit-hash/locally merged evidence and close tag; tests — commit
-- T3 S1-S7: Docs update, full checks, independent verification — commit
+- T1 S1-S4,S7: Unify ODD parsing (current bullets + legacy tables, commit-SHA done, specs/logs) across `lib/odd/parse.ts`, `lib/odd-panel/odd-view.ts`, `odd-markdown.ts`; tests + docs — commit 2f94ba3
+- T2 S3,S5,S6: Align finished tag and merge-cycle auto-close with commit-hash/locally merged evidence and close tag; tests — commit 12c3284
+- T3 S1-S7: Docs update, full checks, independent verification — pending commit
 
 ## Log
 
@@ -27,3 +27,5 @@ L4: "para tag finished era solo el odd... la toma como done solo si tiene el sha
 L5: "de hecho revisa difentes odd, porque en algunos las taks dicen 'Status' y en otras dicen 'Commits' revisa /home/jona/dev/upstream/gentle-shell como es el formato actual del ODD, no deberia tener esta discrepancia, puede que en algun punto cambiaria. Ahi quizas habria que deja esta 'compatibilidad' para detectar done de ODD viejo, documentandolo, y como extra no como la base, la base seria como son los ODD actuale, ahi nose si en Commit o status."
 L6: "Igual nose si los ODD estan conectados con las tools de todo de gentle shell, ahi revisa bien para ver lo de detector de task de odd para finished y ver lo del detector para pasar un worktree a close, porque si no tiene ya lo del commit los actuales tendria que ser usando la rama del odd, obtener de ahi todos los sha de commits y comparar y ver si ya estan en main (quizas sea hasta mejor este siempre, comparar la rama commits y no los del odd aunque los tenga) y si estan en main local es que esta merged, y si esta el worktree su odd finished y rama merged en main entonces si limpia, y los limpiados quedan como 'close'"
 L7: Upstream evidence: current gentle-shell ODD format is bullet tasks (`- T1 [x] S... — ... Commit: \`sha\``), some older docs use tables with Status or Commit columns; pi-workspaces generated docs use bullet tasks with `— commit <sha>`.
+
+L8: Evidence: real repo ODD files now parse (skill-registry 4/4 tasks, 11 specs, 7 logs; skill-hooks-catalog 4/5 — its `4` is not a SHA; compact-reset 0/1 — its `1` is not a SHA; branch-detector 2/3 and guard-bash-writes 3/3 from commit-hash bullet tasks).

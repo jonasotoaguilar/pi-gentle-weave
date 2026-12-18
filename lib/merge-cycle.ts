@@ -8,8 +8,10 @@
  * 2. Fast-forward only: if the primary checkout is on its principal branch and clean, it is
  *    fast-forwarded to the fetched ref. A diverged or dirty checkout is left exactly as it is.
  * 3. Every active root workspace of the project is considered for auto-close only when all hold:
- *    its actual worktree HEAD changes are already in LOCAL `main` (ancestry or merge-tree tree
- *    equality for squash/rebase merges), its associated ODD exists and has every task done, and
+ *    its associated ODD exists and every task is done by commit-SHA evidence (`lib/odd/parse.ts`),
+ *    its work already landed in LOCAL `main` (every commit of the odd branch is reachable from
+ *    local main, or the ODD-listed commit SHAs are ancestors of local main, or the actual worktree
+ *    HEAD is equivalent by ancestry or merge-tree tree equality for squash/rebase merges), and
  *    every safety guard passes (not bound/current, no live lease or agent-status, clean tree and no
  *    unbacked ignored artifacts, no active children, no pending/integrating/conflict/failed
  *    integrations, no pending move or reconciliation, provenance not external/unmanaged/primary).

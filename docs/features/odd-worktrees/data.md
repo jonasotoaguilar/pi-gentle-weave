@@ -105,10 +105,19 @@ erDiagram
 
 ## ODD document format
 
-- Feature file at `odd/tasks/<name>.md`: `# Title`, `## Specs` bullets (`S<n>`), a `## Tasks` Markdown
-  table with `ID` and `Status` (or `Commit`) columns, optional `## Log` entries `- L<n>: ...`
-  (`lib/odd/parse.ts`, `lib/odd-panel/odd-view.ts`).
-- Parsed task completion treats statuses `done`, `[x]`, `✅`, or commit hashes as done; absent task
-  table yields `unavailable` instead of fabricating counts (`lib/odd/parse.ts`, `lib/odd/completion.ts`).
+- Feature file at `odd/tasks/<name>.md`: `# Title`, `## Specs` entries (`S<n>`, bullet or plain),
+  `## Tasks`, optional `## Log` entries (`L<n>`, bullet or plain) (`lib/odd/parse.ts`).
+- Current gentle-shell ODD base format: `## Tasks` bullets like
+  `- T1 [x] S1 — ... Route: inline. Commit: `abc1234`` (and `- [x] **T1 — ...**` forms). The base
+  done rule is a commit SHA (7-40 hex characters with at least one letter and one digit; existence
+  is not checked) on the task; `[x]`/`done` alone is not done, and a value like `1` is not a SHA.
+  Adding a new task without a commit SHA returns a finished ODD to active.
+- Legacy compatibility (old pi-workspaces ODDs, not the base): a `## Tasks` table with `ID` and
+  `Status` and/or `Commit`/`Commits` columns (or a `Task` column holding task IDs). `Commit` cells
+  use the same SHA rule; an old `Status` cell keeps recognizing `done`, `✅` and `[x]` as a
+  fallback. Tables without Status or Commit columns return `unavailable` instead of fabricating
+  counts (`lib/odd/parse.ts`, `lib/odd/completion.ts`).
+- `/workspace` progress, `/odd` header stats (tasks/specs/log) and task markers all read the same
+  parser (`lib/tui/odd.ts`, `lib/odd-panel/odd-view.ts`, `lib/odd-panel/odd-markdown.ts`).
 - Retention of closed workspace records/ODDs/sessions is indefinite in current code with no
   configurable TTL; any retention policy is `TBD (owner: maintainers)`.
