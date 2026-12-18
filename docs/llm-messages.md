@@ -166,10 +166,7 @@ median 5.85pp but steps by 67%, so compact complete beats verbose).
 Guard refusal:
 
 ```text
-pi-workspaces blocked this write: the primary checkout has '<branch>' checked out, so a write
-here would commit to '<branch>'. Write an ODD at odd/tasks/<feature>.md (that creates its
-worktree) or switch the primary checkout to another branch. Nothing was written; read-only tools
-keep working.
+Blocked: the primary checkout has '<branch>' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.
 ```
 
 Announcement (`pi-workspaces.odd-worktree`, TUI block; human-facing title, model-facing body):
@@ -189,7 +186,7 @@ Work on the ODD there.
 - Use compact `label: value` lines without indentation, alignment padding, blank lines or trailing
   newlines for facts in TUI/custom blocks: every space and newline is persisted and costs model
   tokens on every later request. Use one-line imperative sentences for model instructions.
-- Prefer stable prefixes (`pi-workspaces blocked this write:`, `pi-workspaces refused this …:`)
+- Prefer stable prefixes (`Blocked:`, `pi-workspaces refused this …:`)
   so tests can anchor exact substrings.
 - Machine-readable fields (`code`, `id`, `path`, `status`, `action`) belong in `details`; prose
   carries the decision/action.

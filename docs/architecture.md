@@ -142,8 +142,9 @@ Every invariant below is enforced in code and covered by a test.
 **Never write the primary checkout.** Workspaces are created with `git worktree add`; snapshots and
 changesets use a temporary `GIT_INDEX_FILE`, so a workspace index, `HEAD`, branch, stash and
 working files are never modified (`tests/core/git/snapshot.test.ts`,
-`tests/core/git/changeset.test.ts`). In the primary checkout the write guard blocks the write-family
-tools for versioned targets and leaves read-only tools working (`tests/pi/guard.test.ts`); the
+`tests/core/git/changeset.test.ts`). In the primary session the write guard blocks the write-family
+tools only inside the primary checkout for versioned targets (never in worktrees, and never for
+delegated child sessions) and leaves read-only tools working (`tests/pi/guard.test.ts`); the
 heuristic bash analyzer (`lib/bash-writes.ts`) applies the same refusal to detected shell writes
 into protected roots while leaving reads, unknown CLIs and downloads alone
 (`tests/core/bash-writes.test.ts`); branch facts come from `lib/git/branch-state.ts`, which reads
