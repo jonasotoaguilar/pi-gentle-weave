@@ -55,14 +55,15 @@ stateDiagram-v2
 - `tagState(close, finished)` yields optional `close`/`finished`; `active` exists only when neither
   other tag applies. `primaryTagState()` keeps primary checkout active (`lib/odd/tags.ts`).
 - `workspaceTags` derives `close` from `closed === true || !existsSync(path)` and `finished` from
-  `workspaceFinished` parsing the ODD task table; both can coexist.
+  `workspaceFinished` parsing the ODD tasks (all tasks done by commit-SHA evidence, legacy Status
+  compatibility included); both can coexist and a new pending task withdraws `finished`.
 
 ## Auto-close transitions (merge cycle)
 
 | Condition | Effect | Code |
 |---|---|---|
 | Primary on principal branch, clean, base ref ahead | `git merge --ff-only <base>` fast-forwards primary | `lib/merge-cycle.ts:fastForwardPrimary` |
-| Root workspace HEAD is in local main (ancestry or merge-tree tree equality), all ODD tasks done, clean/no unbacked ignored artifacts, no active children, no undecided integrations, not bound/current, no live lease/agent status, non-external provenance, no pending move/reconciliation | `removeWorkspace` closes it; branch, ODD record and session associations kept | `lib/merge-cycle.ts:runMergeCycle` |
+| ODD tasks all done by commit SHA and work in local main: every branch commit is reachable from local main, or the ODD-listed commit SHAs are ancestors of local main, or worktree HEAD is equivalent by ancestry/merge-tree tree equality; clean/no unbacked ignored artifacts, no active children, no undecided integrations, not bound/current, no live lease/agent status, non-external provenance, no pending move/reconciliation | `removeWorkspace` closes it and it keeps the `close` tag; branch, ODD record and session associations kept | `lib/merge-cycle.ts:runMergeCycle` |
 | Any guard fails | Workspace stays active; later cycle rechecks | `lib/merge-cycle.ts` |
 
 ## Findings

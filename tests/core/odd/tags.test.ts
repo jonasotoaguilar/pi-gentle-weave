@@ -114,6 +114,47 @@ describe("workspaceTags", () => {
     expect(tags).toMatchObject({ active: true, finished: false, close: false });
   });
 
+  it("marks finished from commit-hash bullet tasks and withdraws it when a new task is added", async () => {
+    const workspace = await createOddWorkspace();
+    const markdown = (taskLines: readonly string[]) =>
+      [
+        "# Feature",
+        "",
+        "## Specs",
+        "",
+        "- **S1** — something",
+        "",
+        "## Tasks",
+        "",
+        ...taskLines,
+      ].join("\n");
+    await writeFileAt(
+      workspace.path,
+      ODD_PATH,
+      `${markdown([
+        "- T1 [x] S1 — one. Route: inline. Commit: `abc1234`",
+        "- T2 [x] S1 — two. Route: inline. Commit: `def5678`",
+      ])}\n`,
+    );
+    await commitAll(workspace.path, "odd done");
+    expect((await workspaceTags(workspace)).finished).toBe(true);
+
+    await writeFileAt(
+      workspace.path,
+      ODD_PATH,
+      `${markdown([
+        "- T1 [x] S1 — one. Route: inline. Commit: `abc1234`",
+        "- T2 [x] S1 — two. Route: inline. Commit: `def5678`",
+        "- T3 [ ] S1 — added later",
+      ])}\n`,
+    );
+    await commitAll(workspace.path, "odd new task");
+    const tags = await workspaceTags(workspace);
+    expect(tags.finished).toBe(false);
+    expect(tags.active).toBe(true);
+    expect(tags.tags).toEqual(["active"]);
+  });
+
   it("derives close from the persisted closed state and from a missing path", async () => {
     const workspace = await workspaceWithOdd(["done", "done"]);
     await removeWorkspace(h.context({ workspaceId: workspace.id, acknowledgeUniqueCommits: true }));

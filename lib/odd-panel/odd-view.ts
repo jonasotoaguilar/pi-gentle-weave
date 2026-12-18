@@ -51,6 +51,7 @@
 // follows the reference Changes view: a framed two-pane card, list on the
 // left, document on the right, the keys on the ONE row above the bottom rule.
 
+import { parseOddDocument } from "../odd/parse.ts";
 import * as scrollKeys from "../shared/preview-scroll-keys.ts";
 // The ONE palette both readers share. Every footer key, footer
 // description, frame title, count, label and live search value paints through
@@ -716,46 +717,14 @@ function createOddView(options: OddViewOptions = {}) {
 
   /** Fixed header numbers of one ODD: task completion, specs, and log requests. */
   function oddDocumentStats(text) {
-    let section = "";
-    let specs = 0;
-    let logs = 0;
-    let headerCells = null;
-    let tasksDone = 0;
-    let tasksTotal = 0;
-    for (const rawLine of String(text ?? "").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      const heading = /^##\s+(.+?)\s*$/.exec(line);
-      if (heading) {
-        section = heading[1].toLowerCase();
-        headerCells = null;
-        continue;
-      }
-      if (section === "specs" && /^[-*]\s+S\d+\b/i.test(line)) specs += 1;
-      if (section === "log" && /^[-*]\s+L\d+\b/i.test(line)) logs += 1;
-      if (section !== "tasks" || !line.startsWith("|")) continue;
-      const inner = line.replace(/^\|/, "").replace(/\|$/, "");
-      const cells = inner.split("|").map((cell) => cell.trim());
-      if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
-      if (headerCells === null) {
-        headerCells = cells.map((cell) => cell.toLowerCase());
-        continue;
-      }
-      const idIndex = headerCells.indexOf("id");
-      const statusIndex = headerCells.findIndex((cell) => cell === "status" || cell === "commit");
-      if (idIndex < 0 || statusIndex < 0) continue;
-      const id = cells[idIndex] ?? "";
-      if (id === "") continue;
-      tasksTotal += 1;
-      const value = (cells[statusIndex] ?? "").trim();
-      const normalized = value.toLowerCase();
-      const done =
-        normalized.includes("✅") ||
-        /^done\b/i.test(value) ||
-        normalized.replace(/[`*_"']/g, "") === "[x]" ||
-        /^[0-9a-f]{4,}(?:\s*,\s*[0-9a-f]{4,})*$/i.test(value);
-      if (done) tasksDone += 1;
-    }
-    return { tasksDone, tasksTotal, specs, logs };
+    const parsed = parseOddDocument(String(text ?? ""));
+    const progress = parsed.progress === "unavailable" ? { done: 0, total: 0 } : parsed.progress;
+    return {
+      tasksDone: progress.done,
+      tasksTotal: progress.total,
+      specs: parsed.specs.length,
+      logs: parsed.logs.length,
+    };
   }
 
   // One read per document per view: the entry keeps its text and rendered

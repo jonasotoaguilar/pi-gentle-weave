@@ -1,20 +1,15 @@
 /**
- * Strict parser for the Gentle Shell ODD task file format (PRD 4.6).
+ * Parser for Gentle Shell ODD task documents.
  *
- * Supported shape:
+ * Current format (gentle-shell upstream): a `## Tasks` bullet list where each task names its
+ * commit SHA, e.g. `- T1 [x] S1 — ... Route: inline. Commit: `abc1234``. A task is done only
+ * when its commit hash is present (7-40 hex characters with at least one letter and one digit;
+ * existence is not verified here). Legacy pi-workspaces tables are still accepted as documented
+ * compatibility: a `Commit` column uses the same SHA rule, and an old `Status` column keeps
+ * recognizing `done`/`✅`/`[x]` as a fallback.
  *
- *   # Title
- *   ## Specs
- *   - S<n>: text
- *   ## Tasks
- *   | ID | Specs | Work | Route | Status |
- *   |---|---|---|---|---|
- *   | T1 | S1,S2 | ... | worker | todo |
- *   ## Log
- *
- * Anything that does not match returns `progress: "unavailable"`: counts are never
- * fabricated from unparsed content. Task rows are located by header name, so extra
- * columns and column order do not matter as long as `ID` and `Status` exist.
+ * `## Specs` and `## Log` bullets tolerate markdown emphasis and `:`, `-`, `—` separators.
+ * Anything that cannot be read returns `progress: "unavailable"`: counts are never fabricated.
  */
 
 import { canonicalOddPath } from "./paths.ts";
@@ -32,6 +27,11 @@ export interface OddTask {
   status: string;
 }
 
+export interface OddLog {
+  id: string;
+  text: string;
+}
+
 export interface OddProgress {
   done: number;
   total: number;
@@ -39,29 +39,160 @@ export interface OddProgress {
 
 export type OddProgressResult = OddProgress | "unavailable";
 
-export interface ParsedOddTaskFile {
-  /** Canonical repository-relative path. */
-  path: string;
+export interface ParsedOddDocument {
   title: string;
   specs: OddSpec[];
+  logs: OddLog[];
   tasks: OddTask[];
   progress: OddProgressResult;
 }
 
+export interface ParsedOddTaskFile extends ParsedOddDocument {
+  /** Canonical repository-relative path. */
+  path: string;
+}
+
+export interface TaskTableColumns {
+  id: number;
+  specs: number | null;
+  work: number | null;
+  route: number | null;
+  status: number | null;
+  commit: number | null;
+}
+
 const TITLE = /^#\s+(.+?)\s*$/;
 const SECTION = /^##\s+(.+?)\s*$/;
-const SPEC_BULLET = /^[-*]\s+(S\d+)\s*:\s*(.*)$/i;
+const SPEC_BULLET = /^(?:[-*]\s+)?(?:\*\*|__)?(S\d+)\b(?:\*\*|__)?\s*(?:[:—–-]\s*)?(.*)$/i;
+const LOG_BULLET = /^(?:[-*]\s+)?(?:\*\*|__)?(L\d+)\b(?:\*\*|__)?\s*[:—–-]?\s*(.*)$/i;
+const TASK_BULLET =
+  /^[-*]\s+(?:\[[ xX]\]\s+)?(?:\*\*|__)?([A-Za-z]{1,4}\d+[a-z]?)(?:\*\*|__)?\b(.*)$/;
+const TASK_ID = /^[A-Za-z]{1,4}\d+[a-z]?$/;
 const SEPARATOR_CELL = /^:?-+:?$/;
 const SPEC_ID = /^S\d+$/i;
 
-export function parseOddTaskFile(markdown: string, path: string): ParsedOddTaskFile {
-  const canonicalPath = canonicalOddPath(path);
-  const lines = splitLines(markdown);
+const COLUMN_ALIASES: ReadonlyArray<[keyof Omit<TaskTableColumns, "id">, readonly string[]]> = [
+  ["specs", ["specs", "spec"]],
+  ["work", ["work", "description"]],
+  ["route", ["route"]],
+  ["status", ["status"]],
+  ["commit", ["commit", "commits", "commit(s)", "sha", "commit hash"]],
+];
 
+function stripInlineMarkdown(value: string): string {
+  return value.replace(/[`*_]/g, " ").replace(/["']/g, " ").trim();
+}
+
+/** Commit SHA-shaped tokens (7-40 hex chars with at least one letter and one digit). */
+export function commitShasInText(value: string): string[] {
+  if (value.trim() === "") return [];
+  const cleaned = stripInlineMarkdown(value);
+  const found = new Set<string>();
+  const pattern = /(?<![0-9a-f])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![0-9a-f])/gi;
+  for (const match of cleaned.matchAll(pattern)) {
+    found.add((match[0] ?? "").toLowerCase());
+  }
+  return [...found];
+}
+
+/** True for a SHA-shaped token: 7-40 hex chars with at least one letter and one digit. */
+export function hasCommitSha(value: string): boolean {
+  return commitShasInText(value).length > 0;
+}
+
+/** Commit SHAs recorded by one parsed task (Commit/Status cell or bullet body). */
+export function taskCommitShas(task: OddTask): string[] {
+  return [...new Set([...commitShasInText(task.status), ...commitShasInText(task.work)])];
+}
+
+/** Distinct commit SHAs recorded across all parsed tasks. */
+export function oddCommitShas(tasks: readonly OddTask[]): string[] {
+  return [...new Set(tasks.flatMap((task) => taskCommitShas(task)))];
+}
+
+/** Legacy old-ODD status compatibility (`done`, `done — ...`, `✅`, `[x]`). */
+export function legacyDoneStatus(value: string): boolean {
+  const normalized = stripInlineMarkdown(value).toLowerCase().trim();
+  if (normalized === "") return false;
+  if (normalized.includes("✅")) return true;
+  if (normalized === "[x]") return true;
+  return /^(?:done|completed|completado)\b/.test(normalized);
+}
+
+/**
+ * Whether a task row is done: a commit SHA (in Commit/Status cell) is the base rule; an old table
+ * `Status` cell keeps its legacy done vocabulary as documented compatibility.
+ */
+export function taskRowDone(statusCell: string, commitCell: string): boolean {
+  if (hasCommitSha(commitCell) || hasCommitSha(statusCell)) return true;
+  return legacyDoneStatus(statusCell);
+}
+
+/** Whether a task bullet (`- T1 ... Commit: \`sha\``) is done: only its commit SHA counts. */
+export function taskBulletDone(line: string): boolean {
+  return hasCommitSha(line);
+}
+
+export function isOddTaskId(value: string): boolean {
+  return TASK_ID.test(value.trim());
+}
+
+function headerKey(cell: string): string {
+  return cell.toLowerCase().replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Locate task columns by header name. Legacy tables may label the ID column `Task` (with cells
+ * like `T1`) and may use `Commit`/`Commits` instead of `Status`; both are accepted.
+ */
+export function resolveTaskTableColumns(
+  headerCells: readonly string[],
+  dataRows: readonly (readonly string[])[],
+): TaskTableColumns | null {
+  const keys = headerCells.map(headerKey);
+  const find = (aliases: readonly string[]): number =>
+    keys.findIndex((key) => aliases.includes(key));
+
+  let id = find(["id", "task id"]);
+  const taskColumn = find(["task"]);
+  const workColumn = find(["work", "description"]);
+
+  if (id < 0) {
+    const candidate = taskColumn >= 0 ? taskColumn : 0;
+    const cells = dataRows
+      .map((row) => stripInlineMarkdown(row[candidate] ?? ""))
+      .filter((cell) => cell !== "");
+    if (cells.length > 0 && cells.every((cell) => isOddTaskId(cell))) id = candidate;
+  }
+  if (id < 0) return null;
+
+  const resolved: TaskTableColumns = {
+    id,
+    specs: null,
+    work: null,
+    route: null,
+    status: null,
+    commit: null,
+  };
+  for (const [field, aliases] of COLUMN_ALIASES) {
+    const index = find(aliases);
+    if (index >= 0) resolved[field] = index;
+  }
+  if (resolved.work === null) {
+    if (workColumn >= 0 && workColumn !== id) resolved.work = workColumn;
+    else if (taskColumn >= 0 && taskColumn !== id) resolved.work = taskColumn;
+  }
+  if (resolved.status === null && resolved.commit === null) return null;
+  return resolved;
+}
+
+export function parseOddDocument(markdown: string): ParsedOddDocument {
+  const lines = splitLines(markdown);
   let title = "";
   let titleFound = false;
   let section = "";
   const specs: OddSpec[] = [];
+  const logs: OddLog[] = [];
   const taskSectionLines: string[] = [];
 
   for (const rawLine of lines) {
@@ -85,7 +216,15 @@ export function parseOddTaskFile(markdown: string, path: string): ParsedOddTaskF
     if (section === "specs") {
       const specMatch = SPEC_BULLET.exec(line);
       if (specMatch !== null) {
-        specs.push({ id: (specMatch[1] ?? "").toUpperCase(), text: specMatch[2] ?? "" });
+        specs.push({ id: (specMatch[1] ?? "").toUpperCase(), text: (specMatch[2] ?? "").trim() });
+      }
+      continue;
+    }
+
+    if (section === "log") {
+      const logMatch = LOG_BULLET.exec(line);
+      if (logMatch !== null) {
+        logs.push({ id: (logMatch[1] ?? "").toUpperCase(), text: (logMatch[2] ?? "").trim() });
       }
       continue;
     }
@@ -96,8 +235,12 @@ export function parseOddTaskFile(markdown: string, path: string): ParsedOddTaskF
   }
 
   const { tasks, progress } = parseTasks(taskSectionLines);
+  return { title, specs, logs, tasks, progress };
+}
 
-  return { path: canonicalPath, title, specs, tasks, progress };
+export function parseOddTaskFile(markdown: string, path: string): ParsedOddTaskFile {
+  const canonicalPath = canonicalOddPath(path);
+  return { path: canonicalPath, ...parseOddDocument(markdown) };
 }
 
 function splitLines(markdown: string): string[] {
@@ -106,54 +249,74 @@ function splitLines(markdown: string): string[] {
 
 function parseTasks(lines: string[]): { tasks: OddTask[]; progress: OddProgressResult } {
   const table = readFirstTable(lines);
-  if (table === null) {
-    return { tasks: [], progress: "unavailable" };
+  if (table !== null) {
+    const parsed = parseTaskTable(table);
+    if (parsed !== null) return parsed;
   }
+  const bullets = parseTaskBullets(lines);
+  if (bullets !== null) return bullets;
+  return { tasks: [], progress: "unavailable" };
+}
 
-  const header = splitRow(table[0] ?? "");
-  const separator = splitRow(table[1] ?? "");
+function parseTaskTable(lines: string[]): { tasks: OddTask[]; progress: OddProgressResult } | null {
+  const header = splitRow(lines[0] ?? "");
+  const separator = splitRow(lines[1] ?? "");
   if (separator.length === 0 || !separator.every((cell) => SEPARATOR_CELL.test(cell))) {
-    return { tasks: [], progress: "unavailable" };
+    return null;
   }
-
-  const columns = new Map<string, number>();
-  header.forEach((cell, index) => {
-    const key = cell.trim().toLowerCase();
-    if (key !== "" && !columns.has(key)) columns.set(key, index);
-  });
-
-  const idColumn = columns.get("id");
-  const statusColumn = columns.get("status");
-  if (idColumn === undefined || statusColumn === undefined) {
-    return { tasks: [], progress: "unavailable" };
-  }
-
-  const specsColumn = columns.get("specs");
-  const workColumn = columns.get("work");
-  const routeColumn = columns.get("route");
+  const dataRows = lines.slice(2).map((row) => splitRow(row));
+  const columns = resolveTaskTableColumns(header, dataRows);
+  if (columns === null) return null;
 
   const tasks: OddTask[] = [];
-  for (const row of table.slice(2)) {
-    const cells = splitRow(row);
-    const id = cellAt(cells, idColumn);
+  let done = 0;
+  for (const cells of dataRows) {
+    const id = cellAt(cells, columns.id);
     if (id === "") continue;
-
+    const statusCell = columns.status === null ? "" : cellAt(cells, columns.status);
+    const commitCell = columns.commit === null ? "" : cellAt(cells, columns.commit);
+    const isDone = taskRowDone(statusCell, commitCell);
+    if (isDone) done += 1;
     tasks.push({
       id,
-      specs: parseSpecIds(specsColumn === undefined ? "" : cellAt(cells, specsColumn)),
-      work: workColumn === undefined ? "" : cellAt(cells, workColumn),
-      route: routeColumn === undefined ? "" : cellAt(cells, routeColumn),
-      status: cellAt(cells, statusColumn),
+      specs: parseSpecIds(columns.specs === null ? "" : cellAt(cells, columns.specs)),
+      work: columns.work === null ? "" : cellAt(cells, columns.work),
+      route: columns.route === null ? "" : cellAt(cells, columns.route),
+      status: statusCell !== "" ? statusCell : commitCell,
     });
   }
 
-  return {
-    tasks,
-    progress: {
-      done: tasks.filter((task) => isDoneStatus(task.status)).length,
-      total: tasks.length,
-    },
-  };
+  return { tasks, progress: { done, total: tasks.length } };
+}
+
+function parseTaskBullets(
+  lines: string[],
+): { tasks: OddTask[]; progress: OddProgressResult } | null {
+  const tasks: OddTask[] = [];
+  let done = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const match = TASK_BULLET.exec(line);
+    if (match === null) continue;
+    const id = (match[1] ?? "").toUpperCase();
+    const rest = (match[2] ?? "").trim();
+    const isDone = taskBulletDone(line);
+    if (isDone) done += 1;
+    tasks.push({
+      id,
+      specs: parseSpecIds(rest),
+      work: rest,
+      route: parseRoute(rest),
+      status: isDone ? "done" : "todo",
+    });
+  }
+  if (tasks.length === 0) return null;
+  return { tasks, progress: { done, total: tasks.length } };
+}
+
+function parseRoute(text: string): string {
+  const match = /\bRoute\s*:\s*([A-Za-z][A-Za-z0-9 _-]*)/i.exec(text);
+  return match === null ? "" : (match[1] ?? "").trim();
 }
 
 /** First run of consecutive table rows in the Tasks section, or null when there is none. */
@@ -207,11 +370,4 @@ function parseSpecIds(cell: string): string[] {
     .map((part) => part.trim())
     .filter((part) => SPEC_ID.test(part))
     .map((part) => part.toUpperCase());
-}
-
-function isDoneStatus(status: string): boolean {
-  const normalized = status.trim().toLowerCase();
-  if (normalized.includes("✅")) return true;
-  const plain = normalized.replace(/[`*_"']/g, "").trim();
-  return plain === "done" || plain === "[x]";
 }

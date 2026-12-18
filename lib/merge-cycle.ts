@@ -8,8 +8,10 @@
  * 2. Fast-forward only: if the primary checkout is on its principal branch and clean, it is
  *    fast-forwarded to the fetched ref. A diverged or dirty checkout is left exactly as it is.
  * 3. Every active root workspace of the project is considered for auto-close only when all hold:
- *    its actual worktree HEAD changes are already in LOCAL `main` (ancestry or merge-tree tree
- *    equality for squash/rebase merges), its associated ODD exists and has every task done, and
+ *    its associated ODD exists and every task is done by commit-SHA evidence (`lib/odd/parse.ts`),
+ *    its work already landed in LOCAL `main` (every commit of the odd branch is reachable from
+ *    local main, or the ODD-listed commit SHAs are ancestors of local main, or the actual worktree
+ *    HEAD is equivalent by ancestry or merge-tree tree equality for squash/rebase merges), and
  *    every safety guard passes (not bound/current, no live lease or agent-status, clean tree and no
  *    unbacked ignored artifacts, no active children, no pending/integrating/conflict/failed
  *    integrations, no pending move or reconciliation, provenance not external/unmanaged/primary).
@@ -26,7 +28,12 @@ import { canonicalPath } from "./lifecycle/env.ts";
 import { defaultGitOps } from "./lifecycle/gitops.ts";
 import { removeWorkspace } from "./lifecycle/removal.ts";
 import { collectWorkState } from "./lifecycle/workstate.ts";
-import { workspaceFinished } from "./odd/index.ts";
+import {
+  oddCommitShas,
+  type ParsedOddTaskFile,
+  progressAllTasksDone,
+  readWorkspaceOdd,
+} from "./odd/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -177,8 +184,13 @@ async function runMergeCycle(
     } catch {
       return null;
     }
-    if (!(await workspaceFinished(workspace, { repositoryPath: primary }))) return null;
-    if (!(await worktreeInLocalMain(workspace.path, localMainRef, primary))) return null;
+    const parsed = await readWorkspaceOdd(workspace, { repositoryPath: primary });
+    if (parsed === null || !progressAllTasksDone(parsed.progress)) return null;
+    const merged =
+      (await branchCommitsInLocalMain(workspace.branch, localMainRef, primary)) ||
+      (await listedCommitsInLocalMain(parsed, localMainRef, primary)) ||
+      (await worktreeInLocalMain(workspace.path, localMainRef, primary));
+    if (!merged) return null;
     return workspace;
   });
 
@@ -242,6 +254,42 @@ async function agentStatusIsLive(
     if (entry.pid === null || isProcessAlive(entry.pid)) return true;
   }
   return false;
+}
+
+/**
+ * Whether every commit of the workspace's branch is already reachable from local main. This is
+ * the branch-commit comparison the auto-close uses when the branch still exists.
+ */
+async function branchCommitsInLocalMain(
+  branch: string | null,
+  localMainRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  if (branch === null || branch.trim() === "") return false;
+  const result = await runGit(primaryPath, ["rev-list", branch, "--not", localMainRef], {
+    allowFailure: true,
+  });
+  return result.code === 0 && result.stdout.trim() === "";
+}
+
+/**
+ * Whether every commit SHA recorded in the ODD task rows is an ancestor of local main. Foreign or
+ * unresolvable hashes simply fail this proof; the branch/HEAD checks still decide.
+ */
+async function listedCommitsInLocalMain(
+  parsed: ParsedOddTaskFile,
+  localMainRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  const shas = oddCommitShas(parsed.tasks);
+  if (shas.length === 0) return false;
+  for (const sha of shas) {
+    const ancestor = await runGit(primaryPath, ["merge-base", "--is-ancestor", sha, localMainRef], {
+      allowFailure: true,
+    });
+    if (ancestor.code !== 0) return false;
+  }
+  return true;
 }
 
 /**

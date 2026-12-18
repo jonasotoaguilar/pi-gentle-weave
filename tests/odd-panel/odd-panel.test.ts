@@ -330,4 +330,47 @@ describe("/odd view rendering basics", () => {
     view.handleInput("\u001b");
     await pending;
   });
+
+  it("counts bold specs, bold logs and commit-hash task bullets in the header stats", async () => {
+    const fixture = await harness.repo();
+    const repo = fixture.repo;
+    await git(repo, ["checkout", "-q", "-B", "main"]);
+    await writeFileAt(
+      repo,
+      "odd/tasks/current-format.md",
+      [
+        "# Current format",
+        "",
+        "## Specs",
+        "",
+        "- **S1** — rule one",
+        "- **S2** — rule two",
+        "",
+        "## Tasks",
+        "",
+        "- T1 [x] S1 — done. Route: inline. Commit: `250cec03`",
+        "- T2 [x] S2 — only checked",
+        "",
+        "## Log",
+        "",
+        '- **L1** (user): "first"',
+        "- **L2** (evidence): second",
+        "",
+      ].join("\n"),
+    );
+    await commitAll(repo, "init current format");
+    const { commands } = loadOddExtension();
+    const host = mountHost();
+    const pending = commands.get("odd")?.handler("", ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length === 1, "the panel mounts");
+    const view = host.mounts[0]?.component;
+    if (!view) return;
+    await waitFor(() => textOf(view).includes("Current format"), "the markdown content");
+    const frame = textOf(view);
+    expect(frame).toContain("tasks 1/2 · specs 2 · log 2");
+    expect(frame).toContain("✓ T1");
+    expect(frame).toContain("○ T2");
+    view.handleInput("\u001b");
+    await pending;
+  });
 });

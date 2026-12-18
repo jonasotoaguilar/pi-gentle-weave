@@ -22,13 +22,28 @@ export {
   QUALIFYING_ODD_EVENTS,
 } from "./events.ts";
 export type {
+  OddLog,
   OddProgress,
   OddProgressResult,
   OddSpec,
   OddTask,
+  ParsedOddDocument,
   ParsedOddTaskFile,
+  TaskTableColumns,
 } from "./parse.ts";
-export { parseOddTaskFile } from "./parse.ts";
+export {
+  commitShasInText,
+  hasCommitSha,
+  isOddTaskId,
+  legacyDoneStatus,
+  oddCommitShas,
+  parseOddDocument,
+  parseOddTaskFile,
+  resolveTaskTableColumns,
+  taskBulletDone,
+  taskCommitShas,
+  taskRowDone,
+} from "./parse.ts";
 export { canonicalOddPath, isOddTaskPath, OddPathError } from "./paths.ts";
 export type {
   WorkspaceTag,
