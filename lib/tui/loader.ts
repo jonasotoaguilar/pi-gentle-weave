@@ -10,6 +10,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { type AgentStatusEntry, listAgentStatusEntries, readAgentStatus } from "../agent-status.ts";
+import { readHeadBranch } from "../git/branch-state.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
@@ -236,7 +237,7 @@ async function loadPrimaryCheckout(
     takeoverIdle: false,
     status: "active",
     provenance: "primary",
-    branch: await checkedOutBranchOf(repository.primaryPath),
+    branch: readHeadBranch(repository.primaryPath),
     path: repository.primaryPath,
     directoryExists: true,
     dirty: null,
@@ -249,14 +250,6 @@ async function loadPrimaryCheckout(
     // Current only when the session sits in the primary checkout of *this* project.
     isCurrent: current,
   };
-}
-
-/** The branch checked out at `path`, or null for a detached HEAD or unreadable repo. */
-async function checkedOutBranchOf(path: string): Promise<string | null> {
-  const head = await runGit(path, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFailure: true });
-  if (head.code !== 0) return null;
-  const name = head.stdout.trim();
-  return name === "" || name === "HEAD" ? null : name;
 }
 
 /** Every live Gentle Shell status entry currently at a directory. */

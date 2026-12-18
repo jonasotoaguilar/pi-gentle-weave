@@ -38,7 +38,7 @@ import {
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
-import { checkedOutBranch, principalBranchName, runGit } from "./git/index.ts";
+import { primaryBranchFacts, readHeadBranch, runGit } from "./git/index.ts";
 import { primaryBranchRefusal } from "./guard.ts";
 import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
@@ -421,11 +421,7 @@ async function readPrimaryBranchFacts(
       ? (state.repository?.primaryPath ?? state.binding.primaryPath)
       : (state.repository?.primaryPath ?? null);
   if (path === null) return { primaryBranch: null, principalBranch: null };
-  const [branch, principal] = await Promise.all([
-    checkedOutBranch(path),
-    principalBranchName(path, state.config),
-  ]);
-  return { primaryBranch: branch, principalBranch: principal };
+  return primaryBranchFacts(path, state.config);
 }
 
 /**
@@ -465,7 +461,7 @@ async function ensurePrimaryParent(
     const id = `primary:${repository.id}`;
     const current = registry.workspaces.get(id);
     if (current !== null) return { workspace: current, created: false };
-    const branch = await checkedOutBranch(target);
+    const branch = readHeadBranch(target);
     const head = await runGit(target, ["rev-parse", "--verify", "HEAD"], { allowFailure: true });
     const baseRevision = head.code === 0 && head.stdout.trim() !== "" ? head.stdout.trim() : null;
     const journalId = registry.journal.start(`repo:${repository.id}`, "workspace_primary_parent", {

@@ -503,66 +503,73 @@ describe("primary-checkout delegation", () => {
     expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");
   });
 
-  it("refuses integrate from primary after switching back to the principal branch", async () => {
-    await git(h.repo, ["checkout", "-q", "-b", "feature/primary-switch"]);
-    await start(h.repo);
-    const input: Record<string, unknown> = { agent: "worker", task: "implement", mode: "task" };
-    const callId = "primary-switch-launch";
-    await pi.fire(
-      "tool_call",
-      { type: "tool_call", toolName: RUN_TOOL, toolCallId: callId, input },
-      ctx,
-    );
-    const child = h.registry.workspaces.list({ provenance: "delegated" })[0];
-    if (child === undefined) throw new Error("expected child workspace");
-    await writeFileAt(child.path, "src.ts", "feature edit\n");
-    await pi.fire(
-      "tool_result",
-      {
-        type: "tool_result",
-        toolName: RUN_TOOL,
-        toolCallId: callId,
-        input,
-        content: [{ type: "text", text: "Subagent worker finished." }],
-        details: { gentleAgents: { taskId: "task-primary-switch", status: "completed" } },
-        isError: false,
-      },
-      ctx,
-    );
-    const integration = h.registry.integrations.listForWorkspace(child.id)[0];
-    if (integration === undefined) throw new Error("expected retained integration");
+  it.each([false, true])(
+    "refuses integrate from primary after switching back to the principal branch (alias: %s)",
+    async (useAlias) => {
+      await git(h.repo, ["checkout", "-q", "-b", "feature/primary-switch"]);
+      await start(h.repo);
+      const input: Record<string, unknown> = { agent: "worker", task: "implement", mode: "task" };
+      const callId = "primary-switch-launch";
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: RUN_TOOL, toolCallId: callId, input },
+        ctx,
+      );
+      const child = h.registry.workspaces.list({ provenance: "delegated" })[0];
+      if (child === undefined) throw new Error("expected child workspace");
+      await writeFileAt(child.path, "src.ts", "feature edit\n");
+      await pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName: RUN_TOOL,
+          toolCallId: callId,
+          input,
+          content: [{ type: "text", text: "Subagent worker finished." }],
+          details: { gentleAgents: { taskId: "task-primary-switch", status: "completed" } },
+          isError: false,
+        },
+        ctx,
+      );
+      const integration = h.registry.integrations.listForWorkspace(child.id)[0];
+      if (integration === undefined) throw new Error("expected retained integration");
 
-    await git(h.repo, ["checkout", "-q", "main"]);
-    const before = {
-      status: (await git(h.repo, ["status", "--porcelain=v2"])).trimEnd(),
-      head: (await git(h.repo, ["rev-parse", "HEAD"])).trim(),
-      index: await readIndexBytes(h.repo),
-    };
-    const tool = pi.tools.get("candidate_changes");
-    if (tool === undefined) throw new Error("candidate_changes is not registered");
-    const executed = await tool.execute(
-      `reconcile-${++counter}`,
-      { action: "integrate", id: integration.id },
-      undefined,
-      undefined,
-      ctx,
-    );
-    const text = executed.content
-      .map((item) =>
-        typeof item === "object" && item !== null && "text" in item
-          ? String((item as { text: unknown }).text)
-          : "",
-      )
-      .join("\n");
+      await git(h.repo, ["checkout", "-q", "main"]);
+      if (useAlias) {
+        await git(h.repo, ["symbolic-ref", "refs/heads/probe-alias", "refs/heads/main"]);
+        await git(h.repo, ["symbolic-ref", "HEAD", "refs/heads/probe-alias"]);
+      }
+      const before = {
+        status: (await git(h.repo, ["status", "--porcelain=v2"])).trimEnd(),
+        head: (await git(h.repo, ["rev-parse", "HEAD"])).trim(),
+        index: await readIndexBytes(h.repo),
+      };
+      const tool = pi.tools.get("candidate_changes");
+      if (tool === undefined) throw new Error("candidate_changes is not registered");
+      const executed = await tool.execute(
+        `reconcile-${++counter}`,
+        { action: "integrate", id: integration.id },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const text = executed.content
+        .map((item) =>
+          typeof item === "object" && item !== null && "text" in item
+            ? String((item as { text: unknown }).text)
+            : "",
+        )
+        .join("\n");
 
-    expect(text).toBe(primaryCheckoutReason("main"));
-    expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");
-    expect((await git(h.repo, ["status", "--porcelain=v2"])).trimEnd()).toBe(before.status);
-    expect((await git(h.repo, ["rev-parse", "HEAD"])).trim()).toBe(before.head);
-    expect(await readIndexBytes(h.repo)).toEqual(before.index);
-    expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
-    expect(existsSync(child.path)).toBe(true);
-  });
+      expect(text).toBe(primaryCheckoutReason("main"));
+      expect(await readFile(join(h.repo, "src.ts"), "utf8")).toBe("base source\n");
+      expect((await git(h.repo, ["status", "--porcelain=v2"])).trimEnd()).toBe(before.status);
+      expect((await git(h.repo, ["rev-parse", "HEAD"])).trim()).toBe(before.head);
+      expect(await readIndexBytes(h.repo)).toEqual(before.index);
+      expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
+      expect(existsSync(child.path)).toBe(true);
+    },
+  );
 
   it("refuses integrate from primary when the primary branch cannot be read", async () => {
     await git(h.repo, ["checkout", "-q", "-b", "feature/primary-detached"]);

@@ -3,6 +3,7 @@
  * changesets and index-free three-way merges. Pi-independent.
  */
 
+export * from "./branch-state.ts";
 export * from "./changeset.ts";
 export * from "./default-branch.ts";
 export * from "./errors.ts";

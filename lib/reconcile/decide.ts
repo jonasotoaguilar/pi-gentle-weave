@@ -22,7 +22,7 @@
 
 import { stat } from "node:fs/promises";
 import type { WorkspaceConfig } from "../config.ts";
-import { checkedOutBranch, principalBranchName } from "../git/index.ts";
+import { primaryBranchFacts } from "../git/index.ts";
 import { primaryBranchRefusal } from "../guard.ts";
 import {
   type ChildRemovalResult,
@@ -330,11 +330,8 @@ async function primaryIntegrationRefusal(
     canonicalPath(repository.primaryPath),
   ]);
   if (parentPath !== primaryPath) return null;
-  const [branch, principal] = await Promise.all([
-    checkedOutBranch(parent.path),
-    principalBranchName(parent.path, options.config),
-  ]);
-  return primaryBranchRefusal(branch, principal);
+  const facts = await primaryBranchFacts(parent.path, options.config);
+  return primaryBranchRefusal(facts.primaryBranch, facts.principalBranch);
 }
 
 /**

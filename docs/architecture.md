@@ -146,7 +146,10 @@ working files are never modified (`tests/core/git/snapshot.test.ts`,
 tools for versioned targets and leaves read-only tools working (`tests/pi/guard.test.ts`); the
 heuristic bash analyzer (`lib/bash-writes.ts`) applies the same refusal to detected shell writes
 into protected roots while leaving reads, unknown CLIs and downloads alone
-(`tests/core/bash-writes.test.ts`); target paths that Git ignores are never versioned, so an
+(`tests/core/bash-writes.test.ts`); branch facts come from `lib/git/branch-state.ts`, which reads
+`.git/HEAD` per call and caches only the principal branch so branch-dependent protection follows
+external switches without Git subprocess probes (`tests/core/git/branch-state.test.ts`,
+`tests/pi/branch-detector.test.ts`); target paths that Git ignores are never versioned, so an
 all-gitignored write is allowed while tracked and untracked non-ignored paths stay blocked
 (`tests/pi/guard-ignored.test.ts`). A session that starts
 there creates no workspace (`tests/pi/session-start.test.ts`).
