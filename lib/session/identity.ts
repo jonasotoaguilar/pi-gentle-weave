@@ -32,6 +32,10 @@ export interface SessionIdentityInput {
   sessionId: SessionId;
   workspaceId: WorkspaceId;
   registry: Registry;
+  /** Session file path, recorded on a row this call creates. */
+  sessionFile?: string | null;
+  /** Visible session name, recorded on a row this call creates. */
+  sessionName?: string | null;
   /** Null or undefined when the runtime exposes no supported identity interface. */
   identityApi?: SessionIdentityApi | null;
   /** Title of the active ODD when the caller already parsed it. */
@@ -60,6 +64,8 @@ export async function sessionIdentity(input: SessionIdentityInput): Promise<Sess
     input.registry.sessions.upsert({
       id: input.sessionId,
       repositoryId: workspace.repositoryId,
+      file: input.sessionFile ?? null,
+      name: input.sessionName ?? null,
     });
 
   if (session.identity !== "pending") {

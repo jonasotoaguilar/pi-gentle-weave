@@ -35,6 +35,7 @@ import type {
   PiToolResultEvent,
 } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
+import { registerActiveSession } from "../lib/session/register.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
 import { resolveConfig } from "../lib/config-host.ts";
@@ -241,6 +242,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("before_agent_start", async (event, ctx) => {
     if (state === null) return undefined;
     const current = state;
+    // The first real user turn is what makes this a conversation: record the session row, its
+    // workspace association and its real activity now, never at session_start.
+    try {
+      await registerActiveSession({ state: current, ctx });
+    } catch {
+      // A registry that cannot record the conversation must not block the turn.
+    }
+    if (state !== current) return undefined;
     // Idle background completions are persisted as `custom_message` entries and never reach the
     // extension `message_end` hook. On the wake run, scan entries not yet processed, correlate and
     // retain each one, and expose one displayed integration custom message for this run.
@@ -345,6 +354,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           toolInput: event.input,
           toolCallId: event.toolCallId,
           cwd: ctx.cwd,
+          sessionFile: ctx.sessionManager.getSessionFile(),
+          sessionName: ctx.sessionManager.getSessionName(),
           host: oddWriteHost(host),
         });
     if (routed !== undefined) {
@@ -648,6 +659,8 @@ async function applyOddIdentity(
       sessionId: state.sessionId,
       workspaceId,
       registry: state.registry,
+      sessionFile: ctx.sessionManager.getSessionFile(),
+      sessionName: ctx.sessionManager.getSessionName(),
       identityApi: {
         getTitle: async () => ctx.sessionManager.getSessionName(),
         setTitle: async (title) => {

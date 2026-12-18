@@ -39,6 +39,9 @@ export interface RouteOddWriteInput {
   toolCallId: string;
   /** Session cwd the tool path resolves against. */
   cwd: string;
+  /** Current session file and visible name, so a row created here is never an unnamed stub. */
+  sessionFile?: string | null;
+  sessionName?: string | null;
   host: OddWriteHostPort;
 }
 
@@ -269,7 +272,7 @@ function finishHandled(
     state.toolNotes ??= new Map<string, string>();
     state.toolNotes.set(input.toolCallId, note);
   }
-  recordSessionWorkspace(state, workspace);
+  recordSessionWorkspace(input, workspace);
   return {
     handled: true,
     kind,
@@ -280,22 +283,30 @@ function finishHandled(
 }
 
 /** Attach the worktree to this session; the previous association history is kept. */
-function recordSessionWorkspace(
-  state: RouteOddWriteInput["state"],
-  workspace: WorkspaceRecord,
-): void {
+function recordSessionWorkspace(input: RouteOddWriteInput, workspace: WorkspaceRecord): void {
+  const { state } = input;
   const registry = state.registry;
   if (registry === null) return;
   try {
     // The association needs a session row; a session this process has not recorded yet gets the
-    // minimal one, so the panel can list the conversation under the worktree it just wrote in.
-    if (registry.sessions.get(state.sessionId) === null) {
+    // row with its real file and name, so the panel can list the conversation under the worktree
+    // it just wrote in.
+    const existing = registry.sessions.get(state.sessionId);
+    if (existing === null) {
       registry.sessions.upsert({
         id: state.sessionId,
         repositoryId: workspace.repositoryId,
-        file: null,
-        name: null,
+        file: input.sessionFile ?? null,
+        name: input.sessionName ?? null,
         meaningful: false,
+      });
+    } else if (existing.file === null && (input.sessionFile ?? null) !== null) {
+      registry.sessions.upsert({
+        id: existing.id,
+        repositoryId: existing.repositoryId,
+        file: input.sessionFile ?? null,
+        name: input.sessionName ?? null,
+        lastActivityAt: existing.lastActivityAt,
       });
     }
     registry.associations.append({

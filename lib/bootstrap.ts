@@ -227,20 +227,6 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     pathExists: existsSync,
   });
 
-  // A session in the primary checkout is recorded too, so the panel lists it under its project
-  // and marks it as the current conversation. It is never overwritten if already known.
-  if (binding.kind === "primary" && registry !== null && repository !== null) {
-    if (registry.sessions.get(sessionId) === null) {
-      registry.sessions.upsert({
-        id: sessionId,
-        repositoryId: repository.id,
-        file: input.ctx.sessionManager.getSessionFile(),
-        name: input.ctx.sessionManager.getSessionName(),
-        meaningful: false,
-      });
-    }
-  }
-
   const state: RuntimeState = {
     config: input.config,
     adapter: input.adapter,
@@ -277,21 +263,8 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
         { dbPath: registryPath },
       );
       state.leases.set(lease.workspaceId, lease.generation);
-      registry.sessions.upsert({
-        id: sessionId,
-        repositoryId: binding.workspace.repositoryId,
-        file: input.ctx.sessionManager.getSessionFile(),
-        name: input.ctx.sessionManager.getSessionName(),
-        meaningful: false,
-      });
-      if (!routed) {
-        registry.associations.append({
-          sessionId,
-          workspaceId: binding.workspace.id,
-          cwd: sessionCwd,
-        });
-      }
-      registry.workspaces.touch(binding.workspace.id);
+      // Starting in a workspace binds the lease only: the session row, its association and the
+      // workspace activity are recorded on the first user turn (registerActiveSession).
       if (!routed) notices.push(boundNotice(binding.workspace, lease.generation));
     } catch (error) {
       if (error instanceof LeaseHeldError) {
