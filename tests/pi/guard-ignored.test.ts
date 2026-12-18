@@ -132,6 +132,46 @@ describe("primary-checkout guard and gitignored paths", () => {
     expect(read).toBeUndefined();
   });
 
+  it("never guards a delegated child session", async () => {
+    writeFileSync(join(fixture.repo, "tracked.ts"), "export const tracked = 1;\n");
+    await git(fixture.repo, ["add", "tracked.ts"]);
+    await git(fixture.repo, ["commit", "-q", "-m", "track file"]);
+    const previous = process.env.GENTLE_PI_AGENTS_CHILD;
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const pi = createFakePi({ settings: {} });
+      installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+      const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+      await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+      const edit = await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "edit",
+          toolCallId: "child-1",
+          input: { path: "tracked.ts" },
+        },
+        ctx,
+      );
+      expect(edit).toBeUndefined();
+      const bash = await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "bash",
+          toolCallId: "child-2",
+          input: { command: "printf x > tracked.ts" },
+        },
+        ctx,
+      );
+      expect(bash).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.GENTLE_PI_AGENTS_CHILD;
+      else process.env.GENTLE_PI_AGENTS_CHILD = previous;
+    }
+  });
+
   it.each([
     ["command lookup", "command -v touch git"],
     ["syntax-only heredoc", "bash -n <<'SCRIPT'\nprintf x > tracked.ts\nSCRIPT"],

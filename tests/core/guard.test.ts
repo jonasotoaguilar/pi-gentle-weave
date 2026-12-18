@@ -111,6 +111,78 @@ describe("evaluateWriteGuard decision matrix (decisions unchanged by the message
     }
   });
 
+  it("for a primary binding, protects only the primary checkout, not other worktrees in protectedPaths", async () => {
+    const root = await mkdtemp(join(tmpdir(), "guard-primary-only-"));
+    try {
+      const repo = join(root, "repo");
+      const worktree = join(root, ".pi-worktrees", "project", "feature");
+      await mkdir(repo);
+      await mkdir(worktree, { recursive: true });
+      const base = {
+        enabled: true,
+        binding: { kind: "primary", primaryPath: repo } as SessionBinding,
+        hasLease: false,
+        primaryBranch: "main",
+        principalBranch: "main",
+        cwd: repo,
+        protectedPaths: [repo, worktree],
+      };
+      // Writes (write tool and bash) inside the registered ODD worktree pass on main.
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "write",
+          toolInput: { path: join(worktree, "src.ts") },
+        }),
+      ).toBeNull();
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "bash",
+          toolInput: { command: `echo x > ${join(worktree, "src.ts")}` },
+        }),
+      ).toBeNull();
+      // The same calls inside the primary checkout itself stay blocked on main.
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "write",
+          toolInput: { path: join(repo, "src.ts") },
+        })?.block,
+      ).toBe(true);
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          toolName: "bash",
+          toolInput: { command: "echo x > src.ts" },
+        })?.block,
+      ).toBe(true);
+      // A primary checkout on another branch allows writes there as before.
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          primaryBranch: "fix/typo",
+          toolName: "write",
+          toolInput: { path: join(repo, "src.ts") },
+        }),
+      ).toBeNull();
+      expect(
+        evaluateWriteGuard({
+          ...base,
+          primaryBranch: "fix/typo",
+          toolName: "bash",
+          toolInput: { command: "echo x > src.ts" },
+        }),
+      ).toBeNull();
+      // Unreadable targets still fail closed for a primary binding on main.
+      expect(
+        evaluateWriteGuard({ ...base, toolName: "write", toolInput: { patch: "raw" } })?.block,
+      ).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("allows read-only tools and bash under every binding", () => {
     // bash stays out of the guard's write list on purpose: the parent plugin's
     // bash protection belongs to the ODD route / adoption by effect, not here.

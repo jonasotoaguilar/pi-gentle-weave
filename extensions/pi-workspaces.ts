@@ -474,6 +474,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("tool_call", async (event, ctx) => {
     if (state === null) return undefined;
+    // Guards belong to the primary session only: a delegated child works inside its own
+    // worktree, so it is never routed, write-guarded or delegation-intercepted here (S2).
+    if (isChildSession()) return undefined;
     // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
     // call counts anywhere, because either could have run `git worktree add` this turn.
     state.toolTouched = true;
