@@ -3,9 +3,10 @@
  *
  * Pi stores a conversation as one JSONL file whose first line is a `session` header carrying the
  * immutable session id and the cwd the session was recorded in (docs/session-format.md). Discovery
- * reads only that header and a bounded tail of each file, so a long history is never parsed line by
- * line: the tail supplies the last activity timestamp and the latest `session_info` name, and an
- * entry in the middle of a large file is deliberately not read.
+ * reads only that header and the session facts helper (bounded head and tail), so a long history is
+ * never parsed line by line: the tail supplies the last activity timestamp and the latest
+ * `session_info` name, and an entry in the middle of a large file is deliberately not read. A
+ * session that never started (header only, or only notices) is never imported or pruned into a row.
  *
  * Every discovered session is classified against the repository (managed workspace, missing
  * workspace, primary checkout or foreign) and imported non-destructively: session files are only
@@ -20,11 +21,10 @@ import { resolveRepository } from "../git/index.ts";
 import type { Registry } from "../registry/index.ts";
 import type { RepositoryRecord, SessionId, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { canonicalPath, containsPath, pathExists } from "./paths.ts";
+import { readSessionFacts } from "./title.ts";
 
 /** Bytes read for the header line; every Pi session header is far smaller. */
 const HEADER_BYTES = 64 * 1024;
-/** Bytes read from the end of the file for the last activity and the latest session name. */
-const TAIL_BYTES = 64 * 1024;
 /** Pi groups session files one directory below the session directory (`--<path>--/<file>`). */
 const MAX_SCAN_DEPTH = 1;
 
@@ -73,6 +73,8 @@ export interface SessionImportReport {
   added: SessionImportAdded[];
   skipped: SessionImportSkipped[];
   collided: SessionImportCollision[];
+  /** Registry rows removed because their session never started. */
+  pruned: SessionId[];
 }
 
 export interface SessionDiscoveryResult {
@@ -104,9 +106,10 @@ export async function discoverProjectSessions(
     .filter((workspace) => workspace.path !== "");
 
   const files = await sessionFiles(input.sessionDir);
-  const report: SessionImportReport = { added: [], skipped: [], collided: [] };
+  const report: SessionImportReport = { added: [], skipped: [], collided: [], pruned: [] };
   const sessions: DiscoveredSession[] = [];
   const pending: DiscoveredSession[] = [];
+  const pruned: SessionId[] = [];
   const seen = new Set<SessionId>();
 
   // Header reads are independent: a few at a time keeps a project with hundreds of sessions
@@ -120,24 +123,72 @@ export async function discoverProjectSessions(
       report.skipped.push({ file, sessionId: null, reason: header.ignored });
       continue;
     }
-    const placement = await classify(header.cwd, primaryPath, workspaces);
-    // A session the registry already knows is never overwritten: its tail is not read at all.
-    if (input.registry.sessions.get(header.id) !== null) {
+    if (seen.has(header.id)) {
       report.collided.push({
         sessionId: header.id,
         file,
-        reason: `session ${header.id} is already registered and is never overwritten`,
+        reason: `session ${header.id} was already found in this discovery and is never overwritten`,
       });
       continue;
     }
-    const tail = await readSessionTail(file, header.createdAt);
+    seen.add(header.id);
+    const known = input.registry.sessions.get(header.id);
+    if (known !== null) {
+      // Known sessions skip path classification entirely (the expensive realpath probe) and only
+      // refresh facts when their file changed or their stored time cannot be the real activity.
+      const inspect =
+        known.name === null || activityMayBeStale(known.lastActivityAt, header.mtimeMs);
+      if (!inspect) continue;
+      const facts = await readSessionFacts(file);
+      if (facts === null) continue;
+      if (known.name === null && !known.meaningful && !facts.started) {
+        // The row was recorded before the session had a turn: it is not a conversation.
+        pruned.push(known.id);
+        continue;
+      }
+      const nextName = known.name ?? facts.name;
+      const nextFile = file;
+      if (
+        known.file !== nextFile ||
+        known.name !== nextName ||
+        known.lastActivityAt !== facts.lastActivityAt
+      ) {
+        input.registry.sessions.upsert({
+          id: known.id,
+          repositoryId: known.repositoryId,
+          file: nextFile,
+          name: facts.name,
+          lastActivityAt: facts.lastActivityAt,
+        });
+      }
+      continue;
+    }
+    const facts = await readSessionFacts(file);
+    if (facts === null) {
+      report.skipped.push({
+        file,
+        sessionId: header.id,
+        reason: `session ${header.id} could not be read`,
+      });
+      continue;
+    }
+    if (!facts.started) {
+      // A header-only or notice-only file never became a conversation: never imported or listed.
+      report.skipped.push({
+        file,
+        sessionId: header.id,
+        reason: `session ${header.id} never started (no user message or name)`,
+      });
+      continue;
+    }
+    const placement = await classify(header.cwd, primaryPath, workspaces);
     const discovered: DiscoveredSession = {
       id: header.id,
       file,
       cwd: header.cwd,
-      name: tail.name,
+      name: facts.name,
       createdAt: header.createdAt,
-      lastActivityAt: tail.lastActivityAt,
+      lastActivityAt: facts.lastActivityAt,
       classification: placement.kind,
       workspaceId: placement.workspaceId,
     };
@@ -150,21 +201,15 @@ export async function discoverProjectSessions(
       });
       continue;
     }
-    if (seen.has(discovered.id)) {
-      report.collided.push({
-        sessionId: discovered.id,
-        file,
-        reason: `session ${discovered.id} was already found in this discovery and is never overwritten`,
-      });
-      continue;
-    }
-    seen.add(discovered.id);
     pending.push(discovered);
   }
 
   if (pending.length > 0) {
     const added = importSessions(input.registry, repository, pending);
     report.added.push(...added);
+  }
+  if (pruned.length > 0) {
+    report.pruned.push(...input.registry.sessions.removeMany(pruned));
   }
   return { sessions, importReport: report };
 }
@@ -187,6 +232,7 @@ function importSessions(
         file: session.file,
         name: session.name,
         createdAt: session.createdAt,
+        lastActivityAt: session.lastActivityAt,
       });
       if (session.workspaceId !== null) {
         registry.associations.append({
@@ -234,6 +280,14 @@ interface SessionHeaderFacts {
   id: SessionId;
   cwd: string;
   createdAt: number;
+  /** File modification time, used to decide whether a known session needs a fact refresh. */
+  mtimeMs: number;
+}
+
+/** True when the stored activity could be the legacy upsert time or the file changed since. */
+function activityMayBeStale(stored: number, mtimeMs: number): boolean {
+  if (!Number.isFinite(stored) || stored <= 0) return true;
+  return Math.abs(stored - mtimeMs) > 1000;
 }
 
 /**
@@ -262,39 +316,8 @@ async function readSessionHeader(file: string): Promise<SessionHeaderFacts | { i
       id: header.id,
       cwd: header.cwd,
       createdAt: timestampOf(header.timestamp) ?? mtimeMs,
+      mtimeMs,
     };
-  } finally {
-    await handle.close();
-  }
-}
-
-/** Name and last activity read from the tail of one file: only for a session being imported. */
-async function readSessionTail(
-  file: string,
-  createdAt: number,
-): Promise<{ name: string | null; lastActivityAt: number }> {
-  const handle = await open(file, "r");
-  try {
-    const { size } = await handle.stat();
-    const tailStart = Math.max(0, size - TAIL_BYTES);
-    const tailBuffer = Buffer.alloc(Math.min(TAIL_BYTES, size));
-    await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
-    const lines = tailBuffer.toString("utf8").split("\n");
-    // The first line of a tail window is a fragment of a longer line; it is never a whole entry.
-    if (tailStart > 0) lines.shift();
-    let lastActivityAt = createdAt;
-    let name: string | null = null;
-    for (const line of lines) {
-      const entry = parseJsonObject(line.trim());
-      if (entry === null) continue;
-      lastActivityAt = Math.max(lastActivityAt, timestampOf(entry.timestamp) ?? 0);
-      if (entry.type === "session_info" && typeof entry.name === "string") {
-        name = entry.name.trim() === "" ? null : entry.name;
-      } else if (entry.type === "session_info" && entry.name === null) {
-        name = null;
-      }
-    }
-    return { name, lastActivityAt };
   } finally {
     await handle.close();
   }

@@ -47,7 +47,8 @@ import {
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { checkedOutBranch, principalBranchName } from "../lib/git/default-branch.ts";
-import { evaluateWriteGuard } from "../lib/guard.ts";
+import { isIgnoredPath } from "../lib/git/status.ts";
+import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import {
   type MergeCycleOutcome,
@@ -60,6 +61,7 @@ import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
+import { registerActiveSession } from "../lib/session/register.ts";
 import { candidateChangesToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -241,6 +243,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("before_agent_start", async (event, ctx) => {
     if (state === null) return undefined;
     const current = state;
+    // The first real user turn is what makes this a conversation: record the session row, its
+    // workspace association and its real activity now, never at session_start.
+    try {
+      await registerActiveSession({ state: current, ctx });
+    } catch {
+      // A registry that cannot record the conversation must not block the turn.
+    }
+    if (state !== current) return undefined;
     // Idle background completions are persisted as `custom_message` entries and never reach the
     // extension `message_end` hook. On the wake run, scan entries not yet processed, correlate and
     // retain each one, and expose one displayed integration custom message for this run.
@@ -345,6 +355,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           toolInput: event.input,
           toolCallId: event.toolCallId,
           cwd: ctx.cwd,
+          sessionFile: ctx.sessionManager.getSessionFile(),
+          sessionName: ctx.sessionManager.getSessionName(),
           host: oddWriteHost(host),
         });
     if (routed !== undefined) {
@@ -385,6 +397,17 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         protectedPaths.push(workspace.path);
       }
     }
+    // Only a primary checkout on its principal branch blocks versioned writes; a target that Git
+    // ignores is never versioned, so it is proven ignored here before the guard decides.
+    const ignoredTargets =
+      state.binding.kind === "primary"
+        ? await gitIgnoredTargets({
+            toolInput: event.input,
+            cwd: ctx.cwd,
+            roots: protectedPaths,
+            isIgnored: isIgnoredPath,
+          })
+        : [];
     const guard = evaluateWriteGuard({
       enabled: true,
       toolName: event.toolName,
@@ -395,6 +418,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       toolInput: event.input,
       cwd: ctx.cwd,
       protectedPaths,
+      ignoredTargets,
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({
@@ -648,6 +672,8 @@ async function applyOddIdentity(
       sessionId: state.sessionId,
       workspaceId,
       registry: state.registry,
+      sessionFile: ctx.sessionManager.getSessionFile(),
+      sessionName: ctx.sessionManager.getSessionName(),
       identityApi: {
         getTitle: async () => ctx.sessionManager.getSessionName(),
         setTitle: async (title) => {

@@ -101,9 +101,20 @@ async function startSession(cwd: string = origin.path): Promise<Started> {
   return { extension: installed, pi, ctx, state };
 }
 
+/** A session whose first user turn has happened, so its workspace carries recent activity. */
+async function startPanelSession(cwd: string = origin.path): Promise<Started> {
+  const started = await startSession(cwd);
+  await started.pi.fire(
+    "before_agent_start",
+    { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+    started.ctx,
+  );
+  return started;
+}
+
 describe("starting a conversation in a managed workspace", () => {
-  it("takes the target lease, writes the routed file, records the association and switches", async () => {
-    const { ctx, state } = await startSession();
+  it("takes the target lease, writes the routed file and switches without recording an unstarted session", async () => {
+    const { pi, ctx, state } = await startSession();
 
     const outcome = await startConversationInWorkspace({
       state,
@@ -113,18 +124,46 @@ describe("starting a conversation in a managed workspace", () => {
 
     expect(outcome.ok, outcome.message).toBe(true);
     const switched = ctx.switches.at(-1);
-    expect(switched?.file).not.toBe(join(sessionRoot, "parent-session.jsonl"));
-    expect(existsSync(switched?.file ?? "")).toBe(true);
+    const file = switched?.file ?? "";
+    expect(file).not.toBe(join(sessionRoot, "parent-session.jsonl"));
+    expect(existsSync(file)).toBe(true);
 
-    const header = JSON.parse(
-      readFileSync(switched?.file ?? "", "utf8").split("\n")[0] ?? "{}",
-    ) as { cwd: string; parentSession?: string };
+    const header = JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as {
+      id: string;
+      cwd: string;
+      parentSession?: string;
+    };
     expect(header.cwd).toBe(target.path);
     expect(header.parentSession).toBe(join(sessionRoot, "parent-session.jsonl"));
+    expect(getLease(target.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
+      header.id,
+    );
+    // The routed file is header-only until the first user turn: no session or association yet.
+    expect(fixture.registry.sessions.get(header.id)).toBeNull();
+    expect(fixture.registry.associations.currentWorkspaceForSession(header.id)).toBeNull();
 
-    // The conversation is recorded against the target workspace before the switch happens.
-    const associated = fixture.registry.associations.listForWorkspace(target.id);
-    expect(associated.some((row) => row.cwd === target.path)).toBe(true);
+    // The first user turn records the conversation under the target workspace with real activity.
+    const at = new Date(Date.now() + 60_000).toISOString();
+    await writeFile(
+      file,
+      `${readFileSync(file, "utf8")}${JSON.stringify({
+        type: "message",
+        id: "turn-1",
+        parentId: null,
+        timestamp: at,
+        message: { role: "user", content: "hello there", timestamp: Date.parse(at) },
+      })}\n`,
+    );
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      pi.live,
+    );
+    const session = fixture.registry.sessions.get(header.id);
+    expect(session?.file).toBe(file);
+    expect(session?.lastActivityAt).toBe(Date.parse(at));
+    expect(fixture.registry.associations.currentWorkspaceForSession(header.id)).toBe(target.id);
+    expect(fixture.registry.workspaces.get(target.id)?.lastActivityAt).toBe(Date.parse(at));
   });
 
   it("refuses an unknown workspace and an archived one, switching nothing", async () => {
@@ -213,12 +252,14 @@ describe("the switch and the writer lease", () => {
     return (JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}") as { id: string }).id;
   }
 
-  it("records the association before asking Pi to switch", async () => {
+  it("does not record an unstarted session before asking Pi to switch", async () => {
     const { ctx, state } = await startSession();
     let routedId: string | null = null;
     ctx.switchSession = async (file) => {
       routedId = routedIdOf(file);
-      expect(fixture.registry.associations.currentWorkspaceForSession(routedId)).toBe(target.id);
+      // The routed file is header-only until the first user turn: it is not a session yet.
+      expect(fixture.registry.sessions.get(routedId)).toBeNull();
+      expect(fixture.registry.associations.currentWorkspaceForSession(routedId)).toBeNull();
       return { cancelled: true };
     };
 
@@ -347,7 +388,7 @@ describe("the switch and the writer lease", () => {
   });
 
   it("reports a failed switch without throwing when Pi already replaced the context", async () => {
-    const { pi, ctx } = await startSession();
+    const { pi, ctx } = await startPanelSession();
     ctx.answers.switchCancelled = true;
     const shown: string[] = [];
     ctx.ui.notify = (message, kind) => {
@@ -409,7 +450,7 @@ function typeIntoPanel(ctx: FakeContext, keys: readonly string[]): void {
 
 describe("/workspace end to end", () => {
   it("does not read the replaced command context after a late switch throw", async () => {
-    const { pi, ctx } = await startSession();
+    const { pi, ctx } = await startPanelSession();
     const realSwitch = ctx.switchSession.bind(ctx);
     let staleReads = 0;
     ctx.switchSession = async (file, options) => {
@@ -437,7 +478,7 @@ describe("/workspace end to end", () => {
   });
 
   it("Enter on a workspace without conversations starts one there and switches", async () => {
-    const { pi, ctx } = await startSession();
+    const { pi, ctx } = await startPanelSession();
     await seedTargetConversation();
     typeIntoPanel(ctx, ["\u001b[B", "\t", "\r"]);
 
@@ -449,7 +490,7 @@ describe("/workspace end to end", () => {
   });
 
   it("names the competing writer in the replacement UI after the old context is stale", async () => {
-    const { pi, ctx } = await startSession();
+    const { pi, ctx } = await startPanelSession();
     const dbPath = fixture.registry.dbPath;
     let staleNotifyCalls = 0;
     const realSwitch = ctx.switchSession.bind(ctx);

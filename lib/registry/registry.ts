@@ -98,6 +98,8 @@ export interface SessionInput {
   identity?: SessionIdentityOutcome;
   meaningful?: boolean;
   createdAt?: number;
+  /** Real activity time (Pi entry timestamp); defaults to the upsert time when omitted. */
+  lastActivityAt?: number;
 }
 
 export interface SessionFilter {
@@ -752,6 +754,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
   const sessions: Registry["sessions"] = {
     upsert(input) {
       const at = now();
+      const lastActivityAt = input.lastActivityAt ?? at;
       return withTransaction(db, () => {
         const existing = sessionRow(input.id);
         if (existing === null) {
@@ -767,7 +770,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
             input.identity ?? "pending",
             input.meaningful === true ? 1 : 0,
             input.createdAt ?? at,
-            at,
+            lastActivityAt,
           );
         } else {
           // Identity is owned by the compare-and-set path, and an existing name is never replaced:
@@ -781,7 +784,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
             input.file ?? null,
             input.name ?? null,
             input.meaningful === true ? 1 : 0,
-            at,
+            lastActivityAt,
             input.id,
           );
         }

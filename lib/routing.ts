@@ -173,27 +173,6 @@ export async function startConversationInWorkspace(
     };
   }
 
-  try {
-    registry.sessions.upsert({
-      id: sessionId,
-      repositoryId: workspace.repositoryId,
-      file: routedFile,
-      name: null,
-      meaningful: false,
-    });
-    registry.associations.append({
-      sessionId,
-      workspaceId: workspace.id,
-      cwd: workspace.path,
-    });
-  } catch (error) {
-    await discard(routedFile);
-    return {
-      ok: false,
-      message: `pi-workspaces: the conversation association could not be recorded (${errorMessage(error)}), so nothing was switched.${cleanupDetail()}`,
-    };
-  }
-
   let blockedHolder = "";
   // Whether Pi reached the replacement: `withSession` only runs after the new session booted, so it
   // is the one honest signal that the context captured above can no longer be used.

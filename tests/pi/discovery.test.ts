@@ -195,11 +195,8 @@ describe("startup session discovery", () => {
 
     expect(discoveryNotices(ctx)).toEqual([]);
     expect(extension.state()?.discovery.unavailable).toContain("could not be determined");
-    // No session was imported; the only record is this session itself, which the panel lists as
-    // the current conversation of its project's checkout.
-    expect(fixture.registry.sessions.list().map((session) => session.id)).toEqual([
-      ctx.sessionManager.getSessionId(),
-    ]);
+    // No session was imported and starting is not a conversation: no row exists until a turn.
+    expect(fixture.registry.sessions.list().map((session) => session.id)).toEqual([]);
 
     expect(await diagnostics(extension)).toContain("session import: unavailable (");
   });

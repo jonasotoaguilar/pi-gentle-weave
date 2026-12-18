@@ -72,7 +72,7 @@ that the behaviour is missing, only that no test proves it.
 | Zero lost edits (parent staged, unstaged, untracked and deleted changes preserved) | `tests/core/reconcile/preservation.test.ts`, `tests/fixtures/end-to-end.test.ts` |
 | Zero silent conflicts (overlap is reported and the parent is left unchanged) | `tests/core/git/merge.test.ts`, `tests/core/reconcile/integration.test.ts` |
 | Zero unintended user-visible commits (`HEAD` never moves) | `tests/core/reconcile/integration.test.ts`, `tests/fixtures/end-to-end.test.ts` |
-| Zero root checkout writes by supported workflows | `tests/pi/guard.test.ts`, `tests/pi/session-start.test.ts`, `tests/core/git/snapshot.test.ts`, `tests/core/git/changeset.test.ts`, `tests/fixtures/end-to-end.test.ts` |
+| Zero root checkout writes by supported workflows | `tests/pi/guard.test.ts`, `tests/pi/guard-ignored.test.ts`, `tests/pi/session-start.test.ts`, `tests/core/git/snapshot.test.ts`, `tests/core/git/changeset.test.ts`, `tests/fixtures/end-to-end.test.ts` |
 | Zero verifier changes merged | `tests/core/reconcile/roles.test.ts`, `tests/core/reconcile/publication-regressions.test.ts` |
 | Zero explorer worktrees on the supported read-only path | `tests/core/adapter/prepare.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/pi/delegation.test.ts` |
 | Exact recovery after injected failures | `tests/core/reconcile/recovery.test.ts`, `tests/core/reconcile/publication-regressions.test.ts`, `tests/core/lifecycle/create.test.ts`, `tests/core/lifecycle/transitions.test.ts` |

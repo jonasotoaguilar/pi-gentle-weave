@@ -225,3 +225,167 @@ describe("panel loader ODD rows", () => {
     expect(row?.takeoverIdle).toBe(true);
   });
 });
+
+function writeSessionFile(name: string, lines: readonly string[]): string {
+  const dir = join(stateDir, "sessions");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, name);
+  writeFileSync(file, `${lines.join("\n")}\n`, "utf8");
+  return file;
+}
+
+const sessionHeader = (at: string) =>
+  JSON.stringify({ type: "session", version: 3, id: "s", cwd: "/x", timestamp: at });
+const userEntry = (at: string, content: string) =>
+  JSON.stringify({
+    type: "message",
+    timestamp: at,
+    message: { role: "user", content },
+  });
+
+const HEADER_ONLY_AT = "2024-12-03T14:00:00.000Z";
+const NOTICE_AT = "2024-12-03T14:01:00.000Z";
+const STARTED_AT = "2024-12-03T15:30:00.000Z";
+const TITLE = "real question";
+
+function unstartedSessionFiles() {
+  return {
+    header: writeSessionFile("header.jsonl", [sessionHeader(HEADER_ONLY_AT)]),
+    notice: writeSessionFile("notice.jsonl", [
+      sessionHeader(HEADER_ONLY_AT),
+      userEntry(NOTICE_AT, "pi-workspaces: bound to workspace w"),
+    ]),
+    started: writeSessionFile("started.jsonl", [
+      sessionHeader(HEADER_ONLY_AT),
+      userEntry(HEADER_ONLY_AT, TITLE),
+      JSON.stringify({
+        type: "message",
+        timestamp: STARTED_AT,
+        message: { role: "assistant", content: "answer" },
+      }),
+    ]),
+  };
+}
+
+describe("panel loader session activity and started rows", () => {
+  it("drops header-only and notice-only rows under primary and workspace, keeping started sessions", async () => {
+    const workspace = makeWorkspace({ name: "session-ws" });
+    const files = unstartedSessionFiles();
+    registry.sessions.upsert({
+      id: "s-header-primary",
+      repositoryId,
+      file: files.header,
+      lastActivityAt: NOW,
+    });
+    registry.sessions.upsert({
+      id: "s-notice-primary",
+      repositoryId,
+      file: files.notice,
+      lastActivityAt: NOW,
+    });
+    registry.sessions.upsert({
+      id: "s-started-primary",
+      repositoryId,
+      file: files.started,
+      lastActivityAt: NOW,
+    });
+    registry.sessions.upsert({
+      id: "s-header-ws",
+      repositoryId,
+      file: files.header,
+      lastActivityAt: NOW,
+    });
+    registry.associations.append({
+      sessionId: "s-header-ws",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    registry.sessions.upsert({
+      id: "s-notice-ws",
+      repositoryId,
+      file: files.notice,
+      lastActivityAt: NOW,
+    });
+    registry.associations.append({
+      sessionId: "s-notice-ws",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    registry.sessions.upsert({
+      id: "s-started-ws",
+      repositoryId,
+      file: files.started,
+      lastActivityAt: NOW,
+    });
+    registry.associations.append({
+      sessionId: "s-started-ws",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+
+    const data = await load();
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.sessions.map((session) => session.id)).toEqual(["s-started-primary"]);
+    expect(primary?.sessionCount).toBe(1);
+    expect(primary?.sessions[0]).toMatchObject({
+      name: TITLE,
+      lastActivityAt: Date.parse(STARTED_AT),
+    });
+    const row = data.workspaces.find((workspaceRow) => workspaceRow.id === workspace.id);
+    expect(row?.sessions.map((session) => session.id)).toEqual(["s-started-ws"]);
+    expect(row?.sessionCount).toBe(1);
+    expect(row?.sessions[0]).toMatchObject({
+      name: TITLE,
+      lastActivityAt: Date.parse(STARTED_AT),
+    });
+  });
+
+  it("shows a workspace row's latest started session activity, not its touch time", async () => {
+    const workspace = makeWorkspace({ name: "activity-ws" });
+    const workspaceTime = 1_600_000_000_000;
+    registry.workspaces.touch(workspace.id, workspaceTime);
+    const older = writeSessionFile("older.jsonl", [
+      sessionHeader(HEADER_ONLY_AT),
+      userEntry("2024-12-03T14:01:00.000Z", "older question"),
+    ]);
+    const newest = writeSessionFile("newest.jsonl", [
+      sessionHeader(HEADER_ONLY_AT),
+      userEntry("2024-12-04T09:00:00.000Z", "newest question"),
+    ]);
+    for (const [id, file] of [
+      ["s-older", older],
+      ["s-newest", newest],
+    ] as const) {
+      registry.sessions.upsert({ id, repositoryId, file, lastActivityAt: NOW });
+      registry.associations.append({
+        sessionId: id,
+        workspaceId: workspace.id,
+        cwd: workspace.path,
+      });
+    }
+
+    const data = await load();
+    const row = data.workspaces.find((workspaceRow) => workspaceRow.id === workspace.id);
+    expect(row?.sessions.map((session) => session.id)).toEqual(["s-newest", "s-older"]);
+    expect(row?.lastActivityAt).toBe(Date.parse("2024-12-04T09:00:00.000Z"));
+  });
+
+  it("falls back to the workspace activity when no started sessions remain", async () => {
+    const workspace = makeWorkspace({ name: "empty-activity-ws" });
+    const workspaceTime = 1_600_000_000_000;
+    registry.workspaces.touch(workspace.id, workspaceTime);
+    const header = writeSessionFile("only-header.jsonl", [sessionHeader(HEADER_ONLY_AT)]);
+    registry.sessions.upsert({ id: "s-only-header", repositoryId, file: header });
+    registry.associations.append({
+      sessionId: "s-only-header",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+
+    const data = await load();
+    const row = data.workspaces.find((workspaceRow) => workspaceRow.id === workspace.id);
+    expect(row?.sessions).toEqual([]);
+    expect(row?.sessionCount).toBe(0);
+    expect(row?.lastActivityAt).toBe(workspaceTime);
+  });
+});

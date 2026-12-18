@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -75,7 +75,8 @@ describe("session_start classification", () => {
     );
     const lease = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
     expect(lease?.ownerSessionId).toBe("session-1");
-    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
+    // Starting Pi is not a conversation: nothing is recorded until a user turn starts.
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBeNull();
   });
 
   it("creates nothing and stays unbound in the protected primary checkout", async () => {
@@ -274,12 +275,22 @@ describe("session_start classification", () => {
 
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
     const first = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
     await pi.fire("session_start", { type: "session_start", reason: "reload" }, ctx);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
     const second = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
 
     expect(second?.ownerSessionId).toBe(first?.ownerSessionId);
     expect(second?.generation).toBeGreaterThanOrEqual(first?.generation ?? 0);
-    expect(fixture.registry.associations.listForSession("session-1")).toHaveLength(2);
+    expect(fixture.registry.associations.listForSession("session-1")).toHaveLength(1);
   });
 
   it("is a complete no-op when the enabled switch is off", async () => {
@@ -470,5 +481,97 @@ describe("session_start classification", () => {
     expect(probes).toBe(0);
     expect(ctx.notifications).toHaveLength(0);
     expect(installed.state()).toBeNull();
+  });
+});
+
+describe("session registration on the first user turn", () => {
+  const header = (id: string, cwd: string, timestamp: string) =>
+    JSON.stringify({ type: "session", version: 3, id, cwd, timestamp });
+  const userMessage = (timestamp: string) =>
+    JSON.stringify({
+      type: "message",
+      id: `entry-${timestamp}`,
+      parentId: null,
+      timestamp,
+      message: { role: "user", content: "real question", timestamp: Date.parse(timestamp) },
+    });
+
+  it("creates no session or association at session_start, only after the first turn", async () => {
+    const record = await managedWorkspace();
+    const { pi } = installWith();
+    const sessionFiles = join(fixture.root, "session-files");
+    mkdirSync(sessionFiles, { recursive: true });
+    const file = join(sessionFiles, "managed-session.jsonl");
+    const future = record.lastActivityAt + 60_000;
+    const sessionHeader = header("session-1", record.path, new Date(future - 5_000).toISOString());
+    // At session start Pi has only written the header: there is no user turn yet.
+    writeFileSync(file, `${sessionHeader}\n`);
+    const ctx = createFakeContext({
+      cwd: record.path,
+      recordedCwd: record.path,
+      sessionId: "session-1",
+      sessionFile: file,
+    });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    expect(fixture.registry.sessions.get("session-1")).toBeNull();
+    expect(fixture.registry.associations.listForSession("session-1")).toHaveLength(0);
+    expect(fixture.registry.workspaces.get(record.id)?.lastActivityAt).toBe(record.lastActivityAt);
+
+    // The first user turn is persisted in the file before Pi starts the agent run.
+    writeFileSync(
+      file,
+      `${[sessionHeader, userMessage(new Date(future).toISOString())].join("\n")}\n`,
+    );
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+
+    const session = fixture.registry.sessions.get("session-1");
+    expect(session?.file).toBe(file);
+    expect(session?.lastActivityAt).toBe(future);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
+    expect(fixture.registry.workspaces.get(record.id)?.lastActivityAt).toBe(future);
+
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+    expect(fixture.registry.associations.listForSession("session-1")).toHaveLength(1);
+  });
+
+  it("registers a primary session on its first turn without an association", async () => {
+    const { pi } = installWith();
+    const sessionFiles = join(fixture.root, "session-files");
+    mkdirSync(sessionFiles, { recursive: true });
+    const file = join(sessionFiles, "primary-session.jsonl");
+    const activity = "2024-12-03T14:05:00.000Z";
+    const sessionHeader = header("session-p", fixture.repo, "2024-12-03T14:00:00.000Z");
+    writeFileSync(file, `${sessionHeader}\n`);
+    const ctx = createFakeContext({
+      cwd: fixture.repo,
+      recordedCwd: fixture.repo,
+      sessionId: "session-p",
+      sessionFile: file,
+    });
+
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    expect(fixture.registry.sessions.get("session-p")).toBeNull();
+
+    writeFileSync(file, `${[sessionHeader, userMessage(activity)].join("\n")}\n`);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
+
+    const session = fixture.registry.sessions.get("session-p");
+    expect(session?.file).toBe(file);
+    expect(session?.lastActivityAt).toBe(Date.parse(activity));
+    expect(fixture.registry.associations.listForSession("session-p")).toHaveLength(0);
   });
 });

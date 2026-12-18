@@ -63,6 +63,67 @@ describe("evaluateWriteGuard", () => {
     }
   });
 
+  it("allows a primary-checkout write when every target is gitignored", () => {
+    const result = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: "main",
+      principalBranch: "main",
+      toolInput: { path: "/repo/.pi/doc.md" },
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(result).toBeNull();
+  });
+
+  it("still blocks when a target is not ignored, unreadable or not on the primary binding", () => {
+    const mixed = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: "main",
+      principalBranch: "main",
+      toolInput: { paths: ["/repo/.pi/doc.md", "/repo/src/a.ts"] },
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(mixed?.block).toBe(true);
+    const unreadable = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: "main",
+      principalBranch: "main",
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(unreadable?.block).toBe(true);
+    const managedNoLease = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: managed(),
+      hasLease: false,
+      toolInput: { path: "/tmp/managed/workspace-1/.pi/doc.md" },
+      ignoredTargets: ["/tmp/managed/workspace-1/.pi/doc.md"],
+    });
+    expect(managedNoLease?.block).toBe(true);
+  });
+
+  it("keeps failing closed for gitignored targets when the branch cannot be read", () => {
+    const result = evaluateWriteGuard({
+      enabled: true,
+      toolName: "write",
+      binding: { kind: "primary", primaryPath: "/repo" },
+      hasLease: false,
+      primaryBranch: null,
+      principalBranch: "main",
+      toolInput: { path: "/repo/.pi/doc.md" },
+      ignoredTargets: ["/repo/.pi/doc.md"],
+    });
+    expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+  });
+
   it("allows the same write when the primary checkout is on another branch", () => {
     expect(
       evaluateWriteGuard({

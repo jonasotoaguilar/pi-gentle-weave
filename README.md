@@ -109,9 +109,13 @@ Three commands, each with its own key; every workspace and conversation action i
 | `/odd` (also `alt+o`) | Opens the ODD reader across every worktree of the project: fixed header data for the focused document (`tasks x/n · specs n · log n`), done/pending task row markers, origin workspace label instead of a flat `main`, and space-separated AND search; close and reopen to refresh. |
 
 `Enter` on a closed workspace row restores it after a short confirmation, and the extension imports
-existing Pi sessions non-destructively once per start, with a single notice only when something was
-actually imported or skipped. See [docs/architecture.md](docs/architecture.md) and the
-"Not covered yet" table in [docs/testing.md](docs/testing.md).
+existing started Pi sessions non-destructively once per start, with a single notice only when
+something was actually imported or skipped. A session that never started (header-only or
+notice-only) is never created, saved or listed, and workspace/session times are Pi's own last
+activity timestamps rather than registry creation or import time. The primary-checkout write guard
+blocks versioned targets on the principal branch and allows writes whose targets are all
+gitignored. See [docs/architecture.md](docs/architecture.md) and the "Not covered yet" table in
+[docs/testing.md](docs/testing.md).
 
 ## Known limitations
 

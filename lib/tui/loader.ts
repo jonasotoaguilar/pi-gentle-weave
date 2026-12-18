@@ -16,8 +16,8 @@ import { statusFacts } from "../git/status.ts";
 import { primaryTagState, readWorkspaceOdd, tagState, workspaceTags } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isProcessAlive } from "../registry/index.ts";
-import { sessionTitle } from "../session/title.ts";
-import type { WorkspaceRecord } from "../types.ts";
+import { readSessionFacts, type SessionFileFacts } from "../session/title.ts";
+import type { SessionRecord, WorkspaceRecord } from "../types.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
@@ -194,14 +194,18 @@ async function loadPrimaryCheckout(
   liveEntries: readonly AgentStatusEntry[],
 ): Promise<WorkspaceRow> {
   const sessions: SessionRow[] = [];
-  for (const session of registry.sessions.list({ repositoryId: repository.id })) {
+  const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
+  const candidates = registry.sessions
+    .list({ repositoryId: repository.id })
     // Sessions with no workspace/ODD association belong to the primary checkout (S13).
-    if (registry.associations.currentWorkspaceForSession(session.id) !== null) continue;
+    .filter((session) => registry.associations.currentWorkspaceForSession(session.id) === null);
+  for (const { session, facts } of await sessionFactsFor(candidates)) {
+    if (!isStartedSession(session, facts)) continue;
     sessions.push({
       id: session.id,
-      name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      name: session.name ?? facts?.title ?? "(unnamed conversation)",
       ...liveFacts(live, session.id),
-      lastActivityAt: session.lastActivityAt,
+      lastActivityAt: facts?.lastActivityAt ?? session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,
         currentSessionId: input.sessionId,
@@ -209,12 +213,11 @@ async function loadPrimaryCheckout(
         activeOdd: null,
         odds: [],
       }),
-      isCurrent: session.id === input.sessionId,
+      isCurrent: session.id === input.sessionId && current,
     });
   }
   sortSessions(sessions);
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
-  const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
   const open =
     aliveEntriesAt(liveEntries, repository.primaryPath).length > 0 ||
     sessions.some((session) => session.open === true && !session.isCurrent);
@@ -424,7 +427,7 @@ async function loadWorkspace(
   const closed = workspace.closed === true;
   const status = closed ? "active" : workspaceStatus(workspace);
   const odds = await loadOddRows(workspace, { repositoryPath: repository.primaryPath });
-  const sessions = loadSessions(
+  const sessions = await loadSessions(
     input,
     registry,
     workspace,
@@ -432,8 +435,9 @@ async function loadWorkspace(
     odds,
     live,
   );
-  const isCurrent =
-    workspace.id === input.currentWorkspaceId || sessions.some((session) => session.isCurrent);
+  // Only the workspace this session is bound to is current; association history in older
+  // workspaces never paints them blue too.
+  const isCurrent = workspace.id === input.currentWorkspaceId;
   const tags = await workspaceTags(workspace, { repositoryPath: repository.primaryPath });
   const gitFacts = await readGitFacts(input, workspace, baseRef);
   const dirty = gitFacts.dirty;
@@ -466,7 +470,7 @@ async function loadWorkspace(
     // A lease this session holds itself is not a fact worth a row; only a foreign one changes
     // what the user can do here (the takeover, and why a write is refused).
     lease: lease !== null && lease.ownerSessionId !== input.sessionId ? "another session" : null,
-    lastActivityAt: workspace.lastActivityAt,
+    lastActivityAt: sessions[0]?.lastActivityAt ?? workspace.lastActivityAt,
     sessionCount: sessions.length,
     pendingMove: workspace.pendingMove?.toPath ?? null,
     odds,
@@ -548,28 +552,47 @@ function sortSessions(sessions: SessionRow[]): void {
   sessions.sort((a, b) => active(b) - active(a) || b.lastActivityAt - a.lastActivityAt);
 }
 
-function loadSessions(
+async function sessionFactsFor(
+  sessions: readonly SessionRecord[],
+): Promise<Array<{ session: SessionRecord; facts: SessionFileFacts | null }>> {
+  return Promise.all(
+    sessions.map(async (session) => ({
+      session,
+      facts: await readSessionFacts(session.file),
+    })),
+  );
+}
+
+function isStartedSession(session: SessionRecord, facts: SessionFileFacts | null): boolean {
+  return session.name !== null || session.meaningful === true || (facts?.started ?? false);
+}
+
+async function loadSessions(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
   isCurrent: boolean,
   odds: WorkspaceRow["odds"],
   live: ReadonlyMap<string, AgentStatusEntry>,
-): SessionRow[] {
+): Promise<SessionRow[]> {
   const seen = new Set<string>();
-  const rows: SessionRow[] = [];
   for (const association of registry.associations.listForWorkspace(workspace.id)) {
     // Association history is append-only; the last entry per session is the current one.
     seen.add(association.sessionId);
   }
+  const candidates: SessionRecord[] = [];
   for (const sessionId of seen) {
     const session = registry.sessions.get(sessionId);
-    if (session === null) continue;
+    if (session !== null) candidates.push(session);
+  }
+  const rows: SessionRow[] = [];
+  for (const { session, facts } of await sessionFactsFor(candidates)) {
+    if (!isStartedSession(session, facts)) continue;
     rows.push({
       id: session.id,
-      name: session.name ?? sessionTitle(session.file) ?? "(unnamed conversation)",
+      name: session.name ?? facts?.title ?? "(unnamed conversation)",
       ...liveFacts(live, session.id),
-      lastActivityAt: session.lastActivityAt,
+      lastActivityAt: facts?.lastActivityAt ?? session.lastActivityAt,
       odd: sessionOddView({
         sessionId: session.id,
         currentSessionId: input.sessionId,
@@ -577,7 +600,7 @@ function loadSessions(
         activeOdd: workspace.activeOdd,
         odds,
       }),
-      isCurrent: session.id === input.sessionId,
+      isCurrent: session.id === input.sessionId && isCurrent,
     });
   }
   return rows.sort((a, b) => b.lastActivityAt - a.lastActivityAt);

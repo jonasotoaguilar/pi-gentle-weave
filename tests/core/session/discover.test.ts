@@ -200,7 +200,7 @@ describe("discoverProjectSessions", () => {
     );
   });
 
-  it("never overwrites or reorders an existing session record", async () => {
+  it("leaves a known session record and its order untouched when nothing changed", async () => {
     const workspace = await fixture.addWorkspace({ lifecycle: "active" });
     fixture.registry.sessions.upsert({
       id: "sess-keep",
@@ -230,9 +230,7 @@ describe("discoverProjectSessions", () => {
 
     const result = await discover();
 
-    expect(result.importReport.collided).toHaveLength(1);
-    expect(result.importReport.collided[0]?.sessionId).toBe("sess-keep");
-    expect(result.importReport.collided[0]?.reason).toContain("sess-keep");
+    expect(result.importReport.collided).toHaveLength(0);
     expect(result.importReport.added).toHaveLength(0);
     const stored = fixture.registry.sessions.get("sess-keep");
     expect(stored?.name).toBe("Existing name");
@@ -309,5 +307,120 @@ describe("discoverProjectSessions", () => {
       before.map((buffer) => buffer.length),
     );
     expect((await snapshotFiles(files))[2]?.equals(before[2] ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it("skips header-only and notice-only sessions as never started", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await writeSessionFile(join(sessionDir(), "empty.jsonl"), [
+      sessionHeader({ id: "sess-empty", cwd: fixture.repo, timestamp: "2024-12-03T14:00:00.000Z" }),
+    ]);
+    await writeSessionFile(join(sessionDir(), "notice.jsonl"), [
+      sessionHeader({
+        id: "sess-notice",
+        cwd: workspace.path,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T14:01:00.000Z", text: "pi-workspaces: bound" }),
+    ]);
+    await writeSessionFile(join(sessionDir(), "started.jsonl"), [
+      sessionHeader({
+        id: "sess-started",
+        cwd: fixture.repo,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T14:02:00.000Z", text: "real question" }),
+    ]);
+
+    const result = await discover();
+
+    expect(result.sessions.map((session) => session.id)).toEqual(["sess-started"]);
+    expect(result.importReport.added.map((entry) => entry.sessionId)).toEqual(["sess-started"]);
+    const skipped = result.importReport.skipped.map((entry) => entry.sessionId).sort();
+    expect(skipped).toEqual(["sess-empty", "sess-notice"]);
+    expect(result.importReport.skipped.map((entry) => entry.reason).join("\n")).toContain(
+      "never started",
+    );
+    expect(fixture.registry.sessions.get("sess-empty")).toBeNull();
+    expect(fixture.registry.sessions.get("sess-notice")).toBeNull();
+  });
+
+  it("persists the session's real last activity instead of the import time", async () => {
+    await writeSessionFile(join(sessionDir(), "activity.jsonl"), [
+      sessionHeader({
+        id: "sess-active",
+        cwd: fixture.repo,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T14:05:00.000Z" }),
+    ]);
+
+    await discover();
+
+    expect(fixture.registry.sessions.get("sess-active")?.lastActivityAt).toBe(
+      Date.parse("2024-12-03T14:05:00.000Z"),
+    );
+  });
+
+  it("prunes an existing registry row whose session never started", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const file = await writeSessionFile(join(sessionDir(), "junk.jsonl"), [
+      sessionHeader({
+        id: "sess-junk",
+        cwd: workspace.path,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
+    ]);
+    fixture.registry.sessions.upsert({
+      id: "sess-junk",
+      repositoryId: fixture.repository.id,
+      file,
+      name: null,
+    });
+    fixture.registry.associations.append({
+      sessionId: "sess-junk",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+
+    await discover();
+
+    expect(fixture.registry.sessions.get("sess-junk")).toBeNull();
+    expect(fixture.registry.associations.listForSession("sess-junk")).toHaveLength(0);
+  });
+
+  it("refreshes activity and file of an existing named session without duplicating its association", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    fixture.registry.sessions.upsert({
+      id: "sess-known",
+      repositoryId: fixture.repository.id,
+      file: "/old/location.jsonl",
+      name: "Existing name",
+      createdAt: 1_000,
+      lastActivityAt: 500,
+    });
+    fixture.registry.associations.append({
+      sessionId: "sess-known",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    const file = await writeSessionFile(join(sessionDir(), "known.jsonl"), [
+      sessionHeader({
+        id: "sess-known",
+        cwd: workspace.path,
+        timestamp: "2024-12-04T10:00:00.000Z",
+      }),
+      sessionInfo({ timestamp: "2024-12-04T10:01:00.000Z", name: "Discovered name" }),
+      sessionMessage({ timestamp: "2024-12-04T10:02:00.000Z" }),
+    ]);
+
+    const result = await discover();
+
+    const stored = fixture.registry.sessions.get("sess-known");
+    expect(stored?.name).toBe("Existing name");
+    expect(stored?.file).toBe(file);
+    expect(stored?.createdAt).toBe(1_000);
+    expect(stored?.lastActivityAt).toBe(Date.parse("2024-12-04T10:02:00.000Z"));
+    expect(fixture.registry.associations.listForSession("sess-known")).toHaveLength(1);
+    expect(result.importReport.added).toHaveLength(0);
   });
 });

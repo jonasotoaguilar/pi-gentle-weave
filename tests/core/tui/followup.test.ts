@@ -194,7 +194,7 @@ describe("panel loader live markers", () => {
     return registry.workspaces.get(created.id) ?? created;
   }
 
-  it("marks multiple rows blue for a current session associated with several workspaces", async () => {
+  it("marks only the bound workspace current when the current session is associated with several workspaces", async () => {
     const first = makeWorkspace(currentRepo, "first");
     const second = makeWorkspace(currentRepo, "second");
     registry.sessions.upsert({ id: "s-current", repositoryId: currentRepo, name: "current" });
@@ -220,9 +220,36 @@ describe("panel loader live markers", () => {
     });
     const byId = new Map(data.workspaces.map((row) => [row.id, row]));
     expect(byId.get(first.id)?.isCurrent).toBe(true);
-    expect(byId.get(second.id)?.isCurrent).toBe(true);
+    expect(byId.get(second.id)?.isCurrent).toBe(false);
     expect(byId.get(first.id)?.sessions[0]?.isCurrent).toBe(true);
-    expect(byId.get(second.id)?.sessions[0]?.isCurrent).toBe(true);
+    expect(byId.get(second.id)?.sessions[0]?.isCurrent).toBe(false);
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.isCurrent).toBe(false);
+  });
+
+  it("does not keep a workspace current when the session now sits in the primary checkout", async () => {
+    const old = makeWorkspace(currentRepo, "old");
+    registry.sessions.upsert({ id: "s-current", repositoryId: currentRepo, name: "current" });
+    registry.associations.append({
+      sessionId: "s-current",
+      workspaceId: old.id,
+      cwd: old.path,
+    });
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId: currentRepo,
+      sessionId: "s-current",
+      currentWorkspaceId: null,
+      now: () => Date.now(),
+      probeGit: false,
+      configHome: join(stateDir, "no-agent-status"),
+    });
+    const oldRow = data.workspaces.find((row) => row.id === old.id);
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(oldRow?.isCurrent).toBe(false);
+    expect(oldRow?.sessions[0]?.isCurrent).toBe(false);
+    expect(primary?.isCurrent).toBe(true);
   });
 
   it("marks multiple rows orange for another live session associated with several workspaces", async () => {
