@@ -93,6 +93,8 @@ export interface PiBeforeAgentStartEvent {
   type: "before_agent_start";
   messageType: "user" | "custom";
   systemPrompt: string;
+  /** Options Pi built the system prompt from; Pi 1.10 carries the loaded skills here. */
+  systemPromptOptions?: { skills?: unknown };
   prompt?: string;
   message?: {
     role?: string;
