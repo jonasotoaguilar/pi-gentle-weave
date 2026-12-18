@@ -16,12 +16,16 @@
  * pure-modules architecture scan over `lib/skills` stays clean.
  */
 
+import * as path from "node:path";
 import {
+  classifyScope,
+  entryForPath,
   globalRegistryFile,
-  listRegistryEntries,
   parseRegistry,
   projectRegistryFile,
   readRegistryText,
+  type SkillRegistryDocument,
+  type SkillRegistryEntry,
 } from "./skill-registry.ts";
 import {
   createSkillsPanel,
@@ -90,21 +94,102 @@ async function skillsTuiHelpers(): Promise<SkillsTuiHelpers> {
   }
 }
 
-function entriesFor(file: string, scope: ScopedSkillEntry["scope"]): ScopedSkillEntry[] {
-  try {
-    const doc = parseRegistry(readRegistryText(file));
-    return listRegistryEntries(doc).map((entry) => ({ entry, scope, file }));
-  } catch {
-    // A missing or invalid registry yields no entries for that scope.
-    return [];
-  }
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The skills of both scopes for `cwd`, each paired with its scope and registry file. Never throws. */
+function booleanOrNull(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+interface CollectedEntry {
+  entry: SkillRegistryEntry;
+  raw: Record<string, unknown>;
+}
+
+function collectEntries(doc: SkillRegistryDocument | null): Map<string, CollectedEntry> {
+  const collected = new Map<string, CollectedEntry>();
+  try {
+    if (doc === null) return collected;
+    for (const key of Object.keys(doc)) {
+      const raw = doc[key];
+      const entry = entryForPath(doc, key);
+      if (entry === null || !isPlainRecord(raw)) continue;
+      collected.set(path.resolve(key), { entry, raw });
+    }
+  } catch {
+    return collected;
+  }
+  return collected;
+}
+
+/**
+ * The skills of both scopes for `cwd`, composed so each skill appears once (S5): the owning
+ * entry keeps its scope/file and governs `available`/`hooks`, while the raw global/project
+ * `enabled` booleans and their effective value (project wins) ride along for the panel's
+ * `g`/`p` toggles. A bare project override for a global skill never becomes a second row and
+ * never hides the owning entry; an orphan minimal override with no owning entry is skipped.
+ * Both registry files are carried on every entry so the panel writers aim at `cwd`. Never throws.
+ */
 export function loadScopedSkills(cwd: string): ScopedSkillEntry[] {
-  const projectFile = projectRegistryFile(cwd);
-  const globalFile = globalRegistryFile();
-  return [...entriesFor(globalFile, "global"), ...entriesFor(projectFile, "project")];
+  try {
+    const projectFile = projectRegistryFile(cwd);
+    const globalFile = globalRegistryFile();
+    const globalMap = collectEntries(parseRegistry(readRegistryText(globalFile)));
+    const projectMap = collectEntries(parseRegistry(readRegistryText(projectFile)));
+    const paths = [
+      ...globalMap.keys(),
+      ...[...projectMap.keys()].filter((key) => !globalMap.has(key)),
+    ];
+    const out: ScopedSkillEntry[] = [];
+    for (const resolved of paths) {
+      const global = globalMap.get(resolved);
+      const project = projectMap.get(resolved);
+      let owning: {
+        collected: CollectedEntry;
+        scope: ScopedSkillEntry["scope"];
+        file: string;
+      } | null = null;
+      if (global !== undefined && project !== undefined) {
+        const globalFull = typeof global.raw.available === "boolean";
+        const projectFull = typeof project.raw.available === "boolean";
+        if (globalFull !== projectFull) {
+          owning = globalFull
+            ? { collected: global, scope: "global", file: globalFile }
+            : { collected: project, scope: "project", file: projectFile };
+        } else if (classifyScope(resolved, cwd) === "project") {
+          owning = { collected: project, scope: "project", file: projectFile };
+        } else {
+          owning = { collected: global, scope: "global", file: globalFile };
+        }
+      } else if (global !== undefined) {
+        owning = { collected: global, scope: "global", file: globalFile };
+      } else if (project !== undefined) {
+        // A project-only minimal override has no owning availability: never a listed skill.
+        if (typeof project.raw.available !== "boolean") continue;
+        owning = { collected: project, scope: "project", file: projectFile };
+      }
+      if (owning === null) continue;
+      const globalEnabled = global !== undefined ? booleanOrNull(global.raw.enabled) : null;
+      const projectEnabled = project !== undefined ? booleanOrNull(project.raw.enabled) : null;
+      out.push({
+        entry: owning.collected.entry,
+        scope: owning.scope,
+        file: owning.file,
+        effectiveEnabled: projectEnabled ?? globalEnabled ?? true,
+        globalEnabled,
+        projectEnabled,
+        hasGlobalEntry: global !== undefined,
+        hasProjectEntry: project !== undefined,
+        projectOverride: owning.scope === "global" && projectEnabled !== null,
+        globalFile,
+        projectFile,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 function terminalRows(hostTui: unknown): number | null {
@@ -244,7 +329,7 @@ export function registerSkillsCommand(
   };
   host.registerCommand("skills", {
     description:
-      "Show the available skills from the global and project registries: enter opens a skill, space/e toggles it, h toggles its hooks",
+      "Show the available skills from the global and project registries: enter opens a skill, g toggles it globally, p toggles it for this project, h toggles its hooks",
     handler,
   });
 }

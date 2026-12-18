@@ -34,13 +34,32 @@ import {
   value,
 } from "../shared/tui-paint.ts";
 import { measure, scrollWindow } from "../shared/view-layout.ts";
-import { type SkillRegistryEntry, type SkillScope, setSkillFlag } from "./skill-registry.ts";
+import {
+  type SkillRegistryEntry,
+  type SkillScope,
+  setProjectEnabledOverride,
+  setSkillFlag,
+} from "./skill-registry.ts";
 
-/** One registry entry paired with the scope whose file holds it, so a toggle writes that file. */
+/**
+ * One skill paired with the scope/file of its owning entry, so a toggle writes that file.
+ * `entry` is the owning entry (its `available`/`hooks` govern); the optional `*Enabled` fields
+ * carry the raw global/project booleans composed by `loadScopedSkills` — `null` when that scope
+ * holds no boolean for the path — and the effective value with the project override winning (S5).
+ * When absent the panel derives them from `entry`/`scope` alone.
+ */
 export interface ScopedSkillEntry {
   entry: SkillRegistryEntry;
   scope: SkillScope;
   file: string;
+  effectiveEnabled?: boolean;
+  globalEnabled?: boolean | null;
+  projectEnabled?: boolean | null;
+  hasGlobalEntry?: boolean;
+  hasProjectEntry?: boolean;
+  projectOverride?: boolean;
+  globalFile?: string;
+  projectFile?: string;
 }
 
 /** The slice of the host TUI helpers the panel measures and matches keys with. */
@@ -71,6 +90,12 @@ export interface SkillsPanelOptions {
   requestRender?: () => void;
   onClose?: () => void;
   setFlag?: (file: string, skillPath: string, flag: SkillFlagName, value: boolean) => boolean;
+  setProjectEnabledOverride?: (
+    projectFile: string,
+    skillPath: string,
+    name: string,
+    value: boolean | null,
+  ) => boolean;
 }
 
 export interface SkillsPanelComponent {
@@ -102,7 +127,8 @@ const LIST_FOOTER = Object.freeze([
   { key: "esc", text: "esc close", short: "esc", priority: 60 },
 ]);
 const DETAIL_FOOTER = Object.freeze([
-  { key: "space", text: "space toggle skill", short: "space skill", priority: 100 },
+  { key: "g", text: "g toggle global", short: "g global", priority: 100 },
+  { key: "p", text: "p toggle project", short: "p project", priority: 95 },
   { key: "h", text: "h toggle hooks", short: "h hooks", priority: 90 },
   { key: "esc", text: "esc back", short: "esc", priority: 80 },
 ]);
@@ -249,6 +275,57 @@ function onOff(value: boolean): string {
   return value ? "on" : "off";
 }
 
+function onOffOrDefault(value: boolean | null): string {
+  return value === null ? "default" : onOff(value);
+}
+
+/** The effective enabled for this cwd (S5): composed value when present, else the owning entry. */
+function effectiveEnabledOf(scoped: ScopedSkillEntry): boolean {
+  return typeof scoped.effectiveEnabled === "boolean"
+    ? scoped.effectiveEnabled
+    : scoped.entry.enabled !== false;
+}
+
+/** The raw global `enabled` boolean, or null when the global registry holds none for the path. */
+function globalEnabledOf(scoped: ScopedSkillEntry): boolean | null {
+  if (typeof scoped.globalEnabled === "boolean") return scoped.globalEnabled;
+  if (scoped.globalEnabled === null) return null;
+  return scoped.scope === "global" ? scoped.entry.enabled !== false : null;
+}
+
+/** The raw project `enabled` boolean, or null when the project registry holds none for the path. */
+function projectEnabledOf(scoped: ScopedSkillEntry): boolean | null {
+  if (typeof scoped.projectEnabled === "boolean") return scoped.projectEnabled;
+  if (scoped.projectEnabled === null) return null;
+  return scoped.scope === "project" ? scoped.entry.enabled !== false : null;
+}
+
+function hasGlobalEntryOf(scoped: ScopedSkillEntry): boolean {
+  return typeof scoped.hasGlobalEntry === "boolean"
+    ? scoped.hasGlobalEntry
+    : scoped.scope === "global";
+}
+
+/** Whether a project override (a project boolean for a globally owned skill) governs this skill. */
+function hasProjectOverrideOf(scoped: ScopedSkillEntry): boolean {
+  if (typeof scoped.projectOverride === "boolean") return scoped.projectOverride;
+  return scoped.scope === "global" && projectEnabledOf(scoped) !== null;
+}
+
+function statusTextOf(scoped: ScopedSkillEntry, hooksEnabled: boolean): string {
+  const globalValue = globalEnabledOf(scoped);
+  const projectValue = projectEnabledOf(scoped);
+  let scopePart: string;
+  if (scoped.scope === "global" && projectValue !== null) {
+    scopePart = `project override; global: ${onOffOrDefault(globalValue)}`;
+  } else if (scoped.scope === "project") {
+    scopePart = `project: ${onOffOrDefault(projectValue)} · global: ${onOffOrDefault(globalValue)}`;
+  } else {
+    scopePart = `global: ${onOffOrDefault(globalValue)} · project: ${onOffOrDefault(projectValue)}`;
+  }
+  return `enabled: ${onOff(effectiveEnabledOf(scoped))} (${scopePart}) · hooks ${onOff(hooksEnabled)}`;
+}
+
 /** One plain-text stretch of a body row and the theme role that paints it. */
 interface RowSegment {
   text: string;
@@ -270,6 +347,11 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       ? opts.setFlag
       : (file: string, skillPath: string, flag: SkillFlagName, flagValue: boolean) =>
           setSkillFlag(file, skillPath, flag, flagValue);
+  const toggleProjectOverride =
+    typeof opts.setProjectEnabledOverride === "function"
+      ? opts.setProjectEnabledOverride
+      : (file: string, skillPath: string, name: string, value: boolean | null) =>
+          setProjectEnabledOverride(file, skillPath, name, value);
 
   let entries = availableScopedSkills(opts.entries);
   let selected = 0;
@@ -437,7 +519,8 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       { text: textOf(entry.name), role: "value" },
       { text: ` ${scoped.scope}`, role: "label" },
     ];
-    if (entry.enabled === false) segments.push({ text: " disabled", role: "count" });
+    if (!effectiveEnabledOf(scoped)) segments.push({ text: " disabled", role: "count" });
+    if (hasProjectOverrideOf(scoped)) segments.push({ text: " project override", role: "count" });
     if (hooks.enabled === false) segments.push({ text: " hooks off", role: "count" });
     return composedRow(segments, inner, isFocused);
   }
@@ -482,7 +565,6 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   function detailHeaderRows(scoped: ScopedSkillEntry, inner: number): string[] {
     const entry = scoped.entry;
     const hooks = safeHooks(entry);
-    const enabled = entry.enabled !== false;
     return [
       composedRow(
         [
@@ -495,7 +577,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
         [
           { text: "status: ", role: "label" },
           {
-            text: `${enabled ? "enabled" : "disabled"} · hooks ${onOff(hooks.enabled)}`,
+            text: statusTextOf(scoped, hooks.enabled),
             role: "value",
           },
         ],
@@ -731,6 +813,29 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     repaint();
   }
 
+  function failToggle(file: string, what: string): void {
+    const base = sanitize(file).split(/[\\/]/).pop() ?? "registry";
+    status = { text: `could not update ${base}; ${what} unchanged`, kind: "error" };
+    repaint();
+  }
+
+  // After a successful write: reload from disk when a loader exists and keep the detail on the
+  // reloaded skill; otherwise fall back to the locally updated copy.
+  function finishToggle(current: ScopedSkillEntry, fallback: ScopedSkillEntry, text: string): void {
+    reloadEntries();
+    const found =
+      loadEntries !== null ? entries.find((candidate) => sameSkill(candidate, current)) : undefined;
+    if (found !== undefined) {
+      detail = found;
+      const at = entries.findIndex((candidate) => sameSkill(candidate, current));
+      if (at >= 0) selected = at;
+    } else {
+      detail = fallback;
+    }
+    status = { text, kind: "info" };
+    repaint();
+  }
+
   function toggle(flag: SkillFlagName): void {
     const current = detail;
     if (current === null || completed || disposed) return;
@@ -743,34 +848,111 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       ok = false;
     }
     if (!ok) {
-      const base = sanitize(current.file).split(/[\\/]/).pop() ?? "registry";
-      status = {
-        text: `could not update ${base}; ${flag === "enabled" ? "enabled" : "hooks.enabled"} unchanged`,
-        kind: "error",
-      };
+      failToggle(current.file, flag === "enabled" ? "enabled" : "hooks.enabled");
+      return;
+    }
+    const fallback: ScopedSkillEntry = {
+      ...current,
+      entry:
+        flag === "enabled"
+          ? { ...current.entry, enabled: next }
+          : { ...current.entry, hooks: { ...current.entry.hooks, enabled: next } },
+      ...(flag === "enabled"
+        ? current.scope === "global"
+          ? { globalEnabled: next, effectiveEnabled: projectEnabledOf(current) ?? next }
+          : { projectEnabled: next, effectiveEnabled: next }
+        : {}),
+    };
+    finishToggle(
+      current,
+      fallback,
+      flag === "enabled" ? `enabled: ${onOff(next)}` : `hooks.enabled: ${onOff(next)}`,
+    );
+  }
+
+  function toggleGlobal(): void {
+    const current = detail;
+    if (current === null || completed || disposed) return;
+    const globalFile =
+      typeof current.globalFile === "string" && current.globalFile !== ""
+        ? current.globalFile
+        : current.scope === "global"
+          ? current.file
+          : null;
+    if (!hasGlobalEntryOf(current) || globalFile === null) {
+      status = { text: "no global entry; global enabled unchanged", kind: "error" };
       repaint();
       return;
     }
-    reloadEntries();
-    const found = entries.find((candidate) => sameSkill(candidate, current));
-    if (found !== undefined) {
-      detail = found;
-      const at = entries.findIndex((candidate) => sameSkill(candidate, current));
-      if (at >= 0) selected = at;
-    } else {
-      detail = {
-        ...current,
-        entry:
-          flag === "enabled"
-            ? { ...current.entry, enabled: next }
-            : { ...current.entry, hooks: { ...current.entry.hooks, enabled: next } },
-      };
+    const next = !(globalEnabledOf(current) ?? true);
+    let ok = false;
+    try {
+      ok = toggleFlag(globalFile, textOf(current.entry.path), "enabled", next) === true;
+    } catch {
+      ok = false;
     }
-    status = {
-      text: flag === "enabled" ? `enabled: ${onOff(next)}` : `hooks.enabled: ${onOff(next)}`,
-      kind: "info",
-    };
-    repaint();
+    if (!ok) {
+      failToggle(globalFile, "global enabled");
+      return;
+    }
+    finishToggle(
+      current,
+      {
+        ...current,
+        globalFile,
+        globalEnabled: next,
+        effectiveEnabled: projectEnabledOf(current) ?? next,
+        entry: current.scope === "global" ? { ...current.entry, enabled: next } : current.entry,
+      },
+      `global enabled: ${onOff(next)}`,
+    );
+  }
+
+  function toggleProject(): void {
+    const current = detail;
+    if (current === null || completed || disposed) return;
+    const projectFile =
+      typeof current.projectFile === "string" && current.projectFile !== ""
+        ? current.projectFile
+        : current.scope === "project"
+          ? current.file
+          : null;
+    if (projectFile === null) {
+      status = { text: "no project registry; project enabled unchanged", kind: "error" };
+      repaint();
+      return;
+    }
+    // Flipping the effective value: with no project boolean it writes the opposite of the
+    // effective (global/default) state; with one it flips that boolean. The project wins (S5).
+    const next = !effectiveEnabledOf(current);
+    let ok = false;
+    try {
+      ok =
+        toggleProjectOverride(
+          projectFile,
+          textOf(current.entry.path),
+          textOf(current.entry.name),
+          next,
+        ) === true;
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      failToggle(projectFile, "project enabled");
+      return;
+    }
+    finishToggle(
+      current,
+      {
+        ...current,
+        projectFile,
+        projectEnabled: next,
+        projectOverride: current.scope === "global" || current.projectOverride === true,
+        effectiveEnabled: next,
+        entry: current.scope === "project" ? { ...current.entry, enabled: next } : current.entry,
+      },
+      `project enabled: ${onOff(next)}`,
+    );
   }
 
   function handleInput(data: string): void {
@@ -793,10 +975,14 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
           backToList();
           return;
         }
-        // The toggles: space/e flips the whole skill, h/t only its hooks.
+        // The toggles: g flips the global entry, p the project override, h/t only its hooks.
         // No key anywhere mutates `available` or edits hook rules.
-        if (data === " " || data === "e" || keyMatches(data, ["space"])) {
-          toggle("enabled");
+        if (data === "g") {
+          toggleGlobal();
+          return;
+        }
+        if (data === "p") {
+          toggleProject();
           return;
         }
         if (data === "h" || data === "t") toggle("hooksEnabled");

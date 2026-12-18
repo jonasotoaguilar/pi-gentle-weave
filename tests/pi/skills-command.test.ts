@@ -331,11 +331,13 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     expect(text).toContain("Skills · alpha-skill");
     expect(text).toContain("scope: global");
     expect(text).toContain(alphaPath);
-    expect(text).toContain("status: enabled");
+    expect(text).toContain("enabled: on (global: on · project: default)");
     expect(text).toContain("hooks on");
     expect(text).toContain("available: yes");
-    expect(text).toContain("space toggle skill");
+    expect(text).toContain("g toggle global");
+    expect(text).toContain("p toggle project");
     expect(text).toContain("h toggle hooks");
+    expect(text).not.toContain("space toggle skill");
     expect(text).toContain("esc back");
     expect(text).toContain("alpha prompt rule");
     expect(text).toContain("alpha pre bash");
@@ -357,9 +359,9 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     const globalBefore = readRegistry(globalFile);
     const projectBefore = readRegistry(projectFile);
     mount.component.handleInput("\r"); // alpha-skill (global)
-    mount.component.handleInput(" "); // space toggles the whole skill
+    mount.component.handleInput("g"); // g toggles the global entry
     const text = textOf(mount.component);
-    expect(text).toContain("status: disabled");
+    expect(text).toContain("enabled: off (global: off · project: default)");
     const globalAfter = readRegistry(globalFile);
     const alpha = globalAfter[alphaPath];
     expect(alpha?.enabled).toBe(false);
@@ -378,12 +380,98 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     const { running, mount } = await openPanel(pi, mounts);
     mount.component.handleInput("\u001b[B"); // beta-skill (project)
     mount.component.handleInput("\r");
-    mount.component.handleInput("e"); // e also toggles the whole skill
-    expect(textOf(mount.component)).toContain("status: disabled");
+    mount.component.handleInput("p"); // p toggles the project entry
+    expect(textOf(mount.component)).toContain("enabled: off (project: off · global: default)");
     const project = readRegistry(projectFile);
     expect(project[betaPath]?.enabled).toBe(false);
     expect(project[betaPath]?.available).toBe(true);
     expect(readRegistry(globalFile)[alphaPath]?.enabled).toBe(true);
+    mount.component.handleInput("\u001b");
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
+  it("p on a global skill writes only a minimal project override and wins over global (S5)", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    const globalBefore = readFileSync(globalFile, "utf8");
+    mount.component.handleInput("\r"); // alpha-skill (global)
+    mount.component.handleInput("p");
+    const text = textOf(mount.component);
+    expect(text).toContain("enabled: off (project override; global: on)");
+    const project = readRegistry(projectFile);
+    expect(project[alphaPath]).toEqual({ name: "alpha-skill", path: alphaPath, enabled: false });
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    expect(readRegistry(globalFile)[alphaPath]?.available).toBe(true);
+    // Toggling project back writes enabled:true in the override; global stays untouched.
+    mount.component.handleInput("p");
+    expect(textOf(mount.component)).toContain("enabled: on (project override; global: on)");
+    expect(readRegistry(projectFile)[alphaPath]).toEqual({
+      name: "alpha-skill",
+      path: alphaPath,
+      enabled: true,
+    });
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    // Back in the list the skill appears exactly once, with the project marker while overridden.
+    mount.component.handleInput("p"); // off again via project
+    mount.component.handleInput("\u001b");
+    const listText = textOf(mount.component);
+    expect(listText.match(/alpha-skill/g)).toHaveLength(1);
+    const alphaLine = listText.split("\n").find((line) => line.includes("alpha-skill")) ?? "";
+    expect(alphaLine).toContain("disabled");
+    expect(alphaLine).toContain("project");
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
+  it("p enables a globally disabled skill only for this project (S5)", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    mount.component.handleInput("\u001b[B");
+    mount.component.handleInput("j"); // mid-skill (global, enabled: false)
+    mount.component.handleInput("\r");
+    expect(textOf(mount.component)).toContain("enabled: off (global: off · project: default)");
+    mount.component.handleInput("p");
+    expect(textOf(mount.component)).toContain("enabled: on (project override; global: off)");
+    expect(readRegistry(projectFile)[midPath]?.enabled).toBe(true);
+    expect(readRegistry(globalFile)[midPath]?.enabled).toBe(false);
+    expect(readRegistry(globalFile)[midPath]?.available).toBe(true);
+    mount.component.handleInput("\u001b");
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
+  it("g on a project-only skill refuses without writing either file (S5)", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    const globalBefore = readFileSync(globalFile, "utf8");
+    const projectBefore = readFileSync(projectFile, "utf8");
+    mount.component.handleInput("\u001b[B"); // beta-skill (project)
+    mount.component.handleInput("\r");
+    mount.component.handleInput("g");
+    expect(textOf(mount.component)).toContain("unchanged");
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    expect(readFileSync(projectFile, "utf8")).toBe(projectBefore);
+    mount.component.handleInput("\u001b");
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
+  it("g toggles the global entry back on (S5)", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    mount.component.handleInput("\r"); // alpha-skill (global)
+    mount.component.handleInput("g");
+    expect(readRegistry(globalFile)[alphaPath]?.enabled).toBe(false);
+    mount.component.handleInput("g");
+    expect(textOf(mount.component)).toContain("enabled: on (global: on · project: default)");
+    expect(readRegistry(globalFile)[alphaPath]?.enabled).toBe(true);
+    expect(readRegistry(globalFile)[alphaPath]?.available).toBe(true);
+    expect(readRegistry(projectFile)[alphaPath]).toBeUndefined();
     mount.component.handleInput("\u001b");
     mount.component.handleInput("\u001b");
     await running;
@@ -396,7 +484,8 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\r"); // alpha-skill
     mount.component.handleInput("h");
     const text = textOf(mount.component);
-    expect(text).toContain("status: enabled · hooks off");
+    expect(text).toContain("enabled: on (global: on · project: default)");
+    expect(text).toContain("hooks off");
     const alpha = readRegistry(globalFile)[alphaPath];
     const hooks = alpha?.hooks as Record<string, unknown> | undefined;
     expect(hooks?.enabled).toBe(false);
@@ -413,7 +502,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     const mounts: Mount[] = [];
     const { running, mount } = await openPanel(pi, mounts);
     mount.component.handleInput("\r");
-    mount.component.handleInput(" "); // disable alpha
+    mount.component.handleInput("g"); // disable alpha globally
     mount.component.handleInput("\u001b"); // back, reloaded from disk
     const listText = textOf(mount.component);
     const alphaLine = listText.split("\n").find((line) => line.includes("alpha-skill")) ?? "";
@@ -435,7 +524,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("h");
     expect(readRegistry(globalFile)).toEqual(before);
     mount.component.handleInput("\r"); // alpha detail
-    for (const key of ["a", "v", "u", " ", "e", "h", "t"]) {
+    for (const key of ["a", "v", "u", " ", "e", "h", "t", "g", "p"]) {
       mount.component.handleInput(key);
     }
     const globalAfter = readRegistry(globalFile);
