@@ -15,9 +15,9 @@ S8: "y saber si es un worktree igual es facil porque tiene un .git" — `.git` d
 
 ## Tasks
 
-- T1 S1-S5: Add branch-state module (HEAD reader, cached principal branch, facts) with RED-first tests — commit a216f76
-- T2 S1-S6: Wire detector into extension guard, delegation, reconcile and loader; add branch-switch regression tests — commit d13703b
-- T3 S1-S6: Update docs, measure latency, run checks and independent verification — pending commit
+- T1 S1-S5: Add branch-state module (HEAD reader, cached principal branch, facts) with RED-first tests — commit bc8d75a
+- T2 S1-S6: Wire detector into extension guard, delegation, reconcile and loader; add branch-switch regression tests — commit ec36085
+- T3 S1-S6: Update docs, measure latency, run checks and independent verification — docs commit 7f73f5c; verifier blockers fixed in 828bfa7 (malformed/unborn HEAD, symbolic alias to main, packed refs); independent re-verification unavailable (provider content filter)
 
 ## Log
 
@@ -27,3 +27,5 @@ L4: "igual es sencillo porque lo hace siempre en checkout principal si la sesion
 L5: "y saber si es un worktree igual es facil porque tiene un .git"
 L6: Measured: old branch probe via git 2.31 ms/call → new warm primaryBranchFacts 0.0048 ms/call (~480x faster); readHeadBranch 0.0031 ms/call. Full suite 1414 tests pass.
 L3: "igual lo haria como detector aparte, porque tanto este como otros se basan en la rama, no seria mejor hacer un detector de rama, si checkout principal esta en main u otra, si esta main todos estos hooks de proteccion se activan, si no esta en main no se activan, y que deteecto lso cambios, si sale de main se apagan, o si vuelve a main se encienden. Asi dejamos aparte la comprobacion de la rama de estos hook, y el detector de rama se encarga de prenderlo/apargarlo, eso mejoraria los tiempos y diseno? que pioensas, o ya estamos bien?"
+
+L7: Independent verification on 7f73f5c found blockers: malformed HEAD (`ref: refs/heads/bad branch`) and unborn branch were accepted as branches (fail-open), and a symbolic branch alias to `main` resolved as its alias name and disabled protection on main (guard allowed writes; reconcile integrated a retained changeset). Fixed in 828bfa7: branch names are validated, the resolved branch ref must exist (loose or packed-refs), symbolic aliases follow to the target branch, and fixates leave reads passing. Regression tests added in tests/core/git/branch-state.test.ts, tests/pi/branch-detector.test.ts and tests/pi/delegation-fixes.test.ts. Warm primaryBranchFacts measured 0.0158 ms/call and readHeadBranch 0.0111 ms/call after the fix. The re-verification subagent failed at the provider (content filter) and is reported unavailable; local focused 41 tests and full suite pass.

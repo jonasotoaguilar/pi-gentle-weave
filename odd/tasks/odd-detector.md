@@ -14,9 +14,9 @@ S7: "igual aprovechá de revisar el detector de tasks y demás" — shared parsi
 
 ## Tasks
 
-- T1 S1-S4,S7: Unify ODD parsing (current bullets + legacy tables, commit-SHA done, specs/logs) across `lib/odd/parse.ts`, `lib/odd-panel/odd-view.ts`, `odd-markdown.ts`; tests + docs — commit 2f94ba3
-- T2 S3,S5,S6: Align finished tag and merge-cycle auto-close with commit-hash/locally merged evidence and close tag; tests — commit 12c3284
-- T3 S1-S7: Docs update, full checks, independent verification — pending commit
+- T1 S1-S4,S7: Unify ODD parsing (current bullets + legacy tables, commit-SHA done, specs/logs) across `lib/odd/parse.ts`, `lib/odd-panel/odd-view.ts`, `odd-markdown.ts`; tests + docs — commit 53ae582
+- T2 S3,S5,S6: Align finished tag and merge-cycle auto-close with commit-hash/locally merged evidence and close tag; tests — commit ca71517
+- T3 S1-S7: Docs update, full checks, independent verification — docs commit 447d70e, branch-detector blocker fix 828bfa7; independent verifier unavailable (provider content filter); local checks 1431+ tests pass
 
 ## Log
 
@@ -29,3 +29,5 @@ L6: "Igual nose si los ODD estan conectados con las tools de todo de gentle shel
 L7: Upstream evidence: current gentle-shell ODD format is bullet tasks (`- T1 [x] S... — ... Commit: \`sha\``), some older docs use tables with Status or Commit columns; pi-workspaces generated docs use bullet tasks with `— commit <sha>`.
 
 L8: Evidence: real repo ODD files now parse (skill-registry 4/4 tasks, 11 specs, 7 logs; skill-hooks-catalog 4/5 — its `4` is not a SHA; compact-reset 0/1 — its `1` is not a SHA; branch-detector 2/3 and guard-bash-writes 3/3 from commit-hash bullet tasks).
+
+L9: Final checks: npm test green (1431 tests / 140 files after branch-detector regressions), npm run typecheck clean, npm run lint exit 0 (pre-existing warnings only). Independent gentle-ai-verify on 828bfa7 failed at the provider with a content-filter error; reported unavailable and not retried. Auto-close proof combines branch commits in local main, ODD-listed commit hashes as ancestors, and ancestry/tree-equivalence for squash/rebase.
