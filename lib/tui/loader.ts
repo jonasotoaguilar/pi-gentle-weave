@@ -16,7 +16,7 @@ import { statusFacts } from "../git/status.ts";
 import { primaryTagState, readWorkspaceOdd, tagState, workspaceTags } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isProcessAlive } from "../registry/index.ts";
-import { type SessionFileFacts, readSessionFacts } from "../session/title.ts";
+import { readSessionFacts, type SessionFileFacts } from "../session/title.ts";
 import type { SessionRecord, WorkspaceRecord } from "../types.ts";
 import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
@@ -194,6 +194,7 @@ async function loadPrimaryCheckout(
   liveEntries: readonly AgentStatusEntry[],
 ): Promise<WorkspaceRow> {
   const sessions: SessionRow[] = [];
+  const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
   const candidates = registry.sessions
     .list({ repositoryId: repository.id })
     // Sessions with no workspace/ODD association belong to the primary checkout (S13).
@@ -212,12 +213,11 @@ async function loadPrimaryCheckout(
         activeOdd: null,
         odds: [],
       }),
-      isCurrent: session.id === input.sessionId,
+      isCurrent: session.id === input.sessionId && current,
     });
   }
   sortSessions(sessions);
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
-  const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
   const open =
     aliveEntriesAt(liveEntries, repository.primaryPath).length > 0 ||
     sessions.some((session) => session.open === true && !session.isCurrent);
@@ -435,8 +435,9 @@ async function loadWorkspace(
     odds,
     live,
   );
-  const isCurrent =
-    workspace.id === input.currentWorkspaceId || sessions.some((session) => session.isCurrent);
+  // Only the workspace this session is bound to is current; association history in older
+  // workspaces never paints them blue too.
+  const isCurrent = workspace.id === input.currentWorkspaceId;
   const tags = await workspaceTags(workspace, { repositoryPath: repository.primaryPath });
   const gitFacts = await readGitFacts(input, workspace, baseRef);
   const dirty = gitFacts.dirty;
@@ -599,7 +600,7 @@ async function loadSessions(
         activeOdd: workspace.activeOdd,
         odds,
       }),
-      isCurrent: session.id === input.sessionId,
+      isCurrent: session.id === input.sessionId && isCurrent,
     });
   }
   return rows.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
