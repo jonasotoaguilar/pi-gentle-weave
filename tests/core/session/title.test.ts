@@ -145,7 +145,11 @@ describe("readSessionFacts", () => {
         message: { role: "user", content: "first words" },
       }),
       ...Array.from({ length: 400 }, () => filler),
-      JSON.stringify({ type: "session_info", name: "renamed late", ...at("2025-01-01T10:00:00.000Z") }),
+      JSON.stringify({
+        type: "session_info",
+        name: "renamed late",
+        ...at("2025-01-01T10:00:00.000Z"),
+      }),
     ];
     const file = await write(...lines);
     const facts = await readSessionFacts(file);

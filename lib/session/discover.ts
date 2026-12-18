@@ -136,7 +136,8 @@ export async function discoverProjectSessions(
     if (known !== null) {
       // Known sessions skip path classification entirely (the expensive realpath probe) and only
       // refresh facts when their file changed or their stored time cannot be the real activity.
-      const inspect = known.name === null || activityMayBeStale(known.lastActivityAt, header.mtimeMs);
+      const inspect =
+        known.name === null || activityMayBeStale(known.lastActivityAt, header.mtimeMs);
       if (!inspect) continue;
       const facts = await readSessionFacts(file);
       if (facts === null) continue;

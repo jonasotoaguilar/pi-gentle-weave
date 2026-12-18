@@ -315,11 +315,19 @@ describe("discoverProjectSessions", () => {
       sessionHeader({ id: "sess-empty", cwd: fixture.repo, timestamp: "2024-12-03T14:00:00.000Z" }),
     ]);
     await writeSessionFile(join(sessionDir(), "notice.jsonl"), [
-      sessionHeader({ id: "sess-notice", cwd: workspace.path, timestamp: "2024-12-03T14:00:00.000Z" }),
+      sessionHeader({
+        id: "sess-notice",
+        cwd: workspace.path,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
       sessionMessage({ timestamp: "2024-12-03T14:01:00.000Z", text: "pi-workspaces: bound" }),
     ]);
     await writeSessionFile(join(sessionDir(), "started.jsonl"), [
-      sessionHeader({ id: "sess-started", cwd: fixture.repo, timestamp: "2024-12-03T14:00:00.000Z" }),
+      sessionHeader({
+        id: "sess-started",
+        cwd: fixture.repo,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
       sessionMessage({ timestamp: "2024-12-03T14:02:00.000Z", text: "real question" }),
     ]);
 
@@ -338,7 +346,11 @@ describe("discoverProjectSessions", () => {
 
   it("persists the session's real last activity instead of the import time", async () => {
     await writeSessionFile(join(sessionDir(), "activity.jsonl"), [
-      sessionHeader({ id: "sess-active", cwd: fixture.repo, timestamp: "2024-12-03T14:00:00.000Z" }),
+      sessionHeader({
+        id: "sess-active",
+        cwd: fixture.repo,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
       sessionMessage({ timestamp: "2024-12-03T14:05:00.000Z" }),
     ]);
 
@@ -352,7 +364,11 @@ describe("discoverProjectSessions", () => {
   it("prunes an existing registry row whose session never started", async () => {
     const workspace = await fixture.addWorkspace({ lifecycle: "active" });
     const file = await writeSessionFile(join(sessionDir(), "junk.jsonl"), [
-      sessionHeader({ id: "sess-junk", cwd: workspace.path, timestamp: "2024-12-03T14:00:00.000Z" }),
+      sessionHeader({
+        id: "sess-junk",
+        cwd: workspace.path,
+        timestamp: "2024-12-03T14:00:00.000Z",
+      }),
     ]);
     fixture.registry.sessions.upsert({
       id: "sess-junk",

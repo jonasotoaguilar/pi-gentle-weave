@@ -35,7 +35,6 @@ import type {
   PiToolResultEvent,
 } from "../lib/api.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
-import { registerActiveSession } from "../lib/session/register.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import type { WorkspaceConfig } from "../lib/config.ts";
 import { resolveConfig } from "../lib/config-host.ts";
@@ -62,6 +61,7 @@ import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
+import { registerActiveSession } from "../lib/session/register.ts";
 import { candidateChangesToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {

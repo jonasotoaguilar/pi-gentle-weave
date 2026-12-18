@@ -275,9 +275,17 @@ describe("session_start classification", () => {
 
     await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
     const first = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
-    await pi.fire("before_agent_start", { type: "before_agent_start", messageType: "user", systemPrompt: "" }, ctx);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
     await pi.fire("session_start", { type: "session_start", reason: "reload" }, ctx);
-    await pi.fire("before_agent_start", { type: "before_agent_start", messageType: "user", systemPrompt: "" }, ctx);
+    await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", systemPrompt: "" },
+      ctx,
+    );
     const second = getLease(record.id, { dbPath: `${fixture.stateDir}/registry.db` });
 
     expect(second?.ownerSessionId).toBe(first?.ownerSessionId);
@@ -495,11 +503,7 @@ describe("session registration on the first user turn", () => {
     mkdirSync(sessionFiles, { recursive: true });
     const file = join(sessionFiles, "managed-session.jsonl");
     const future = record.lastActivityAt + 60_000;
-    const sessionHeader = header(
-      "session-1",
-      record.path,
-      new Date(future - 5_000).toISOString(),
-    );
+    const sessionHeader = header("session-1", record.path, new Date(future - 5_000).toISOString());
     // At session start Pi has only written the header: there is no user turn yet.
     writeFileSync(file, `${sessionHeader}\n`);
     const ctx = createFakeContext({

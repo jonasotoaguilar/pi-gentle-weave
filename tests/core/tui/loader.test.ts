@@ -357,7 +357,11 @@ describe("panel loader session activity and started rows", () => {
       ["s-newest", newest],
     ] as const) {
       registry.sessions.upsert({ id, repositoryId, file, lastActivityAt: NOW });
-      registry.associations.append({ sessionId: id, workspaceId: workspace.id, cwd: workspace.path });
+      registry.associations.append({
+        sessionId: id,
+        workspaceId: workspace.id,
+        cwd: workspace.path,
+      });
     }
 
     const data = await load();
