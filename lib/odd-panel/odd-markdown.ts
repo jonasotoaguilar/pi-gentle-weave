@@ -16,6 +16,8 @@
 // trailing blanks are trimmed: every source line with content reaches the
 // output, and nothing inside a line is lost — a long line wraps instead.
 
+import { resolveTaskTableColumns, taskBulletDone, taskRowDone } from "../odd/parse.ts";
+
 const BLOCK_ROLES = {
   heading1: "mdHeading",
   heading2: "mdHeading",
@@ -305,19 +307,17 @@ function tableCells(line) {
 
 function isDoneStatus(status) {
   const raw = String(status ?? "").trim();
+  if (taskRowDone("", raw)) return true;
+  if (taskRowDone(raw, "")) return true;
   const normalized = raw.toLowerCase();
-  if (normalized.includes("✅")) return true;
   const plain = normalized.replace(/[`*_"']/g, "").trim();
-  if (
+  return (
     plain === "done" ||
-    plain === "[x]" ||
     plain.startsWith("done ") ||
     plain.startsWith("done-") ||
-    plain.startsWith("done,")
-  )
-    return true;
-  if (/^(todo|pending|open|planned|blocked|wip|in progress|-|—|–)?$/.test(plain)) return false;
-  return /^[0-9a-f]{4,}(?:\s*,\s*[0-9a-f]{4,})*$/i.test(raw);
+    plain.startsWith("done,") ||
+    plain === "[x]"
+  );
 }
 
 function renderTableRow(ctx, line, width, decor) {
@@ -413,25 +413,32 @@ function renderOddMarkdown(text: any, options: any = undefined) {
         rows.push(raw[cursor]);
         cursor += 1;
       }
-      let headerCells = null;
-      for (const row of rows) {
-        const separator = TABLE_RULE.test(TABLE_ROW.exec(row)[1]);
-        if (separator) continue;
-        const cells = tableCells(row);
-        if (headerCells === null) {
-          headerCells = cells;
+      const parsedRows = rows.map((row) => {
+        const match = TABLE_ROW.exec(row);
+        const separator = match !== null && TABLE_RULE.test(match[1]);
+        return { row, separator, cells: separator ? null : tableCells(row) };
+      });
+      const headerRow = parsedRows.find((entry) => !entry.separator) ?? null;
+      const headerCells = headerRow?.cells ?? null;
+      const dataCells = parsedRows
+        .filter((entry) => !entry.separator && entry !== headerRow && entry.cells !== null)
+        .map((entry) => entry.cells);
+      const columns =
+        section === "tasks" && headerCells !== null
+          ? resolveTaskTableColumns(headerCells, dataCells)
+          : null;
+      for (const { row, separator, cells } of parsedRows) {
+        if (separator || cells === null) continue;
+        if (cells === headerCells) {
           lines.push(...renderTableRow(ctx, row, width));
           continue;
         }
-        if (section === "tasks") {
-          const idIndex = headerCells.findIndex((cell) => cell.toLowerCase() === "id");
-          const statusIndex = headerCells.findIndex((cell) =>
-            ["status", "commit"].includes(cell.toLowerCase()),
-          );
-          const id = idIndex < 0 ? "" : (cells[idIndex] ?? "");
-          const status = statusIndex < 0 ? null : (cells[statusIndex] ?? "");
-          if (id !== "" && status !== null) {
-            const done = isDoneStatus(status);
+        if (columns !== null) {
+          const id = cells[columns.id] ?? "";
+          if (id !== "") {
+            const status = columns.status === null ? "" : (cells[columns.status] ?? "");
+            const commit = columns.commit === null ? "" : (cells[columns.commit] ?? "");
+            const done = taskRowDone(status, commit);
             lines.push(
               ...renderTableRow(ctx, row, width, {
                 marker: done ? "✓" : "○",
@@ -451,6 +458,22 @@ function renderOddMarkdown(text: any, options: any = undefined) {
       const indent = listItem[1].replace(/\t/g, "  ");
       const rest = listItem[3];
       const checkbox = CHECKBOX.exec(rest);
+      const taskMatch =
+        section === "tasks" && checkbox === null
+          ? /^(?:\*\*|__)?([A-Za-z]{1,4}\d+[a-z]?)(?:\*\*|__)?\b/.exec(rest)
+          : null;
+      if (taskMatch !== null) {
+        const done = taskBulletDone(rest);
+        const tone = done ? "success" : "warning";
+        const words = wordsOf(ctx, `${indent}${done ? "✓ " : "○ "}${rest}`);
+        for (const word of words) {
+          word.style = tone;
+          word.painted = styleOf(ctx, tone, word.word);
+        }
+        lines.push(...wrapWords(ctx, words, width));
+        index += 1;
+        continue;
+      }
       const mark = checkbox ? (checkbox[1].trim().length > 0 ? "☑ " : "☐ ") : "• ";
       const content = checkbox ? checkbox[2] : rest;
       const prefix = `${indent}${mark}`;

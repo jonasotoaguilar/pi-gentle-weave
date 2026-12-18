@@ -3,6 +3,7 @@ import {
   canonicalOddPath,
   classifyOddEvent,
   isOddTaskPath,
+  parseOddDocument,
   parseOddTaskFile,
   progressSource,
 } from "../../../lib/odd/index.ts";
@@ -246,5 +247,99 @@ describe("progressSource", () => {
 
   it("marks recorded session progress as a historical snapshot", () => {
     expect(progressSource("session_snapshot")).toBe("historical_snapshot");
+  });
+});
+describe("parseOddDocument current format and legacy compatibility", () => {
+  it("reads current gentle-shell bullet tasks, done only when a commit SHA is present", () => {
+    const markdown = [
+      "# Current feature",
+      "",
+      "## Specs",
+      "",
+      "- **S1** — rule one",
+      "- S2 - rule two",
+      "",
+      "## Tasks",
+      "",
+      "- T1 [x] S1 — work done. Route: inline. Commit: `250cec03`",
+      "- T2 [x] S2 — checkbox only. Route: inline. Commit: this docs commit",
+      "- T3 [ ] S1, S2 — pending work",
+      "",
+      "## Log",
+      "",
+      '- **L1** (user): "do it"',
+      "- L2 — evidence",
+      "- not a log entry",
+    ].join("\n");
+    const parsed = parseOddDocument(markdown);
+    expect(parsed.specs).toEqual([
+      { id: "S1", text: "rule one" },
+      { id: "S2", text: "rule two" },
+    ]);
+    expect(parsed.logs).toEqual([
+      { id: "L1", text: '(user): "do it"' },
+      { id: "L2", text: "evidence" },
+    ]);
+    expect(parsed.tasks.map((task) => task.id)).toEqual(["T1", "T2", "T3"]);
+    expect(parsed.tasks[0]).toMatchObject({ specs: ["S1"], route: "inline", status: "done" });
+    expect(parsed.progress).toEqual({ done: 1, total: 3 });
+  });
+
+  it("accepts the legacy table Commit/Commits column, requiring a SHA shape, not 1 or todo", () => {
+    const markdown = [
+      "# Legacy commit table",
+      "",
+      "## Tasks",
+      "",
+      "| ID | Task | Specs | Route | Commits |",
+      "|---|---|---|---|---|",
+      "| T1 | first | S1 | inline | `9ec89e2` |",
+      "| T2 | wrong | S1 | inline | 1 |",
+      "| T3 | pending | S2 | inline | todo |",
+      "| T4 | done prose | S2 | inline | done — commit `1ef0e30` |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/legacy.md");
+    expect(parsed.tasks.map((task) => task.id)).toEqual(["T1", "T2", "T3", "T4"]);
+    expect(parsed.tasks[0]).toMatchObject({
+      specs: ["S1"],
+      work: "first",
+      route: "inline",
+      status: "`9ec89e2`",
+    });
+    expect(parsed.progress).toEqual({ done: 2, total: 4 });
+  });
+
+  it("accepts a Task column that holds task IDs when Commit is present", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| Task | Specs | Route | Commit |",
+      "|---|---|---|---|",
+      "| T1 | S3 | inline | 746f5fd |",
+      "| T2 | S4 | inline | todo |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/task-id.md");
+    expect(parsed.tasks.map((task) => task.id)).toEqual(["T1", "T2"]);
+    expect(parsed.progress).toEqual({ done: 1, total: 2 });
+  });
+
+  it("keeps the legacy Status vocabulary only as compatibility and reverts when tasks are added", () => {
+    const base = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Work | Route | Status |",
+      "|---|---|---|---|---|",
+      "| T1 | S1 | one | inline | done — commit |",
+      "| T2 | S1 | two | inline | ✅ done |",
+    ];
+    expect(parseOddTaskFile(base.join("\n"), "odd/tasks/legacy-status.md").progress).toEqual({
+      done: 2,
+      total: 2,
+    });
+    const grown = [...base, "| T3 | S2 | three | inline | todo |"];
+    expect(parseOddTaskFile(grown.join("\n"), "odd/tasks/legacy-status.md").progress).toEqual({
+      done: 2,
+      total: 3,
+    });
   });
 });

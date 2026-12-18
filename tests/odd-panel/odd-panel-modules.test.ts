@@ -68,6 +68,26 @@ describe("odd markdown rendering", () => {
     expect(roles.some(([role, text]) => role === "success" && text.includes("T1"))).toBe(true);
     expect(roles.some(([role, text]) => role === "warning" && text.includes("T2"))).toBe(true);
   });
+
+  it("marks commit-hash tasks done in a Commit-column table and current bullet tasks", () => {
+    const table = renderOddMarkdown(
+      "# Title\n\n## Tasks\n\n| ID | Task | Specs | Route | Commit |\n|---|---|---|---|---|\n| T1 | a | S1 | inline | `9ec89e2` |\n| T2 | b | S1 | inline | 1 |\n",
+      { width: 100 },
+    )
+      .map(stripAnsi)
+      .join("\n");
+    expect(table).toContain("✓ T1");
+    expect(table).toContain("○ T2");
+
+    const bullets = renderOddMarkdown(
+      "# Title\n\n## Tasks\n\n- T1 [x] S1 — work. Route: inline. Commit: `250cec03`\n- T2 [x] S1 — only checked\n",
+      { width: 100 },
+    )
+      .map(stripAnsi)
+      .join("\n");
+    expect(bullets).toContain("✓ T1");
+    expect(bullets).toContain("○ T2");
+  });
 });
 
 describe("odd listing origin", () => {
