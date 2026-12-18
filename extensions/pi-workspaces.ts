@@ -90,6 +90,7 @@ import {
   setSkills,
   type TriggerSession,
 } from "../lib/skills/skill-triggers.ts";
+import { registerSkillsCommand } from "../lib/skills/skills-command.ts";
 import { candidateChangesToolDefinition } from "../lib/tool-reconcile.ts";
 
 export interface ExtensionOptions {
@@ -796,6 +797,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   registerWorkspaceCommands(host, { state: () => state });
+  registerSkillsCommand(host);
   host.registerTool(candidateChangesToolDefinition({ state: () => state }));
 
   return {

@@ -51,9 +51,9 @@ function actionsOf(extension: InstalledExtension) {
 }
 
 describe("workspace command surface", () => {
-  it("registers /workspace and the read-only /workspace-status", async () => {
+  it("registers /workspace, the read-only /workspace-status and /skills", async () => {
     const { pi } = await startInPrimary();
-    expect([...pi.commands.keys()]).toEqual(["workspace", "workspace-status"]);
+    expect([...pi.commands.keys()]).toEqual(["workspace", "workspace-status", "skills"]);
   });
 
   it("alt+e runs /workspace even while a turn is running: looking never waits", async () => {
