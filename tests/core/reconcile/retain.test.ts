@@ -227,6 +227,50 @@ describe("retainWorkerResult", () => {
     );
   });
 
+  it.each(["staged", "committed"] as const)(
+    "retains a %s edit masked by restoring the working copy to base",
+    async (mode) => {
+      const fixture = await harness.fixture({ files: { "a.txt": "base\n" } });
+      await writeFileAt(fixture.workerPath, "a.txt", "edited\n");
+      if (mode === "committed") {
+        await commitAll(fixture.workerPath, "worker commit");
+      } else {
+        await git(fixture.workerPath, ["add", "a.txt"]);
+      }
+      // The working copy goes back to the base content, masking the edit in the
+      // working result tree (staged: `MM`, committed: ` M` against the new HEAD).
+      await writeFileAt(fixture.workerPath, "a.txt", "base\n");
+      const before = await workerFacts(fixture.workerPath);
+
+      const retained = await retainWorkerResult({
+        registry: fixture.registry,
+        config: fixture.config,
+        childWorkspaceId: fixture.workerWorkspaceId,
+        stateDir: fixture.stateDir,
+        lockDir: fixture.stateDir,
+      });
+
+      expect(retained.empty).toBe(false);
+      expect(retained.integrationId).not.toBeNull();
+      expect([...retained.files.changed].sort()).toEqual(["a.txt"]);
+      expect(existsSync(fixture.workerPath)).toBe(true);
+      expect(await workerFacts(fixture.workerPath)).toEqual(before);
+
+      const integrationId = must(retained.integrationId);
+      expect(must(fixture.registry.integrations.get(integrationId)).status).toBe("pending");
+      const record = must(await loadChangesetRecord(fixture.stateDir, integrationId));
+      expect(record.descriptor.changes.map((change) => change.path)).toEqual(["a.txt"]);
+      // The retained changeset captures the real staged/committed content, not the
+      // restored base content the working copy currently shows.
+      expect(
+        (await git(fixture.repo, ["show", `${changesetRef(integrationId)}:a.txt`])).trim(),
+      ).toBe("edited");
+      expect(
+        (await git(fixture.repo, ["rev-parse", `${changesetRef(integrationId)}^{tree}`])).trim(),
+      ).toBe(record.descriptor.resultTreeHash);
+    },
+  );
+
   it("retains a verify child's source edits for diagnosis and reports them", async () => {
     const fixture = await harness.fixture({ files: { "src.ts": "one\n" }, role: "verify" });
     await writeFileAt(fixture.workerPath, "src.ts", "two\n");

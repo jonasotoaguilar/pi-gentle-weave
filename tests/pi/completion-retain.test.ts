@@ -437,37 +437,42 @@ describe("completion retention", () => {
     expect(await readFile(join(parent.path, "added.ts"), "utf8")).toBe("committed new file\n");
   });
 
-  it("returns the candidate notice when a continued completion reuses the retained worktree", async () => {
-    await start();
-    const child = await launch("worker", "task-reused");
-    await writeFileAt(child.childPath, "src.ts", "first pass\n");
-    const firstBlock = await complete("task-reused", "completed");
-    const first = await integrationFor(child.childWorkspaceId);
-    expect(first).toHaveLength(1);
-    expect(firstBlock).toContain(`candidate changes ${first[0]?.id ?? "missing"}`);
+  it.each(["completed", "partial"] as const)(
+    "returns the candidate notice when a continued %s completion reuses the retained worktree",
+    async (status) => {
+      await start();
+      const child = await launch("worker", "task-reused");
+      await writeFileAt(child.childPath, "src.ts", "first pass\n");
+      const parentBefore = await parentFacts();
+      const firstBlock = await complete("task-reused", "completed");
+      const first = await integrationFor(child.childWorkspaceId);
+      expect(first).toHaveLength(1);
+      expect(firstBlock).toContain(`candidate changes ${first[0]?.id ?? "missing"}`);
 
-    await pi.fire(
-      "tool_call",
-      {
-        type: "tool_call",
-        toolName: CONTINUE_TOOL,
-        toolCallId: "continue-reused",
-        input: { task_id: "task-reused", prompt: "confirm the same workspace" },
-      },
-      ctx,
-    );
-    // No new edits: the continued worker reuses the candidate worktree holding the first pass.
-    const block = await complete("task-reused", "completed");
+      await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: CONTINUE_TOOL,
+          toolCallId: "continue-reused",
+          input: { task_id: "task-reused", prompt: "confirm the same workspace" },
+        },
+        ctx,
+      );
+      // No new edits: the continued worker reuses the candidate worktree holding the first pass.
+      const block = await complete("task-reused", status);
 
-    const integrations = await integrationFor(child.childWorkspaceId);
-    const pending = integrations.filter((integration) => integration.status === "pending");
-    expect(pending).toHaveLength(1);
-    expect(block).toContain(
-      `pi-workspaces: candidate changes ${pending[0]?.id ?? "missing integration id"} in isolated worktree ${child.childPath}.`,
-    );
-    expect(block).not.toContain("finished with no changes");
-    expect(existsSync(child.childPath)).toBe(true);
-  });
+      const integrations = await integrationFor(child.childWorkspaceId);
+      const pending = integrations.filter((integration) => integration.status === "pending");
+      expect(pending).toHaveLength(1);
+      expect(block).toContain(
+        `pi-workspaces: candidate changes ${pending[0]?.id ?? "missing integration id"} in isolated worktree ${child.childPath}.`,
+      );
+      expect(block).not.toContain("finished with no changes");
+      expect(existsSync(child.childPath)).toBe(true);
+      expect(await parentFacts()).toEqual(parentBefore);
+    },
+  );
 
   it("leaves a verify launch and completion untouched with no plugin records", async () => {
     await start();
