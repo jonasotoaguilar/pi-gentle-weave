@@ -131,20 +131,38 @@ describe("hidden superseded skill (S12)", () => {
     const event = makeBeforeStartEvent([gentle, ours, branchPr], "gentle chained phrase please");
     await pi.fire("before_agent_start", event, ctx);
 
-    const contextSkills = event.systemPromptOptions.skills as SkillFixture[];
-    expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr", "branch-pr"]);
-    expect(contextSkills[0]).toBe(ours);
-    expect(contextSkills[1]).toBe(branchPr);
+    const contextSkills = event.systemPromptOptions.skills as Array<
+      SkillFixture & { disableModelInvocation?: boolean }
+    >;
+    expect(contextSkills.map((skill) => skill.name)).toEqual([
+      "gentle-ai-chained-pr",
+      "chained-pr",
+      "branch-pr",
+    ]);
+    // The superseded skill stays in the host list marked disableModelInvocation so Pi omits
+    // it from <available_skills> and Gentle Shell drops its on-disk duplicate instead of
+    // re-advertising a skill removed from the list. The host object is never mutated.
+    expect(contextSkills[0]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      filePath: gentle.filePath,
+      disableModelInvocation: true,
+    });
+    expect(contextSkills[0]).not.toBe(gentle);
+    expect(Object.hasOwn(gentle, "disableModelInvocation")).toBe(false);
+    expect(contextSkills[1]).toBe(ours);
+    expect(contextSkills[2]).toBe(branchPr);
     // Its prompt trigger is muted too: no reminder for the hidden skill.
     expect(skillHookMessages(pi)).toHaveLength(0);
     // Its pretool bash triggers no longer refuse calls.
     expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "hidden-1")).toBeUndefined();
     expect(await fireBash(pi, ctx, "gh pr create --title x", "hidden-2")).toBeUndefined();
-    // Filtering stays in memory: the registry file keeps the skill enabled (never written false).
+    // The registry entry that owns the superseded skill (matched by name, any path) is
+    // persisted as enabled:false.
     expect(readRegistry()[gentle.filePath]).toMatchObject({
       name: "gentle-ai-chained-pr",
-      enabled: true,
+      enabled: false,
     });
+    expect(readRegistry()[ours.filePath]).toMatchObject({ name: "chained-pr", enabled: true });
   });
 
   it("keeps gentle-ai-chained-pr visible and its trigger firing when chained-pr is absent (S12)", async () => {
@@ -158,11 +176,38 @@ describe("hidden superseded skill (S12)", () => {
     const contextSkills = event.systemPromptOptions.skills as SkillFixture[];
     expect(contextSkills.map((skill) => skill.name)).toEqual(["gentle-ai-chained-pr", "branch-pr"]);
     expect(contextSkills[0]).toBe(gentle);
+    expect(contextSkills[1]).toBe(branchPr);
+    // With our chained-pr skill absent nothing is hidden and the registry entry stays enabled.
+    expect(readRegistry()[gentle.filePath]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      enabled: true,
+    });
     expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "visible-1")).toEqual({
       block: true,
       reason: `Read and follow the skill \`gentle-ai-chained-pr\`: \`${gentle.filePath}\``,
     });
     expect(dirname(gentle.baseDir)).toContain("skills");
+  });
+
+  it("restores the fallback prompt entry and pretool hook when chained-pr disappears (S12)", async () => {
+    const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "relocated");
+    const ours = makeSkill("chained-pr");
+    const { pi, ctx } = await startSession();
+
+    await pi.fire("before_agent_start", makeBeforeStartEvent([gentle, ours], "hello"), ctx);
+    expect(readRegistry()[gentle.filePath]?.enabled).toBe(false);
+
+    const fallback = makeBeforeStartEvent([gentle], "hello");
+    await pi.fire("before_agent_start", fallback, ctx);
+    expect(fallback.systemPromptOptions.skills).toEqual([gentle]);
+    expect(readRegistry()[gentle.filePath]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      enabled: true,
+    });
+    expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "fallback")).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`gentle-ai-chained-pr\`: \`${gentle.filePath}\``,
+    });
   });
 
   it("hides gentle-ai-chained-pr in a child session without running the registry refresh (S12)", async () => {
@@ -175,9 +220,20 @@ describe("hidden superseded skill (S12)", () => {
       const event = makeBeforeStartEvent([gentle, ours, branchPr], "gentle chained phrase");
       await pi.fire("before_agent_start", event, ctx);
 
-      const contextSkills = event.systemPromptOptions.skills as SkillFixture[];
-      expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr", "branch-pr"]);
-      expect(contextSkills[1]).toBe(branchPr);
+      const contextSkills = event.systemPromptOptions.skills as Array<
+        SkillFixture & { disableModelInvocation?: boolean }
+      >;
+      expect(contextSkills.map((skill) => skill.name)).toEqual([
+        "gentle-ai-chained-pr",
+        "chained-pr",
+        "branch-pr",
+      ]);
+      expect(contextSkills[0]).toMatchObject({
+        name: "gentle-ai-chained-pr",
+        disableModelInvocation: true,
+      });
+      expect(contextSkills[1]).toBe(ours);
+      expect(contextSkills[2]).toBe(branchPr);
       expect(existsSync(registryFile)).toBe(false);
       expect(skillHookMessages(pi)).toHaveLength(0);
     } finally {

@@ -172,9 +172,12 @@ stores in its entry's `hooks`:
 - The legacy flat manifest shape (`prompt` plus `bash`/`read`/`write`/`edit` rule arrays with
   `{when, match}`) stays readable for older skills; new skills use the canonical object.
 - Compatibility: when this package's `chained-pr` skill is loaded, `lib/skills/hidden-skills.ts`
-  hides `gentle-ai-chained-pr` from the agent context by name in primary and child sessions and
-  mutes its triggers; `/skill:` still works. Do not edit the foreign skill or the registry file to
-  hide a skill.
+  marks `gentle-ai-chained-pr` as `disableModelInvocation` in the host skill list (never dropping
+  the entry, so Gentle Shell's effective-skills block suppresses its on-disk duplicate instead of
+  re-advertising it), persists `enabled: false` on the registry entry that owns it (matched by
+  name, any path) and restores `enabled: true` when our skill is gone, and mutes its triggers in
+  primary and child sessions; `/skill:` still works and Gentle Shell is never modified. Do not
+  edit the foreign skill or its own files to hide it.
 
 ### Skill verification
 

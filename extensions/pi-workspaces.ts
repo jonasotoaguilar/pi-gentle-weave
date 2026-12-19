@@ -69,7 +69,11 @@ import { checkRequirements, type RequirementsResult } from "../lib/requirements.
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
-import { hiddenSkillNames } from "../lib/skills/hidden-skills.ts";
+import {
+  hiddenSkillForPrompt,
+  hiddenSkillNames,
+  SUPERSEDED_CHAINED_PR_SKILL_NAME,
+} from "../lib/skills/hidden-skills.ts";
 import {
   type SkillFileScope,
   skillFileOwner,
@@ -79,9 +83,12 @@ import {
 } from "../lib/skills/skill-files.ts";
 import {
   entryForPath,
+  globalRegistryFile,
   isSkillEnabled,
   listRegistryEntries,
   manifestsOfRegistry,
+  projectRegistryFile,
+  setSkillFlag,
   updateSkillRegistries,
 } from "../lib/skills/skill-registry.ts";
 import {
@@ -447,10 +454,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     try {
       // (S12) Name-based hiding: when our chained-PR skill is loaded, the superseded
       // `gentle-ai-chained-pr` leaves the agent context and its hooks stop firing, matched
-      // by name regardless of path. Child sessions skip the registry block below, so they
-      // get this separate filter (no registry refresh ever runs in a child); the primary
-      // path derives the same hidden set from the raw list captured here, before any
-      // mutation, so `lastLoadedSkills` still replays the unfiltered host list.
+      // by name regardless of path. The host entry stays in the list marked
+      // `disableModelInvocation` instead of being dropped: dropping it made Gentle Shell's
+      // effective-skills block re-advertise the on-disk copy as a skill Pi did not load.
+      // Child sessions skip the registry block below, so they get this separate filter (no
+      // registry refresh ever runs in a child); the primary path derives the same hidden set
+      // from the raw list captured here, before any mutation, so `lastLoadedSkills` still
+      // replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
       const hiddenNames = Array.isArray(rawSkills)
         ? hiddenSkillNames(rawSkills)
@@ -461,8 +471,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           hiddenNames.size > 0 &&
           event.systemPromptOptions !== undefined
         ) {
-          event.systemPromptOptions.skills = rawSkills.filter(
-            (skill) => !(typeof skill?.name === "string" && hiddenNames.has(skill.name)),
+          event.systemPromptOptions.skills = rawSkills.map((skill) =>
+            typeof skill?.name === "string" && hiddenNames.has(skill.name)
+              ? hiddenSkillForPrompt(skill)
+              : skill,
           );
         }
       } else if (triggerSession !== null) {
@@ -474,14 +486,40 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
           const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
           const documents = [updated.global, updated.project];
+          // (S12) Keep the superseded skill's registry entries in sync with our own skill:
+          // matched by name regardless of path, the entry is persisted `enabled: false` while
+          // our `chained-pr` skill is loaded, and restored to `enabled: true` once it is gone
+          // so the fallback skill is visible and its triggers fire again. Other entries are
+          // never touched.
+          const wantedEnabled = !hiddenNames.has(SUPERSEDED_CHAINED_PR_SKILL_NAME);
+          const registries: Array<{
+            file: string;
+            doc: typeof updated.global;
+          }> = [
+            { file: globalRegistryFile(), doc: updated.global },
+            { file: projectRegistryFile(ctx.cwd), doc: updated.project },
+          ];
+          for (const { file, doc } of registries) {
+            for (const raw of Object.values(doc ?? {})) {
+              if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+              const entry = raw as Record<string, unknown>;
+              if (entry.name !== SUPERSEDED_CHAINED_PR_SKILL_NAME) continue;
+              if (typeof entry.enabled !== "boolean" || entry.enabled === wantedEnabled) continue;
+              if (typeof entry.path !== "string" || entry.path.length === 0) continue;
+              if (setSkillFlag(file, entry.path, "enabled", wantedEnabled)) {
+                entry.enabled = wantedEnabled;
+              }
+            }
+          }
           const entryForSkill = (filePath: string) =>
             entryForPath(updated.global, filePath) ?? entryForPath(updated.project, filePath);
           // (S4, S5) A skill effectively disabled for this cwd leaves the agent context but
           // stays loaded in Pi: the project override wins over the global entry, while
           // availability/hooks come from the owning entry. An invalid/unreadable document
           // (no boolean anywhere) never hides a skill.
-          // (S12) Hidden-by-name skills also leave the context here; the registry file is
-          // never written for this — filtering stays in memory per turn.
+          // (S12) Hidden-by-name skills leave the context through `disableModelInvocation`
+          // instead of being removed from the host list, so neither Pi nor Gentle Shell's
+          // effective-skills block advertises them.
           const keptForContext = skills.filter(
             (skill) =>
               (typeof skill?.filePath !== "string" || isSkillEnabled(documents, skill.filePath)) &&
@@ -489,7 +527,20 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           );
           skillScopes = skillFileScopes(keptForContext);
           if (event.systemPromptOptions !== undefined) {
-            event.systemPromptOptions.skills = keptForContext;
+            event.systemPromptOptions.skills = skills
+              .map((skill) => {
+                if (typeof skill?.name === "string" && hiddenNames.has(skill.name)) {
+                  return hiddenSkillForPrompt(skill);
+                }
+                if (
+                  typeof skill?.filePath === "string" &&
+                  !isSkillEnabled(documents, skill.filePath)
+                ) {
+                  return null;
+                }
+                return skill;
+              })
+              .filter((skill) => skill !== null);
           }
           // Prune skills that are no longer trigger-active (S4, S5, S6): the whole skill is
           // effectively disabled for this cwd (project override wins), only its hooks are

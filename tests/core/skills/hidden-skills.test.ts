@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAINED_PR_SKILL_NAME,
+  hiddenSkillForPrompt,
   hiddenSkillNames,
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
 } from "../../../lib/skills/hidden-skills.ts";
@@ -43,5 +44,20 @@ describe("hidden skill names (S12)", () => {
     expect(hiddenSkillNames([{ name: "chained-pr" }, null, { name: 7 }])).toEqual(
       new Set(["gentle-ai-chained-pr"]),
     );
+  });
+
+  it("marks a hidden skill for the agent prompt without mutating the host object", () => {
+    const skill = {
+      name: "gentle-ai-chained-pr",
+      filePath: "/any/where/SKILL.md",
+      description: "superseded",
+    };
+    const hidden = hiddenSkillForPrompt(skill);
+    expect(hidden).toEqual({ ...skill, disableModelInvocation: true });
+    expect(hidden).not.toBe(skill);
+    expect(Object.hasOwn(skill, "disableModelInvocation")).toBe(false);
+    expect(hiddenSkillForPrompt(null)).toBeNull();
+    expect(hiddenSkillForPrompt("text")).toBe("text");
+    expect(hiddenSkillForPrompt([1, 2])).toEqual([1, 2]);
   });
 });
