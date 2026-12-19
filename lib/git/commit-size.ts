@@ -249,7 +249,7 @@ export function shouldRemindCommit(lines: number): boolean {
 
 /** The exact LLM-facing commit-size reminder sentence. */
 export function commitReminderText(lines: number): string {
-  return `Commit size reminder: this commit changed ${lines} authored lines. Keep commits at most ${COMMIT_REMINDER_THRESHOLD} changed lines (hard limit ${COMMIT_HARD_LIMIT}) by splitting the remaining work into smaller commits.`;
+  return `Commit size reminder: this commit changed ${lines} authored lines. Split the next commit so each stays at most ${COMMIT_REMINDER_THRESHOLD} authored lines.`;
 }
 
 /** The reminder text when the threshold is exceeded, else null. */

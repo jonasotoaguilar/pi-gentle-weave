@@ -49,7 +49,7 @@ export function primaryCheckoutReason(branch: string): string {
 
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
-  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Run /workspace-status or work in a worktree.";
+  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree; the user can run /workspace-status.";
 
 /** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
 export function primaryBranchRefusal(
@@ -63,7 +63,7 @@ export function primaryBranchRefusal(
 }
 
 export const MISSING_WORKSPACE_REASON =
-  "Blocked: the recorded workspace is missing. Run /workspace-status to restore it, or work in a worktree.";
+  "Blocked: the recorded workspace is missing. Work in a worktree; the user can restore it from /workspace (check /workspace-status).";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -235,7 +235,7 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
 }
 
 const MANAGED_NO_LEASE_REASON =
-  "Blocked: this session holds no writer lease for the workspace. Take it over in /workspace or use a worktree.";
+  "Blocked: this session holds no writer lease for the workspace. Work in a worktree; the user can take over the lease in /workspace.";
 
 function bashCommand(toolInput: unknown): string | null {
   if (!record(toolInput)) return null;

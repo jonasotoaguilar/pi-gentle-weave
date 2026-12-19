@@ -431,10 +431,7 @@ describe("decisions while a continued attempt runs", () => {
         expect(refused.refusedReason).toContain(delegationId);
         expect(refused.refusedReason).toContain(status);
         expect(refused.refusedReason).toMatch(/nothing was/);
-        // The advice promises only what is observed: a cancellation alone reports nothing.
-        expect(refused.refusedReason).toContain(
-          "continue the same task again and let it finish, so a terminal result is recorded; a cancellation alone is not observed",
-        );
+        expect(refused.refusedReason).toContain("Wait for that attempt to finish, then retry");
         expect(refused.applied).toBe(false);
         expect(refused.removedPath).toBeNull();
         expect(refused.status).toBe("pending");

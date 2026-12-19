@@ -137,7 +137,7 @@ function liveDelegationRefusal(
   childPath: string | null,
 ): string {
   const where = childPath === null ? "its child worktree" : `its child worktree (${childPath})`;
-  return `pi-workspaces refused this ${action} of integration ${integration.id}: delegation ${delegation.id} is still ${delegation.executionStatus} in ${where}, so nothing was merged, discarded or removed and the integration stays ${integration.status}. Decide once that attempt has finished. If it will never report a result (it was abandoned or its session ended), continue the same task again and let it finish, so a terminal result is recorded; a cancellation alone is not observed.`;
+  return `pi-workspaces refused this ${action} of integration ${integration.id}: delegation ${delegation.id} is still ${delegation.executionStatus} in ${where}, so nothing was merged, discarded or removed and the integration stays ${integration.status}. Wait for that attempt to finish, then retry.`;
 }
 
 /**
@@ -248,7 +248,9 @@ async function pathExists(path: string | null): Promise<boolean> {
 function requireIntegration(registry: Registry, integrationId: IntegrationId) {
   const integration = registry.integrations.get(integrationId);
   if (integration === null) {
-    throw new Error(`integration not found: ${integrationId}`);
+    throw new Error(
+      `integration not found: ${integrationId}. Pass the integration id from the completion block; nothing was changed.`,
+    );
   }
   return integration;
 }
@@ -306,11 +308,13 @@ function resolveParentWorkspace(
   const child = registry.workspaces.get(integrationWorkspaceId);
   const parentWorkspaceId = delegation?.parentWorkspaceId ?? child?.parentWorkspaceId ?? null;
   if (parentWorkspaceId === null) {
-    throw new Error(`no parent workspace is recorded for ${integrationWorkspaceId}`);
+    throw new Error(
+      `no parent workspace recorded for integration workspace ${integrationWorkspaceId}; nothing was changed.`,
+    );
   }
   const parent = registry.workspaces.get(parentWorkspaceId);
   if (parent === null) {
-    throw new Error(`parent workspace not found: ${parentWorkspaceId}`);
+    throw new Error(`parent workspace not found: ${parentWorkspaceId}; nothing was changed.`);
   }
   return parent;
 }

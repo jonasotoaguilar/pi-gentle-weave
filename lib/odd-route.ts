@@ -219,7 +219,7 @@ function unavailableReason(workspace: WorkspaceRecord, subject: string): string 
   return (
     `pi-workspaces: ${subject} belongs to workspace ${workspace.displayName} (${workspace.path}), ` +
     `which is not live (${reasons.join("; ")}); it must be restored from /workspace before it can be written. ` +
-    `Run /workspace to restore it (or git worktree add for its branch), then retry the write. ` +
+    `Retry the write once the workspace is restored. ` +
     `Nothing was written; read-only tools keep working.`
   );
 }

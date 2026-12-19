@@ -208,12 +208,27 @@ describe("candidate_changes", () => {
     expect(tool.exposure).toBe("codemode");
     expect(pi.activeTools.has("candidate_changes")).toBe(false);
     expect(tool.description).toBe(
-      "Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.\n" +
-        "Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.\n" +
-        "integrate never commits and never stages.",
+      "Integrate a finished worker's retained candidate changes into your current worktree at a safe boundary, or discard them and their isolated worktree; neither action commits or stages, and never remove a candidate worktree manually.",
     );
-    const parameters = tool.parameters as { properties?: { action?: { enum?: string[] } } };
+    expect(tool.description).not.toContain("\n");
+    expect(tool.promptSnippet).toBe(
+      "Integrate or discard worker candidate changes (candidate_changes)",
+    );
+    expect(Buffer.byteLength(tool.promptSnippet ?? "")).toBeLessThanOrEqual(80);
+    const guidelines: string = (
+      Array.isArray(tool.promptGuidelines) ? tool.promptGuidelines : [tool.promptGuidelines ?? ""]
+    ).join("\n");
+    expect(Buffer.byteLength(guidelines)).toBeLessThanOrEqual(512);
+    expect(guidelines).toContain("candidate_changes");
+    const parameters = tool.parameters as {
+      properties?: {
+        action?: { enum?: string[]; description?: string };
+        id?: { description?: string };
+      };
+    };
     expect(parameters.properties?.action?.enum).toEqual(["integrate", "discard"]);
+    expect(parameters.properties?.action?.description).toContain("integrate");
+    expect(parameters.properties?.id?.description).toContain("Integration id");
     expect(JSON.stringify(tool.parameters)).not.toContain("inspect");
   });
 
