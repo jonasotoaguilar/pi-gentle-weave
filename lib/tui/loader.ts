@@ -619,9 +619,10 @@ async function readGitFacts(
 
 /**
  * Commits and changed lines the workspace branch carries over the current principal branch,
- * computed like `/files`: merge-base against the base ref, then the committed delta from that
- * merge-base to HEAD. Unique commits belong to the branch (kept on removal), so they show as
- * `↑ahead` and line totals, never as uncommitted loss.
+ * computed like `/files`: the branch's committed paths against the merge-base with main, then a
+ * tree diff of HEAD vs the current main limited to those paths. After a merge — or a squash merge
+ * — main holds the same content, so the line deltas and the ahead/behind counts drop to zero;
+ * only work still missing from main shows as `↑ahead`/`↓behind` and `+added · -removed`.
  */
 async function readChanges(
   workspace: WorkspaceRecord,
@@ -632,26 +633,37 @@ async function readChanges(
   let ahead = 0;
   let behind = 0;
   const base = baseRef;
-  if (base !== null) {
-    const mergeBase = await runGit(workspace.path, ["merge-base", base, "HEAD"], {
-      allowFailure: true,
-    });
-    const mergeRef = mergeBase.code === 0 ? mergeBase.stdout.trim() : "";
-    if (mergeRef !== "") {
-      const numstat = await runGit(workspace.path, ["diff", "--numstat", mergeRef, "HEAD"], {
-        allowFailure: true,
-      });
-      if (numstat.code === 0) {
-        for (const line of numstat.stdout.split("\n")) {
-          const [a, r] = line.split("\t");
-          if (a === undefined || r === undefined) continue;
-          const n = Number(a);
-          const m = Number(r);
-          if (Number.isFinite(n)) added += n;
-          if (Number.isFinite(m)) removed += m;
-        }
+  if (base === null) return { added, removed, ahead, behind };
+  const mergeBase = await runGit(workspace.path, ["merge-base", base, "HEAD"], {
+    allowFailure: true,
+  });
+  const mergeRef = mergeBase.code === 0 ? mergeBase.stdout.trim() : "";
+  if (mergeRef === "") return { added, removed, ahead, behind };
+  const names = await runGit(workspace.path, ["diff", "--name-only", mergeRef, "HEAD"], {
+    allowFailure: true,
+  });
+  const branchPaths =
+    names.code === 0 ? names.stdout.split("\n").filter((line) => line.trim() !== "") : [];
+  let contentMatchesMain = false;
+  if (branchPaths.length > 0) {
+    const numstat = await runGit(
+      workspace.path,
+      ["diff", "--numstat", base, "HEAD", "--", ...branchPaths],
+      { allowFailure: true },
+    );
+    if (numstat.code === 0) {
+      for (const line of numstat.stdout.split("\n")) {
+        const [a, r] = line.split("\t");
+        if (a === undefined || r === undefined) continue;
+        const n = Number(a);
+        const m = Number(r);
+        if (Number.isFinite(n)) added += n;
+        if (Number.isFinite(m)) removed += m;
       }
+      contentMatchesMain = added === 0 && removed === 0;
     }
+  }
+  if (!contentMatchesMain) {
     const count = await runGit(
       workspace.path,
       ["rev-list", "--left-right", "--count", `${base}...HEAD`],
