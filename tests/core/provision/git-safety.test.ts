@@ -363,13 +363,16 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
     expect((await g(ws, ["diff", "--cached", "--name-only"])).trim()).toBe("");
   });
 
-  it("multi-dir !/deps/ negation: rejects git-exclude-failed, removes both dirs, restores common info/exclude byte-for-byte", async () => {
+  it.each([
+    Buffer.from("# user rule\r\n/unrelated/"),
+    Buffer.from("/caf\xe9/\n", "latin1"),
+  ])("multi-dir rollback restores exclude bytes (%j)", async (seed) => {
     const { repo, ws } = await makeFixture("!/deps/\n");
     await writeAt(repo, "a-deps/pkg/code.js", "a-code\n");
     // Pre-existing user rules in the common info/exclude must survive byte-for-byte.
     const excludePath = await infoExcludePath(ws);
     await mkdir(dirname(excludePath), { recursive: true });
-    await writeFile(excludePath, "# user rule\n/unrelated/\n");
+    await writeFile(excludePath, seed);
     const excludeBefore = await readFile(excludePath);
     let error: unknown = null;
     try {
@@ -390,8 +393,8 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
     // The earlier /a-deps/ append must not leak: common info/exclude is byte-identical.
     const excludeAfter = await readFile(excludePath);
     expect(excludeAfter.equals(excludeBefore)).toBe(true);
-    expect(excludeAfter.toString("utf8")).not.toContain("/a-deps/");
-    expect(excludeAfter.toString("utf8")).not.toContain("# pi-workspaces: provisioned symlinks");
+    expect(excludeAfter.toString("latin1")).not.toContain("/a-deps/");
+    expect(excludeAfter.toString("latin1")).not.toContain("# pi-workspaces: provisioned symlinks");
     expect(await readFile(join(ws, ".gitignore"), "utf8")).toBe("!/deps/\n");
     await g(ws, ["add", "-A"]);
     expect(await g(ws, ["ls-files", "--", "a-deps", "deps"])).toBe("");
