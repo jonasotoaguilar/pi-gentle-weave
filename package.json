@@ -25,6 +25,7 @@
   "files": [
     "extensions",
     "lib",
+    "skills",
     "README.md",
     "LICENSE"
   ],
@@ -32,7 +33,11 @@
     "extensions": [
       "./extensions/pi-workspaces.ts",
       "./extensions/files.ts",
-      "./extensions/odd.ts"
+      "./extensions/odd.ts",
+      "./extensions/chained-pr.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "scripts": {

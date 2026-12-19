@@ -63,9 +63,10 @@ describe("package layout", () => {
       "./extensions/pi-workspaces.ts",
       "./extensions/files.ts",
       "./extensions/odd.ts",
+      "./extensions/chained-pr.ts",
     ]);
     expect(pkg.bin).toBeUndefined();
-    expect(pkg.files).toEqual(["extensions", "lib", "README.md", "LICENSE"]);
+    expect(pkg.files).toEqual(["extensions", "lib", "skills", "README.md", "LICENSE"]);
   });
 
   it("keeps the pure modules free of Pi imports", () => {

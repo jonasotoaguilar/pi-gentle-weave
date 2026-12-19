@@ -482,7 +482,7 @@ describe("shared odd (T2): branch association, panel helpers and workstate", () 
     );
     const ownerWs = created.workspace;
     expect(created.created).toBe(true);
-    expect(ownerWs.branch).toBe("shared-feature");
+    expect(ownerWs.branch).toBe("feat/shared-feature");
     expect(ownerWs.primaryOdd).toEqual({ path: "odd/tasks/shared-feature.md", aliases: [] });
     expect(ownerWs.activeOdd).toBe("odd/tasks/shared-feature.md");
     // The create journal payload records where the ODD was born.
@@ -490,7 +490,7 @@ describe("shared odd (T2): branch association, panel helpers and workstate", () 
       .list({ operation: "workspace_create" })
       .map((entry) => entry.payload as Record<string, unknown> | null)
       .find((payload) => payload?.oddPath === "odd/tasks/shared-feature.md");
-    expect(journal).toMatchObject({ workspaceId: ownerWs.id, branch: "shared-feature" });
+    expect(journal).toMatchObject({ workspaceId: ownerWs.id, branch: "feat/shared-feature" });
     // Ownership resolution still finds the born-here workspace.
     expect(findOddOwner(h.registry, ownerWs.repositoryId, "odd/tasks/shared-feature.md")?.id).toBe(
       ownerWs.id,

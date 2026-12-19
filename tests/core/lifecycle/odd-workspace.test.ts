@@ -51,7 +51,7 @@ describe("createOrReuseOddWorkspace", () => {
     expect(ws.provenance).toBe("manual");
     expect(ws.lifecycle).toBe("active");
     expect(ws.creationState).toBe("created");
-    expect(ws.branch).toBe("my-cool-feature");
+    expect(ws.branch).toBe("feat/my-cool-feature");
     expect(ws.path).toBe(
       join(h.root, ".pi-worktrees", "repo", `my-cool-feature-${shortId(ws.id)}`),
     );
@@ -61,7 +61,7 @@ describe("createOrReuseOddWorkspace", () => {
     expect(ws.baseRevision).toBe(mainHead);
     expect((await git(ws.path, ["rev-parse", "HEAD"])).trim()).toBe(mainHead);
     expect((await git(ws.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
-      "my-cool-feature",
+      "feat/my-cool-feature",
     );
     expect(existsSync(join(ws.path, "dirty.txt"))).toBe(false);
     expect(h.registry.workspaces.get(ws.id)).toEqual(ws);
@@ -74,9 +74,24 @@ describe("createOrReuseOddWorkspace", () => {
 
     expect(result.created).toBe(true);
     expect(result.workspace.displayName).toBe("plain-thing");
-    expect(result.workspace.branch).toBe("plain-thing");
+    expect(result.workspace.branch).toBe("feat/plain-thing");
     expect(result.workspace.path).toBe(
       join(h.root, ".pi-worktrees", "repo", `plain-thing-${shortId(result.workspace.id)}`),
+    );
+  });
+
+  it("infers a conventional branch type from the ODD content heading while keeping the ODD slug as name", async () => {
+    const result = await createOrReuseOddWorkspace(
+      h.context({
+        oddPath: "odd/tasks/my-feature.md",
+        oddContent: "# Fix broken login flow\n\nDetails mention other things.\n",
+      }),
+    );
+
+    expect(result.workspace.displayName).toBe("my-feature");
+    expect(result.workspace.branch).toBe("fix/my-feature");
+    expect((await git(result.workspace.path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
+      "fix/my-feature",
     );
   });
 
@@ -136,13 +151,13 @@ describe("createOrReuseOddWorkspace", () => {
   });
 
   it("fails closed with a LifecycleError and leaves no row when the slug branch already exists", async () => {
-    await git(h.repo, ["branch", "my-feature"]);
+    await git(h.repo, ["branch", "feat/my-feature"]);
 
     const promise = createOrReuseOddWorkspace(h.context({ oddPath }));
 
     await expect(promise).rejects.toBeInstanceOf(LifecycleError);
     await expect(createOrReuseOddWorkspace(h.context({ oddPath }))).rejects.toThrow(
-      /branch already exists: my-feature/,
+      /branch already exists: feat\/my-feature/,
     );
     expect(h.registry.workspaces.list()).toHaveLength(0);
     expect(await listWorktrees(h.repo)).toHaveLength(1);

@@ -17,8 +17,10 @@ workspace lifecycle.
 
 - Keeps the primary checkout protected: write-family tools are blocked there and no workspace is
   created for a session that starts in it.
-- Gives each Worker agent an independent worktree initialized from the parent's current state; Verify
-  and Explore are left untouched, with no plugin worktree, delegation record or guard.
+- Gives each Worker agent an independent worktree initialized from the parent's current state and
+  rewrites prompt mentions of the parent or primary worktree path to that isolated worktree, so
+  the worker's absolute paths match its injected `workspace_root`; Verify and Explore are left
+  untouched, with no plugin worktree, delegation record or guard.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.
@@ -39,7 +41,14 @@ workspace lifecycle.
   its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
   matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
-  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers.
+  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers; the chained-PR compatibility filter still hides `gentle-ai-chained-pr` by name in children.
+- Ships the `chained_pr` tool and its `chained-pr-tool` skill for chained/stacked PRs: one call turns
+  a branch of conventional commits into layer branches at cumulative SHAs, builds the chain with
+  `gh stack` (stacked to the default branch, or a draft tracker for a feature-branch chain), opens
+  PRs ready for review with draft fallback and automatic type labels, and writes per-layer PR bodies
+  in a second pass (repository template preserved plus Chain Context, 📍 diagram, commits, files
+  table and scope). While this skill is loaded, the superseded `gentle-ai-chained-pr` skill is hidden
+  from the agent context by name and its triggers are muted.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
@@ -76,15 +85,17 @@ The package is not published yet. Once it is on npm:
 pi install npm:@jonasotoaguilar/pi-workspaces
 ```
 
-That registers the extension with Pi. There is no launcher and no `bin`: the package ships
-`extensions/pi-workspaces.ts`, `extensions/files.ts` and a single `lib/` directory, and Pi loads the
+That registers the extensions with Pi. There is no launcher and no `bin`: the package ships
+`extensions/pi-workspaces.ts`, `extensions/files.ts`, `extensions/odd.ts`,
+`extensions/chained-pr.ts`, the `skills/` directory and a single `lib/` directory, and Pi loads the
 entry points directly.
 
 ## Quick start
 
 Run `pi` in the repository you want to work in. If you start in the primary checkout, the session
 stays unbound: prompts run there, nothing is created and write-family tools are blocked. Writing an
-ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD, and moves the
+ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD (branch
+`<type>/<slug>`, `feat` by default and inferred from the ODD title/heading), and moves the
 session there when the turn ends.
 
 `/workspace` is the manager command, also bound to `alt+e`; every workspace action is a key in its

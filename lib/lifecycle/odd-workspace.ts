@@ -1,6 +1,6 @@
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { newId, shortId } from "../ids.ts";
-import { identifiedPath, resolveWorkspaceName, sanitizeBranchName } from "../naming/index.ts";
+import { identifiedPath, oddBranchName, resolveWorkspaceName } from "../naming/index.ts";
 import { canonicalOddPath } from "../odd/index.ts";
 import { provisionWorkspace } from "../provision/index.ts";
 import { findOddOwner } from "../session/bind.ts";
@@ -27,6 +27,8 @@ export interface CreateOrReuseOddWorkspaceOptions extends LifecycleContext {
   oddPath: string;
   /** ODD title when the caller already parsed it; the file name is used otherwise. */
   oddTitle?: string | null;
+  /** ODD markdown being written; its first heading helps infer the conventional branch type. */
+  oddContent?: string | null;
   /** Explicit id so a retried creation is idempotent, as in `createRootWorkspace`. */
   id?: WorkspaceId;
 }
@@ -156,7 +158,12 @@ async function createOrReuseLocked(
   }
 
   const slug = oddSlug(oddPath, options.oddTitle);
-  const branch = sanitizeBranchName(slug);
+  // The workspace keeps the ODD slug as its name/path; only the branch is conventional.
+  const branch = oddBranchName(slug, {
+    title: options.oddTitle ?? null,
+    markdown: options.oddContent ?? null,
+    path: oddPath,
+  });
   const path = current?.path ?? identifiedPath(repository.primaryPath, slug, short, env.config);
 
   // An unrelated existing path or branch fails closed here, before any row is written.
