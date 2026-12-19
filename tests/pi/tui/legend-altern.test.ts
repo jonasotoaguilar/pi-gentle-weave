@@ -45,6 +45,21 @@ describe("workspace manager legend: plain altern, always first (S1, S2)", () => 
     expect(lines.join(" · ")).not.toContain("↑↓");
   });
 
+  it("omits enter files for a row that belongs to another project, keeping it for the current one", () => {
+    const other = workspaceRow({
+      id: "ws-2",
+      displayName: "other-project-work",
+      repositoryId: "repo-2",
+      sessions: [sessionRow({ id: "s-2", name: "Other conversation" })],
+      sessionCount: 1,
+    });
+    const flat = (repositoryId: string | null) =>
+      actionLegend(view(), { kind: "managed", workspace: other }, 0, repositoryId).join(" · ");
+    expect(flat("repo-1")).not.toContain("enter files");
+    expect(flat("repo-1")).toContain("⇄ altern");
+    expect(flat("repo-2")).toContain("enter files");
+  });
+
   it("sessions pane: altern precedes resume and delete, without arrows", () => {
     const lines = actionLegend(view({ pane: "sessions" }), {
       kind: "managed",

@@ -141,15 +141,22 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
         baseRef,
       )),
     );
+    // S4: only the primary checkout may be empty (zero sessions) and still listed.
+    // Every non-primary zero-session row — unmanaged worktrees included — is omitted
+    // here, so it also drops out of the project's workspaceCount. Registry records
+    // and cleanup/removal logic are untouched; this only narrows the loader's rows.
+    const visibleRows = rows.filter(
+      (row) => row.isPrimaryCheckout === true || row.sessionCount > 0,
+    );
     projects.push({
       id: repository.id,
       name: projectName(repository.primaryPath),
       isCurrent: repository.id === repositoryId,
-      workspaceCount: rows.length,
+      workspaceCount: visibleRows.length,
     });
     // Inside a project, ODD rows come first; the rest keep activity order.
-    const oddRows = rows.filter((row) => (row.oddTitle ?? null) !== null);
-    const plainRows = rows.filter((row) => (row.oddTitle ?? null) === null);
+    const oddRows = visibleRows.filter((row) => (row.oddTitle ?? null) !== null);
+    const plainRows = visibleRows.filter((row) => (row.oddTitle ?? null) === null);
     workspaces.push(...oddRows, ...plainRows);
   }
 
@@ -210,7 +217,10 @@ async function loadPrimaryCheckout(
     // Sessions with no workspace/ODD association belong to the primary checkout (S13).
     .filter((session) => registry.associations.currentWorkspaceForSession(session.id) === null);
   for (const { session, facts } of await sessionFactsFor(candidates)) {
-    if (!isStartedSession(session, facts)) continue;
+    // The live session this panel runs in is listed immediately even before its transcript has a
+    // user turn, is renamed or the file can be read; other rows still need a started session.
+    const isCurrentSession = current && session.id === input.sessionId;
+    if (!isCurrentSession && !isStartedSession(session, facts)) continue;
     sessions.push({
       id: session.id,
       name: session.name ?? facts?.title ?? "(unnamed conversation)",
@@ -223,7 +233,7 @@ async function loadPrimaryCheckout(
         activeOdd: null,
         odds: [],
       }),
-      isCurrent: session.id === input.sessionId && current,
+      isCurrent: isCurrentSession,
     });
   }
   sortSessions(sessions);
@@ -287,8 +297,10 @@ function aliveEntriesAt(
 
 /**
  * Worktrees Git knows that the registry has no record of: created outside this extension, by the
- * agent through bash or by hand. They are listed like any other worktree; their ODD is read from
- * their own changes, because that is the only place it exists for them.
+ * agent through bash or by hand. They carry zero sessions, so the S4 filter in
+ * `loadManagerData` omits them from the panel list (only the primary checkout may be empty and
+ * listed); their ODD is still read from their own changes for the row built here, because that
+ * is the only place it exists for them.
  */
 async function loadUnmanagedWorktrees(
   input: LoadManagerInput,
@@ -497,7 +509,8 @@ function historyOddNames(
  * keeps a single row with `oddPath: null`. Rows are derived from ODD documents, never from
  * sessions (S5 inverted): a row with zero attributed sessions is NOT listed at all, so
  * deleting a worktree/ODD's last session removes its row (the registry record stays).
- * The primary checkout and unmanaged worktrees are not managed rows and keep today's listing.
+ * The primary checkout is not a managed row and is always listed, even empty; unmanaged
+ * worktrees carry zero sessions, so the S4 filter in `loadManagerData` omits them.
  */
 async function loadWorkspaceRows(
   input: LoadManagerInput,
@@ -533,7 +546,9 @@ async function loadWorkspaceRows(
   }
   const startedSessions: StartedSession[] = [];
   for (const entry of await sessionFactsFor(candidates)) {
-    if (isStartedSession(entry.session, entry.facts)) startedSessions.push(entry);
+    // The live session bound to this workspace is listed immediately even before it is started.
+    const isCurrentBound = workspaceCurrent && entry.session.id === input.sessionId;
+    if (isCurrentBound || isStartedSession(entry.session, entry.facts)) startedSessions.push(entry);
   }
 
   // Recorded session<->ODD touches for this workspace, keyed by session.

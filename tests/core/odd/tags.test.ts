@@ -195,12 +195,12 @@ describe("workspaceTags", () => {
     expect(tags.active).toBe(false);
   });
 
-  it("always marks the primary checkout active", () => {
+  it("leaves the primary checkout untagged", () => {
     expect(primaryTagState()).toEqual({
-      active: true,
+      active: false,
       finished: false,
       close: false,
-      tags: ["active"],
+      tags: [],
     });
   });
 });

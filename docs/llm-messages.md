@@ -82,7 +82,7 @@ Evidence tags: **A** official provider documentation, **B** benchmark/preprint/p
 | ODD | the feature document at `odd/tasks/<feature>.md` and its task table |
 | ODD worktree | the persistent worktree created for an ODD (lives under `<layout.root>/<project>/`) |
 | isolated worktree / child worktree | the temporary worktree created for a delegated worker (`.workers/<id>`) |
-| primary checkout | the protected repository checkout (always `active`) |
+| primary checkout | the protected repository checkout (carries no workspace tag) |
 | candidate changes | the worker's retained changes in the isolated worktree, pending integrate or discard |
 | `candidate_changes` | the codemode-only tool that integrates or discards candidate changes |
 | integration id | the durable record id the parent passes to `candidate_changes` |

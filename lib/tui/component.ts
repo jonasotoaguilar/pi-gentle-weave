@@ -36,6 +36,7 @@ import {
   sessionWindow,
   targetWorkspaceId,
   visibleEntries,
+  workspaceInCurrentProject,
   workspaceLabel,
   workspaceSessionBusy,
   workspaceWindow,
@@ -482,6 +483,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       );
       return;
     }
+    // /files reviews only the current project: rows of another project show no enter hint and
+    // Enter is a silent no-op, never a /files argument error.
+    if (!workspaceInCurrentProject(workspace, data.repositoryId)) return;
     openFilesAction(workspace);
   }
 

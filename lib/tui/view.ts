@@ -108,6 +108,19 @@ export function targetWorkspaceId(workspace: WorkspaceRow): string {
   return workspace.workspaceId ?? workspace.id;
 }
 
+/**
+ * Whether a row belongs to the current project. `/files` only reviews the current project's
+ * worktrees, so rows of another project carry no `enter files` hint and Enter is a no-op.
+ */
+export function workspaceInCurrentProject(
+  workspace: WorkspaceRow,
+  currentRepositoryId: string | null | undefined,
+): boolean {
+  if (currentRepositoryId === undefined) return true;
+  if (workspace.repositoryId === undefined) return true;
+  return workspace.repositoryId === currentRepositoryId;
+}
+
 /** Tag state of a row: computed by the loader from core tags, fallback for partial rows. */
 export function tagsOf(workspace: WorkspaceRow): WorkspaceTagState {
   if (workspace.tags !== undefined) return workspace.tags;
@@ -132,10 +145,10 @@ export type WorkspacePanelTag = "in progress" | "finished" | "unfinished";
 /**
  * Panel bucket of a row: `finished` when every ODD task is done (open or closed — a
  * closed+finished workspace stays `finished`); `unfinished` when the worktree is closed and
- * not finished; otherwise `in progress`. The primary checkout is always `in progress`.
+ * not finished; otherwise `in progress`. The primary checkout carries no tag (`null`).
  */
-export function panelTagOf(workspace: WorkspaceRow): WorkspacePanelTag {
-  if (workspace.isPrimaryCheckout === true) return "in progress";
+export function panelTagOf(workspace: WorkspaceRow): WorkspacePanelTag | null {
+  if (workspace.isPrimaryCheckout === true) return null;
   if (tagsOf(workspace).finished) return "finished";
   if (isClosedWorkspace(workspace)) return "unfinished";
   return "in progress";
@@ -152,10 +165,16 @@ function isUnfinishedWorkspace(workspace: WorkspaceRow): boolean {
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
   const tags = tagsOf(workspace);
+  // The workspace colour derives from its session rows (S5): blue only when a session
+  // row is current; `workspace.isCurrent` alone never paints the row accent.
+  const hasCurrentSession = workspace.sessions.some((session) => session.isCurrent === true);
   // The colour is the only thing state changes; the glyph keeps naming what kind of row it is.
-  const liveRole: EntryRow["role"] =
-    workspace.isCurrent === true ? "accent" : workspace.open === true ? "warning" : "muted";
-  const role: EntryRow["role"] = workspace.isCurrent
+  const liveRole: EntryRow["role"] = hasCurrentSession
+    ? "accent"
+    : workspace.open === true
+      ? "warning"
+      : "muted";
+  const role: EntryRow["role"] = hasCurrentSession
     ? "accent"
     : workspace.open
       ? "warning"
@@ -176,13 +195,11 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   // list row and the detail chip both carry the explicit `unfinished` word, never colour alone.
   if (isUnfinishedWorkspace(workspace)) {
     return {
-      glyph: workspace.open === true || workspace.isCurrent === true ? "●" : "○",
+      glyph: workspace.open === true || hasCurrentSession ? "●" : "○",
       role: "error",
     };
   }
-  return workspace.open === true || workspace.isCurrent === true
-    ? { glyph: "●", role }
-    : { glyph: "○", role };
+  return workspace.open === true || hasCurrentSession ? { glyph: "●", role } : { glyph: "○", role };
 }
 
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
@@ -291,6 +308,8 @@ function manageableRows(
 }
 
 function matchesTagFilter(workspace: WorkspaceRow, filter: WorkspaceTagFilter): boolean {
+  // The untagged primary checkout stays listed under every filter; it is the entry point.
+  if (workspace.isPrimaryCheckout === true) return true;
   if (filter === "all") return true;
   return panelTagOf(workspace) === filter;
 }
@@ -302,7 +321,10 @@ export function listCounts(
 ): { shown: number; tags: WorkspacePanelTagCounts } {
   const rows = manageableRows(data, view);
   const tags: WorkspacePanelTagCounts = { "in progress": 0, finished: 0, unfinished: 0 };
-  for (const row of rows) tags[panelTagOf(row)] += 1;
+  for (const row of rows) {
+    const tag = panelTagOf(row);
+    if (tag !== null) tags[tag] += 1;
+  }
   return { shown: rows.length, tags };
 }
 
@@ -823,8 +845,10 @@ function tailPath(path: string, width: number): string {
 
 function tagChips(theme: ManagerTheme, workspace: WorkspaceRow): string {
   // The three panel tags: `finished`, `unfinished` (closed + not finished, error role)
-  // and `in progress`. The word always shows, never colour alone.
+  // and `in progress`. The word always shows, never colour alone. The primary checkout
+  // carries no tag, so it has no chip.
   const tag = panelTagOf(workspace);
+  if (tag === null) return "";
   if (tag === "finished") return paint(theme, "customMessageLabel", "✓ finished");
   if (tag === "unfinished") return paint(theme, "error", "○ unfinished");
   return paint(theme, "success", "● in progress");
@@ -834,8 +858,9 @@ function tagChips(theme: ManagerTheme, workspace: WorkspaceRow): string {
 function detailTitle(theme: ManagerTheme, workspace: WorkspaceRow, width: number): string {
   const leaseMark = workspace.lease !== null ? paint(theme, "warning", " ⚠") : "";
   const chips = `${tagChips(theme, workspace)}${leaseMark}`;
-  const chipsWidth = visibleWidth(chips);
   const title = theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace)));
+  if (chips === "") return truncateToWidth(title, Math.max(1, width), "…");
+  const chipsWidth = visibleWidth(chips);
   const room = Math.max(1, width - chipsWidth - 1);
   const left = truncateToWidth(title, room, "…");
   const gap = Math.max(1, width - visibleWidth(left) - chipsWidth);
@@ -1054,6 +1079,7 @@ export function actionLegend(
   view: ManagerViewState,
   focused: ManagerEntry | null,
   candidateCount = 0,
+  currentRepositoryId: string | null | undefined = undefined,
 ): string[] {
   if (view.pane === "sessions") {
     const workspace = focused !== null && focused.kind === "managed" ? focused.workspace : null;
@@ -1086,18 +1112,21 @@ export function actionLegend(
     const { workspace } = focused;
     const hasOdd = workspace.odds.length > 0 || (workspace.oddTitle ?? null) !== null;
     const oddHint = hasOdd ? ["o odd"] : [];
+    const filesHint = workspaceInCurrentProject(workspace, currentRepositoryId)
+      ? ["enter files"]
+      : [];
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
-      return ["enter files", ...oddHint];
+      return [...filesHint, ...oddHint];
     }
     if (isClosedWorkspace(workspace)) {
       return ["enter restore", ...oddHint, "x close"];
     }
     const liveSession =
       workspace.isCurrent === true || workspace.open === true || workspace.lease !== null;
-    // enter reviews the worktree in /files consistently on every row; sessions are entered with
-    // tab/→. Suspend and archive are gone, and a workspace with a session working there never
-    // offers close.
-    return ["enter files", ...oddHint, ...(liveSession ? [] : ["x close"])];
+    // enter reviews the worktree in /files only for the current project's rows; sessions are
+    // entered with tab/→. Suspend and archive are gone, and a workspace with a session working
+    // there never offers close.
+    return [...filesHint, ...oddHint, ...(liveSession ? [] : ["x close"])];
   })();
   // `⇄ altern` leads the whole legend: on the row's own line when there is one, otherwise
   // at the head of the general line (S2). It is spelled plainly, with no destination suffix (S1).
@@ -1167,7 +1196,7 @@ function footerLines(input: RenderInput, focused: ManagerEntry | null): string[]
       ? candidatesOf(input.data, focused.workspace).length
       : 0;
   const ordinaryLegend: string[] = [];
-  for (const bar of actionLegend(view, focused, candidateCount)) {
+  for (const bar of actionLegend(view, focused, candidateCount, input.data.repositoryId ?? null)) {
     for (const line of wrapHints(bar, input.width)) {
       ordinaryLegend.push(legendRow(theme, line));
     }

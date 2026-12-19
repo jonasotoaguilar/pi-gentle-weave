@@ -53,7 +53,8 @@ stateDiagram-v2
 ```
 
 - `tagState(close, finished)` yields optional `close`/`finished`; `active` exists only when neither
-  other tag applies. `primaryTagState()` keeps primary checkout active (`lib/odd/tags.ts`).
+  other tag applies. `primaryTagState()` leaves the primary checkout untagged (no `active`,
+  `finished` or `close`); the panel never counts or chips it (`lib/odd/tags.ts`).
 - `workspaceTags` derives `close` from `closed === true || !existsSync(path)` and `finished` from
   `workspaceFinished` parsing the ODD tasks (all tasks done by commit-SHA evidence, legacy Status
   compatibility included); both can coexist and a new pending task withdraws `finished`.
