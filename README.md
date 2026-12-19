@@ -92,7 +92,8 @@ entry points directly.
 
 Run `pi` in the repository you want to work in. If you start in the primary checkout, the session
 stays unbound: prompts run there, nothing is created and write-family tools are blocked. Writing an
-ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD, and moves the
+ODD under `odd/tasks/` creates or reuses that ODD's workspace, named from the ODD (branch
+`<type>/<slug>`, `feat` by default and inferred from the ODD title/heading), and moves the
 session there when the turn ends.
 
 `/workspace` is the manager command, also bound to `alt+e`; every workspace action is a key in its

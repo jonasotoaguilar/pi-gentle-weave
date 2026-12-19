@@ -81,7 +81,7 @@ describe("routeOddWrite from the primary checkout", () => {
     const workspace = h.registry.workspaces.list()[0];
     if (!workspace) throw new Error("workspace was not created");
     expect(workspace.primaryOdd).toEqual({ path: "odd/tasks/my-feature.md", aliases: [] });
-    expect(workspace.branch).toBe("my-feature");
+    expect(workspace.branch).toBe("feat/my-feature");
     expect(input.path).toBe(join(workspace.path, "odd/tasks/my-feature.md"));
     // The session is not moved: the worktree joins its workspaces instead.
     expect(state.pendingMove).toBeNull();
@@ -101,6 +101,29 @@ describe("routeOddWrite from the primary checkout", () => {
       "# My feature\n",
     );
     expect(await git(h.repo, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("rule 1: uses a conventional branch inferred from the ODD content while the workspace keeps the ODD slug", async () => {
+    const state = await primaryState();
+    const input: Record<string, unknown> = {
+      path: "odd/tasks/checkout-flow.md",
+      content: "# Fix checkout crash\n",
+    };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-1-fix",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    const workspace = h.registry.workspaces.list()[0];
+    expect(workspace?.displayName).toBe("checkout-flow");
+    expect(workspace?.branch).toBe("fix/checkout-flow");
+    expect(input.path).toBe(join(workspace?.path ?? "", "odd/tasks/checkout-flow.md"));
   });
 
   it("rule 2: redirects an owned ODD edit to its existing workspace with kind resume", async () => {
@@ -361,7 +384,7 @@ describe("routeOddWrite from the primary checkout", () => {
   });
 
   it("rule 9: a creation failure blocks with the cause, does not rewrite and never throws", async () => {
-    await git(h.repo, ["branch", "my-feature"]);
+    await git(h.repo, ["branch", "feat/my-feature"]);
     const state = await primaryState();
     const input: Record<string, unknown> = { path: "odd/tasks/my-feature.md", content: "x\n" };
 
@@ -376,7 +399,7 @@ describe("routeOddWrite from the primary checkout", () => {
 
     expect(result).toMatchObject({ handled: true, block: true });
     if (result?.handled && result.block) {
-      expect(result.reason).toContain("branch already exists: my-feature");
+      expect(result.reason).toContain("branch already exists: feat/my-feature");
     }
     expect(input.path).toBe("odd/tasks/my-feature.md");
     expect(state.pendingMove).toBeNull();

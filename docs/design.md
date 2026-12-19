@@ -37,7 +37,7 @@ its result comes back.
 | Area | What you get |
 |---|---|
 | Protection | In the primary session, write-family tools and detected bash writes are blocked only inside the primary checkout when it has the principal branch checked out; worktrees are never blocked and delegated child sessions skip the guard. Nothing is created while you only browse |
-| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation, and attaches that ODD worktree to the session while the session stays where it is; a prompt in the primary checkout creates nothing |
+| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation with a conventional `<type>/<slug>` branch (`feat` default, type inferred from the ODD title/heading), and attaches that ODD worktree to the session while the session stays where it is; a prompt in the primary checkout creates nothing |
 | Isolation | Each worker agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files (`.env` / `.env.*` by default) and the dependency strategy (real `node_modules` directory of entry symlinks by default, with clone then private fallback). Root and ODD workspaces are provisioned from the primary checkout on creation. Verify and other non-writing agents are left untouched |
 | Roles | Only `worker` is managed. `verify`, `explore`, review agents, judge agents and unknown agents are left exactly as the model wrote them — no delegation row, guard, rewrite, completion block or reconciliation |
 | Retained results | A finished worker's delta is captured on a private ref and reported to the parent with its files and path |
@@ -83,7 +83,8 @@ only inside the primary checkout while it has the principal branch checked out, 
 step in one concise line while allowing writes whose targets are all gitignored, every write inside
 any worktree, and every delegated child session. Writing an ODD
 under `odd/tasks/` creates or reuses that ODD's workspace — named from the ODD at creation, with a
-worktree and branch from its slug — and that ODD worktree joins the session while the session itself stays where it is. Manual
+worktree from its slug and a conventional branch `<type>/<slug>` (type inferred from the ODD
+title/first heading, `feat` by default) — and that ODD worktree joins the session while the session itself stays where it is. Manual
 creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
 never renamed automatically afterwards.
 

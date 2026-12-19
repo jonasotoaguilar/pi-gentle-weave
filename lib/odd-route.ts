@@ -567,6 +567,26 @@ async function routeFromHome(
 }
 
 /** Create (or reuse) the ODD's workspace from the default branch and redirect the write to it. */
+/** Text a write/edit tool call is about to write, for ODD title/type inference. */
+function contentFromToolInput(toolInput: Record<string, unknown>): string | null {
+  if (typeof toolInput.content === "string") return toolInput.content;
+  if (typeof toolInput.newText === "string") return toolInput.newText;
+  const edits = toolInput.edits;
+  if (Array.isArray(edits)) {
+    const parts = edits
+      .map((edit) =>
+        edit !== null &&
+        typeof edit === "object" &&
+        typeof (edit as Record<string, unknown>).newText === "string"
+          ? String((edit as Record<string, unknown>).newText)
+          : "",
+      )
+      .filter((part) => part.length > 0);
+    if (parts.length > 0) return parts.join("\n");
+  }
+  return null;
+}
+
 async function createAndRedirect(
   input: RouteOddWriteInput,
   toolInput: Record<string, unknown>,
@@ -574,6 +594,7 @@ async function createAndRedirect(
 ): Promise<OddWriteRouteResult> {
   const { state } = input;
   let result: Awaited<ReturnType<typeof createOrReuseOddWorkspace>>;
+  const oddContent = contentFromToolInput(toolInput);
   try {
     result = await createOrReuseOddWorkspace({
       registry: state.registry as NonNullable<RuntimeState["registry"]>,
@@ -581,6 +602,7 @@ async function createAndRedirect(
       lockDir: state.stateDir,
       repoPath: state.repository?.primaryPath ?? input.cwd,
       oddPath,
+      ...(oddContent === null ? {} : { oddContent }),
     });
   } catch (error) {
     return blocked(
