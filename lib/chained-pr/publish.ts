@@ -99,13 +99,19 @@ export function formatChainOutcome(outcome: ChainOutcome): string {
   if (outcome.draftFallback) lines.push("draft fallback: PRs created as drafts");
   if (outcome.skippedLabels.length > 0) {
     lines.push(`skipped labels: ${outcome.skippedLabels.length}`);
+    for (const skipped of outcome.skippedLabels) {
+      lines.push(
+        `skipped label ${skipped.label ?? skipped.type ?? "?"} on ${skipped.branch}` +
+          `${skipped.prNumber === undefined ? "" : ` #${skipped.prNumber}`}: ${singleLine(skipped.reason)}`,
+      );
+    }
   }
   if (!outcome.ok && outcome.error) lines.push(`error: ${singleLine(outcome.error)}`);
   if (outcome.recommendation) lines.push(`recommendation: ${outcome.recommendation}`);
   if (outcome.warnings.length > 0) {
     lines.push(`warnings: ${outcome.warnings.map(singleLine).join("; ")}`);
   }
-  return lines.slice(0, 12).join("\n");
+  return lines.join("\n");
 }
 
 /** Alias for {@link formatChainOutcome}. */
@@ -850,8 +856,14 @@ function detectBaseBranch(body: string): string | null {
   return match?.[1] ?? null;
 }
 
-export async function refreshChain(input: RefreshChainInput): Promise<ChainOutcome> {
-  const runner = input.runner ?? defaultChainRunner;
+/**
+ * Refresh the chain's PR bodies from the stack that contains the cwd's current branch.
+ * Callers needing another branch use {@link refreshChain}, which switches temporarily and restores.
+ */
+async function refreshChainOnCurrentBranch(
+  input: RefreshChainInput,
+  runner: ChainRunner,
+): Promise<ChainOutcome> {
   const { cwd } = input;
   try {
     const viewRes = await runner.gh(["stack", "view", "--json"], cwd);
@@ -1063,5 +1075,59 @@ export async function refreshChain(input: RefreshChainInput): Promise<ChainOutco
     };
   } catch (error) {
     return failure("refresh", {}, error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Refresh the PR bodies of an existing chain. With `branch` the worktree switches to that branch
+ * for the duration (requires a clean tree) and restores the original branch afterwards.
+ */
+export async function refreshChain(input: RefreshChainInput): Promise<ChainOutcome> {
+  const runner = input.runner ?? defaultChainRunner;
+  const { cwd } = input;
+  const currentRes = await runner.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd);
+  const current = currentRes.code === 0 ? currentRes.stdout.trim() : "";
+  let switched = false;
+  if (input.branch !== undefined && current !== "" && current !== input.branch) {
+    const existsRes = await runner.git(
+      ["show-ref", "--verify", "--quiet", `refs/heads/${input.branch}`],
+      cwd,
+    );
+    if (existsRes.code !== 0) {
+      return failure(
+        "refresh",
+        {},
+        `branch "${input.branch}" is not part of the active stack; run refresh from that branch (checkout "${input.branch}" first)`,
+      );
+    }
+    if (current === "HEAD") {
+      return failure(
+        "refresh",
+        {},
+        `cannot refresh branch "${input.branch}" from a detached HEAD; checkout a stack branch first`,
+      );
+    }
+    const statusRes = await runner.git(["status", "--porcelain"], cwd);
+    if (statusRes.code === 0 && statusRes.stdout.trim().length > 0) {
+      return failure(
+        "refresh",
+        {},
+        `cannot switch to branch "${input.branch}" for refresh: working tree is dirty; commit or stash first`,
+      );
+    }
+    const switchRes = await runner.git(["switch", input.branch], cwd);
+    if (switchRes.code !== 0) {
+      return failure(
+        "refresh",
+        {},
+        `cannot switch to branch "${input.branch}": ${tail(switchRes.stderr || switchRes.stdout)}`,
+      );
+    }
+    switched = true;
+  }
+  try {
+    return await refreshChainOnCurrentBranch(input, runner);
+  } finally {
+    if (switched) await runner.git(["switch", current], cwd);
   }
 }

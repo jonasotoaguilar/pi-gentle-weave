@@ -85,7 +85,9 @@ export const PR_TEMPLATE_CANDIDATES = [
   ".github/PULL_REQUEST_TEMPLATE.md",
   ".github/pull_request_template.md",
   "docs/PULL_REQUEST_TEMPLATE.md",
+  "docs/pull_request_template.md",
   "PULL_REQUEST_TEMPLATE.md",
+  "pull_request_template.md",
 ] as const;
 
 export interface PullRequestTemplate {

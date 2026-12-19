@@ -75,7 +75,7 @@ function outcomeResult(outcome: ChainOutcome): PiToolExecutionResult {
       code: outcome.code,
       recommendation: outcome.recommendation,
       draftFallback: outcome.draftFallback,
-      skippedLabels: outcome.skippedLabels.length,
+      skippedLabels: outcome.skippedLabels,
       warnings: outcome.warnings,
     },
   };
