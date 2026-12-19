@@ -97,7 +97,7 @@ export interface WorkspaceRow {
   /**
    * Tag state computed by the core (S14). The panel derives three buckets from it: `finished`
    * when the ODD is done (open or closed), `unfinished` when the worktree is closed and the
-   * ODD is not finished, otherwise `in progress` (the primary checkout always included).
+   * ODD is not finished, otherwise `in progress`. The primary checkout carries no tag.
    */
   tags?: WorkspaceTagState;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */

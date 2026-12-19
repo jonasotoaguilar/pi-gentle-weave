@@ -146,11 +146,11 @@ describe("panel tags, header counts and filters", () => {
     const headerOf = (text: string) =>
       text.split("\n").find((line: string) => line.includes("✦")) ?? "";
     // Default filter is `in progress`: only its own count shows in the header.
-    // Buckets in repo-1: PRIMARY + ACTIVE in progress, FINISHED + CLOSED_FINISHED
-    // finished, CLOSED (closed, not finished) unfinished.
+    // Buckets in repo-1: ACTIVE in progress, FINISHED + CLOSED_FINISHED finished,
+    // CLOSED (closed, not finished) unfinished; PRIMARY is untagged and never counted.
     const currentScope = headerOf(view.render());
     expect(view.state().tagFilter).toBe("in progress");
-    expect(currentScope).toContain("2 in progress");
+    expect(currentScope).toContain("1 in progress");
     expect(currentScope).not.toContain("finished");
     expect(currentScope).not.toContain("unfinished");
     expect(currentScope).not.toContain("close");
@@ -176,7 +176,7 @@ describe("panel tags, header counts and filters", () => {
     view.input("F");
     expect(view.state().tagFilter).toBe("all");
     const allCounts = headerOf(view.render());
-    expect(allCounts).toContain("2 in progress");
+    expect(allCounts).toContain("1 in progress");
     expect(allCounts).toContain("2 finished");
     expect(allCounts).toContain("1 unfinished");
     expect(allCounts).not.toContain("close");
@@ -185,7 +185,7 @@ describe("panel tags, header counts and filters", () => {
     view.input("a");
     await view.settle();
     const allScope = headerOf(view.render());
-    expect(allScope).toContain("3 in progress");
+    expect(allScope).toContain("2 in progress");
     expect(allScope).toContain("2 finished");
     expect(allScope).toContain("1 unfinished");
     expect(allScope).not.toContain("close");
@@ -210,10 +210,11 @@ describe("panel tags, header counts and filters", () => {
 
     view.input("F");
     expect(view.state().tagFilter).toBe("finished");
-    expect(view.state().workspaceIndex).toBeLessThan(2);
+    expect(view.state().workspaceIndex).toBeLessThan(3);
     expect(show()).toContain("[f] status");
     expect(show()).toContain("finished-work");
     expect(show()).toContain("closed-done");
+    expect(show()).toContain("primary checkout");
     expect(show()).not.toContain("active-work");
     expect(show()).not.toContain("closed-work");
     const finishedHeader =
@@ -227,12 +228,12 @@ describe("panel tags, header counts and filters", () => {
 
     view.input("F");
     expect(view.state().tagFilter).toBe("unfinished");
-    expect(view.state().workspaceIndex).toBeLessThan(1);
+    expect(view.state().workspaceIndex).toBeLessThan(2);
     expect(show()).toContain("closed-work");
+    expect(show()).toContain("primary checkout");
     expect(show()).not.toContain("active-work");
     expect(show()).not.toContain("finished-work");
     expect(show()).not.toContain("closed-done");
-    expect(show()).not.toContain("primary checkout");
     const unfinishedOnlyHeader =
       show()
         .split("\n")
@@ -283,7 +284,7 @@ describe("panel tags, header counts and filters", () => {
     expect(rendered).not.toContain("active-work");
   });
 
-  it("tags an open not-finished workspace and the primary checkout as in progress", () => {
+  it("tags an open not-finished workspace in progress and leaves the primary checkout untagged under every filter", () => {
     const openUnfinished = harness({ data: managerData({ workspaces: [ACTIVE] }) });
     expect(openUnfinished.render()).toContain("● in progress");
     expect(openUnfinished.render()).not.toContain("unfinished");
@@ -304,8 +305,28 @@ describe("panel tags, header counts and filters", () => {
     });
     const rendered = primary.render();
     expect(rendered).toContain("⌂ primary checkout");
-    expect(rendered).toContain("● in progress");
-    expect(rendered).not.toContain("unfinished");
+    expect(rendered).toContain("0 in progress");
+    expect(rendered).not.toContain("● in progress");
+    expect(rendered).not.toContain("✓ finished");
+    expect(rendered).not.toContain("○ unfinished");
+
+    // The untagged primary stays listed under every tag filter while counts stay zero.
+    for (const [countText, hiddenWord] of [
+      ["0 finished", "in progress"],
+      ["0 unfinished", "in progress"],
+    ] as const) {
+      primary.input("F");
+      const filtered = primary.render();
+      expect(filtered).toContain("⌂ primary checkout");
+      expect(filtered).toContain(countText);
+      expect(filtered).not.toContain(hiddenWord);
+    }
+    primary.input("F");
+    const allFilter = primary.render();
+    expect(allFilter).toContain("⌂ primary checkout");
+    expect(allFilter).toContain("0 in progress");
+    expect(allFilter).toContain("0 finished");
+    expect(allFilter).toContain("0 unfinished");
   });
 
   it("shows explicit unfinished text on a non-selected unfinished row under filter all", () => {

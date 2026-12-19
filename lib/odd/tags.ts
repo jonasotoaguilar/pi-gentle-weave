@@ -4,7 +4,7 @@
  * `close` means the worktree path is gone or the workspace was closed; `finished` means the
  * associated ODD has a parsed task table with every task done; `active` is the default and only
  * applies when neither other tag applies. A workspace may carry `close` and `finished` together.
- * The primary checkout is always `active`.
+ * The primary checkout carries no tag.
  */
 
 import { existsSync } from "node:fs";
@@ -21,7 +21,7 @@ export interface WorkspaceTagState {
 }
 
 export interface WorkspaceTagOptions extends WorkspaceOddReadOptions {
-  /** The primary checkout is always active regardless of its directory. */
+  /** The primary checkout carries no tag regardless of its directory. */
   primary?: boolean;
   /** Path existence probe override for tests. */
   pathExists?: (path: string) => boolean;
@@ -37,7 +37,7 @@ export function tagState(close: boolean, finished: boolean): WorkspaceTagState {
 }
 
 export function primaryTagState(): WorkspaceTagState {
-  return tagState(false, false);
+  return { active: false, finished: false, close: false, tags: [] };
 }
 
 export async function workspaceTags(

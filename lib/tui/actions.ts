@@ -362,6 +362,16 @@ export function createManagerActions(
     async openWorkspaceFiles(workspace) {
       const missing = unavailable();
       if (missing !== null) return missing;
+      if (
+        workspace.repositoryId !== undefined &&
+        repository !== null &&
+        workspace.repositoryId !== repository.id
+      ) {
+        return {
+          ok: false,
+          message: `pi-workspaces: /files only reviews the current project; workspace ${workspace.displayName} belongs to another project.`,
+        };
+      }
       if (workspace.closed === true) {
         return {
           ok: false,

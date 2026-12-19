@@ -119,6 +119,34 @@ describe("/workspace manager key bindings", () => {
     expect(view.closed()).toBe(true);
   });
 
+  it("hides enter files and blocks Enter on rows from another project in the all-projects view", async () => {
+    const other = workspaceRow({
+      id: "ws-other-project",
+      displayName: "other-project-work",
+      repositoryId: "repo-2",
+      path: "/tmp/other/work",
+      sessions: [sessionRow({ id: "s-other", name: "Other chat" })],
+      sessionCount: 1,
+    });
+    const view = harness({
+      data: managerData({
+        repositoryId: "repo-1",
+        projects: [
+          { id: "repo-1", name: "this-project", isCurrent: true, workspaceCount: 0 },
+          { id: "repo-2", name: "other-project", isCurrent: false, workspaceCount: 1 },
+        ],
+        workspaces: [other],
+      }),
+      initial: { allProjects: true, expandedProjects: ["repo-2"], workspaceIndex: 1 },
+    });
+    expect(view.render()).toContain("other-project-work");
+    expect(view.render()).not.toContain("[enter] files");
+    view.input(KEY.enter);
+    await view.settle();
+    expect(view.calls).toEqual([]);
+    expect(view.closed()).toBe(false);
+  });
+
   it("Enter on a workspace row opens that worktree in /files consistently", async () => {
     const target = workspaceRow({
       id: "ws-2",

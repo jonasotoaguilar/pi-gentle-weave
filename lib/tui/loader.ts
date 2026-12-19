@@ -210,7 +210,10 @@ async function loadPrimaryCheckout(
     // Sessions with no workspace/ODD association belong to the primary checkout (S13).
     .filter((session) => registry.associations.currentWorkspaceForSession(session.id) === null);
   for (const { session, facts } of await sessionFactsFor(candidates)) {
-    if (!isStartedSession(session, facts)) continue;
+    // The live session this panel runs in is listed immediately even before its transcript has a
+    // user turn, is renamed or the file can be read; other rows still need a started session.
+    const isCurrentSession = current && session.id === input.sessionId;
+    if (!isCurrentSession && !isStartedSession(session, facts)) continue;
     sessions.push({
       id: session.id,
       name: session.name ?? facts?.title ?? "(unnamed conversation)",
@@ -223,7 +226,7 @@ async function loadPrimaryCheckout(
         activeOdd: null,
         odds: [],
       }),
-      isCurrent: session.id === input.sessionId && current,
+      isCurrent: isCurrentSession,
     });
   }
   sortSessions(sessions);
@@ -533,7 +536,9 @@ async function loadWorkspaceRows(
   }
   const startedSessions: StartedSession[] = [];
   for (const entry of await sessionFactsFor(candidates)) {
-    if (isStartedSession(entry.session, entry.facts)) startedSessions.push(entry);
+    // The live session bound to this workspace is listed immediately even before it is started.
+    const isCurrentBound = workspaceCurrent && entry.session.id === input.sessionId;
+    if (isCurrentBound || isStartedSession(entry.session, entry.facts)) startedSessions.push(entry);
   }
 
   // Recorded session<->ODD touches for this workspace, keyed by session.

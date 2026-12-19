@@ -92,7 +92,7 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     });
   }
 
-  it("computes active, finished and close tags and always keeps the primary active", async () => {
+  it("computes active, finished and close tags and leaves the primary checkout untagged", async () => {
     const active = await oddWorkspace("active-work", ["done", "todo"]);
     const finished = await oddWorkspace("finished-work", ["done", "done"]);
     const closed = await oddWorkspace("closed-work", ["done", "done"]);
@@ -120,7 +120,7 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     expect(closedRow?.status).toBe("active");
     expect(closedRow?.tags).toMatchObject({ active: false, finished: true, close: true });
     const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
-    expect(primary?.tags).toMatchObject({ active: true, finished: false, close: false });
+    expect(primary?.tags).toEqual({ active: false, finished: false, close: false, tags: [] });
     expect(closedRow?.directoryExists).toBe(false);
   });
 
@@ -166,6 +166,48 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     const data = await load();
     const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
     expect(primary?.sessions.map((session) => session.id)).toEqual(["session-no-odd"]);
+  });
+
+  it("lists the live current session under the primary checkout immediately, before it is named or started", async () => {
+    await createRootWorkspace(fixture.context({ name: "some-work" }));
+    fixture.registry.sessions.upsert({ id: "session-current", repositoryId: repoId() });
+
+    const data = await load();
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.sessions.map((session) => session.id)).toEqual(["session-current"]);
+    expect(primary?.sessions[0]).toMatchObject({ isCurrent: true });
+  });
+
+  it("moves the live current session to the workspace once an ODD association exists, even before it is started", async () => {
+    const workspace = await oddWorkspace("moved-work", ["done", "todo"]);
+    fixture.registry.sessions.upsert({ id: "session-current", repositoryId: repoId() });
+    fixture.registry.associations.append({
+      sessionId: "session-current",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    fixture.registry.sessionOdds.record({
+      sessionId: "session-current",
+      workspaceId: workspace.id,
+      oddPath: ODD_PATH,
+    });
+
+    const data = await loadManagerData({
+      registry: fixture.registry,
+      repositoryId: repoId(),
+      sessionId: "session-current",
+      currentWorkspaceId: workspace.id,
+      now: () => Date.now(),
+      probeGit: false,
+      configHome: join(fixture.stateDir, "no-agent-status"),
+    });
+    const row = data.workspaces.find((candidate) => candidate.workspaceId === workspace.id);
+    expect(row?.sessions.map((session) => session.id)).toContain("session-current");
+    expect(row?.sessions.find((session) => session.id === "session-current")?.isCurrent).toBe(
+      true,
+    );
+    const primary = data.workspaces.find((candidate) => candidate.isPrimaryCheckout === true);
+    expect(primary?.sessions.map((session) => session.id)).not.toContain("session-current");
   });
 });
 
