@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { retainWorkerResult } from "../../../lib/reconcile/index.ts";
 import { loadChangesetRecord } from "../../../lib/reconcile/store.ts";
-import { git, readIndexBytes, tryGit, writeFileAt } from "../git/helpers.ts";
+import { commitAll, git, readIndexBytes, tryGit, writeFileAt } from "../git/helpers.ts";
 import { createHarness, must } from "./helpers.ts";
 
 const harness = createHarness();
@@ -151,6 +151,79 @@ describe("retainWorkerResult", () => {
     // An empty capture creates no changeset, so it must not leave a pin behind either.
     expect(await privateRefs(fixture.repo)).not.toContainEqual(
       expect.stringMatching(CHANGESET_REF_PREFIX),
+    );
+  });
+
+  it("retains committed changes with a clean working tree and they still integrate", async () => {
+    const fixture = await harness.fixture({ files: { "a.txt": "one\n" } });
+    await writeFileAt(fixture.workerPath, "a.txt", "two\n");
+    await writeFileAt(fixture.workerPath, "committed.txt", "committed\n");
+    await commitAll(fixture.workerPath, "worker commit");
+
+    // The working tree and index are clean; the only trace of the work is the commit ahead of
+    // the base snapshot the child was born from.
+    expect((await git(fixture.workerPath, ["status", "--porcelain"])).trim()).toBe("");
+    const head = (await git(fixture.workerPath, ["rev-parse", "HEAD"])).trim();
+    expect(head).not.toBe(fixture.baseCommit);
+    expect(
+      (
+        await git(fixture.workerPath, ["rev-list", "--count", `${fixture.baseCommit}..HEAD`])
+      ).trim(),
+    ).toBe("1");
+
+    const retained = await retainWorkerResult({
+      registry: fixture.registry,
+      config: fixture.config,
+      childWorkspaceId: fixture.workerWorkspaceId,
+      stateDir: fixture.stateDir,
+      lockDir: fixture.stateDir,
+    });
+
+    // Committed work is real work: it is retained as candidate changes, never removed as empty.
+    expect(retained.empty).toBe(false);
+    expect([...retained.files.changed].sort()).toEqual(["a.txt", "committed.txt"]);
+    expect(existsSync(fixture.workerPath)).toBe(true);
+    const integrationId = must(retained.integrationId);
+    expect(must(fixture.registry.integrations.get(integrationId)).status).toBe("pending");
+    const record = must(await loadChangesetRecord(fixture.stateDir, integrationId));
+    expect([...record.descriptor.changes.map((change) => change.path)].sort()).toEqual([
+      "a.txt",
+      "committed.txt",
+    ]);
+
+    // The pinned result tree holds the committed content, so the candidate remains applicable
+    // after retention (the end-to-end apply is covered at the delegation level, where the
+    // parent is a managed worktree rather than the primary checkout on `main`).
+    expect(
+      (await git(fixture.repo, ["rev-parse", `${changesetRef(integrationId)}^{tree}`])).trim(),
+    ).toBe(record.descriptor.resultTreeHash);
+    expect(await git(fixture.repo, ["show", `${changesetRef(integrationId)}:committed.txt`])).toBe(
+      "committed\n",
+    );
+    expect(await git(fixture.repo, ["show", `${changesetRef(integrationId)}:a.txt`])).toBe("two\n");
+    expect(await fixture.read("a.txt")).toBe("one\n");
+  });
+
+  it("retains staged-only changes", async () => {
+    const fixture = await harness.fixture({ files: { "a.txt": "one\n" } });
+    await writeFileAt(fixture.workerPath, "a.txt", "staged\n");
+    await writeFileAt(fixture.workerPath, "staged.txt", "staged new\n");
+    await git(fixture.workerPath, ["add", "-A"]);
+    expect((await git(fixture.workerPath, ["rev-parse", "HEAD"])).trim()).toBe(fixture.baseCommit);
+
+    const retained = await retainWorkerResult({
+      registry: fixture.registry,
+      config: fixture.config,
+      childWorkspaceId: fixture.workerWorkspaceId,
+      stateDir: fixture.stateDir,
+      lockDir: fixture.stateDir,
+    });
+
+    expect(retained.empty).toBe(false);
+    expect([...retained.files.changed].sort()).toEqual(["a.txt", "staged.txt"]);
+    expect(existsSync(fixture.workerPath)).toBe(true);
+    expect(must(fixture.registry.integrations.get(must(retained.integrationId))).status).toBe(
+      "pending",
     );
   });
 

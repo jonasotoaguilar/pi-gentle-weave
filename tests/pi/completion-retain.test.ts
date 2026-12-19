@@ -363,13 +363,110 @@ describe("completion retention", () => {
 
     const block = await complete("task-3", "completed");
 
-    expect(block).toContain("no changes to integrate");
-    expect(block).toContain(parent.path);
+    expect(block).toBe(
+      "pi-workspaces: the worker finished with no changes; isolated worktree removed.",
+    );
+    expect(block).not.toContain(parent.path);
+    expect(block).not.toContain(child.childPath);
     expect(block).not.toContain("worker_reconcile");
     expect(block).not.toContain("candidate_changes");
     expect(await integrationFor(child.childWorkspaceId)).toHaveLength(0);
     expect(existsSync(child.childPath)).toBe(false);
     expect(fixture.registry.workspaces.get(child.childWorkspaceId)?.lifecycle).toBe("archived");
+  });
+
+  it("retains the changes of a partial worker and returns the candidate notice", async () => {
+    await start();
+    const child = await launch("worker", "task-partial");
+    await writeFileAt(child.childPath, "src.ts", "partial worker source\n");
+    await writeFileAt(child.childPath, "added.ts", "partial new file\n");
+
+    const block = await complete("task-partial", "partial");
+
+    const integrations = await integrationFor(child.childWorkspaceId);
+    expect(integrations).toHaveLength(1);
+    expect(integrations[0]?.status).toBe("pending");
+    const id = integrations[0]?.id ?? "missing integration id";
+    expect(block).toContain(
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`,
+    );
+    expect(block).not.toContain("candidate_changes");
+    expect(existsSync(child.childPath)).toBe(true);
+    expect(fixture.registry.delegations.get(child.delegationId)?.integrationStatus).toBe("pending");
+  });
+
+  it("retains committed changes with a clean working tree instead of reporting no changes", async () => {
+    await start();
+    const child = await launch("worker", "task-committed");
+    await writeFileAt(child.childPath, "src.ts", "committed worker source\n");
+    await writeFileAt(child.childPath, "added.ts", "committed new file\n");
+    await commitAll(child.childPath, "worker commit");
+    expect((await git(child.childPath, ["status", "--porcelain"])).trim()).toBe("");
+
+    const block = await complete("task-committed", "completed");
+
+    const integrations = await integrationFor(child.childWorkspaceId);
+    expect(integrations).toHaveLength(1);
+    expect(integrations[0]?.status).toBe("pending");
+    const id = integrations[0]?.id ?? "missing integration id";
+    expect(block).toContain(
+      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`,
+    );
+    expect(block).not.toContain("finished with no changes");
+    expect(existsSync(child.childPath)).toBe(true);
+    const record = await loadChangesetRecord(fixture.stateDir, id);
+    expect([...(record?.descriptor.changes.map((change) => change.path) ?? [])].sort()).toEqual([
+      "added.ts",
+      "src.ts",
+    ]);
+    // The parent worktree is untouched until the candidate is integrated.
+    expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("base source\n");
+
+    // The retained committed candidate can still be applied afterwards.
+    const merged = await integrateRetained({
+      registry: fixture.registry,
+      config: fixture.config,
+      integrationId: id,
+      stateDir: fixture.stateDir,
+      lockDir: fixture.stateDir,
+    });
+    expect(merged.refusedReason).toBeNull();
+    expect(merged.status).toBe("merged");
+    expect(merged.applied).toBe(true);
+    expect(await readFile(join(parent.path, "src.ts"), "utf8")).toBe("committed worker source\n");
+    expect(await readFile(join(parent.path, "added.ts"), "utf8")).toBe("committed new file\n");
+  });
+
+  it("returns the candidate notice when a continued completion reuses the retained worktree", async () => {
+    await start();
+    const child = await launch("worker", "task-reused");
+    await writeFileAt(child.childPath, "src.ts", "first pass\n");
+    const firstBlock = await complete("task-reused", "completed");
+    const first = await integrationFor(child.childWorkspaceId);
+    expect(first).toHaveLength(1);
+    expect(firstBlock).toContain(`candidate changes ${first[0]?.id ?? "missing"}`);
+
+    await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: CONTINUE_TOOL,
+        toolCallId: "continue-reused",
+        input: { task_id: "task-reused", prompt: "confirm the same workspace" },
+      },
+      ctx,
+    );
+    // No new edits: the continued worker reuses the candidate worktree holding the first pass.
+    const block = await complete("task-reused", "completed");
+
+    const integrations = await integrationFor(child.childWorkspaceId);
+    const pending = integrations.filter((integration) => integration.status === "pending");
+    expect(pending).toHaveLength(1);
+    expect(block).toContain(
+      `pi-workspaces: candidate changes ${pending[0]?.id ?? "missing integration id"} in isolated worktree ${child.childPath}.`,
+    );
+    expect(block).not.toContain("finished with no changes");
+    expect(existsSync(child.childPath)).toBe(true);
   });
 
   it("leaves a verify launch and completion untouched with no plugin records", async () => {

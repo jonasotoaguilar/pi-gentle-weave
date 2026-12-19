@@ -32,6 +32,7 @@ import {
   type LaunchArgs,
   MODE_FIELD,
   type NativeDelegationResult,
+  nativeDelegationFields,
   nativeDelegationTaskId,
   type PreparedLaunch,
   REPOSITORY_FIELD,
@@ -1896,7 +1897,9 @@ async function retainCompletion(
 
 function retainedBlock(retained: RetainedCompletion): string {
   if (retained.empty) {
-    return `pi-workspaces: the ${retained.delegation.role} finished with no changes to integrate; the isolated worktree ${retained.childPath} was removed and the parent worktree (${retained.parentPath}) was not touched. No integration record was created.`;
+    // The isolated worktree is gone, so naming its path (or the parent's) only points at a
+    // directory that can no longer be reviewed. Say what happened and nothing more.
+    return `pi-workspaces: the ${retained.delegation.role} finished with no changes; isolated worktree removed.`;
   }
   const lines = [
     `pi-workspaces: candidate changes ${retained.integrationId} in isolated worktree ${retained.childPath}.`,
@@ -1963,7 +1966,17 @@ export async function correlateCompletion(
   const delegation = registry.delegations.get(observation.delegationId);
   if (delegation === null) return null;
   if (!MANAGED_ROLES.includes(delegation.role)) return null;
-  const execution = delegation.executionStatus;
+  let execution = delegation.executionStatus;
+  // The host reports a worker that stopped mid-task as `partial`, which the adapter does not
+  // map to an execution status, so the observation above leaves the delegation non-terminal
+  // and the completion would be dropped without capturing anything. A partial worker has
+  // finished: retain its changes exactly like a failed one (the block never claims success).
+  if (
+    !TERMINAL_EXECUTIONS.includes(execution) &&
+    nativeDelegationFields(input.result).status === "partial"
+  ) {
+    execution = registry.delegations.setExecutionStatus(delegation.id, "failed").executionStatus;
+  }
   if (!TERMINAL_EXECUTIONS.includes(execution)) return null;
 
   // Only an accepted event consumes its key. An event that was not correlated to a delegation, not
