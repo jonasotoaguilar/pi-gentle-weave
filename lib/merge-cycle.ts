@@ -5,13 +5,16 @@
  * runs it, the rest reuse the window. It does, in order:
  *
  * 1. `git fetch --prune` on the primary checkout, best effort.
- * 2. Fast-forward only: if the primary checkout is on its principal branch and clean, it is
- *    fast-forwarded to the fetched ref. A diverged or dirty checkout is left exactly as it is.
- * 3. Every active root workspace of the project is considered for auto-close only when all hold:
- *    its associated ODD exists and every task is done by commit-SHA evidence (`lib/odd/parse.ts`),
- *    its work already landed in LOCAL `main` (every commit of the odd branch is reachable from
- *    local main, or the ODD-listed commit SHAs are ancestors of local main, or the actual worktree
- *    HEAD is equivalent by ancestry or merge-tree tree equality for squash/rebase merges), and
+ * 2. Fast-forward only, and only for the session's own repository: if its primary checkout is
+ *    on its principal branch and clean, it is fast-forwarded to the fetched ref. A diverged or
+ *    dirty checkout is left exactly as it is, and another registered project's primary
+ *    checkout is never moved — those projects are proven against fresh origin refs read-only.
+ * 3. Every active root workspace of every registered project is considered for auto-close only
+ *    when all hold: its associated ODD exists and every task is done by commit-SHA evidence
+ *    (`lib/odd/parse.ts`), its HEAD work already landed in the principal branch (the branch
+ *    tip, which is the worktree HEAD, is reachable from the freshest principal ref, or the
+ *    actual worktree HEAD is equivalent by ancestry or merge-tree tree equality for
+ *    squash/rebase merges; ODD-listed SHAs alone never close a workspace), and
  *    every safety guard passes (not bound/current, no live lease or agent-status, clean tree and no
  *    unbacked ignored artifacts, no active children, no pending/integrating/conflict/failed
  *    integrations, no pending move or reconciliation, provenance not external/unmanaged/primary).
@@ -21,19 +24,18 @@
  */
 
 import { type AgentStatusEntry, listAgentStatusEntries } from "./agent-status.ts";
-import { defaultBranchRef, localPrincipalBranch } from "./git/default-branch.ts";
+import {
+  defaultBranchRef,
+  localPrincipalBranch,
+  principalBranchName,
+} from "./git/default-branch.ts";
 import { runGit } from "./git/runner.ts";
 import { isActiveChild, UNSETTLED_INTEGRATION_STATUSES } from "./lifecycle/blockers.ts";
 import { canonicalPath } from "./lifecycle/env.ts";
 import { defaultGitOps } from "./lifecycle/gitops.ts";
 import { removeWorkspace } from "./lifecycle/removal.ts";
 import { collectWorkState } from "./lifecycle/workstate.ts";
-import {
-  oddCommitShas,
-  type ParsedOddTaskFile,
-  progressAllTasksDone,
-  readWorkspaceOdd,
-} from "./odd/index.ts";
+import { progressAllTasksDone, readWorkspaceOdd } from "./odd/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -74,58 +76,107 @@ export interface RunMergeCycleInput {
   configHome?: string;
 }
 
-/** Run the cycle for this session's project, at most once per TTL across every session on it. */
+/**
+ * Run the cycle for every registered project, at most once per TTL per project across every
+ * session. The session's own project is always included (even if a stale registry listing
+ * missed it); the current/associated workspace skip applies only to that project.
+ */
 export async function maybeRunMergeCycle(
   input: RunMergeCycleInput,
 ): Promise<MergeCycleOutcome | null> {
   const { state } = input;
-  const repository = state.repository;
-  if (repository === null || state.registry === null) return null;
+  const sessionRepository = state.repository;
+  const registry = state.registry;
+  if (registry === null) return null;
   const now = input.now ?? (() => Date.now());
-  const window = windows.get(repository.primaryPath) ?? {
-    lastCheck: 0,
-    sessions: new Set<string>(),
-    inflight: null,
+  const listed = registry.repositories.list();
+  // A session that started outside any Git repository has no session repository, but the scan
+  // still runs over every registered project; no project is then the session's own, so none of
+  // their primary checkouts may be fast-forwarded and no current/associated skip applies.
+  const repositories =
+    sessionRepository === null ||
+    listed.some((repository) => repository.id === sessionRepository.id)
+      ? listed
+      : [
+          {
+            id: sessionRepository.id,
+            commonDir: sessionRepository.commonDir,
+            primaryPath: sessionRepository.primaryPath,
+            createdAt: 0,
+          },
+          ...listed,
+        ];
+  const runs: Promise<MergeCycleOutcome>[] = [];
+  for (const repository of repositories) {
+    const window = windows.get(repository.primaryPath) ?? {
+      lastCheck: 0,
+      sessions: new Set<string>(),
+      inflight: null,
+    };
+    window.sessions.add(state.sessionId);
+    windows.set(repository.primaryPath, window);
+    // One run per project at a time: a second caller waits on the same promise instead of racing
+    // the lifecycle locks of the worktree the first one is removing.
+    if (window.inflight !== null) {
+      runs.push(window.inflight);
+      continue;
+    }
+    if (input.force !== true && now() - window.lastCheck < TTL_MS) continue;
+    window.lastCheck = now();
+    const run = runMergeCycleForRepository(
+      state,
+      repository,
+      input.fetch !== false,
+      now(),
+      input.agentStatus,
+      input.configHome,
+      sessionRepository !== null && repository.id === sessionRepository.id,
+    ).finally(() => {
+      if (window.inflight === run) window.inflight = null;
+    });
+    window.inflight = run;
+    runs.push(run);
+  }
+  if (runs.length === 0) return null;
+  const outcomes = await Promise.all(runs);
+  const removed: string[] = [];
+  const seen = new Set<MergeCycleOutcome>();
+  for (const outcome of outcomes) {
+    if (seen.has(outcome)) continue;
+    seen.add(outcome);
+    removed.push(...outcome.removed);
+  }
+  return {
+    fetched: outcomes.some((outcome) => outcome.fetched),
+    fastForwarded: outcomes.some((outcome) => outcome.fastForwarded),
+    removed,
   };
-  window.sessions.add(state.sessionId);
-  windows.set(repository.primaryPath, window);
-  // One run per project at a time: a second caller waits on the same promise instead of racing
-  // the lifecycle locks of the worktree the first one is removing.
-  if (window.inflight !== null) return await window.inflight;
-  if (input.force !== true && now() - window.lastCheck < TTL_MS) return null;
-  window.lastCheck = now();
-  const run = runMergeCycle(
-    state,
-    input.fetch !== false,
-    now(),
-    input.agentStatus,
-    input.configHome,
-  ).finally(() => {
-    window.inflight = null;
-  });
-  window.inflight = run;
-  return await run;
 }
 
-/** A closing session leaves its project's window; the window dies with its last session. */
+/**
+ * A closing session leaves every window it joined (it scanned every registered project);
+ * a window dies with its last session. `repositoryPath` is retained for existing callers.
+ */
 export function releaseMergeCycle(repositoryPath: string, sessionId: string): void {
-  const window = windows.get(repositoryPath);
-  if (window === undefined) return;
-  window.sessions.delete(sessionId);
-  if (window.sessions.size === 0) windows.delete(repositoryPath);
+  void repositoryPath;
+  for (const [path, window] of windows) {
+    window.sessions.delete(sessionId);
+    if (window.sessions.size === 0) windows.delete(path);
+  }
 }
 
-async function runMergeCycle(
+async function runMergeCycleForRepository(
   state: RuntimeState,
+  repository: { id: string; primaryPath: string },
   fetch: boolean,
   at: number,
   injectedStatus: RunMergeCycleInput["agentStatus"],
   configHome: string | undefined,
+  isSessionRepository: boolean,
 ): Promise<MergeCycleOutcome> {
-  const repository = state.repository;
   const registry = state.registry;
   const outcome: MergeCycleOutcome = { fetched: false, fastForwarded: false, removed: [] };
-  if (repository === null || registry === null) return outcome;
+  if (registry === null) return outcome;
   const primary = repository.primaryPath;
 
   if (fetch) {
@@ -134,13 +185,26 @@ async function runMergeCycle(
   }
 
   const localMain = await localPrincipalBranch(primary, state.config).catch(() => null);
-  if (localMain === null) return outcome;
-  const baseRef = await defaultBranchRef(primary, state.config).catch(() => localMain);
-  outcome.fastForwarded = await fastForwardPrimary(primary, localMain, baseRef);
-  const localMainRef = `refs/heads/${localMain}`;
+  const principal =
+    localMain ?? (await principalBranchName(primary, state.config).catch(() => null));
+  if (principal === null) return outcome;
+  // Only the session's own repository may fast-forward its primary checkout. Another
+  // registered project's checkout is left exactly as it is; its workspaces are proven against
+  // the fresh origin refs below, read-only.
+  if (isSessionRepository && localMain !== null) {
+    const baseRef = await defaultBranchRef(primary, state.config).catch(() => localMain);
+    outcome.fastForwarded = await fastForwardPrimary(primary, localMain, baseRef);
+  }
+  const proofRefs = await resolvePrincipalProofRefs(primary, principal, localMain !== null);
+  if (proofRefs.length === 0) return outcome;
 
-  const currentId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
-  const associatedId = registry.associations.currentWorkspaceForSession(state.sessionId);
+  // Only the session's own project has a current/associated workspace to protect; every other
+  // registered project's worktrees are judged on the same guards below.
+  const currentId =
+    isSessionRepository && state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  const associatedId = isSessionRepository
+    ? registry.associations.currentWorkspaceForSession(state.sessionId)
+    : null;
   const statusEntries =
     injectedStatus === undefined
       ? listAgentStatusEntries({
@@ -186,10 +250,16 @@ async function runMergeCycle(
     }
     const parsed = await readWorkspaceOdd(workspace, { repositoryPath: primary });
     if (parsed === null || !progressAllTasksDone(parsed.progress)) return null;
-    const merged =
-      (await branchCommitsInLocalMain(workspace.branch, localMainRef, primary)) ||
-      (await listedCommitsInLocalMain(parsed, localMainRef, primary)) ||
-      (await worktreeInLocalMain(workspace.path, localMainRef, primary));
+    // The ODD-listed commit SHAs are never sufficient on their own: a later unmerged commit
+    // on the workspace branch must keep it open. Closing requires the worktree's HEAD work
+    // itself to be integrated (branch tip checked against HEAD, or HEAD ancestry/tree equality).
+    let merged = false;
+    for (const proofRef of proofRefs) {
+      merged =
+        (await branchCommitsInLocalMain(workspace.branch, head.stdout.trim(), proofRef, primary)) ||
+        (await worktreeInLocalMain(workspace.path, proofRef, primary));
+      if (merged) break;
+    }
     if (!merged) return null;
     return workspace;
   });
@@ -210,6 +280,47 @@ async function runMergeCycle(
     }
   }
   return outcome;
+}
+
+/**
+ * The freshest principal ref(s) the merged proofs compare against. After a fetch, a PR merged
+ * on the remote advances `origin/<principal>` even when the local principal could not be
+ * fast-forwarded (dirty, detached or another branch checked out in the primary). When one ref
+ * is an ancestor of the other the descendant is the freshest; when they diverged either
+ * principal lineage may carry the proof. The primary checkout's files and HEAD are never moved
+ * for this: only the read-only proofs below use these refs.
+ */
+async function resolvePrincipalProofRefs(
+  primary: string,
+  principal: string,
+  hasLocal: boolean,
+): Promise<string[]> {
+  const localRef = `refs/heads/${principal}`;
+  const remoteRef = `refs/remotes/origin/${principal}`;
+  const localSha = hasLocal ? await verifiedRef(primary, localRef) : null;
+  const remoteSha = await verifiedRef(primary, remoteRef);
+  if (localSha === null && remoteSha === null) return [];
+  if (localSha === null) return [remoteRef];
+  if (remoteSha === null || remoteSha === localSha) return [localRef];
+  if (await isAncestor(primary, localSha, remoteSha)) return [remoteRef];
+  if (await isAncestor(primary, remoteSha, localSha)) return [localRef];
+  return [localRef, remoteRef];
+}
+
+async function verifiedRef(path: string, ref: string): Promise<string | null> {
+  const result = await runGit(path, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+    allowFailure: true,
+  });
+  if (result.code !== 0) return null;
+  const sha = result.stdout.trim();
+  return sha === "" ? null : sha;
+}
+
+async function isAncestor(path: string, ancestor: string, descendant: string): Promise<boolean> {
+  const result = await runGit(path, ["merge-base", "--is-ancestor", ancestor, descendant], {
+    allowFailure: true,
+  });
+  return result.code === 0;
 }
 
 /** Whether the workspace or any child still has a retained integration undecided. */
@@ -257,51 +368,44 @@ async function agentStatusIsLive(
 }
 
 /**
- * Whether every commit of the workspace's branch is already reachable from local main. This is
- * the branch-commit comparison the auto-close uses when the branch still exists.
+ * Whether every commit of the workspace's branch is already reachable from the principal ref.
+ * This is the branch-commit comparison the auto-close uses when the branch still exists, and
+ * it only counts when the branch tip is the worktree's HEAD: commits the branch carries beyond
+ * HEAD are kept with the branch, but work sitting on HEAD beyond the branch tip is unmerged
+ * worktree work and must not close on the branch proof alone.
  */
 async function branchCommitsInLocalMain(
   branch: string | null,
-  localMainRef: string,
+  headRevision: string,
+  proofRef: string,
   primaryPath: string,
 ): Promise<boolean> {
-  if (branch === null || branch.trim() === "") return false;
-  const result = await runGit(primaryPath, ["rev-list", branch, "--not", localMainRef], {
+  if (branch === null || branch.trim() === "" || headRevision === "") return false;
+  const tip = await runGit(
+    primaryPath,
+    ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`],
+    {
+      allowFailure: true,
+    },
+  );
+  if (tip.code !== 0 || tip.stdout.trim() !== headRevision) return false;
+  const result = await runGit(primaryPath, ["rev-list", branch, "--not", proofRef], {
     allowFailure: true,
   });
   return result.code === 0 && result.stdout.trim() === "";
 }
 
 /**
- * Whether every commit SHA recorded in the ODD task rows is an ancestor of local main. Foreign or
- * unresolvable hashes simply fail this proof; the branch/HEAD checks still decide.
- */
-async function listedCommitsInLocalMain(
-  parsed: ParsedOddTaskFile,
-  localMainRef: string,
-  primaryPath: string,
-): Promise<boolean> {
-  const shas = oddCommitShas(parsed.tasks);
-  if (shas.length === 0) return false;
-  for (const sha of shas) {
-    const ancestor = await runGit(primaryPath, ["merge-base", "--is-ancestor", sha, localMainRef], {
-      allowFailure: true,
-    });
-    if (ancestor.code !== 0) return false;
-  }
-  return true;
-}
-
-/**
- * Whether the actual worktree HEAD is already contained in local main, either by ancestry or by
- * squash/rebase equivalence: merging main with HEAD is a tree no-op equal to main's tree.
+ * Whether the actual worktree HEAD is already contained in the principal ref, either by ancestry
+ * or by squash/rebase equivalence: merging the principal with HEAD is a tree no-op equal to the
+ * principal's tree.
  */
 export async function worktreeInLocalMain(
   workspacePath: string,
-  localMainRef: string,
+  proofRef: string,
   primaryPath: string,
 ): Promise<boolean> {
-  const main = await runGit(primaryPath, ["rev-parse", "--verify", "--quiet", localMainRef], {
+  const main = await runGit(primaryPath, ["rev-parse", "--verify", "--quiet", proofRef], {
     allowFailure: true,
   });
   if (main.code !== 0) return false;
@@ -315,7 +419,7 @@ export async function worktreeInLocalMain(
   if (headRevision === mainRevision) return true;
   const ancestor = await runGit(
     workspacePath,
-    ["merge-base", "--is-ancestor", headRevision, localMainRef],
+    ["merge-base", "--is-ancestor", headRevision, proofRef],
     { allowFailure: true },
   );
   if (ancestor.code === 0) return true;
@@ -323,11 +427,9 @@ export async function worktreeInLocalMain(
     allowFailure: true,
   });
   if (mainTree.code !== 0) return false;
-  const merged = await runGit(
-    primaryPath,
-    ["merge-tree", "--write-tree", localMainRef, headRevision],
-    { allowFailure: true },
-  );
+  const merged = await runGit(primaryPath, ["merge-tree", "--write-tree", proofRef, headRevision], {
+    allowFailure: true,
+  });
   if (merged.code !== 0) return false;
   const resultTree = merged.stdout.trim().split("\n")[0]?.trim() ?? "";
   if (!/^[0-9a-f]{40,64}$/.test(resultTree)) return false;
