@@ -26,6 +26,8 @@ Do not use the tool for a single commit or single PR: use ordinary `gh pr create
 
 The tool returns a compact summary (order, branches, PR numbers, main PR, labels applied/skipped, status). Read it and launch CI waits in the background per returned PR number; do not dump full PR bodies.
 
+`gh stack init` leaves the worktree checked out on the top layer branch (which is also the branch for `view`, `submit`, `merge` and `refresh`). `gh stack view`/`submit`/`merge` resolve the stack from the current branch: run them from a stack member branch (any layer, or the feature tracker when it is the stack trunk). The original source branch is not a stack member — running `gh stack view` from it exits 2 — so stay on a layer branch or `gh stack checkout` back into the stack.
+
 If the tool reports exit `9` (the repository does not allow stacked PRs), report it and recommend the single-PR path; never rebuild the chain by hand with `gh pr create --base`.
 
 ## Merge the whole chain (one command)

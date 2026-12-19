@@ -83,8 +83,9 @@ The package is not published yet. Once it is on npm:
 pi install npm:@jonasotoaguilar/pi-workspaces
 ```
 
-That registers the extension with Pi. There is no launcher and no `bin`: the package ships
-`extensions/pi-workspaces.ts`, `extensions/files.ts` and a single `lib/` directory, and Pi loads the
+That registers the extensions with Pi. There is no launcher and no `bin`: the package ships
+`extensions/pi-workspaces.ts`, `extensions/files.ts`, `extensions/odd.ts`,
+`extensions/chained-pr.ts`, the `skills/` directory and a single `lib/` directory, and Pi loads the
 entry points directly.
 
 ## Quick start
