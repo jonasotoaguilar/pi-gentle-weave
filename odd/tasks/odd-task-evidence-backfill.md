@@ -12,7 +12,7 @@ Feature: `odd-task-evidence-backfill`. Branch `feat/shared-odd-worktrees`, base 
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Verify ancestor SHAs and backfill 14 stale in-main odd/tasks docs preserving panel-scope-and-guard pending and leaving uncommitted worktree docs pending | S1-S3 | worker | this branch |
+| T1 | Verify ancestor SHAs and backfill 14 stale in-main odd/tasks docs preserving panel-scope-and-guard pending and leaving uncommitted worktree docs pending | S1-S3 | worker | bd85db9 |
 
 ## Log
 
