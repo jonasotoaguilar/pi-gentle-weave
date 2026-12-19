@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { createChildWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
@@ -6,7 +7,7 @@ import { maybeRunMergeCycle, releaseMergeCycle } from "../../lib/merge-cycle.ts"
 import { workspaceTags } from "../../lib/odd/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
-import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
+import { commitAll, git, makeRepo, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -75,6 +76,51 @@ async function completedWork(): Promise<WorkspaceRecord> {
   await associateOdd(workspace, ["done", "done"]);
   await workOn(workspace.path);
   return workspace;
+}
+
+/** A completed workspace in an arbitrary repository (the second registered project). */
+async function completedWorkIn(
+  repoPath: string,
+  name: string,
+  featureFile = "feature.txt",
+): Promise<WorkspaceRecord> {
+  const workspace = await createRootWorkspace(fixture.context({ repoPath, name }));
+  await associateOdd(workspace, ["done", "done"]);
+  await workOn(workspace.path, featureFile);
+  return workspace;
+}
+
+/** A second, independent repository registered alongside the fixture repository. */
+async function secondRepo(): Promise<{ root: string; repo: string }> {
+  const second = await makeRepo();
+  await commitAll(second.repo, "second base");
+  return second;
+}
+
+/** Start a session whose detached startup cycle is stubbed out, so the test drives the real cycle. */
+async function startSessionWithoutDetachedCycle(recordedCwd = fixture.repo): Promise<{
+  pi: FakePi;
+  ctx: FakeContext;
+}> {
+  const pi = createFakePi({ settings: {} });
+  installed = install(pi, {
+    stateDir: fixture.stateDir,
+    mergeCycle: async () => ({ fetched: false, fastForwarded: false, removed: [] }),
+  });
+  const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd });
+  await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  return { pi, ctx };
+}
+
+/** The real cycle for the installed session, with an injectable clock for TTL checks. */
+async function runCycleAt(
+  now: () => number,
+  force = false,
+): Promise<Awaited<ReturnType<typeof maybeRunMergeCycle>>> {
+  const state = installed?.state();
+  if (state === null || state === undefined) throw new Error("no state");
+  return await maybeRunMergeCycle({ state, force, now });
 }
 
 function bulletOddMarkdown(taskLines: readonly string[]): string {
@@ -386,5 +432,130 @@ describe("merge cycle", () => {
       ctx,
     );
     expect(calls[0]).toMatchObject({ force: true, fetch: true });
+  });
+
+  it("closes a finished merged worktree from a second registered repository and reports it once", async () => {
+    const second = await secondRepo();
+    try {
+      const foreign = await completedWorkIn(second.repo, "second-workspace");
+      await git(second.repo, ["merge", "--ff-only", foreign.branch ?? ""]);
+      const { ctx } = await startSession();
+      await runCycle();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(existsSync(foreign.path)).toBe(false);
+      expect(fixture.registry.workspaces.get(foreign.id)?.closed).toBe(true);
+      const cleaned = ctx.notifications.filter((notice) => notice.message.includes("cleaned"));
+      expect(cleaned).toHaveLength(1);
+      expect(cleaned[0]?.message).toContain(foreign.displayName);
+    } finally {
+      await rm(second.root, { recursive: true, force: true });
+    }
+  });
+
+  it("aggregates removed names across repositories once and skips only this session's own workspace", async () => {
+    const own = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", own.branch ?? ""]);
+    const second = await secondRepo();
+    try {
+      const foreign = await completedWorkIn(second.repo, "second-workspace");
+      await git(second.repo, ["merge", "--ff-only", foreign.branch ?? ""]);
+      // The session is bound inside its own finished workspace: that one is skipped, the
+      // other repository's finished workspace is not.
+      await startSessionWithoutDetachedCycle(own.path);
+      const outcome = await runCycle();
+
+      expect(outcome?.removed).toEqual([foreign.displayName]);
+      expect(existsSync(own.path)).toBe(true);
+      expect(fixture.registry.workspaces.get(own.id)?.closed).toBe(false);
+      expect(existsSync(foreign.path)).toBe(false);
+      expect(fixture.registry.workspaces.get(foreign.id)?.closed).toBe(true);
+    } finally {
+      await rm(second.root, { recursive: true, force: true });
+    }
+  });
+
+  it("detects a merge-commit PR on the remote principal when local main lags and the primary checkout is dirty", async () => {
+    const workspace = await completedWork();
+    const base = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["merge", "--no-ff", workspace.branch ?? "", "-m", "merge PR"]);
+    const mergedMain = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["reset", "--hard", base]);
+    await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", mergedMain]);
+    await writeFileAt(fixture.repo, "primary-dirty.txt", "dirty\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+    // The primary checkout is never moved or cleaned by the proof.
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+    expect(existsSync(`${fixture.repo}/primary-dirty.txt`)).toBe(true);
+  });
+
+  it("detects a squash-merged PR on the remote principal when local main lags and the primary checkout is detached", async () => {
+    const workspace = await completedWork();
+    const base = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["merge", "--squash", workspace.branch ?? ""]);
+    await commitAll(fixture.repo, "squash merge PR");
+    const squashMain = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", squashMain]);
+    await git(fixture.repo, ["reset", "--hard", base]);
+    await git(fixture.repo, ["checkout", "--detach", "HEAD"]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+    expect((await git(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe("HEAD");
+  });
+
+  it("never closes an unmerged branch when the remote principal is ahead with unrelated work", async () => {
+    const workspace = await completedWork();
+    const base = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await writeFileAt(fixture.repo, "unrelated.txt", "unrelated\n");
+    await commitAll(fixture.repo, "unrelated main work");
+    const remoteMain = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["reset", "--hard", base]);
+    await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", remoteMain]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("keeps the TTL window per repository and shares one in-flight run per repository", async () => {
+    const second = await secondRepo();
+    try {
+      const first = await completedWorkIn(second.repo, "second-workspace", "first.txt");
+      await git(second.repo, ["merge", "--ff-only", first.branch ?? ""]);
+      await startSessionWithoutDetachedCycle();
+      const t0 = 1_700_000_000_000;
+      const forced = await runCycleAt(() => t0, true);
+      expect(forced?.removed).toEqual([first.displayName]);
+      expect(existsSync(first.path)).toBe(false);
+
+      const later = await completedWorkIn(second.repo, "second-later", "later.txt");
+      await git(second.repo, ["merge", "--ff-only", later.branch ?? ""]);
+      // Within the five-minute window the second repository is not re-checked.
+      expect(await runCycleAt(() => t0 + 60_000)).toBeNull();
+      expect(existsSync(later.path)).toBe(true);
+      // Past the window it is checked again, and two concurrent callers share the run.
+      const [a, b] = await Promise.all([
+        runCycleAt(() => t0 + 6 * 60_000),
+        runCycleAt(() => t0 + 6 * 60_000),
+      ]);
+      expect(a?.removed).toEqual([later.displayName]);
+      expect(b?.removed).toEqual([later.displayName]);
+      expect(existsSync(later.path)).toBe(false);
+    } finally {
+      await rm(second.root, { recursive: true, force: true });
+    }
   });
 });
