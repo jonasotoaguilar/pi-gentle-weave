@@ -2,7 +2,7 @@
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: parses mouse wheel and escape byte sequences
 // Odd viewer component.
 //
-// The left pane takes the smaller 30% list share and its documents are ONE
+// The left pane takes a narrower list share (see ODD_LIST_SHARE) and its documents are ONE
 // continuously scrolling window — `←`/`→` move it a screenful and the focused
 // document always stays inside it; there is no pager and no page marker.
 //
@@ -31,9 +31,9 @@
 // documents that checkout holds, already elected so an ODD NAME appears once —
 // and this view never runs git: it flattens the model through
 // lib/odd/odd-listing.ts, the module the degraded menu reads too, so a row's label and
-// the listing's order are decided once for both surfaces. Each row carries at its
-// RIGHT where its copy lives — `main` or the worktree's own name, in the muted
-// right-hand style the `ODD` rail uses for its metadata — and the rows are ordered
+// the listing's order are decided once for both surfaces. Each row carries only
+// the document's name; where its copy lives (`main` or the worktree's own name)
+// rides the focused document's preview header instead — and the rows are ordered
 // by modification time, the most recently created or modified first (then the name,
 // then the checkout, all code units). There is no division by checkout: no group
 // header row, no fold state and no `enter opens this group` hint. `a` still decides
@@ -72,21 +72,19 @@ const emphasize = palette.emphasize;
 const highlight = palette.highlight;
 
 const MIN_WIDTH = 24;
-// The initial list width, until the host paints the first frame and the shared
-// 30/70 reader rule reports the real one: a conventional 80-column terminal.
+// The odd list's own share of the inner width — narrower than the shared
+// reader rule, because the list rows carry only document names now (the
+// origin moved to the preview header), so the preview gets the room. The
+// shared pane floors still protect narrow terminals. The shared constant
+// in view-layout.ts is deliberately left alone for its other readers.
+const ODD_LIST_SHARE = 0.22;
+// The initial list width, until the host paints the first frame and the
+// odd list share reports the real one: a conventional 80-column terminal.
 const DEFAULT_LIST_WIDTH = layout.paneWidths(layout.innerWidth(80), {
-  listShare: layout.READER_LIST_SHARE,
+  listShare: ODD_LIST_SHARE,
 }).left;
 const EMPTY_LIST = "no odd documents";
 const EMPTY_HINT = "create one under odd/tasks/";
-// The two cells between a document's name and the checkout that holds it
-// at the pane's right edge — the fixed gap, and the name room below which the name
-// stops wrapping. The checkout cell is RESERVED: `main` or the worktree's own name
-// is drawn on every row at every width this list draws in, and the NAME is what
-// gives way — wrapped while it has the room, cut with the pane's own ellipsis when
-// it does not.
-const ROW_META_GAP = 2;
-const ROW_META_ROOM = 8;
 // ONE legend, ONE terminal row — every key rides the same row instead of
 // a second footer row. `text` is the full token, `short` the compact form used
 // when the full one does not fit, and `priority` decides what a
@@ -588,43 +586,23 @@ function createOddView(options: OddViewOptions = {}) {
     return filterAndOrder(allRows());
   }
 
-  // The cells one row gives its NAME, and the checkout cell that is
-  // reserved at its right edge. `main` or the worktree's own name reads there,
-  // muted — the `ODD` rail's own metadata style. The cell is never the part that
-  // gives way: the name is, down to the pane's own ellipsis (see rowLines), and a
-  // listing with no groups has no checkout column at all, so its frames stay
-  // exactly as they were.
-  function rowCells(docEntry, width) {
-    const raw =
-      docEntry && typeof docEntry.origin === "string" && docEntry.origin.length > 0
-        ? docEntry.origin
-        : docEntry && typeof docEntry.checkout === "string"
-          ? docEntry.checkout
-          : "";
-    if (raw === "") return { width, meta: "" };
-    // A long branch tag never crushes the document name: the tag takes at most half the pane.
-    const cap = Math.max(6, Math.floor(width * 0.5));
-    const meta = measure(helpers, raw) > cap ? fit(helpers, raw, cap) : raw;
-    const nameWidth = width - measure(helpers, meta) - ROW_META_GAP;
-    return { width: Math.max(0, nameWidth), meta };
+  // The rows one document paints across the FULL pane width: the name (with
+  // any duplicate-name disambiguator the listing baked into its label) wraps
+  // within the pane, and `pad`/`fit` keep a too-wide row to the pane's own
+  // ellipsis. No origin cell is reserved any more — the focused document's
+  // origin rides the preview header (see statsHeader).
+  function rowLines(docEntry, width, first) {
+    return labelRows(rowLabel(docEntry), width, first, "  ");
   }
 
-  // The rows one document paints in the cells its checkout cell leaves. A
-  // pane with room wraps the name as it always has; a pane without room cuts it to
-  // ONE row with the pane's ellipsis, because the cell outranks the name and a
-  // wrapped name at those widths would bury the cell under its own continuation.
-  function rowLines(docEntry, cells, first) {
-    if (cells.meta !== "" && cells.width < ROW_META_ROOM) {
-      return [fit(helpers, `${first}${rowLabel(docEntry)}`, cells.width)];
-    }
-    return labelRows(rowLabel(docEntry), cells.width, first, "  ");
-  }
-
-  // One painted row — the name fills the cells `rowCells` reserved for it,
-  // then the fixed gap, then the checkout cell. The cell is reserved rather than
-  // offered what is left, so it lands on the pane's last cells at every width.
-  function withCheckout(left, meta, width) {
-    return `${pad(helpers, left, width)}${" ".repeat(ROW_META_GAP)}${meta}`;
+  // Where the focused document lives, for the preview header: its `origin`
+  // (the registry display_name, `main`, or a closed workspace's label) wins
+  // over the listing's `checkout` (the branch/worktree name). Empty when the
+  // entry carries neither, and the header then omits the segment.
+  function workspaceLabel(docEntry) {
+    if (!docEntry || typeof docEntry !== "object") return "";
+    if (typeof docEntry.origin === "string" && docEntry.origin.length > 0) return docEntry.origin;
+    return typeof docEntry.checkout === "string" ? docEntry.checkout : "";
   }
 
   // What a document's row paints. It reads the name without extension or
@@ -706,8 +684,8 @@ function createOddView(options: OddViewOptions = {}) {
     entry.stats = oddDocumentStats(text);
   }
 
-  function statsHeader(stats) {
-    return [
+  function statsHeader(stats, workspace) {
+    const parts = [
       palette.label(theme, "tasks"),
       " ",
       palette.value(theme, stats.tasks),
@@ -715,7 +693,13 @@ function createOddView(options: OddViewOptions = {}) {
       palette.value(theme, String(stats.specs)),
       palette.label(theme, " · log "),
       palette.value(theme, String(stats.logs)),
-    ].join("");
+    ];
+    // The focused document's workspace rides right after the counts; a very
+    // long label is left to the caller's existing header fit (withRight/pad).
+    if (typeof workspace === "string" && workspace !== "") {
+      parts.push(palette.label(theme, " · workspace: "), palette.value(theme, workspace));
+    }
+    return parts.join("");
   }
 
   /** Fixed header numbers of one ODD: task completion, specs, and log requests. */
@@ -817,10 +801,7 @@ function createOddView(options: OddViewOptions = {}) {
   // wrapped name actually needs, never a fixed document count. (The older "para
   // odd igual, si son muchas igual se pagina" page marker went with the pager.)
   function listCosts() {
-    return shown().map((docEntry) => {
-      const cells = rowCells(docEntry, listWidthCache);
-      return rowLines(docEntry, cells, "▸ ").length;
-    });
+    return shown().map((docEntry) => rowLines(docEntry, listWidthCache, "▸ ").length);
   }
 
   // The window the list paints: bounded by the body budget and always holding
@@ -929,13 +910,13 @@ function createOddView(options: OddViewOptions = {}) {
     }
     const rows = shown();
     if (state.index >= rows.length) state.index = Math.max(0, rows.length - 1);
-    // The shared 30/70 reader rule owns this geometry, so ODD matches the
-    // issues reader with the smaller list index and the larger reading pane.
+    // The odd list share owns this geometry: the rows carry only names now,
+    // so the list stays narrow and the reading pane gets the room.
     // CARD_PADDING covers the frame's own `│ ` and ` │` cells, so this inner
     // width fills the terminal exactly: the right border belongs in the last
     // cell — no trailing slack, corners and edges stay aligned.
     const inner = layout.innerWidth(w);
-    const panes = layout.paneWidths(inner, { listShare: layout.READER_LIST_SHARE });
+    const panes = layout.paneWidths(inner, { listShare: ODD_LIST_SHARE });
     const listWidth = panes.left;
     listWidthCache = listWidth;
     const rightWidth = panes.right;
@@ -953,7 +934,9 @@ function createOddView(options: OddViewOptions = {}) {
     clampScroll();
     const totalLines = entry && entry.status === "ready" ? entry.lines.length : 0;
     const statsRow =
-      entry && entry.status === "ready" && entry.stats ? statsHeader(entry.stats) : "";
+      entry && entry.status === "ready" && entry.stats
+        ? statsHeader(entry.stats, workspaceLabel(docEntry))
+        : "";
     // The stats row now rides the search row (right side of the `│` divider), so the body keeps
     // every row for the list and the document.
     const docRows = Math.max(1, bodyRows);
@@ -1017,19 +1000,11 @@ function createOddView(options: OddViewOptions = {}) {
         const docEntry = rows[at];
         if (!docEntry) continue;
         const focused = at === state.index;
-        // The name wraps in the cells the checkout cell leaves, and that
-        // cell rides the row's RIGHT edge, muted — the same right-hand metadata
-        // style the `ODD` rail paints. A wrapped name carries it on its first line
-        // only, so the continuation lines stay the name's own text.
-        const cells = rowCells(docEntry, listWidth);
-        const wrapped = rowLines(docEntry, cells, focused ? "▸ " : "  ");
+        // The name wraps across the full pane width; no origin cell rides
+        // the row any more (the focused document's origin is in the header).
+        const wrapped = rowLines(docEntry, listWidth, focused ? "▸ " : "  ");
         for (let line = 0; line < wrapped.length; line += 1) {
-          const meta = line === 0 && cells.meta !== "" ? paint(theme, "muted", cells.meta) : "";
-          const text =
-            meta === ""
-              ? pad(helpers, wrapped[line], listWidth)
-              : pad(helpers, withCheckout(wrapped[line], meta, cells.width), listWidth);
-          listLines.push(highlight(theme, text, focused));
+          listLines.push(highlight(theme, pad(helpers, wrapped[line], listWidth), focused));
         }
       }
     }

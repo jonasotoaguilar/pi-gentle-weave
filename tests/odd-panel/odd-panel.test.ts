@@ -144,10 +144,10 @@ describe("/odd listing scope and source tags", () => {
     );
     const rows = listRows(view, 220);
     const metaOf = (label: string) => rows.find((row) => row.label === label)?.meta;
-    expect(metaOf("main-odd")).toBe("main");
-    // The tag names the branch the worktree holds, never the worktree directory id.
-    expect(metaOf("registered-odd")).toBe("feat/registered");
-    expect(metaOf("unregistered-odd")).toBe("feat/unregistered");
+    // The origin no longer rides the list row — it lives in the preview header.
+    expect(metaOf("main-odd")).toBe("");
+    expect(metaOf("registered-odd")).toBe("");
+    expect(metaOf("unregistered-odd")).toBe("");
     view.handleInput("\u001b");
     await pending;
   });
@@ -173,7 +173,8 @@ describe("/odd listing scope and source tags", () => {
       "the focused document body",
     );
     expect(focusedRow(view, 220)?.label).toBe("focus-odd");
-    expect(focusedRow(view, 220)?.meta).toBe("feat/focus");
+    expect(focusedRow(view, 220)?.meta).toBe("");
+    expect(textOf(view, 220)).toContain("workspace: feat/focus");
     view.handleInput("\u001b");
     await pending;
   });
@@ -328,7 +329,7 @@ describe("/odd view rendering basics", () => {
     expect(frame).toContain("✎ Odd");
     expect(frame).toContain("main-odd");
     expect(frame).toContain("Main ODD");
-    expect(frame).toContain("tasks 1/1 · specs 1 · log 0");
+    expect(frame).toContain("tasks 1/1 · specs 1 · log 0 · workspace: main");
     expect(frame).toContain("esc close");
     view.handleInput("\u001b");
     await pending;
@@ -373,6 +374,48 @@ describe("/odd view rendering basics", () => {
     expect(frame).toContain("tasks 1/2 · specs 2 · log 2");
     expect(frame).toContain("✓ T1");
     expect(frame).toContain("○ T2");
+    view.handleInput("\u001b");
+    await pending;
+  });
+
+  it("does not count Commit-column this branch placeholders as done in header or markers (S1)", async () => {
+    const fixture = await harness.repo();
+    const repo = fixture.repo;
+    await git(repo, ["checkout", "-q", "-B", "main"]);
+    await writeFileAt(
+      repo,
+      "odd/tasks/this-branch.md",
+      [
+        "# This branch",
+        "",
+        "## Specs",
+        "",
+        "- S1: scope",
+        "",
+        "## Tasks",
+        "",
+        "| ID | Task | Specs | Route | Commit |",
+        "|---|---|---|---|---|",
+        "| T1 | first | S1 | inline | this branch |",
+        "| T2 | second | S1 | inline | this branch |",
+        "",
+        "## Log",
+        "",
+      ].join("\n"),
+    );
+    await commitAll(repo, "init this branch table");
+    const { commands } = loadOddExtension();
+    const host = mountHost();
+    const pending = commands.get("odd")?.handler("", ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length === 1, "the panel mounts");
+    const view = host.mounts[0]?.component;
+    if (!view) return;
+    await waitFor(() => textOf(view).includes("This branch"), "the markdown content");
+    const frame = textOf(view);
+    expect(frame).toContain("tasks 0/2");
+    expect(frame).toContain("○ T1");
+    expect(frame).toContain("○ T2");
+    expect(frame).not.toContain("✓ T1");
     view.handleInput("\u001b");
     await pending;
   });
