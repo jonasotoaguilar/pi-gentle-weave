@@ -420,7 +420,7 @@ describe("/odd view rendering basics", () => {
     await pending;
   });
 
-  it("shows tasks unknown (not 0/0) for an unavailable Tasks parse in the header", async () => {
+  it("shows tasks 0/0 (not unknown) for a readable doc with no recognizable task rows in the header", async () => {
     const fixture = await harness.repo();
     const repo = fixture.repo;
     await git(repo, ["checkout", "-q", "-B", "main"]);
@@ -455,8 +455,8 @@ describe("/odd view rendering basics", () => {
     if (!view) return;
     await waitFor(() => textOf(view).includes("Garbled format"), "the markdown content");
     const frame = textOf(view);
-    expect(frame).toContain("tasks unknown · specs 1 · log 1");
-    expect(frame).not.toContain("tasks 0/0");
+    expect(frame).toContain("tasks 0/0 · specs 1 · log 1");
+    expect(frame).not.toContain("tasks unknown");
     view.handleInput("\u001b");
     await pending;
   });

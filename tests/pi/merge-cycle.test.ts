@@ -304,6 +304,30 @@ describe("merge cycle", () => {
     expect(fixture.registry.workspaces.get(pending.id)?.closed).toBe(false);
   });
 
+  it("auto-closes a merged worktree whose readable ODD has zero tasks (0/0 finished)", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: ODD_PATH, aliases: [] },
+      activeOdd: ODD_PATH,
+    });
+    await writeFileAt(
+      workspace.path,
+      ODD_PATH,
+      "# Feature\n\n## Specs\n\n- S1: something\n\n## Log\n\n- L1: started\n",
+    );
+    await commitAll(workspace.path, "record zero-task ODD");
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    const record = fixture.registry.workspaces.get(workspace.id) ?? workspace;
+    expect((await workspaceTags(record)).finished).toBe(true);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+  });
+
   it("keeps a merged worktree that still has uncommitted changes", async () => {
     const workspace = await completedWork();
     await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);

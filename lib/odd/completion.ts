@@ -3,7 +3,8 @@
  *
  * The associated ODD is chosen once (active, then primary, then the first associated ODD) and read
  * once: from the worktree if it still exists, otherwise from the kept branch, then from the primary
- * checkout. Missing, unreadable or unparsable ODDs are never considered finished.
+ * checkout. Missing or unreadable ODDs are never considered finished; a readable ODD with zero
+ * tasks (0/0) is finished.
  */
 
 import { readFile as readFileFromDisk } from "node:fs/promises";
@@ -30,9 +31,9 @@ export function workspaceOddPath(workspace: WorkspaceRecord): string | null {
   return associated?.path ?? null;
 }
 
-/** Pure completion verdict for an already parsed progress table. */
+/** Pure completion verdict for an already parsed progress: done === total, including 0/0. */
 export function progressAllTasksDone(progress: OddProgressResult): boolean {
-  return progress !== "unavailable" && progress.total > 0 && progress.done === progress.total;
+  return progress !== "unavailable" && progress.done === progress.total;
 }
 
 function parseOrNull(markdown: string, path: string): ParsedOddTaskFile | null {

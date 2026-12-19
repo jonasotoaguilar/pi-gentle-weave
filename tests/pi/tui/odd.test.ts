@@ -148,7 +148,7 @@ describe("manager data loading", () => {
     expect(rendered).toMatch(/tasks\s+2\/3/);
   });
 
-  it("shows the same shared counter as /odd for valid, empty and unavailable documents", async () => {
+  it("shows the same shared counter as /odd for valid, empty and zero-task documents", async () => {
     const cases = [
       {
         name: "shared-valid",
@@ -163,7 +163,12 @@ describe("manager data loading", () => {
       {
         name: "shared-garbled",
         content: "# F\n\n## Tasks\n\n| ID | Specs | Work |\n|---|---|---|\n| T1 | S1 | Work |\n",
-        expected: "unknown",
+        expected: "0/0",
+      },
+      {
+        name: "shared-no-tasks",
+        content: "# F\n\n## Specs\n\n- S1: something\n",
+        expected: "0/0",
       },
     ];
     const created: WorkspaceRecord[] = [];
@@ -267,6 +272,39 @@ describe("manager data loading", () => {
     const rendered = harness({ data }).render();
     expect(rendered).toContain("odd/tasks/gone.md");
     expect(rendered).not.toContain("0/0");
+  });
+
+  it("Workspaces row/detail progress equals the shared /odd counter for a pending task and a zero-task doc (S3 parity)", async () => {
+    const pendingContent = "# Pending\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n";
+    const zeroContent = "# Zero\n\n## Specs\n\n- S1: something\n";
+    const pending = await workspace({
+      name: "parity-pending",
+      lifecycle: "active",
+      odd: { path: "odd/tasks/parity-pending.md", content: pendingContent },
+    });
+    const zero = await workspace({
+      name: "parity-zero",
+      lifecycle: "active",
+      odd: { path: "odd/tasks/parity-zero.md", content: zeroContent },
+    });
+    associate("s-current", pending.id, pending.path);
+    associate("s-current", zero.id, zero.path);
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-current",
+      currentWorkspaceId: pending.id,
+      now: () => now,
+      probeGit: false,
+    });
+    const pendingRow = data.workspaces.find((entry) => entry.workspaceId === pending.id);
+    expect(pendingRow?.odds[0]?.progress).toBe(`${oddTaskCounterForContent(pendingContent)} tasks`);
+    expect(pendingRow?.odds[0]?.progress).toBe("0/1 tasks");
+    expect(pendingRow?.sessions[0]?.odd.text).toContain("0/1 tasks");
+    const zeroRow = data.workspaces.find((entry) => entry.workspaceId === zero.id);
+    expect(zeroRow?.odds[0]?.progress).toBe(`${oddTaskCounterForContent(zeroContent)} tasks`);
+    expect(zeroRow?.odds[0]?.progress).toBe("0/0 tasks");
+    expect(zeroRow?.tags).toMatchObject({ finished: true });
   });
 
   it("keeps multiple ODDs distinguishable", async () => {

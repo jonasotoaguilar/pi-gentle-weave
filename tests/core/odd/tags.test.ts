@@ -57,11 +57,26 @@ async function createOddWorkspace() {
 }
 
 describe("allTasksDone", () => {
-  it("is true only when an available progress table has tasks and every task is done", () => {
+  it("is true when every task is done, including a readable zero-task document (0/0)", () => {
     expect(allTasksDone({ done: 2, total: 2 })).toBe(true);
     expect(allTasksDone({ done: 1, total: 2 })).toBe(false);
-    expect(allTasksDone({ done: 0, total: 0 })).toBe(false);
+    expect(allTasksDone({ done: 0, total: 0 })).toBe(true);
     expect(allTasksDone("unavailable")).toBe(false);
+  });
+
+  it("treats a readable ODD with no Tasks section as finished (0/0)", async () => {
+    const workspace = await createOddWorkspace();
+    await writeFileAt(
+      workspace.path,
+      ODD_PATH,
+      "# Feature\n\n## Specs\n\n- S1: something\n\n## Log\n\n- L1: started\n",
+    );
+    await commitAll(workspace.path, "odd zero tasks");
+    const record = h.registry.workspaces.get(workspace.id) ?? workspace;
+    expect(await workspaceFinished(record)).toBe(true);
+    const tags = await workspaceTags(record);
+    expect(tags.finished).toBe(true);
+    expect(tags.tags).toEqual(["finished"]);
   });
 
   it("reads the workspace's associated ODD file once for finished computation", async () => {
