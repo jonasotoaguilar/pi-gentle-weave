@@ -22,6 +22,11 @@ export interface EnsureLocalExcludeOptions {
 /** Outcome of {@link ensureLocalExclude}. */
 export type EnsureLocalExcludeOutcome = "already-ignored" | "already-present" | "appended";
 
+/** UTF-8 bytes of a value expressed in the latin1 byte-string used for exclude contents. */
+function utf8Bytes(value: string): string {
+  return Buffer.from(value, "utf8").toString("latin1");
+}
+
 function isEnoent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
@@ -130,11 +135,13 @@ export async function ensureLocalExclude(
   const existing = contentBefore ?? "";
   let outcome: EnsureLocalExcludeOutcome;
   let appended = false;
-  if (existing.split("\n").some((line) => line.trim() === rule)) {
+  if (existing.split("\n").some((line) => line.trim() === utf8Bytes(rule))) {
     outcome = "already-present";
   } else {
     const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-    await appendFile(excludePath, `${prefix}${marker}\n${rule}\n`, "latin1");
+    // Existing bytes stay untouched (read as latin1 byte-string); new lines are UTF-8 so
+    // non-ASCII dependency names/rules stay byte-correct for Git.
+    await appendFile(excludePath, Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"));
     outcome = "appended";
     appended = true;
   }
@@ -180,7 +187,7 @@ export function withoutMarkedLocalExclude(content: string, marker: string, rule:
 export function withMarkedLocalExclude(content: string, marker: string, rule: string): string {
   if (hasMarkedLocalExclude(content, marker, rule)) return content;
   const prefix = content === "" || content.endsWith("\n") ? "" : "\n";
-  return `${content}${prefix}${marker}\n${rule}\n`;
+  return `${content}${prefix}${utf8Bytes(marker)}\n${utf8Bytes(rule)}\n`;
 }
 
 /** Resolve the common-dir `info/exclude` path through Git from `cwd` (linked worktrees included). */
