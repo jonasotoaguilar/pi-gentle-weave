@@ -100,6 +100,8 @@ that the behaviour is missing, only that no test proves it.
 | Clean deterministic cases preserve final contents and parent index | `tests/fixtures/end-to-end.test.ts`, `tests/core/reconcile/preservation.test.ts` |
 | A prompt in the primary checkout creates no workspace and switches nothing | `tests/pi/routing.test.ts`, `tests/pi/session-start.test.ts` |
 | Deterministic performance measured without thresholds | `benchmarks/run.mjs` (`npm run bench`) |
+| Chained PR chain from one branch's conventional commits: layer branches at cumulative SHAs, feature tracker, labels, two-pass bodies, refresh, exit 9/3 outcomes, compact summary | `tests/core/chained-pr/`, `tests/pi/chained-pr-tool.test.ts` |
+| Superseded `gentle-ai-chained-pr` hidden by name in primary and child sessions with its triggers muted; new skill ships its hooks manifest | `tests/core/skills/hidden-skills.test.ts`, `tests/pi/hidden-skills.test.ts`, `tests/core/skills/chained-pr-skill.test.ts` |
 
 Also covered as supporting behaviour: serialised simultaneous integrations
 (`preservation.test.ts`), parent changes while a worker runs (`preservation.test.ts`), binary and

@@ -18,6 +18,7 @@ describe("packaged extension entry", () => {
       "./extensions/pi-workspaces.ts",
       "./extensions/files.ts",
       "./extensions/odd.ts",
+      "./extensions/chained-pr.ts",
     ]);
     // The package ships no launcher: the entry point is the extension itself.
     expect(manifest.bin).toBeUndefined();
