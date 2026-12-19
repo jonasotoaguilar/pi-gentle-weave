@@ -165,10 +165,16 @@ function isUnfinishedWorkspace(workspace: WorkspaceRow): boolean {
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
   const tags = tagsOf(workspace);
+  // The workspace colour derives from its session rows (S5): blue only when a session
+  // row is current; `workspace.isCurrent` alone never paints the row accent.
+  const hasCurrentSession = workspace.sessions.some((session) => session.isCurrent === true);
   // The colour is the only thing state changes; the glyph keeps naming what kind of row it is.
-  const liveRole: EntryRow["role"] =
-    workspace.isCurrent === true ? "accent" : workspace.open === true ? "warning" : "muted";
-  const role: EntryRow["role"] = workspace.isCurrent
+  const liveRole: EntryRow["role"] = hasCurrentSession
+    ? "accent"
+    : workspace.open === true
+      ? "warning"
+      : "muted";
+  const role: EntryRow["role"] = hasCurrentSession
     ? "accent"
     : workspace.open
       ? "warning"
@@ -189,13 +195,11 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   // list row and the detail chip both carry the explicit `unfinished` word, never colour alone.
   if (isUnfinishedWorkspace(workspace)) {
     return {
-      glyph: workspace.open === true || workspace.isCurrent === true ? "●" : "○",
+      glyph: workspace.open === true || hasCurrentSession ? "●" : "○",
       role: "error",
     };
   }
-  return workspace.open === true || workspace.isCurrent === true
-    ? { glyph: "●", role }
-    : { glyph: "○", role };
+  return workspace.open === true || hasCurrentSession ? { glyph: "●", role } : { glyph: "○", role };
 }
 
 function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {

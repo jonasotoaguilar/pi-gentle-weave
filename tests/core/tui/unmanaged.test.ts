@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 describe("unmanaged worktrees in the panel loader", () => {
-  it("lists a worktree created outside the registry, with its last commit as activity", async () => {
+  it("hides a worktree created outside the registry (zero sessions), listing only the primary checkout (S4)", async () => {
     const path = join(root, "foreign");
     await git(repo, ["worktree", "add", "-q", "-b", "feat/foreign", path]);
     await writeFileAt(path, "work.txt", "x\n");
@@ -48,12 +48,15 @@ describe("unmanaged worktrees in the panel loader", () => {
       now: () => Date.now(),
     });
 
-    const row = data.workspaces.find((workspace) => workspace.unmanaged === true);
-    expect(row?.path).toContain("foreign");
-    expect(row?.branch).toBe("feat/foreign");
-    // Activity is the newest commit, never "never".
-    expect(row?.lastActivityAt).toBeGreaterThan(0);
-    expect(row?.lastActivityAt).toBeLessThanOrEqual(Date.now());
+    // S4: only the primary checkout may be empty and listed; the unmanaged
+    // worktree has zero sessions, so it is omitted (and not counted).
+    expect(data.workspaces.some((workspace) => workspace.unmanaged === true)).toBe(false);
+    expect(data.workspaces.some((workspace) => workspace.path === path)).toBe(false);
+    expect(data.workspaces.map((workspace) => workspace.displayName)).toEqual(["primary checkout"]);
+    const primary = data.workspaces[0];
+    expect(primary?.isPrimaryCheckout).toBe(true);
+    expect(primary?.sessionCount).toBe(0);
+    expect(data.projects?.find((project) => project.isCurrent)?.workspaceCount).toBe(1);
   });
 
   it("does not list a registered isolated subagent worktree as an unmanaged row", async () => {
@@ -99,35 +102,32 @@ describe("unmanaged worktrees in the panel loader", () => {
       false,
     );
     expect(data.workspaces.some((workspace) => workspace.branch === "probe-worker-c1")).toBe(false);
+    expect(data.workspaces.map((workspace) => workspace.displayName)).toEqual(["primary checkout"]);
   });
 
-  it("ignores the current session's own heartbeat for open, but another live entry opens the row (S1)", async () => {
+  it("does not list an unmanaged worktree even while another live session is at its cwd (S4)", async () => {
     const path = join(root, "foreign-open");
     await git(repo, ["worktree", "add", "-q", "-b", "feat/foreign-open", path]);
     const cwd = realpathSync(path);
-    const entry = (sessionId: string | null) => ({
+    const entry = {
       state: "working" as const,
       pid: null,
       cwd,
       taskTitle: null,
-      sessionId,
+      sessionId: "someone-else",
       updatedAt: Date.now(),
+    };
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-1",
+      currentWorkspaceId: null,
+      now: () => Date.now(),
+      agentStatus: new Map([[cwd, entry]]),
     });
-    const loadWith = (sessionId: string | null) =>
-      loadManagerData({
-        registry,
-        repositoryId,
-        sessionId: "s-1",
-        currentWorkspaceId: null,
-        now: () => Date.now(),
-        agentStatus: new Map([[cwd, entry(sessionId)]]),
-      });
-    const own = await loadWith("s-1");
-    expect(own.workspaces.find((row) => row.path === path)?.open).toBe(false);
-    const foreign = await loadWith("someone-else");
-    expect(foreign.workspaces.find((row) => row.path === path)?.open).toBe(true);
-    const anonymous = await loadWith(null);
-    expect(anonymous.workspaces.find((row) => row.path === path)?.open).toBe(true);
+    // A live heartbeat does not resurrect the hidden zero-session row.
+    expect(data.workspaces.some((row) => row.path === path)).toBe(false);
+    expect(data.workspaces.map((workspace) => workspace.displayName)).toEqual(["primary checkout"]);
   });
 
   it("leaves out a worktree whose directory is gone, even though Git still remembers it", async () => {

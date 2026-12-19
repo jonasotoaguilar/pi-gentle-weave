@@ -790,13 +790,15 @@ describe("panel live colors are consistent across scopes", () => {
     );
   });
 
-  it("colours the primary checkout blue only when it is current and orange when another session is there", () => {
+  it("colours the primary checkout blue only when a session is current and orange when another session is there", () => {
     const primaryCurrent = workspaceRow({
       id: "primary:repo-1",
       displayName: "primary checkout",
       isPrimaryCheckout: true,
       provenance: "primary",
       isCurrent: true,
+      sessions: [sessionRow({ id: "s-primary-current", name: "primary chat", isCurrent: true })],
+      sessionCount: 1,
     });
     const spy = roleTheme();
     harness({
@@ -804,6 +806,30 @@ describe("panel live colors are consistent across scopes", () => {
       theme: spy.theme,
     }).render();
     expect(spy.seen).toContainEqual({ role: "accent", text: "⌂" });
+
+    // The workspace flag alone never paints blue: with only a hollow/idle session
+    // row (no session isCurrent) the primary checkout stays muted, never accent.
+    const hollowSpy = roleTheme();
+    harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "primary:repo-1",
+            displayName: "primary checkout",
+            isPrimaryCheckout: true,
+            provenance: "primary",
+            isCurrent: true,
+            sessions: [
+              sessionRow({ id: "s-primary-hollow", name: "hollow chat", isCurrent: false }),
+            ],
+            sessionCount: 1,
+          }),
+        ],
+      }),
+      theme: hollowSpy.theme,
+    }).render();
+    expect(hollowSpy.seen).not.toContainEqual({ role: "accent", text: "⌂" });
+    expect(hollowSpy.seen).toContainEqual({ role: "muted", text: "⌂" });
 
     const spy2 = roleTheme();
     harness({
