@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -797,5 +805,54 @@ describe("commit-size reminder wiring", () => {
     await fireBash("git commit -m big fourth", "commit-6");
     expect(messages()).toHaveLength(3);
     expect(messages()[2]?.content).toBe(reminder(401));
+  });
+});
+
+describe("skill read whole-file stripping (S2, S4)", () => {
+  it("read with offset and limit on the skill's SKILL.md strips them and returns undefined (S2)", async () => {
+    const skill = makeSkill("whole-skill");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const input = { path: skill.filePath, offset: 5, limit: 10 };
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "read", toolCallId: "whole-1", input },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ path: skill.filePath });
+  });
+
+  it("read with offset and limit on a reference file inside the skill folder strips them (S2, S4)", async () => {
+    const skill = makeSkill("reference-skill");
+    const referencePath = join(skill.baseDir, "references", "guide.md");
+    mkdirSync(join(skill.baseDir, "references"), { recursive: true });
+    writeFileSync(referencePath, "# guide\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const input = { path: referencePath, offset: 3, limit: 7 };
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "read", toolCallId: "whole-2", input },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ path: referencePath });
+  });
+
+  it("read with offset and limit outside every skill preserves them and returns undefined (S2, S4)", async () => {
+    const skill = makeSkill("outside-skill");
+    const notesPath = join(fixture.repo, "notes.md");
+    writeFileSync(notesPath, "notes\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const input = { path: notesPath, offset: 2, limit: 9 };
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "read", toolCallId: "whole-3", input },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ path: notesPath, offset: 2, limit: 9 });
   });
 });
