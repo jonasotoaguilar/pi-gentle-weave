@@ -11,6 +11,13 @@ import { openFilesAt } from "../extensions/files.ts";
 import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
+import {
+  disableOddVersioning,
+  enableOddVersioning,
+  getOddTrackedStatus,
+  type OddTrackedResult,
+} from "./odd-tracked.ts";
+import { createOddTrackedPanel, type OddTrackedPanelComponent } from "./odd-tracked-panel.ts";
 import { resumeConversation, startConversationInWorkspace } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -77,6 +84,184 @@ async function runWorkspace(
   ctx.ui.notify(`pi-workspaces: ${outcome.reason}`, "info");
 }
 
+// ---------------------------------------------------------------------------
+// `/odd-tracked` (odd-tracked-command T1, S1/S4): the selector panel in Pi's
+// input slot (`ctx.ui.custom(factory)` with NO options, like `/skills`),
+// toggling the marked local `info/exclude` rule via `lib/odd-tracked.ts`.
+// Without a custom UI the command falls back to a status notice (or applies
+// an explicit `on`/`off` argument), so it never writes silently.
+// ---------------------------------------------------------------------------
+
+const ODD_TRACKED_TUI_PACKAGE = `${"@earendil"}${"-works"}/pi-tui`;
+const ODD_TRACKED_PANEL_MAX_ROWS = 24;
+const ODD_TRACKED_PANEL_CHROME_ROWS = 2;
+
+type OddTrackedDone = (value?: unknown) => void;
+type OddTrackedCustomFactory = (
+  hostTui: unknown,
+  theme: unknown,
+  keybindings: unknown,
+  done: OddTrackedDone,
+) => OddTrackedPanelComponent;
+
+interface OddTrackedUiShape {
+  notify?: (message: string, kind?: "info" | "warning" | "error") => void;
+  custom?: (factory: OddTrackedCustomFactory) => Promise<unknown>;
+}
+
+let oddTrackedTuiLoader: (() => Promise<unknown>) | null = null;
+
+/** Replace the lazy TUI-helper loader (tests); `null`-ish input restores the default import. */
+export function setOddTrackedTuiLoader(loader: (() => Promise<unknown>) | null | undefined): void {
+  oddTrackedTuiLoader = typeof loader === "function" ? loader : null;
+}
+
+async function oddTrackedTuiHelpers(): Promise<Record<string, unknown>> {
+  try {
+    const loaded = await (oddTrackedTuiLoader ?? (() => import(ODD_TRACKED_TUI_PACKAGE)))();
+    return loaded !== null && typeof loaded === "object" ? (loaded as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function oddTrackedNotify(
+  ctx: PiCommandContext,
+  message: string,
+  kind: "info" | "warning" | "error",
+): void {
+  try {
+    ctx.ui.notify(message, kind);
+  } catch {
+    // A stale context cannot show UI.
+  }
+}
+
+function oddTrackedResultKind(result: OddTrackedResult): "info" | "warning" | "error" {
+  if (!result.ok) return "error";
+  return result.state === "never" ? "warning" : "info";
+}
+
+function panelRowsForTerminal(hostTui: unknown): number {
+  try {
+    const rows = (hostTui as { terminal?: { rows?: unknown } } | null)?.terminal?.rows;
+    if (typeof rows === "number" && Number.isFinite(rows) && rows > 0) {
+      return Math.max(
+        1,
+        Math.min(Math.floor(rows), ODD_TRACKED_PANEL_MAX_ROWS + ODD_TRACKED_PANEL_CHROME_ROWS) -
+          ODD_TRACKED_PANEL_CHROME_ROWS,
+      );
+    }
+  } catch {
+    // A hostile host object never breaks the panel.
+  }
+  return ODD_TRACKED_PANEL_MAX_ROWS;
+}
+
+function oddTrackedRepaint(hostTui: unknown, force = false): void {
+  try {
+    const requestRender = (hostTui as { requestRender?: unknown } | null)?.requestRender;
+    if (typeof requestRender === "function")
+      (requestRender as (f?: boolean) => void).call(hostTui, force ? true : undefined);
+  } catch {
+    // Best-effort repaint.
+  }
+}
+
+async function applyOddTracked(cwd: string, action: "on" | "off"): Promise<OddTrackedResult> {
+  return action === "on" ? enableOddVersioning(cwd) : disableOddVersioning(cwd);
+}
+
+async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void> {
+  const cwd = typeof ctx.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : process.cwd();
+  const raw = args.trim().toLowerCase();
+  if (raw === "on" || raw === "off" || raw === "enable" || raw === "disable") {
+    const action = raw === "on" || raw === "enable" ? "on" : "off";
+    try {
+      const result = await applyOddTracked(cwd, action);
+      oddTrackedNotify(ctx, result.message, oddTrackedResultKind(result));
+    } catch (err) {
+      const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+      oddTrackedNotify(ctx, `odd versioning could not be changed: ${message}`, "error");
+    }
+    return;
+  }
+  if (raw !== "") {
+    oddTrackedNotify(
+      ctx,
+      `odd-tracked: unknown option "${args.trim()}". Use /odd-tracked, /odd-tracked on or /odd-tracked off.`,
+      "error",
+    );
+    return;
+  }
+  let status: Awaited<ReturnType<typeof getOddTrackedStatus>>;
+  try {
+    status = await getOddTrackedStatus(cwd);
+  } catch (err) {
+    const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+    oddTrackedNotify(ctx, `odd versioning status could not be read: ${message}`, "error");
+    return;
+  }
+  if (status.state === "not-git") {
+    oddTrackedNotify(ctx, "odd-tracked: not a git repository; nothing was changed", "error");
+    return;
+  }
+  const ui = ctx.ui as unknown as OddTrackedUiShape;
+  if (typeof ui?.custom !== "function") {
+    oddTrackedNotify(
+      ctx,
+      `${status.message} — open /odd-tracked in an interactive session to change it`,
+      "info",
+    );
+    return;
+  }
+  const custom = ui.custom;
+  const helpers = await oddTrackedTuiHelpers();
+  const holder: { view: OddTrackedPanelComponent | null } = { view: null };
+  let settled = false;
+  try {
+    // No options object: the panel mounts in the input slot, like `/skills`.
+    await custom(
+      (hostTui: unknown, theme: unknown, _keybindings: unknown, done: OddTrackedDone) => {
+        const finish = (value?: unknown) => {
+          if (settled) return;
+          settled = true;
+          try {
+            done(value);
+          } catch {
+            // A settled panel is not a failed command.
+          } finally {
+            oddTrackedRepaint(hostTui, true);
+          }
+        };
+        holder.view = createOddTrackedPanel({
+          status: { state: status.state, detail: status.detail },
+          theme,
+          helpers: helpers as never,
+          rowsAvailable: () => panelRowsForTerminal(hostTui),
+          requestRender: () => oddTrackedRepaint(hostTui),
+          onClose: () => finish(undefined),
+          applyAction: async (action) => {
+            const result = await applyOddTracked(cwd, action);
+            return { ok: result.ok, message: result.message, kind: oddTrackedResultKind(result) };
+          },
+          notify: (message, kind) => oddTrackedNotify(ctx, message, kind ?? "info"),
+        });
+        return holder.view;
+      },
+    );
+  } catch (err) {
+    const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+    oddTrackedNotify(ctx, `odd-tracked: the panel could not open: ${message}`, "error");
+  } finally {
+    try {
+      holder.view?.dispose();
+    } catch {
+      // Disposal is best-effort on the way out.
+    }
+  }
+}
+
 async function runStatus(_args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
   const state = deps.state();
   if (state === null) {
@@ -99,6 +284,11 @@ const COMMANDS: Readonly<
   "workspace-status": {
     description: "Show the pi-workspaces diagnostics report",
     handler: runStatus,
+  },
+  "odd-tracked": {
+    description:
+      "Toggle whether odd/ is versioned in this repository via a local info/exclude rule (never edits .gitignore): ↑↓/j/k choose, enter applies, esc cancels",
+    handler: (args, ctx) => runOddTracked(args, ctx),
   },
 };
 
