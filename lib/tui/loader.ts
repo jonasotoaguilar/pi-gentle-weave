@@ -88,7 +88,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     input.agentStatus === undefined
       ? listAgentStatusEntries({ configHome: input.configHome, now: input.now() })
       : [...input.agentStatus.values()];
-  const live = liveSessionsIndex(statuses, liveEntries);
+  const live = liveSessionsIndex(liveEntries, input.sessionId);
   const repositories = registry.repositories.list();
   const currentProject = repositories.filter((repository) => repository.id === repositoryId);
   // Opening the panel costs one project, not every project the registry has ever seen: the rest
@@ -276,10 +276,11 @@ async function loadPrimaryCheckout(
 
 /**
  * Every live Gentle Shell status entry currently at a directory. The current session's own
- * heartbeat is excluded when `excludeSessionId` is given: it must never mark its own
- * (non-current) rows open/warning like another session running there. An entry with a null
- * sessionId is not the current session and still counts. The current session's live state
- * still shows on its session row via `liveFacts`, which this does not touch.
+ * heartbeat is never an entry from another Pi: it is skipped both by session id and by process,
+ * because after `/new` the publisher can still carry the previous session id while the same
+ * process keeps working in the new one. An entry from another process with a null sessionId is
+ * not the current session and still counts. The current session's live state still shows on its
+ * session row via `liveFacts`, which this does not touch.
  */
 function aliveEntriesAt(
   entries: readonly AgentStatusEntry[],
@@ -289,6 +290,7 @@ function aliveEntriesAt(
   const target = realpathOrSelf(directory);
   return entries.filter(
     (entry) =>
+      entry.pid !== process.pid &&
       (excludeSessionId === undefined || entry.sessionId !== excludeSessionId) &&
       realpathOrSelf(entry.cwd) === target &&
       (entry.pid === null || isProcessAlive(entry.pid)),
@@ -427,15 +429,24 @@ async function detectOddInWorktree(
   return null;
 }
 
-/** Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. */
+/**
+ * Sessions another live Pi has open, keyed by session id, from Gentle Shell agent-status. The
+ * heartbeat written by this same process is the session running here: after `/new` its publisher
+ * can still name the previous session, so it is indexed under the running session id and never
+ * under another row's id.
+ */
 function liveSessionsIndex(
-  _statuses: ReadonlyMap<string, AgentStatusEntry>,
   entries: readonly AgentStatusEntry[],
+  currentSessionId: string,
 ): Map<string, AgentStatusEntry> {
   const live = new Map<string, AgentStatusEntry>();
   for (const entry of entries) {
-    if (entry.sessionId === null) continue;
     if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    if (entry.pid === process.pid) {
+      live.set(currentSessionId, entry);
+      continue;
+    }
+    if (entry.sessionId === null) continue;
     live.set(entry.sessionId, entry);
   }
   return live;
