@@ -51,6 +51,7 @@
 // follows the reference Changes view: a framed two-pane card, list on the
 // left, document on the right, the keys on the ONE row above the bottom rule.
 
+import { formatOddTaskCounter } from "../odd/counter.ts";
 import { parseOddDocument } from "../odd/parse.ts";
 import * as scrollKeys from "../shared/preview-scroll-keys.ts";
 // The ONE palette both readers share. Every footer key, footer
@@ -706,11 +707,10 @@ function createOddView(options: OddViewOptions = {}) {
   }
 
   function statsHeader(stats) {
-    const tasksValue = stats.tasksTotal === 0 ? "0/0" : `${stats.tasksDone}/${stats.tasksTotal}`;
     return [
       palette.label(theme, "tasks"),
       " ",
-      palette.value(theme, tasksValue),
+      palette.value(theme, stats.tasks),
       palette.label(theme, " · specs "),
       palette.value(theme, String(stats.specs)),
       palette.label(theme, " · log "),
@@ -721,10 +721,8 @@ function createOddView(options: OddViewOptions = {}) {
   /** Fixed header numbers of one ODD: task completion, specs, and log requests. */
   function oddDocumentStats(text) {
     const parsed = parseOddDocument(String(text ?? ""));
-    const progress = parsed.progress === "unavailable" ? { done: 0, total: 0 } : parsed.progress;
     return {
-      tasksDone: progress.done,
-      tasksTotal: progress.total,
+      tasks: formatOddTaskCounter(parsed.progress),
       specs: parsed.specs.length,
       logs: parsed.logs.length,
     };

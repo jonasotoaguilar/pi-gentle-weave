@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalOddPath,
   classifyOddEvent,
+  formatOddTaskCounter,
   isOddTaskPath,
+  oddTaskCounterForContent,
   parseOddDocument,
   parseOddTaskFile,
   progressSource,
@@ -186,6 +188,45 @@ describe("parseOddTaskFile", () => {
     expect(() => parseOddTaskFile(FEATURE_MD, "../odd/tasks/pi-workspaces.md")).toThrow(
       /odd path/i,
     );
+  });
+});
+
+describe("shared ODD task counter", () => {
+  const valid = [
+    "# Feature",
+    "",
+    "## Tasks",
+    "",
+    "| ID | Status |",
+    "|---|---|",
+    "| T1 | done |",
+  ].join("\n");
+  const emptyTable = ["# Feature", "", "## Tasks", "", "| ID | Status |", "|---|---|"].join("\n");
+  const garbled = [
+    "# Feature",
+    "",
+    "## Tasks",
+    "",
+    "| ID | Specs | Work |",
+    "|---|---|---|",
+    "| T1 | S1 | Work |",
+  ].join("\n");
+
+  it("formats a parsed progress as done/total", () => {
+    expect(formatOddTaskCounter({ done: 1, total: 1 })).toBe("1/1");
+    expect(formatOddTaskCounter(parseOddDocument(valid).progress)).toBe("1/1");
+    expect(oddTaskCounterForContent(valid)).toBe("1/1");
+  });
+
+  it("formats a valid empty table as 0/0", () => {
+    expect(formatOddTaskCounter({ done: 0, total: 0 })).toBe("0/0");
+    expect(oddTaskCounterForContent(emptyTable)).toBe("0/0");
+  });
+
+  it("formats an unavailable progress as unknown, never a fabricated count", () => {
+    expect(formatOddTaskCounter("unavailable")).toBe("unknown");
+    expect(oddTaskCounterForContent(garbled)).toBe("unknown");
+    expect(oddTaskCounterForContent("# Notes\n\nNo Tasks section.\n")).toBe("unknown");
   });
 });
 
