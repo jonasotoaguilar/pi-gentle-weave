@@ -4,7 +4,8 @@ export type ProvisionErrorCode =
   | "invalid-allowlist-entry"
   | "invalid-dependency-dir"
   | "symlink-escape"
-  | "node-modules-reuse-invalid";
+  | "node-modules-reuse-invalid"
+  | "git-exclude-failed";
 
 /**
  * Provisioning rejected an input or a resource. Messages name the offending allowlist entry or
