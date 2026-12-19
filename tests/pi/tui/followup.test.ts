@@ -308,6 +308,32 @@ describe("panel tags, header counts and filters", () => {
     expect(rendered).not.toContain("unfinished");
   });
 
+  it("shows explicit unfinished text on a non-selected unfinished row under filter all", () => {
+    const spy = roleTheme();
+    const paused = workspaceRow({
+      id: "ws-paused",
+      displayName: "paused-work",
+      closed: true,
+      directoryExists: false,
+      tags: tagState(true, false),
+    });
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE, paused] }),
+      theme: spy.theme,
+      initial: { tagFilter: "all", workspaceIndex: 0 },
+    });
+    const rendered = view.render();
+    // ACTIVE stays focused, so the detail chip and the header count cannot supply the word:
+    // the paused row line itself must carry `unfinished`, painted in the error role.
+    const rowLine = rendered.split("\n").find((line) => line.includes("paused-work")) ?? "";
+    expect(view.state().tagFilter).toBe("all");
+    expect(rowLine).toContain("paused-work");
+    expect(rowLine).toContain("unfinished");
+    expect(rowLine).not.toContain("▸");
+    expect(spy.seen).toContainEqual({ role: "error", text: "unfinished" });
+    expect(spy.seen).toContainEqual({ role: "error", text: "○" });
+  });
+
   it("search still narrows within the unfinished bucket", () => {
     const view = harness({
       data: managerData({ workspaces: [ACTIVE, CLOSED, FINISHED] }),

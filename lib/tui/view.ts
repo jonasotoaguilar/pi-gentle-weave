@@ -43,6 +43,8 @@ export interface EntryRow {
   current?: boolean;
   /** A small live marker right after the name (a folded project holding an open session). */
   mark?: { glyph: string; role: Parameters<ManagerTheme["fg"]>[0] };
+  /** Explicit state word right after the name, so state is never colour alone (unfinished rows). */
+  tag?: { text: string; role: Parameters<ManagerTheme["fg"]>[0] };
 }
 
 export interface EntryLine {
@@ -169,7 +171,7 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   }
   if (tags.finished) return { glyph: "✓", role };
   // Unfinished keeps the usual open/idle glyph family, painted in the `error` role; the
-  // detail chip carries the explicit `unfinished` word, so it is never colour alone.
+  // list row and the detail chip both carry the explicit `unfinished` word, never colour alone.
   if (isUnfinishedWorkspace(workspace)) {
     return {
       glyph: workspace.open === true || workspace.isCurrent === true ? "●" : "○",
@@ -191,6 +193,11 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
     // The accent is the whole marker: a row that says "current" in words repeats what the colour
     // and the glyph already carry.
     current: workspace.isCurrent,
+    // Every unfinished list row names its state in words, selected or not; the detail
+    // chip alone would leave a non-selected row colour-only. The word uses `error`.
+    ...(isUnfinishedWorkspace(workspace)
+      ? { tag: { text: "unfinished", role: "error" as const } }
+      : {}),
     tail: formatAge(now, workspace.lastActivityAt),
   };
 }
@@ -721,17 +728,35 @@ function listRow(theme: ManagerTheme, width: number, row: EntryRow, selected: bo
   const tail = row.tail === "" ? "" : clip(row.tail, Math.max(0, room - 6), "");
   const tailWidth = tail === "" ? 0 : visibleWidth(tail) + 1;
   const mark = row.mark === undefined ? "" : ` ${row.mark.glyph}`;
-  const name = clip(row.name, Math.max(1, room - 2 - tailWidth - visibleWidth(mark)));
-  const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tail));
+  const tag = row.tag === undefined ? "" : ` ${row.tag.text}`;
+  const name = clip(
+    row.name,
+    Math.max(1, room - 2 - tailWidth - visibleWidth(mark) - visibleWidth(tag)),
+  );
+  const gap = Math.max(
+    1,
+    room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tag) - visibleWidth(tail),
+  );
   const glyph = paint(theme, row.role, row.glyph);
   // The name never changes colour: the glyph's colour is what says whether a session is there.
   const label = `${
     selected ? theme.bold(paint(theme, "text", name)) : paint(theme, "text", name)
-  }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}`;
+  }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}${
+    row.tag === undefined ? "" : ` ${paint(theme, row.tag.role, row.tag.text)}`
+  }`;
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
   const fill = " ".repeat(
-    Math.max(0, width - 4 - visibleWidth(name) - visibleWidth(mark) - gap - visibleWidth(tail)),
+    Math.max(
+      0,
+      width -
+        4 -
+        visibleWidth(name) -
+        visibleWidth(mark) -
+        visibleWidth(tag) -
+        gap -
+        visibleWidth(tail),
+    ),
   );
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
 }
