@@ -65,7 +65,7 @@ flowchart TB
 | Workspace renderer | Pure layout: header line for scope counts/status, a reserved one-line row under it for a single notice/confirm/busy message (blank when idle); left workspace rail with project cards, tags, filter and fuzzy search; right detail with facts, `Sessions (n) │ candidates (n)` tabs, max-height list with scroll hints; footer keys only. | `lib/tui/view.ts` |
 | Workspace keys/actions | Arrow/Tab pane and tab focus, Enter worktree/candidate `/files` open, restore confirm, sessions resume/delete, integrate/discard confirmations, close/cleanup flows, Esc cancel, notice lifecycle. | `lib/tui/component.ts`, `lib/tui/actions.ts`, `lib/tui/types.ts` |
 | `/files` scope + picker | Scope chooser lists `main` plus the session's root worktrees and registered root worktrees; `a` widens to all root worktrees while worker-child candidates are always hidden. Picker browses/previews files, uses fzf-style term orders, annotates ranges/whole files, inserts via Pi `pasteToEditor` or opens `$EDITOR`; space in a query is an AND separator. Internal `openFilesAt` opens a candidate child directly without adding it to scope lists. | `extensions/files.ts`, `lib/files/files-scope-view.ts`, `lib/files/files-picker-view.ts`, `lib/files/files-orders.ts`, `lib/shared/open-external.ts` |
-| `/odd` reader | Lists every worktree's ODD (most recent first, `s` alphabetical), search terms split on spaces (AND), fixed header for focused ODD (`tasks done/total · specs · log`), ✓/○ TUI task-row markers with success/warning roles, origin workspace label from registry when known, `/odd`/`alt+o` same command path. | `extensions/odd.ts`, `lib/odd-panel/odd-group.ts`, `lib/odd-panel/odd-listing.ts`, `lib/odd-panel/odd-view.ts`, `lib/odd-panel/odd-markdown.ts` |
+| `/odd` reader | Lists every real worktree's ODD (most recent first, `s` alphabetical; `prunable` entries and ephemeral `.workers/<id>`/`.children/<id>` worker worktrees excluded in every scope), search terms split on spaces (AND), fixed header for focused ODD (`tasks done/total · specs · log`), ✓/○ TUI task-row markers with success/warning roles, origin workspace label from registry when known, `/odd`/`alt+o` same command path. A document whose file vanished after listing is read from its checkout's branch/HEAD Git object (`git show <ref>:odd/tasks/<name>.md`, no checkout/branch switch); with no blob it drops on reload with a neutral gone state, never a raw `ENOENT` path. | `extensions/odd.ts`, `lib/odd-panel/odd-group.ts`, `lib/odd-panel/odd-listing.ts`, `lib/odd-panel/odd-view.ts`, `lib/odd-panel/odd-markdown.ts`, `lib/odd-panel/worktree-registry.ts` |
 | Supporting seams | Shared theme/helpers, external editor suspend/resume, session worktree/ODD event associations. | `lib/shared/*`, `lib/extension-support/*`, `lib/odd-panel/odd-session.ts` |
 
 ## Behavior contracts
@@ -74,25 +74,32 @@ flowchart TB
   row per ODD document of a managed worktree: the union of the worktree's registered ODD paths and
   the `odd/tasks/*.md` documents scanned on disk (registered paths only for closed/missing
   worktrees). Several rows may share one worktree path; each row shows its own ODD path, tasks
-  counter and `finished`/`in progress` tag, and only the sessions attributed to that document
+  counter and `finished`/`unfinished`/`in progress` tag (closed-not-finished is `unfinished` in the
+  error color; closed+finished stays `finished`), and only the sessions attributed to that document
   (recorded `session_odds` touches, with a transcript-history backfill for older sessions). A
   worktree with no ODD document keeps a single row. A workspace/ODD row with zero attributed
   sessions is not listed — deleting its last session removes the row (the record stays). Worktree
   actions (restore, close, cleanup's only-list, lease) target the real workspace id behind a row,
   never the per-ODD row id; `o` opens the focused row's own ODD document and `Enter` opens the
   worktree path in `/files`. The current session's ODD row leads its worktree group and takes the
-  initial focus.
+  initial focus. The status filter defaults to `in progress` and `F` cycles
+  `in progress → finished → unfinished → all`; under `all` the header shows the three bucket counts,
+  under a single filter only its own. A closed worktree's detail shows an aligned `close` fact row
+  whose warning-role value is `worktree path removed (enter to restores)`, and the redundant
+  `finished — all ODD tasks are done` sentence is never shown (the `finished` tag and tasks counter
+  carry that state).
 
 - `/workspace` keeps the panel height stable: body rows are fit to the available viewport, the scope
   header and `esc` never move, and transient feedback (errors, notices, confirmations, busy) uses one
   clipped row under the header, blank when idle. Interactive choices/prompts use footer menus.
   Confirmations are short one-line summaries, not file lists, and the footer keeps keys only.
-- The footer legend names keys as glyphs: `↵` confirm, `⇆` focus/tab switch, `↑↓` navigate. `Tab`
-  stays compatible and is never listed; `←`/`→` move along the focus path and, when a workspace has
-  both `Sessions` and `candidates`, switch between those two tabs too.
+- The footer legend uses lowercase theme-colored words with `⇄ altern` first in every legend and no
+  navigation-arrow token (`↑↓`, `move`, `navigate` are not advertised). `Tab`/`←`/`→` stay
+  compatible accelerators along the focus path and switch between `Sessions` and `candidates` when a
+  workspace has both.
 - `Enter` on any open worktree row (root, primary, unmanaged) opens that worktree in `/files`;
-  `Enter` on a candidate opens its child worktree in `/files`; closed rows keep `Enter restore` with
-  confirmation. Conversations are reached with `⇆`/`Tab`/`→`.
+  `Enter` on a candidate opens its child worktree in `/files`; closed rows keep `enter restore` with
+  confirmation. Conversations are reached with `Tab`/`→`.
 - Workspace search splits whitespace into fuzzy AND terms (`odd wortree` matches `odd-worktree`);
   candidate rows use label tokens, task label, or child id; row background/marker indicates selection.
 - When another live session is active in a workspace (foreign lease, live open conversation/status),
@@ -103,7 +110,15 @@ flowchart TB
 - `/files` scope lists only main + principal/root worktrees; candidates are reachable through
   `/workspace` inspect, and direct candidate inspection bypasses the scope step.
 - `/odd` includes unregistered worktrees, never shows `a`/`r` scope/reload keys, and `alt+o` invokes
-  the same handler as `/odd`.
+  the same handler as `/odd`. Its listing never draws documents from `git worktree list`
+  entries Git flags `prunable` (directory gone) or `locked`, or from the ephemeral `.workers/<id>` /
+  `.children/<id>` layouts, in any scope — a removed worker worktree's never-committed
+  document can never enter the list. Every listed entry carries its checkout's branch (or
+  HEAD sha when detached) as `branch`/`ref`; if the file is gone when selected, the reader
+  falls back to that ref's Git object without switching branches, and if no blob exists it
+  reloads/drops the row (neutral `(no longer available)`) instead of showing a raw path
+  error. A shared-odd symlink whose target exists under the primary is read from disk
+  normally. The closed-workspace branch fallback is unchanged.
 
 ## Depends on / used by
 

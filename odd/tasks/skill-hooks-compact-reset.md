@@ -11,7 +11,7 @@ Feature: `skill-hooks-compact-reset`.
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Reset the trigger session in the `session_compact` handler of `extensions/pi-workspaces.ts` and add a wiring test | S1, S2 | inline | 1 |
+| T1 | Reset the trigger session in the `session_compact` handler of `extensions/pi-workspaces.ts` and add a wiring test | S1, S2 | inline | 3548f384 |
 
 ## Log
 

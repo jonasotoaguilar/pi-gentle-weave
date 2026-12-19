@@ -12,7 +12,7 @@ Feature: `merge-cycle-auto-refresh`. Branch `fix/merge-cycle-auto-refresh`, base
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Add periodic auto-refresh timer in extensions (detached, injectable interval for tests, cleared on closeState/shutdown, state-identity guard + notify) and broaden merge-command detection to wrapped/nested tool inputs; fast-forward primary with untracked-only files via safe git ff; tests + docs | S1-S3 | worker | this branch |
+| T1 | Add periodic auto-refresh timer in extensions (detached, injectable interval for tests, cleared on closeState/shutdown, state-identity guard + notify) and broaden merge-command detection to wrapped/nested tool inputs; fast-forward primary with untracked-only files via safe git ff; tests + docs | S1-S3 | worker | 4cca7ca |
 
 ## Log
 

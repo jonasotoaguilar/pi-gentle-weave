@@ -87,6 +87,70 @@ worktree and branch from its slug — and that ODD worktree joins the session wh
 creation from `/workspace` requires a name. Nothing is named provisionally, and a workspace is
 never renamed automatically afterwards.
 
+Two `odd/` layouts are supported, detected from the tracked tree at creation
+(`git ls-tree <base> -- odd`), regardless of whether `odd/` is ignored by the project
+`.gitignore`, a global/user excludes file, or not ignored at all. **Versioned** `odd/`
+keeps today's behavior — each worktree gets its own real `odd/` from Git. **Unversioned**
+`odd/` is shared: creation first ensures the primary checkout's `odd/tasks` exists, then
+gives the worktree a real `odd/` directory whose `odd/tasks` is a symlink to the absolute
+primary `odd/tasks` (only `tasks` is linked — a whole-`odd` symlink is not matched by an
+`odd/` ignore rule and `git add -A` would stage it). Only when `git check-ignore -q --
+odd` says Git does not already ignore `odd/` does it append `/odd/` once, under a
+`# pi-workspaces: shared odd` marker, to the repository common-dir `info/exclude`; an
+already-ignored `odd/` (project, global, or existing local rule) leaves every exclude
+file untouched and no tracked `.gitignore` is ever edited, so the shared directory
+never appears in `git status`, is never staged, and is never committed either way.
+All worktrees then read and write the same ODD documents; an existing foreign symlink or
+real `odd/tasks` directory is left untouched and creation fails closed. Writes through
+the symlink are matched by their logical worktree `odd/` prefix before realpath
+resolution, so lease checks, owner routing, and attribution stay with the worktree the
+write was addressed through; the registry still records the branch/worktree where each
+ODD was born (`branch`, `primaryOdd`/`associatedOdds`/`activeOdd`, create journal,
+ownership resolution). Restore, reopen/reconcile, and relocation re-assert the layout
+idempotently, and removal/cleanup/workstate reporting never follow or misreport the
+shared documents.
+
+`/odd-tracked` toggles that layout by hand for the current repository: a framed selector in the
+input slot (the `/skills` palette: border frame, `ODD versioning` title, `esc` key, dim
+`versioning:` status, `selectedBg` focus band) shows `on`, `off (disabled for this repository)`,
+or `never (ignored by gitignore)` — the last when a project `.gitignore` or a global excludes
+file ignores `odd/`, a policy the command reports and never edits. Disable appends the same
+marked `/odd/` rule the shared layout uses (`# pi-workspaces: shared odd`) once to the common-dir
+`info/exclude` and untracks tracked `odd/` files from the current index; Enable removes only
+that marked rule and stages regular files under `odd/`, never symlinks. Enable refuses (leaving
+the local rule intact) while a shared `odd/tasks` symlink exists in any worktree and no policy
+hides its exact pathname (directory-only global patterns such as `/odd/tasks/` do not hide
+a symlink). Modules: `lib/odd-tracked.ts` (engine), `lib/odd-tracked-panel.ts` (panel), the marked
+rule primitives in `lib/git/local-exclude.ts`, and the registration in `lib/commands.ts`
+(`/odd-tracked on|off` applies without the panel).
+
+The `/odd` listing scope is narrower than `git worktree list`: entries Git flags `prunable`
+(their directory is gone) or `locked`, and worktrees under the ephemeral `.workers/<id>` / `.children/<id>`
+layouts never contribute documents, in any scope, so a removed worker worktree's
+never-committed document can never enter the list or surface later. Every listed document
+carries its checkout's branch (or HEAD sha when detached); when its file is gone at read
+time — deleted between listing and selection, or its worktree root removed — the reader
+falls back to `git show <branch-or-HEAD>:odd/tasks/<name>.md` from the primary repository,
+without checking out or switching branches. When no blob exists anywhere (never
+committed, or the branch is gone), the row drops on reload behind a neutral gone state;
+a raw `ENOENT` path is never rendered. Shared-odd symlink documents whose target exists
+under the primary are read from disk normally, and the closed-workspace branch fallback
+(`oddClosedBranchDoc`) is unchanged.
+
+Provisioning gets the same guarantee for its own symlinks (`symlink` strategy entry links,
+`clone`/`private` preserved source symlinks, any discovered dependency dir). Allowlisted
+copies are regular files — a symlinked source is dereferenced during copy, never recreated
+as a link. At the end of provisioning, `git check-ignore -q` in the new worktree decides
+per created path: already ignored (project/nested `.gitignore`, global/user
+`core.excludesFile`, existing `info/exclude`) leaves every exclude file untouched;
+ot-ignored paths gain one marked (`# pi-workspaces: provisioned symlinks`), idempotent,
+anchored rule (`/relativeDir/` or the exact path) in the repository common-dir
+`info/exclude` resolved via `git rev-parse --git-path info/exclude`. The tracked
+`.gitignore` is never edited and ignore rules never affect tracked files, so provisioned
+symlinks never show in `git status`, never stage under `git add -A`, and are never
+committed; removal unlinks entries without following them. Untracked dependency dirs are
+provisioned whether or not they were already ignored (tracked dirs never are).
+
 A session that starts inside a managed worktree binds and leases it. A session that starts inside a
 foreign worktree of the same clone is not moved: that worktree becomes the delegation parent.
 
@@ -206,10 +270,10 @@ Known limits:
 > behavior (the panel is titled `ODD Workspaces` — the command stays `/workspace` — and lists one
 > row per ODD document of a worktree rather than one row per worktree; a row with zero attributed
 > sessions is not listed, so deleting an ODD/worktree's last session removes its row while its
-> registry record stays; single project/all-projects workspace list, `in progress`/`finished` tag summary
-> and an `F` filter defaulting to `all` and cycling `all → in progress → finished` — a closed
-> worktree carries no tag of its own; its detail shows the warning line `close worktree path
-> removed (enter to restores)` below `path`, with restore on `enter` — `Sessions │
+> registry record stays; single project/all-projects workspace list, `in progress`/`finished`/`unfinished`
+> tag summary and an `F` filter defaulting to `in progress` and cycling `in progress → finished → unfinished → all` — a closed
+> worktree with pending tasks is `unfinished` in the error color while closed+finished stays `finished`; its detail shows an aligned
+> `close` fact row whose warning-role value is `worktree path removed (enter to restores)`, with restore on `enter`, and no redundant finished sentence — `Sessions │
 candidates` tabs, `Enter` opening `/files`, compact notices/confirms under the header, live-session guards,
 > `/odd` and `/files` panels) is documented in
 > [features/workspace-panels/README.md](features/workspace-panels/README.md). The historical

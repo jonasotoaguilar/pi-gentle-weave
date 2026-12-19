@@ -15,7 +15,7 @@ Feature: `guard-primary-only`. Branch `feat/guard-primary-only`, base `main`.
 | --- | --- | --- | --- | --- |
 | T1 | Guard scope fix (`lib/guard.ts`: primary binding protects only the primary checkout for path and bash writes) + concise refusal messages + tests | S1, S3, S4 | worker | `0fd455c` |
 | T2 | Child-session skip in the extension tool_call guard path + tests | S2 | inline | `4229dcc` |
-| T3 | Docs (`docs/llm-messages.md`, `docs/design.md`, `docs/architecture.md`) + verification | S1-S4 | inline | docs commit of this PR |
+| T3 | Docs (`docs/llm-messages.md`, `docs/design.md`, `docs/architecture.md`) + verification | S1-S4 | inline | `99c151b` |
 
 ## Log
 
