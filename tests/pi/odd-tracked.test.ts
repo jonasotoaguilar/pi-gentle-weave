@@ -362,6 +362,7 @@ describe("odd-tracked verifier regressions (C1-C3)", () => {
     expect(on.message).toContain("symlink");
     expect(await excludeText(repo)).toBe(excludeBefore);
     expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    await git(wt, ["add", "-A"]);
     expect(await git(wt, ["ls-files", "--stage", "--", "odd"])).toBe("");
     expect((await lstat(join(wt, "odd/tasks"))).isSymbolicLink()).toBe(true);
   });
@@ -380,7 +381,8 @@ describe("odd-tracked verifier regressions (C1-C3)", () => {
     // cannot match the symlink at odd/tasks, so it must not count as hiding it.
     const globalIgnore = join(root, "global-gitignore-c4");
     await writeFile(globalIgnore, "/odd/tasks/\n");
-    await git(wt, ["config", "core.excludesFile", globalIgnore]);
+    await git(repo, ["config", "extensions.worktreeConfig", "true"]);
+    await git(wt, ["config", "--worktree", "core.excludesFile", globalIgnore]);
     expect((await disableOddVersioning(repo, opts)).ok).toBe(true);
     const excludeBefore = await excludeText(repo);
     expect(countLine(excludeBefore, "/odd/")).toBe(1);
