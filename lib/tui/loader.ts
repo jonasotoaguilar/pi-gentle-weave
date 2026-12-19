@@ -7,19 +7,20 @@
  */
 
 import { existsSync, realpathSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { type AgentStatusEntry, listAgentStatusEntries, readAgentStatus } from "../agent-status.ts";
 import { readHeadBranch } from "../git/branch-state.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { runGit } from "../git/runner.ts";
 import { statusFacts } from "../git/status.ts";
-import { primaryTagState, readWorkspaceOdd, tagState, workspaceTags } from "../odd/index.ts";
+import { primaryTagState, tagState, workspaceTags } from "../odd/index.ts";
+import { associatedFromHistory } from "../odd-panel/odd-session.ts";
 import type { Registry } from "../registry/index.ts";
 import { getLease, isProcessAlive } from "../registry/index.ts";
 import { readSessionFacts, type SessionFileFacts } from "../session/title.ts";
 import type { SessionRecord, WorkspaceRecord } from "../types.ts";
-import { loadOddRows, sessionOddView, workspaceOddPaths } from "./odd.ts";
+import { loadOddDocInfo, sessionOddView, workspaceOddDocumentPaths } from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
   ManagerData,
@@ -93,6 +94,8 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       : currentProject;
   const workspaces: WorkspaceRow[] = [];
   const projects: ProjectRow[] = [];
+  // Session-history ODD attribution, read at most once per session per load.
+  const historyCache = new Map<string, Promise<ReadonlySet<string>>>();
   for (const repository of ordered) {
     const baseRef = await defaultBranchRef(repository.primaryPath).catch(() => null);
     const roots = registry.workspaces
@@ -109,7 +112,7 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     const rows: WorkspaceRow[] = [];
     for (const workspace of roots) {
       rows.push(
-        await loadWorkspace(
+        ...(await loadWorkspaceRows(
           input,
           registry,
           workspace,
@@ -118,7 +121,8 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
           live,
           liveEntries,
           baseRef,
-        ),
+          historyCache,
+        )),
       );
     }
     rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live, liveEntries));
@@ -224,6 +228,7 @@ async function loadPrimaryCheckout(
     sessions.some((session) => session.open === true && !session.isCurrent);
   return {
     id: `primary:${repository.id}`,
+    oddPath: null,
     displayName: "primary checkout",
     isPrimaryCheckout: true,
     repositoryId: repository.id,
@@ -299,6 +304,7 @@ async function loadUnmanagedWorktrees(
     const entry = statuses.get(realpathOrSelf(path));
     rows.push({
       id: `unmanaged:${path}`,
+      oddPath: odd?.path ?? null,
       displayName: branch ?? basename(path),
       unmanaged: true,
       repositoryId: repository.id,
@@ -407,7 +413,77 @@ function liveSessionsIndex(
   return live;
 }
 
-async function loadWorkspace(
+type StartedSession = { session: SessionRecord; facts: SessionFileFacts | null };
+
+function buildSessionRow(
+  input: LoadManagerInput,
+  started: StartedSession,
+  odds: WorkspaceRow["odds"],
+  activeOdd: string | null,
+  isBoundWorkspace: boolean,
+  rowIsCurrent: boolean,
+  live: ReadonlyMap<string, AgentStatusEntry>,
+): SessionRow {
+  const { session, facts } = started;
+  return {
+    id: session.id,
+    name: session.name ?? facts?.title ?? "(unnamed conversation)",
+    ...liveFacts(live, session.id),
+    lastActivityAt: facts?.lastActivityAt ?? session.lastActivityAt,
+    odd: sessionOddView({
+      sessionId: session.id,
+      currentSessionId: input.sessionId,
+      isBoundWorkspace,
+      activeOdd,
+      odds,
+    }),
+    isCurrent: session.id === input.sessionId && rowIsCurrent,
+  };
+}
+
+/**
+ * The ODD names a session's own transcript attributes it to (successful write/edit touches,
+ * persisted odd-touch entries, subagent Spec/files_changed lines), read fail-open: an
+ * unreadable or malformed session file attributes nothing. Cached per load.
+ */
+function historyOddNames(
+  session: SessionRecord,
+  cache: Map<string, Promise<ReadonlySet<string>>>,
+): Promise<ReadonlySet<string>> {
+  let pending = cache.get(session.id);
+  if (pending === undefined) {
+    pending = (async (): Promise<ReadonlySet<string>> => {
+      if (session.file === null) return new Set();
+      try {
+        const text = await readFile(session.file, "utf8");
+        const entries: unknown[] = [];
+        for (const line of text.split("\n")) {
+          if (line.trim() === "") continue;
+          try {
+            entries.push(JSON.parse(line));
+          } catch {
+            // One malformed line costs only itself.
+          }
+        }
+        return associatedFromHistory(entries) as ReadonlySet<string>;
+      } catch {
+        return new Set();
+      }
+    })();
+    cache.set(session.id, pending);
+  }
+  return pending;
+}
+
+/**
+ * One managed root worktree expands into one row PER ODD document (S2): the union of its
+ * registered ODD paths and the documents scanned on disk. A worktree with no ODD document
+ * keeps a single row with `oddPath: null`. Rows are derived from ODD documents, never from
+ * sessions (S5 inverted): a row with zero attributed sessions is NOT listed at all, so
+ * deleting a worktree/ODD's last session removes its row (the registry record stays).
+ * The primary checkout and unmanaged worktrees are not managed rows and keep today's listing.
+ */
+async function loadWorkspaceRows(
   input: LoadManagerInput,
   registry: Registry,
   workspace: WorkspaceRecord,
@@ -416,40 +492,95 @@ async function loadWorkspace(
   live: ReadonlyMap<string, AgentStatusEntry>,
   liveEntries: readonly AgentStatusEntry[],
   baseRef: string | null,
-): Promise<WorkspaceRow> {
+  historyCache: Map<string, Promise<ReadonlySet<string>>>,
+): Promise<WorkspaceRow[]> {
   const closed = workspace.closed === true;
   const status = closed ? "active" : workspaceStatus(workspace);
-  const odds = await loadOddRows(workspace, { repositoryPath: repository.primaryPath });
-  const sessions = await loadSessions(
-    input,
-    registry,
-    workspace,
-    input.currentWorkspaceId === workspace.id,
-    odds,
-    live,
-  );
-  // Only the workspace this session is bound to is current; association history in older
-  // workspaces never paints them blue too.
-  const isCurrent = workspace.id === input.currentWorkspaceId;
-  const tags = await workspaceTags(workspace, { repositoryPath: repository.primaryPath });
+  const workspaceCurrent = workspace.id === input.currentWorkspaceId;
+  const oddPaths = workspaceOddDocumentPaths(workspace);
+
+  // Started candidate sessions of the workspace, read once for every row it expands into.
+  const seen = new Set<string>();
+  for (const association of registry.associations.listForWorkspace(workspace.id)) {
+    seen.add(association.sessionId);
+  }
+  const candidates: SessionRecord[] = [];
+  for (const sessionId of seen) {
+    const session = registry.sessions.get(sessionId);
+    if (session !== null) candidates.push(session);
+  }
+  // The session this panel runs in is physically in the current workspace even before an
+  // association row lands for it (the binding fallback), so it counts as a candidate there.
+  if (workspaceCurrent && !seen.has(input.sessionId)) {
+    const current = registry.sessions.get(input.sessionId);
+    if (current !== null) candidates.push(current);
+  }
+  const startedSessions: StartedSession[] = [];
+  for (const entry of await sessionFactsFor(candidates)) {
+    if (isStartedSession(entry.session, entry.facts)) startedSessions.push(entry);
+  }
+
+  // Recorded session<->ODD touches for this workspace, keyed by session.
+  const recordedBySession = new Map<string, Set<string>>();
+  for (const touch of registry.sessionOdds.listForWorkspace(workspace.id)) {
+    const paths = recordedBySession.get(touch.sessionId) ?? new Set<string>();
+    paths.add(touch.oddPath);
+    recordedBySession.set(touch.sessionId, paths);
+  }
+  const oddPathSet = new Set(oddPaths);
+  const stemOf = (path: string): string => basename(path).replace(/\.md$/i, "");
+  const pathByStem = new Map(oddPaths.map((path) => [stemOf(path), path]));
+
+  // Attribute each started session to the ODD document(s) it worked on: recorded touches
+  // first, then the transcript history backfill for pre-existing sessions with no touches
+  // yet, then the sole-ODD/current fallbacks so a single-document worktree (and the live
+  // current session on its active ODD) keeps its sessions listed.
+  const attribution = new Map<string, ReadonlySet<string>>();
+  for (const { session } of startedSessions) {
+    let attributed: ReadonlySet<string> | null = null;
+    const recorded = recordedBySession.get(session.id);
+    if (recorded !== undefined && recorded.size > 0) {
+      const known = new Set([...recorded].filter((path) => oddPathSet.has(path)));
+      if (known.size > 0) attributed = known;
+    }
+    if (attributed === null && oddPaths.length > 1) {
+      const names = await historyOddNames(session, historyCache);
+      const known = new Set<string>();
+      for (const name of names) {
+        const path = pathByStem.get(name);
+        if (path !== undefined) known.add(path);
+      }
+      if (known.size > 0) attributed = known;
+    }
+    if (attributed === null && oddPaths.length === 1) attributed = new Set(oddPaths);
+    if (
+      attributed === null &&
+      session.id === input.sessionId &&
+      workspaceCurrent &&
+      workspace.activeOdd !== null &&
+      oddPathSet.has(workspace.activeOdd)
+    ) {
+      attributed = new Set([workspace.activeOdd]);
+    }
+    attribution.set(session.id, attributed ?? new Set());
+  }
+
   const gitFacts = await readGitFacts(input, workspace, baseRef);
-  const dirty = gitFacts.dirty;
   const lease = readLeaseRecord(registry, workspace);
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
-  const open =
-    aliveEntriesAt(liveEntries, workspace.path).length > 0 ||
-    sessions.some((session) => session.open === true && !session.isCurrent);
+  const directoryExists = existsSync(workspace.path);
+  const closeTag = closed || !directoryExists;
+  const aliveHere = aliveEntriesAt(liveEntries, workspace.path).length > 0;
 
-  return {
+  const baseRow = (sessions: SessionRow[], rowIsCurrent: boolean): WorkspaceRow => ({
     id: workspace.id,
+    workspaceId: workspace.id,
     displayName: workspace.displayName,
     repositoryId: repository.id,
-    oddTitle: await oddTitle(workspace, repository.primaryPath),
     delegationCount: delegationCount(registry, workspace),
     closed,
-    tags,
     agentState,
-    open,
+    open: aliveHere || sessions.some((session) => session.open === true && !session.isCurrent),
     leaseOwnerSessionId: lease?.ownerSessionId ?? null,
     takeoverIdle:
       lease !== null && lease.ownerSessionId !== input.sessionId && agentState === "idle",
@@ -457,19 +588,98 @@ async function loadWorkspace(
     provenance: workspace.provenance,
     branch: workspace.branch,
     path: workspace.path,
-    directoryExists: existsSync(workspace.path),
-    dirty,
+    directoryExists,
+    dirty: gitFacts.dirty,
     ...(gitFacts.changes === undefined ? {} : { changes: gitFacts.changes }),
-    // A lease this session holds itself is not a fact worth a row; only a foreign one changes
-    // what the user can do here (the takeover, and why a write is refused).
     lease: lease !== null && lease.ownerSessionId !== input.sessionId ? "another session" : null,
     lastActivityAt: sessions[0]?.lastActivityAt ?? workspace.lastActivityAt,
     sessionCount: sessions.length,
     pendingMove: workspace.pendingMove?.toPath ?? null,
-    odds,
+    odds: [],
     sessions,
-    isCurrent,
-  };
+    isCurrent: rowIsCurrent,
+  });
+
+  // No ODD document: today's single row, hidden while it has zero sessions (S5).
+  if (oddPaths.length === 0) {
+    const sessions = startedSessions
+      .map((started) =>
+        buildSessionRow(
+          input,
+          started,
+          [],
+          workspace.activeOdd,
+          workspaceCurrent,
+          workspaceCurrent,
+          live,
+        ),
+      )
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    if (sessions.length === 0) return [];
+    const tags = await workspaceTags(workspace, { repositoryPath: repository.primaryPath });
+    return [
+      { ...baseRow(sessions, workspaceCurrent), oddPath: null, oddTitle: null, odds: [], tags },
+    ];
+  }
+
+  const infos = await Promise.all(
+    oddPaths.map((path) =>
+      loadOddDocInfo(workspace, path, { repositoryPath: repository.primaryPath }),
+    ),
+  );
+  const titleCounts = new Map<string, number>();
+  for (const info of infos) {
+    if (info.title !== null) titleCounts.set(info.title, (titleCounts.get(info.title) ?? 0) + 1);
+  }
+
+  const expanded: Array<{ row: WorkspaceRow; rank: number }> = [];
+  for (const [index, oddPath] of oddPaths.entries()) {
+    const info = infos[index];
+    if (info === undefined) continue;
+    const rowSessions = startedSessions
+      .filter((started) => attribution.get(started.session.id)?.has(oddPath) === true)
+      .map((started) =>
+        buildSessionRow(
+          input,
+          started,
+          [info.row],
+          oddPath,
+          workspaceCurrent,
+          // Row-level current is decided below; session current follows the row.
+          false,
+          live,
+        ),
+      )
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    // S5 (inverted): an ODD row with zero attributed sessions is not listed.
+    if (rowSessions.length === 0) continue;
+    const containsCurrent = rowSessions.some((session) => session.id === input.sessionId);
+    const isCurrent = workspaceCurrent && (containsCurrent || oddPath === workspace.activeOdd);
+    for (const session of rowSessions) {
+      if (session.id === input.sessionId) session.isCurrent = isCurrent;
+    }
+    const label =
+      info.title === null
+        ? undefined
+        : (titleCounts.get(info.title) ?? 0) > 1
+          ? `${info.title} (${stemOf(oddPath)})`
+          : info.title;
+    expanded.push({
+      rank: containsCurrent ? 0 : isCurrent ? 1 : 2,
+      row: {
+        ...baseRow(rowSessions, isCurrent),
+        id: `${workspace.id}#${oddPath}`,
+        oddPath,
+        ...(label === undefined ? {} : { label }),
+        oddTitle: info.title,
+        odds: [info.row],
+        tags: tagState(closeTag, info.finished),
+      },
+    });
+  }
+  // The current ODD row leads its workspace group; the rest keep discovery order.
+  expanded.sort((a, b) => a.rank - b.rank);
+  return expanded.map((entry) => entry.row);
 }
 
 function projectName(primaryPath: string): string {
@@ -503,27 +713,6 @@ function delegationCount(registry: Registry, workspace: WorkspaceRecord): number
   return isolatedChildren(registry, workspace).length;
 }
 
-/**
- * The ODD title the row is labelled with: the first `# Title` of the primary ODD document,
- * falling back to the ODD path's file stem when the document cannot be read or has no title.
- * Workspaces without an ODD keep today's label (null here).
- */
-async function oddTitle(
-  workspace: WorkspaceRecord,
-  repositoryPath: string,
-): Promise<string | null> {
-  const [oddPath] = workspaceOddPaths(workspace);
-  if (oddPath === undefined) return null;
-  try {
-    const parsed = await readWorkspaceOdd(workspace, { repositoryPath });
-    if (parsed !== null && parsed.title !== "") return parsed.title;
-  } catch {
-    // Fall through to the stem.
-  }
-  const stem = basename(oddPath).replace(/\.md$/i, "");
-  return stem === "" ? null : stem;
-}
-
 function liveFacts(
   live: ReadonlyMap<string, AgentStatusEntry>,
   sessionId: string,
@@ -536,10 +725,6 @@ function liveFacts(
   };
 }
 
-/**
- * The conversations that are running or open come first (the blue current one and the orange ones
- * with a live Pi), then the rest by most recent activity.
- */
 function sortSessions(sessions: SessionRow[]): void {
   const active = (row: SessionRow): number => (row.isCurrent || row.open === true ? 1 : 0);
   sessions.sort((a, b) => active(b) - active(a) || b.lastActivityAt - a.lastActivityAt);
@@ -558,45 +743,6 @@ async function sessionFactsFor(
 
 function isStartedSession(session: SessionRecord, facts: SessionFileFacts | null): boolean {
   return session.name !== null || session.meaningful === true || (facts?.started ?? false);
-}
-
-async function loadSessions(
-  input: LoadManagerInput,
-  registry: Registry,
-  workspace: WorkspaceRecord,
-  isCurrent: boolean,
-  odds: WorkspaceRow["odds"],
-  live: ReadonlyMap<string, AgentStatusEntry>,
-): Promise<SessionRow[]> {
-  const seen = new Set<string>();
-  for (const association of registry.associations.listForWorkspace(workspace.id)) {
-    // Association history is append-only; the last entry per session is the current one.
-    seen.add(association.sessionId);
-  }
-  const candidates: SessionRecord[] = [];
-  for (const sessionId of seen) {
-    const session = registry.sessions.get(sessionId);
-    if (session !== null) candidates.push(session);
-  }
-  const rows: SessionRow[] = [];
-  for (const { session, facts } of await sessionFactsFor(candidates)) {
-    if (!isStartedSession(session, facts)) continue;
-    rows.push({
-      id: session.id,
-      name: session.name ?? facts?.title ?? "(unnamed conversation)",
-      ...liveFacts(live, session.id),
-      lastActivityAt: facts?.lastActivityAt ?? session.lastActivityAt,
-      odd: sessionOddView({
-        sessionId: session.id,
-        currentSessionId: input.sessionId,
-        isBoundWorkspace: isCurrent,
-        activeOdd: workspace.activeOdd,
-        odds,
-      }),
-      isCurrent: session.id === input.sessionId && isCurrent,
-    });
-  }
-  return rows.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
 
 async function readGitFacts(

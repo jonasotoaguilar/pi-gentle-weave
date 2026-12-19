@@ -71,6 +71,16 @@ function makeWorkspace(opts: WsOpts) {
   return registry.workspaces.get(created.id) ?? created;
 }
 
+/** Give a workspace a started associated session so its row is listed (S5). */
+function associateNamedSession(workspaceId: string, sessionId: string) {
+  registry.sessions.upsert({ id: sessionId, repositoryId, name: `chat ${sessionId}` });
+  registry.associations.append({
+    sessionId,
+    workspaceId,
+    cwd: join(stateDir, "worktrees"),
+  });
+}
+
 async function load(
   agentStatus?: Map<
     string,
@@ -102,16 +112,23 @@ describe("panel loader ODD rows", () => {
       oddPath: "odd/tasks/panel-fix.md",
       oddContent: ODD_MD,
     });
+    associateNamedSession(root.id, "s-panel-fix");
     const data = await load();
     // The managed row plus the project's own checkout, which is always one row.
     expect(data.workspaces).toHaveLength(2);
-    expect(data.workspaces[0]?.id).toBe(root.id);
+    expect(data.workspaces[0]?.workspaceId).toBe(root.id);
+    expect(data.workspaces[0]?.oddPath).toBe("odd/tasks/panel-fix.md");
     expect(data.workspaces[0]?.oddTitle).toBe("Panel rows for ODDs");
     expect(data.workspaces[0]?.displayName).toBe("panel-fix");
   });
 
   it("falls back to the ODD file stem when the title cannot be read", async () => {
-    makeWorkspace({ name: "stem-ws", oddPath: "odd/tasks/some-feature.md", oddContent: null });
+    const stem = makeWorkspace({
+      name: "stem-ws",
+      oddPath: "odd/tasks/some-feature.md",
+      oddContent: null,
+    });
+    associateNamedSession(stem.id, "s-stem");
     const data = await load();
     expect(data.workspaces[0]?.oddTitle).toBe("some-feature");
   });
@@ -134,6 +151,7 @@ describe("panel loader ODD rows", () => {
       provenance: "delegated",
       parentWorkspaceId: root.id,
     });
+    associateNamedSession(root.id, "s-panel-fix-2");
     const data = await load();
     // The project's own checkout is a row too; the delegated children are not.
     expect(data.workspaces.map((w) => w.displayName)).toEqual(["panel-fix", "primary checkout"]);
@@ -142,7 +160,8 @@ describe("panel loader ODD rows", () => {
   });
 
   it("keeps an adopted workspace without an ODD as its own row with today's label data", async () => {
-    makeWorkspace({ name: "hand-made", provenance: "adopted" });
+    const handMade = makeWorkspace({ name: "hand-made", provenance: "adopted" });
+    associateNamedSession(handMade.id, "s-hand-made");
     const data = await load();
     expect(data.workspaces).toHaveLength(2);
     expect(data.workspaces[0]?.displayName).toBe("hand-made");
@@ -153,6 +172,8 @@ describe("panel loader ODD rows", () => {
   it("drives the row agent state from agent-status by cwd realpath, idle when absent", async () => {
     const busy = makeWorkspace({ name: "busy-ws" });
     const quiet = makeWorkspace({ name: "quiet-ws" });
+    associateNamedSession(busy.id, "s-busy");
+    associateNamedSession(quiet.id, "s-quiet");
     const entry = {
       state: "working" as const,
       pid: 123,
@@ -162,7 +183,7 @@ describe("panel loader ODD rows", () => {
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(busy.path), entry]]));
-    const byId = new Map(data.workspaces.map((w) => [w.id, w]));
+    const byId = new Map(data.workspaces.map((w) => [w.workspaceId ?? w.id, w]));
     expect(byId.get(busy.id)?.agentState).toBe("working");
     expect(byId.get(quiet.id)?.agentState).toBe("idle");
   });
@@ -179,6 +200,7 @@ describe("panel loader ODD rows", () => {
       provenance: "delegated",
       parentWorkspaceId: root.id,
     });
+    associateNamedSession(root.id, "s-counted");
     // Archived children and verify children (verify is not isolated) are not counted.
     const archived = makeWorkspace({
       name: "panel-fix-worker-old",
@@ -194,12 +216,13 @@ describe("panel loader ODD rows", () => {
       parentWorkspaceId: root.id,
     });
     const data = await load(new Map());
-    const row = data.workspaces.find((w) => w.id === root.id);
+    const row = data.workspaces.find((w) => w.workspaceId === root.id);
     expect(row?.delegationCount).toBe(1);
   });
 
   it("marks a row whose lease holder reports idle as takeover-eligible", async () => {
     const root = makeWorkspace({ name: "held-ws" });
+    associateNamedSession(root.id, "s-held");
     acquireLease(
       root.id,
       {
@@ -218,7 +241,7 @@ describe("panel loader ODD rows", () => {
       updatedAt: NOW,
     };
     const data = await load(new Map([[realpathSync(root.path), entry]]));
-    const row = data.workspaces.find((w) => w.id === root.id);
+    const row = data.workspaces.find((w) => w.workspaceId === root.id);
     // A foreign holder is a fact; the row keeps the sentence short and the id out of the detail.
     expect(row?.lease).toBe("another session");
     expect(row?.leaseOwnerSessionId).toBe("other-session");
@@ -370,7 +393,7 @@ describe("panel loader session activity and started rows", () => {
     expect(row?.lastActivityAt).toBe(Date.parse("2024-12-04T09:00:00.000Z"));
   });
 
-  it("falls back to the workspace activity when no started sessions remain", async () => {
+  it("hides the workspace row when no started sessions remain (S5)", async () => {
     const workspace = makeWorkspace({ name: "empty-activity-ws" });
     const workspaceTime = 1_600_000_000_000;
     registry.workspaces.touch(workspace.id, workspaceTime);
@@ -383,9 +406,7 @@ describe("panel loader session activity and started rows", () => {
     });
 
     const data = await load();
-    const row = data.workspaces.find((workspaceRow) => workspaceRow.id === workspace.id);
-    expect(row?.sessions).toEqual([]);
-    expect(row?.sessionCount).toBe(0);
-    expect(row?.lastActivityAt).toBe(workspaceTime);
+    const row = data.workspaces.find((workspaceRow) => workspaceRow.workspaceId === workspace.id);
+    expect(row).toBeUndefined();
   });
 });

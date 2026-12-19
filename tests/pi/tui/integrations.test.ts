@@ -108,12 +108,16 @@ describe("candidates are a sublist of their workspace detail", () => {
 
     view.input("\t");
     const focused = view.render();
-    expect(focused).toContain("[⇄] altern candidates");
+    expect(focused).toContain("[⇄] altern");
+    expect(focused).not.toContain("altern candidates");
+    expect(focused.indexOf("[⇄] altern")).toBeLessThan(focused.indexOf("[↑↓]"));
     expect(focused).toContain("first conversation");
 
     view.input("\t");
     const candidates = view.render();
-    expect(candidates).toContain("[⇄] altern sessions");
+    expect(candidates).toContain("[⇄] altern");
+    expect(candidates).not.toContain("altern sessions");
+    expect(candidates.indexOf("[⇄] altern")).toBeLessThan(candidates.indexOf("[↑↓]"));
     expect(candidates).toContain("candidate 99da");
     expect(candidates).not.toContain("first conversation");
 

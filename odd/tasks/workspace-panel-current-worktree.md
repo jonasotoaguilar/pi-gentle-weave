@@ -1,0 +1,22 @@
+# Workspaces panel shows the worktrees being worked on now, in progress with the live session
+
+Feature: `workspace-panel-current-worktree`. Branch `skills-panel-ux-pass` (delivered alongside the skills/workspace UX pass), base `main` (`0ec42ee`).
+
+## Specs
+
+- **S1** — The Workspaces panel lists the worktree(s) currently being worked on — including an ODD worktree created during the live session — tagged `in progress` (the renamed active tag), and shows the current session as open/running bound to it, instead of only listing the primary checkout. User: "[Image#12] [Image#13] igual ver como los obtiene y acutlaiza workspace, porqeu aqui mira no me sale normalmente, y es el que estas trabajand ahora, o los que estas trabajando ahora, deberia estar \"in progress\" y salirme altiro ahi con la sesion abierta/running qu es es esta"
+- **S2** — Workspace data acquisition/refresh obtains newly created ODD worktrees and live session associations so they appear immediately (on panel open and/or while open), without requiring a restart or manual reload, using the same registry/session-association source the ODD worktree route writes. User: "igual ver como los obtiene y acutlaiza workspace".
+
+## Tasks
+
+| ID | Task | Specs | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | Map how the ODD write route creates/registers the worktree and associates the session, how the `/workspace` loader reads workspaces/sessions/open state, and why the live ODD worktree (`skills-panel-ux-pass-6572`) is missing from the panel | S1, S2 | explorer | evidence in Log |
+| T2 | Fix acquisition/refresh so live in-progress worktrees and the running session appear; tests | S1, S2 | worker | this branch |
+
+## Log
+
+- **L1** (user): "[Image#12] [Image#13] igual ver como los obtiene y acutlaiza workspace, porqeu aqui mira no me sale normalmente, y es el que estas trabajand ahora, o los que estas trabajando ahora, deberia estar \"in progress\" y salirme altiro ahi con la sesion abierta/running qu es es esta"
+- **L2** (context): Image#13 shows the panel while this session works in ODD worktree `skills-panel-ux-pass-6572` (branch `skills-panel-ux-pass`, created/registered mid-session by the ODD write route), yet the panel only lists `primary checkout` (53 sessions) under `pi-workspaces · 1 active`. The running TUI still uses the main-checkout extension code (our branch changes are not loaded in that live session), so the missing worktree is a data-acquisition/refresh issue, not the tag rename.
+- **L3** (explorer evidence map): registration and session association already happen mid-session: `lib/odd-route.ts:376,393,464` createAndRedirect → `lib/lifecycle/odd-workspace.ts:191-241` creates intent/markCreated/setOdd(primaryOdd+activeOdd), and `lib/odd-route.ts:259-312` `recordSessionWorkspace` appends `session_workspaces` association (comment `:255`: a handled write never moves the session). The gap is stale binding: `state.binding` is classified once at bootstrap (`lib/bootstrap.ts:213-226`), and the panel derives `currentWorkspaceId` from `state.binding` (`lib/manager.ts:74-78`), so the managed worktree row has `isCurrent:false` and the primary row `isCurrent:true` (`lib/tui/loader.ts:189-251,433,471`); the primary's live row comes from agent-status by cwd while the managed row would be live by sessionId (`loader.ts:397,440-441,527,559-583`). Real registry data confirms the association (`01a28ba5… → 6572eb44…` cwd worktree, journal `workspace_create completed`) and agent-status `state:working` with cwd primary. Loader reloads fresh on panel open (`lib/manager.ts:74-78`, `lib/tui/component.ts:273-274`). Also the false `finished` classification (see `odd-finished-detector-and-listing.md`) hid the row under the in-progress filter. Smallest fix: derive `currentWorkspaceId` at panel open from the registry session association (`currentWorkspaceForSession(sessionId)`) in `lib/manager.ts` and the `lib/tui/actions.ts` load closure so the live managed worktree is current/blue/focused with this session open/running.
+- **L4** (per-ODD row model): the per-ODD Workspaces row design and session↔ODD association map lives in `odd/tasks/odd-finished-detector-and-listing.md` Log L6. The current-workspace derivation part (registry `currentWorkspaceForSession(sessionId)` at panel open in `lib/manager.ts:74-78` and the `lib/tui/actions.ts` load closure) is delivered with T2 alongside the per-ODD rows: row-level `isCurrent` = workspace-current AND (current session attributed to that ODD OR oddPath === activeOdd).

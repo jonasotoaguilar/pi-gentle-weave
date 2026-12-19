@@ -203,15 +203,21 @@ Known limits:
 ## The `/workspace` panel
 
 > **Historical panel design note:** this section described an earlier lifecycle-tab panel. Current
-> behavior (single project/all-projects workspace list, tag summary and `F` filter, `Sessions │
+> behavior (the panel is titled `ODD Workspaces` — the command stays `/workspace` — and lists one
+> row per ODD document of a worktree rather than one row per worktree; a row with zero attributed
+> sessions is not listed, so deleting an ODD/worktree's last session removes its row while its
+> registry record stays; single project/all-projects workspace list, `in progress`/`finished` tag summary
+> and an `F` filter defaulting to `all` and cycling `all → in progress → finished` — a closed
+> worktree carries no tag of its own; its detail shows the warning line `close worktree path
+> removed (enter to restores)` below `path`, with restore on `enter` — `Sessions │
 candidates` tabs, `Enter` opening `/files`, compact notices/confirms under the header, live-session guards,
 > `/odd` and `/files` panels) is documented in
 > [features/workspace-panels/README.md](features/workspace-panels/README.md). The historical
 description below is kept for design context only.
 
 One bordered overlay, drawn the way the other Gentle panels are and sized to its content. The
-frame title carries the panel name and, muted, the project and where the session is
-(`Workspaces · pi-workspaces · odd-first`), so no header line repeats it. Inside, a tab strip, a
+frame title carries the panel name (`ODD Workspaces` in the current panel; the historical
+`Workspaces · pi-workspaces · odd-first` below), so no header line repeats it. Inside, a tab strip, a
 workspace list on the left and the focused workspace on the right as aligned `label  value` facts,
 then its conversations.
 
@@ -317,7 +323,8 @@ Modules: `lib/skills/skill-triggers.ts`, `lib/skills/skill-registry.ts`, the `/s
 `extensions/pi-workspaces.ts`. The `/skills` command opens as a bottom section in Pi's input slot
 (`ctx.ui.custom(factory)` with no options, framed with theme roles like `/image-generation`), lists
 the available entries of both scope registries with their scope badge, opens a read-only detail
-(path, effective status, configured hooks) and toggles `g` (global `enabled`), `p` (project
+(path, effective status, hooks totals; `enter` there opens a separate scrollable hooks view
+listing the configured rules) and toggles `g` (global `enabled`), `p` (project
 override in `<cwd>/.pi/skills/skills.json`, winning for that cwd) or `h` (`hooks.enabled`); the
 registries are refreshed from the last host-loaded skill list before opening and `available` is
 never editable from the panel.

@@ -51,6 +51,22 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     });
     await writeFileAt(workspace.path, ODD_PATH, oddMarkdown(statuses));
     await commitAll(workspace.path, "record ODD");
+    // A started associated session so the row is listed (S5).
+    fixture.registry.sessions.upsert({
+      id: `s-${name}`,
+      repositoryId: repoId(),
+      name: `chat ${name}`,
+    });
+    fixture.registry.associations.append({
+      sessionId: `s-${name}`,
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+    fixture.registry.sessionOdds.record({
+      sessionId: `s-${name}`,
+      workspaceId: workspace.id,
+      oddPath: ODD_PATH,
+    });
     return fixture.registry.workspaces.get(workspace.id) ?? workspace;
   }
 
@@ -84,7 +100,7 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     });
 
     const data = await load();
-    const byId = new Map(data.workspaces.map((row) => [row.id, row]));
+    const byId = new Map(data.workspaces.map((row) => [row.workspaceId ?? row.id, row]));
     expect(byId.get(active.id)?.tags).toMatchObject({
       active: true,
       finished: false,
@@ -126,11 +142,11 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     expect(existsSync(workspace.path)).toBe(false);
 
     const data = await load();
-    const closed = data.workspaces.find((row) => row.id === workspace.id);
+    const closed = data.workspaces.find((row) => row.workspaceId === workspace.id);
     expect(closed?.oddTitle).toBe("Feature");
     expect(closed?.odds[0]?.path).toBe(ODD_PATH);
     expect(closed?.odds[0]?.progress).toBe("1/2 tasks");
-    expect(closed?.sessions.map((session) => session.id)).toEqual(["session-closed"]);
+    expect(closed?.sessions.map((session) => session.id)).toContain("session-closed");
     const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
     expect(primary?.sessions.map((session) => session.id)).not.toContain("session-closed");
   });
@@ -218,7 +234,7 @@ describe("panel loader live markers", () => {
       probeGit: false,
       configHome: join(stateDir, "no-agent-status"),
     });
-    const byId = new Map(data.workspaces.map((row) => [row.id, row]));
+    const byId = new Map(data.workspaces.map((row) => [row.workspaceId ?? row.id, row]));
     expect(byId.get(first.id)?.isCurrent).toBe(true);
     expect(byId.get(second.id)?.isCurrent).toBe(false);
     expect(byId.get(first.id)?.sessions[0]?.isCurrent).toBe(true);
@@ -245,7 +261,7 @@ describe("panel loader live markers", () => {
       probeGit: false,
       configHome: join(stateDir, "no-agent-status"),
     });
-    const oldRow = data.workspaces.find((row) => row.id === old.id);
+    const oldRow = data.workspaces.find((row) => row.workspaceId === old.id);
     const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
     expect(oldRow?.isCurrent).toBe(false);
     expect(oldRow?.sessions[0]?.isCurrent).toBe(false);
@@ -289,7 +305,7 @@ describe("panel loader live markers", () => {
       probeGit: false,
       agentStatus: status,
     });
-    const byId = new Map(data.workspaces.map((row) => [row.id, row]));
+    const byId = new Map(data.workspaces.map((row) => [row.workspaceId ?? row.id, row]));
     expect(byId.get(first.id)?.open).toBe(true);
     expect(byId.get(second.id)?.open).toBe(true);
     expect(byId.get(first.id)?.sessions[0]?.open).toBe(true);

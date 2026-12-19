@@ -57,7 +57,14 @@ export interface SessionRow {
 }
 
 export interface WorkspaceRow {
+  /** Row-unique id: the registry workspace id, suffixed with `#<oddPath>` on per-ODD rows. */
   id: string;
+  /** Real registry workspace id this row belongs to; worktree-targeting actions use it, never `id`. */
+  workspaceId?: string;
+  /** The single ODD document this row presents, or null for a no-ODD/primary row. */
+  oddPath?: string | null;
+  /** Per-document rail label for an ODD row (document title, disambiguated); falls back to displayName. */
+  label?: string;
   displayName: string;
   /**
    * The project's own checkout, drawn as a row so its conversations stay reachable. It is not a

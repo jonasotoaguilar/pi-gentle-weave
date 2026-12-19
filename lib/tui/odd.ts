@@ -8,16 +8,59 @@
  * past conversation: without a recorded end-of-session snapshot they show unknown.
  */
 
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { runGit } from "../git/runner.ts";
-import { oddTaskCounterForContent, UNKNOWN_ODD_TASK_COUNTER } from "../odd/index.ts";
+import {
+  oddTaskCounterForContent,
+  parseOddTaskFile,
+  progressAllTasksDone,
+  UNKNOWN_ODD_TASK_COUNTER,
+} from "../odd/index.ts";
+import { listOddDocsLocal } from "../odd-panel/odd-docs.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import type { OddRow, SessionOddView } from "./types.ts";
 
 export type OddFileReader = (path: string) => Promise<string>;
 
 export const UNKNOWN_ODD = UNKNOWN_ODD_TASK_COUNTER;
+
+/**
+ * Every ODD document path of a worktree: the registered paths (active/primary/associated)
+ * unioned with the documents scanned on disk under `odd/tasks/*.md` for a readable live
+ * worktree. Closed/missing/archived worktrees fall back to the registered paths only (their
+ * documents live on the kept branch). Scanned paths are sorted so the union is deterministic.
+ */
+export function workspaceOddDocumentPaths(
+  workspace: WorkspaceRecord,
+  scan: (root: string) => readonly { file: string }[] = (root) => {
+    const listing = listOddDocsLocal(root) as {
+      ok: boolean;
+      docs: readonly { file: string }[];
+    };
+    return listing.ok ? listing.docs : [];
+  },
+): string[] {
+  const paths = workspaceOddPaths(workspace);
+  const readable =
+    workspace.closed !== true &&
+    workspace.lifecycle !== "archived" &&
+    workspace.lifecycle !== "missing" &&
+    existsSync(workspace.path);
+  if (!readable) return paths;
+  let scanned: readonly { file: string }[] = [];
+  try {
+    scanned = scan(workspace.path);
+  } catch {
+    return paths;
+  }
+  const onDisk = scanned
+    .map((doc) => `odd/tasks/${doc.file}`)
+    .filter((path) => !paths.includes(path))
+    .sort();
+  return [...paths, ...onDisk];
+}
 
 /** Repository-relative ODD paths of a workspace: active first, then primary, then associated. */
 export function workspaceOddPaths(workspace: WorkspaceRecord): string[] {
@@ -110,6 +153,64 @@ export async function loadOddRows(
     });
   }
   return rows;
+}
+
+/** One document's row facts, read once: counter row, finished verdict and display title. */
+export interface OddDocInfo {
+  row: OddRow;
+  finished: boolean;
+  title: string | null;
+}
+
+/**
+ * Load the facts of ONE ODD document of a workspace. `finished` is true only when this
+ * document's own task table parses with every task done; an unreadable/unparsable document
+ * is never finished (S1/S3). The title is the document's first `# Title`, falling back to
+ * the file stem.
+ */
+export async function loadOddDocInfo(
+  workspace: WorkspaceRecord,
+  oddPath: string,
+  options: LoadOddRowsOptions = {},
+): Promise<OddDocInfo> {
+  const source =
+    workspace.lifecycle === "archived" ||
+    workspace.lifecycle === "missing" ||
+    workspace.closed === true
+      ? "historical_snapshot"
+      : "current";
+  const content = await readOddContent(workspace, oddPath, options);
+  if (content === null) {
+    const stem = basename(oddPath).replace(/\.md$/i, "");
+    return {
+      row: { path: oddPath, progress: UNKNOWN_ODD, source: "unknown" },
+      finished: false,
+      title: stem === "" ? null : stem,
+    };
+  }
+  const progress = oddTaskCounterForContent(content);
+  let finished = false;
+  let title: string | null = null;
+  try {
+    const parsed = parseOddTaskFile(content, oddPath);
+    finished = progressAllTasksDone(parsed.progress);
+    title = parsed.title !== "" ? parsed.title : null;
+  } catch {
+    // Unparsable: counter already reports unknown; finished stays false.
+  }
+  if (title === null) {
+    const stem = basename(oddPath).replace(/\.md$/i, "");
+    title = stem === "" ? null : stem;
+  }
+  return {
+    row: {
+      path: oddPath,
+      progress: progressLabel(progress),
+      source: progress === UNKNOWN_ODD ? "unknown" : source,
+    },
+    finished,
+    title,
+  };
 }
 
 export interface SessionOddInput {

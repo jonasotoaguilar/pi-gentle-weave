@@ -34,6 +34,7 @@ import {
   scrollOffset,
   selectedEntry,
   sessionWindow,
+  targetWorkspaceId,
   visibleEntries,
   workspaceLabel,
   workspaceSessionBusy,
@@ -140,7 +141,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     if (workspace === null) return [];
     return data.integrations.filter((integration) =>
       integration.parentWorkspaceId !== undefined
-        ? integration.parentWorkspaceId === workspace.id
+        ? integration.parentWorkspaceId === targetWorkspaceId(workspace)
         : integration.workspaceName === workspace.displayName,
     );
   };
@@ -476,7 +477,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         );
         return;
       }
-      startConfirm(`Restore workspace ${workspaceLabel(workspace)}?`, () => restore(workspace.id));
+      startConfirm(`Restore workspace ${workspaceLabel(workspace)}?`, () =>
+        restore(targetWorkspaceId(workspace)),
+      );
       return;
     }
     openFilesAction(workspace);
@@ -504,7 +507,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       );
       return;
     }
-    const target = workspace.unmanaged === true ? workspace.id : workspace.id;
+    const target = workspace.unmanaged === true ? workspace.id : targetWorkspaceId(workspace);
     const epoch = ++dialogEpoch;
     void track(async () => {
       let preview: ActionResult & { token?: unknown };
@@ -582,8 +585,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
 
   function openOddAction(workspace: ManagerEntry & { kind: "managed" }): void {
     const { workspace: row } = workspace;
-    const odd = row.odds[0];
-    if (odd === undefined) {
+    // The focused row's own ODD document, never another ODD of the same worktree.
+    const oddPath = row.oddPath ?? row.odds[0]?.path;
+    if (oddPath === undefined || oddPath === null) {
       say(false, "this workspace has no associated ODD; nothing to open.");
       return;
     }
@@ -595,7 +599,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     void track(async () => {
       let result: ActionResult;
       try {
-        result = await open(odd.path, row);
+        result = await open(oddPath, row);
       } catch (error) {
         result = { ok: false, message: `pi-workspaces: ${errorMessage(error)}` };
       }

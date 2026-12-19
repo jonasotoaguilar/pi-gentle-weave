@@ -39,9 +39,12 @@ describe("/workspace manager key bindings", () => {
     view.input("\u001b[D");
     expect(view.state().pane).toBe("workspaces");
 
-    // The legend names the single focus glyph; the column arrows stay hidden accelerators.
+    // The legend names the single focus glyph, plainly `altern` and first; the column
+    // arrows stay hidden accelerators.
     const rendered = view.render();
-    expect(rendered).toContain("[⇄] altern focus");
+    expect(rendered).toContain("[⇄] altern");
+    expect(rendered).not.toContain("altern focus");
+    expect(rendered.indexOf("[⇄] altern")).toBeLessThan(rendered.indexOf("[enter] files"));
     expect(rendered).toContain("[↑↓]");
     expect(rendered).not.toContain("[↑↓] move");
     expect(rendered).not.toContain("move");
