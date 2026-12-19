@@ -135,7 +135,32 @@ function uniqueStrings(values: readonly string[]): string[] {
   return out;
 }
 
-/** Resolve the global registry file: explicit option → `PI_WORKSPACES_SKILLS_FILE` (trimmed) → `~/.pi/skills/skills.json` (S1). */
+/** Pi's agent config directory override; Gentle Shell points it at its isolated home (`~/.gentle-shell/agent`). */
+const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
+
+/**
+ * Pi's config root for this session: the parent of `PI_CODING_AGENT_DIR` when it sits inside a
+ * dot-directory (`~/.pi/agent` in a normal install, `~/.gentle-shell/agent` in Gentle Shell's
+ * isolated home), otherwise `~/.pi`. Its basename also names the project config directory.
+ */
+function piConfigRoot(): string {
+  try {
+    const agentDir = process.env[PI_AGENT_DIR_ENV];
+    if (typeof agentDir === "string" && agentDir.trim().length > 0) {
+      const parent = path.dirname(path.resolve(agentDir.trim()));
+      if (path.basename(parent).startsWith(".")) return parent;
+    }
+  } catch {
+    // Fall through to the default config root.
+  }
+  return path.join(homedir(), ".pi");
+}
+
+/**
+ * Resolve the global registry file: explicit option → `PI_WORKSPACES_SKILLS_FILE` (trimmed) →
+ * `<config root>/skills/skills.json`, where the config root is `~/.pi` or the isolated home
+ * Gentle Shell gives Pi (`~/.gentle-shell`) (S1).
+ */
 export function globalRegistryFile(options: SkillRegistryFileOptions = {}): string {
   try {
     if (typeof options?.file === "string" && options.file.trim().length > 0) {
@@ -150,12 +175,12 @@ export function globalRegistryFile(options: SkillRegistryFileOptions = {}): stri
   } catch {
     // Fall through to the default location.
   }
-  return path.join(homedir(), ".pi", "skills", "skills.json");
+  return path.join(piConfigRoot(), "skills", "skills.json");
 }
 
-/** Resolve the project registry file: `<cwd>/.pi/skills/skills.json` (S8). */
+/** Resolve the project registry file: `<cwd>/<config dir>/skills/skills.json` (`.pi`, or `.gentle-shell` under Gentle Shell) (S8). */
 export function projectRegistryFile(cwd: string): string {
-  return path.resolve(cwd, ".pi", "skills", "skills.json");
+  return path.resolve(cwd, path.basename(piConfigRoot()), "skills", "skills.json");
 }
 
 /** The legacy catalog at `~/.agents/hooks.json`: read-only migration source, never written (S1). */

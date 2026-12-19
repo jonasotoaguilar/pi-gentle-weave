@@ -112,6 +112,58 @@ describe("registry file paths (S1, S8)", () => {
     expect(projectRegistryFile("/work/proj")).toBe("/work/proj/.pi/skills/skills.json");
     expect(legacyCatalogFile()).toBe(path.join(home, ".agents", "hooks.json"));
   });
+
+  it("global and project registries follow Pi's isolated config root (gentle-shell home)", () => {
+    const home = tempDir();
+    const cwd = path.join(home, "proj");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv(SKILLS_FILE_ENV, "");
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(home, ".gentle-shell", "agent"));
+    expect(globalRegistryFile()).toBe(path.join(home, ".gentle-shell", "skills", "skills.json"));
+    expect(projectRegistryFile(cwd)).toBe(path.join(cwd, ".gentle-shell", "skills", "skills.json"));
+    // Explicit file and env override still win.
+    vi.stubEnv(SKILLS_FILE_ENV, "/tmp/from-env/skills.json");
+    expect(globalRegistryFile()).toBe("/tmp/from-env/skills.json");
+    expect(globalRegistryFile({ file: "/tmp/explicit.json" })).toBe("/tmp/explicit.json");
+  });
+
+  it("keeps the .pi layout for a normal Pi or an agent dir outside a dot-directory", () => {
+    const home = tempDir();
+    vi.stubEnv("HOME", home);
+    vi.stubEnv(SKILLS_FILE_ENV, "");
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(home, ".pi", "agent"));
+    expect(globalRegistryFile()).toBe(path.join(home, ".pi", "skills", "skills.json"));
+    expect(projectRegistryFile("/work/proj")).toBe("/work/proj/.pi/skills/skills.json");
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(home, "custom", "agent"));
+    expect(globalRegistryFile()).toBe(path.join(home, ".pi", "skills", "skills.json"));
+    expect(projectRegistryFile("/work/proj")).toBe("/work/proj/.pi/skills/skills.json");
+    vi.stubEnv("PI_CODING_AGENT_DIR", "");
+    expect(globalRegistryFile()).toBe(path.join(home, ".pi", "skills", "skills.json"));
+  });
+
+  it("updateSkillRegistries writes the gentle-shell registries when Pi is isolated there", () => {
+    const home = tempDir();
+    const cwd = path.join(home, "proj");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv(SKILLS_FILE_ENV, "");
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(home, ".gentle-shell", "agent"));
+    const projectSkill = writeSkill(path.join(cwd, ".pi", "skills", "proj-skill"), "proj-skill");
+    const globalSkill = writeSkill(path.join(home, ".pi", "skills", "glob-skill"), "glob-skill");
+    const result = updateSkillRegistries({
+      cwd,
+      loadedSkills: [
+        { name: "proj-skill", filePath: projectSkill, baseDir: path.dirname(projectSkill) },
+        { name: "glob-skill", filePath: globalSkill, baseDir: path.dirname(globalSkill) },
+      ],
+      legacyFile: null,
+    });
+    expect(existsSync(path.join(home, ".gentle-shell", "skills", "skills.json"))).toBe(true);
+    expect(existsSync(path.join(cwd, ".gentle-shell", "skills", "skills.json"))).toBe(true);
+    expect(existsSync(path.join(home, ".pi", "skills", "skills.json"))).toBe(false);
+    expect(existsSync(path.join(cwd, ".pi", "skills", "skills.json"))).toBe(false);
+    expect(Object.keys(result.project ?? {})).toHaveLength(1);
+    expect(Object.keys(result.global ?? {})).toHaveLength(1);
+  });
 });
 
 describe("parseRegistry / formatRegistry / read+write (S2, S11)", () => {

@@ -355,15 +355,19 @@ guard blocks writes when the session does not hold its lease.
 
 ## Skill registry and hooks
 
-A finished worker's skill reminders ride a registry at `~/.pi/skills/skills.json` (override
-`PI_WORKSPACES_SKILLS_FILE`). The document is keyed by each skill's resolved `SKILL.md` path; an
+A finished worker's skill reminders ride a registry at `<pi config root>/skills/skills.json`
+(`~/.pi` normally, `~/.gentle-shell` when Gentle Shell isolates Pi with
+`PI_CODING_AGENT_DIR=~/.gentle-shell/agent`; override `PI_WORKSPACES_SKILLS_FILE`). The config
+root is the dot-directory parent of `PI_CODING_AGENT_DIR` when set, else `~/.pi`; its basename
+(`.pi` or `.gentle-shell`) also names the project config directory, so the project registry is
+`<cwd>/<config dir>/skills/skills.json`. The document is keyed by each skill's resolved `SKILL.md` path; an
 entry carries `name`, `enabled`, `available`, `path`, and a `hooks` object with `enabled`, `prompt`
 (phrases matched against the user's prompt), `pretool` and `posttool` (objects keyed by `bash`,
 `read`, `write`, `edit`) with match strings. Every `before_agent_start` whose
 `systemPromptOptions.skills` is an array (empty included) refreshes both scope documents: the host
 loaded skills plus a disk scan of `<cwd>/.pi/skills`, `<cwd>/.agents/skills`, `<home>/.pi/skills`
 and `<home>/.agents/skills`. A skill whose resolved path is inside the project roots is recorded in
-`<cwd>/.pi/skills/skills.json` (created only when the project has entries); everything else,
+`<cwd>/<config dir>/skills/skills.json` (created only when the project has entries); everything else,
 including package skills, is recorded in the global file. `available` is automatic: `true` only
 while Pi loads that exact path, `false` once it is no longer detected; entries are append-only and
 never deleted. A same-name collision records both entries and only the path Pi loaded is available.
@@ -395,7 +399,7 @@ Modules: `lib/skills/skill-triggers.ts`, `lib/skills/skill-registry.ts`, the `/s
 the available entries of both scope registries with their scope badge, opens a read-only detail
 (path, effective status, hooks totals; `enter` there opens a separate scrollable hooks view
 listing the configured rules) and toggles `g` (global `enabled`), `p` (project
-override in `<cwd>/.pi/skills/skills.json`, winning for that cwd) or `h` (`hooks.enabled`); the
+override in `<cwd>/<config dir>/skills/skills.json`, winning for that cwd) or `h` (`hooks.enabled`); the
 registries are refreshed from the last host-loaded skill list before opening and `available` is
 never editable from the panel.
 
