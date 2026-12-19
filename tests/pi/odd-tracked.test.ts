@@ -365,4 +365,32 @@ describe("odd-tracked verifier regressions (C1-C3)", () => {
     expect(await git(wt, ["ls-files", "--stage", "--", "odd"])).toBe("");
     expect((await lstat(join(wt, "odd/tasks"))).isSymbolicLink()).toBe(true);
   });
+
+  it("C4: sibling directory-only global excludes /odd/tasks/ does not protect its symlink", async () => {
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "base");
+    const wt = join(root, "linked-c4");
+    await git(repo, ["worktree", "add", "-q", "-b", "linked-c4", wt]);
+    const target = join(root, "shared-tasks-c4");
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, "shared.md"), "# Shared\n");
+    await mkdir(join(wt, "odd"), { recursive: true });
+    await symlink(target, join(wt, "odd/tasks"), "dir");
+    // The sibling's policy is a directory-only global rule: a trailing slash
+    // cannot match the symlink at odd/tasks, so it must not count as hiding it.
+    const globalIgnore = join(root, "global-gitignore-c4");
+    await writeFile(globalIgnore, "/odd/tasks/\n");
+    await git(wt, ["config", "core.excludesFile", globalIgnore]);
+    expect((await disableOddVersioning(repo, opts)).ok).toBe(true);
+    const excludeBefore = await excludeText(repo);
+    expect(countLine(excludeBefore, "/odd/")).toBe(1);
+    expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.ok).toBe(false);
+    expect(on.message).toContain("symlink");
+    expect(await excludeText(repo)).toBe(excludeBefore);
+    expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    expect(await git(wt, ["ls-files", "--stage", "--", "odd"])).toBe("");
+    expect((await git(repo, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+  });
 });

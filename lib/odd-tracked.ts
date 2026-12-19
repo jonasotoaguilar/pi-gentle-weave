@@ -210,13 +210,22 @@ function globMatches(pattern: string, value: string): boolean {
 
 /**
  * Last matching ignore decision in `content` for a repository-root-relative
- * directory candidate (`odd` or `odd/tasks`): true when the last matching
- * pattern ignores it, false when it is a negation, null when nothing matches.
+ * candidate (`odd` or `odd/tasks`): true when the last matching pattern
+ * ignores it, false when it is a negation, null when nothing matches.
  * Patterns matching a parent prefix (`/odd/` for `odd/tasks`) count, mirroring
- * Git's directory exclusion. Only used to uncover sources shadowed by our
- * marked rule, where Git itself cannot report them without writing the file.
+ * Git's directory exclusion. A directory-only pattern (trailing slash) only
+ * matches a prefix that is a directory: every parent prefix is one, and the
+ * final component only when `candidateIsDirectory` — so `/odd/tasks/` never
+ * matches a symlink AT `odd/tasks`, while `/odd/` still hides everything
+ * under the real `odd/` directory. Only used to uncover sources shadowed by
+ * our marked rule, where Git itself cannot report them without writing the
+ * file.
  */
-function ignoreDecision(content: string, relPath: string): boolean | null {
+function ignoreDecision(
+  content: string,
+  relPath: string,
+  candidateIsDirectory: boolean,
+): boolean | null {
   const segments = relPath.split("/").filter((s) => s !== "");
   const prefixes = segments.map((_, at) => segments.slice(0, at + 1).join("/"));
   let decision: boolean | null = null;
@@ -233,14 +242,19 @@ function ignoreDecision(content: string, relPath: string): boolean | null {
     } else if (line.startsWith("\\!") || line.startsWith("\\#")) {
       line = line.slice(1);
     }
-    if (line.endsWith("/")) line = line.replace(/\/+$/, "");
+    const dirOnly = line.endsWith("/");
+    if (dirOnly) line = line.replace(/\/+$/, "");
     if (line === "") continue;
     const anchored = line.includes("/");
     if (line.startsWith("/")) line = line.slice(1);
     if (line === "") continue;
-    const matched = anchored
-      ? prefixes.some((prefix) => globMatches(line, prefix))
-      : prefixes.some((prefix) => globMatches(line, prefix.split("/").pop() ?? prefix));
+    const matched = prefixes.some((prefix, at) => {
+      const prefixIsDirectory = at < prefixes.length - 1 || candidateIsDirectory;
+      if (dirOnly && !prefixIsDirectory) return false;
+      return anchored
+        ? globMatches(line, prefix)
+        : globMatches(line, prefix.split("/").pop() ?? prefix);
+    });
     if (matched) decision = !negated;
   }
   return decision;
@@ -326,18 +340,26 @@ async function probeIgnore(
   // counts as policy; with the pair, uncover what it was shadowing.
   if (!marked) return { policyIgnored: true, localIgnored: true, source, pattern };
   const relPath = candidate.replace(/\/+$/, "");
+  // A trailing-slash candidate is probed AS a directory (the main `odd/`
+  // status, where directory-only patterns must match before `odd/` exists);
+  // a slash-less candidate is probed as the exact pathname on disk, so a
+  // directory-only pattern cannot match a symlink at that pathname.
+  const candidateIsDirectory = candidate.endsWith("/");
   const remaining = withoutMarkedLocalExclude(
     content ?? "",
     ODD_TRACKED_EXCLUDE_MARKER,
     ODD_TRACKED_EXCLUDE_RULE,
   );
-  const infoDecision = ignoreDecision(remaining, relPath);
+  const infoDecision = ignoreDecision(remaining, relPath, candidateIsDirectory);
   if (infoDecision === true) return { policyIgnored: true, localIgnored: true, source, pattern };
   if (infoDecision === false) return { policyIgnored: false, localIgnored: false };
   const globalPath = await resolveGlobalExcludesPath(topLevel, runGit);
   if (globalPath !== null) {
     const globalContent = await readTextOrNull(globalPath);
-    if (globalContent !== null && ignoreDecision(globalContent, relPath) === true) {
+    if (
+      globalContent !== null &&
+      ignoreDecision(globalContent, relPath, candidateIsDirectory) === true
+    ) {
       return { policyIgnored: true, localIgnored: false, source: globalPath, pattern };
     }
   }
@@ -428,6 +450,8 @@ async function worktreePaths(topLevel: string, runGit: Runner): Promise<string[]
 
 interface SymlinkHazard {
   root: string;
+  /** Repository-root-relative pathname of the link (`odd` or `odd/tasks`), probed without a trailing slash. */
+  rel: string;
   path: string;
 }
 
@@ -442,7 +466,7 @@ async function sharedSymlinkHazards(topLevel: string, runGit: Runner): Promise<S
     for (const rel of ["odd", "odd/tasks"]) {
       try {
         const info = await lstat(join(root, rel));
-        if (info.isSymbolicLink()) hazards.push({ root, path: join(root, rel) });
+        if (info.isSymbolicLink()) hazards.push({ root, rel, path: join(root, rel) });
       } catch (error) {
         if (!isEnoent(error)) throw error;
       }
@@ -455,9 +479,12 @@ async function sharedSymlinkHazards(topLevel: string, runGit: Runner): Promise<S
  * Whether removing the common marked rule would expose `hazard` in its own
  * worktree: true unless that worktree's own policy (its `.gitignore`, an
  * unmarked info/exclude rule, or the global excludes file — never our marked
- * pair) already hides `odd/` or `odd/tasks` there. Probed without writing
- * the common exclude file, from the hazard worktree itself so branch-
- * specific `.gitignore` contents are honoured.
+ * pair) already hides the link's exact pathname there. Probed without a
+ * trailing slash and without writing the common exclude file, from the
+ * hazard worktree itself so branch-specific `.gitignore` contents are
+ * honoured: a directory-only pattern (`/odd/tasks/`) can hide a real
+ * directory but never the symlink at that pathname, while one matching a
+ * real parent directory (`/odd/`) still hides the link beneath it.
  */
 async function hazardWouldBeExposed(
   hazard: SymlinkHazard,
@@ -465,11 +492,8 @@ async function hazardWouldBeExposed(
   content: string | null,
   runGit: Runner,
 ): Promise<boolean> {
-  for (const candidate of ["odd/", "odd/tasks"]) {
-    const probe = await probeIgnore(hazard.root, excludePath, content, runGit, candidate);
-    if (probe.policyIgnored) return false;
-  }
-  return true;
+  const probe = await probeIgnore(hazard.root, excludePath, content, runGit, hazard.rel);
+  return !probe.policyIgnored;
 }
 
 /** Regular files under `<top>/odd`, relative POSIX paths; symlinks (files and dirs) are skipped, never followed. */
