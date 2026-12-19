@@ -16,7 +16,12 @@
 // trailing blanks are trimmed: every source line with content reaches the
 // output, and nothing inside a line is lost — a long line wraps instead.
 
-import { resolveTaskTableColumns, taskBulletDone, taskRowDone } from "../odd/parse.ts";
+import {
+  resolveTaskTableColumns,
+  splitTableRow,
+  taskBulletDone,
+  taskRowDone,
+} from "../odd/parse.ts";
 
 const BLOCK_ROLES = {
   heading1: "mdHeading",
@@ -301,8 +306,7 @@ function isTableStart(raw, index) {
 }
 
 function tableCells(line) {
-  const inner = String(line).trim().replace(/^\|/, "").replace(/\|$/, "");
-  return inner.split("|").map((cell) => cell.trim());
+  return splitTableRow(String(line));
 }
 
 function isDoneStatus(status) {
@@ -427,6 +431,25 @@ function renderOddMarkdown(text: any, options: any = undefined) {
         section === "tasks" && headerCells !== null
           ? resolveTaskTableColumns(headerCells, dataCells)
           : null;
+      // Tasks run in order: the marker matches the header count, so any earlier row is done
+      // once a later row is done (mirrors parseTaskTable).
+      const taskDoneFlags = [];
+      if (columns !== null) {
+        for (const { separator, cells } of parsedRows) {
+          if (separator || cells === null || cells === headerCells) continue;
+          const id = cells[columns.id] ?? "";
+          if (id === "") continue;
+          const status = columns.status === null ? "" : (cells[columns.status] ?? "");
+          const commit = columns.commit === null ? "" : (cells[columns.commit] ?? "");
+          taskDoneFlags.push(taskRowDone(status, commit));
+        }
+        let lastDone = -1;
+        taskDoneFlags.forEach((flag, at) => {
+          if (flag === true) lastDone = at;
+        });
+        for (let at = 0; at <= lastDone; at += 1) taskDoneFlags[at] = true;
+      }
+      let taskAt = 0;
       for (const { row, separator, cells } of parsedRows) {
         if (separator || cells === null) continue;
         if (cells === headerCells) {
@@ -436,9 +459,8 @@ function renderOddMarkdown(text: any, options: any = undefined) {
         if (columns !== null) {
           const id = cells[columns.id] ?? "";
           if (id !== "") {
-            const status = columns.status === null ? "" : (cells[columns.status] ?? "");
-            const commit = columns.commit === null ? "" : (cells[columns.commit] ?? "");
-            const done = taskRowDone(status, commit);
+            const done = taskDoneFlags[taskAt] === true;
+            taskAt += 1;
             lines.push(
               ...renderTableRow(ctx, row, width, {
                 marker: done ? "✓" : "○",

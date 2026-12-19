@@ -83,12 +83,12 @@ function stripInlineMarkdown(value: string): string {
   return value.replace(/[`*_]/g, " ").replace(/["']/g, " ").trim();
 }
 
-/** Commit SHA-shaped tokens (7-40 hex chars with at least one letter and one digit). */
+/** Commit SHA-shaped tokens: 7-40 hex chars (a short SHA can be all digits, e.g. 1087389). */
 export function commitShasInText(value: string): string[] {
   if (value.trim() === "") return [];
   const cleaned = stripInlineMarkdown(value);
   const found = new Set<string>();
-  const pattern = /(?<![0-9a-f])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![0-9a-f])/gi;
+  const pattern = /(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])/gi;
   for (const match of cleaned.matchAll(pattern)) {
     found.add((match[0] ?? "").toLowerCase());
   }
@@ -115,8 +115,33 @@ export function legacyDoneStatus(value: string): boolean {
   const normalized = stripInlineMarkdown(value).toLowerCase().trim();
   if (normalized === "") return false;
   if (normalized.includes("✅")) return true;
-  if (normalized === "[x]") return true;
-  return /^(?:done|completed|completado)\b/.test(normalized);
+  if (normalized === "[x]" || normalized === "x") return true;
+  return /^(?:done|completed|completado|merged|mergeado|mergeada|merge with|merged with)\b/.test(
+    normalized,
+  );
+}
+
+/** A status cell that explicitly says the task has not been finished yet. */
+export function pendingStatus(value: string): boolean {
+  const normalized = stripInlineMarkdown(value).toLowerCase().trim();
+  if (normalized === "") return true;
+  if (normalized === "[ ]" || normalized === "-" || normalized === "—") return true;
+  if (/^\d+$/.test(normalized) || /^#\d+$/.test(normalized)) return true;
+  return /^(?:todo|pending|blocked|waiting|wip|open|not started|in progress|in-progress|tbd|n\/a)\b/.test(
+    normalized,
+  );
+}
+
+/**
+ * A prose status cell in a Commit/Status column: a recorded outcome is done unless it says it is
+ * pending (`todo`, numeric placeholder, empty) — inline/verify tasks often carry a sentence or a
+ * mention instead of a SHA.
+ */
+export function proseStatusDone(value: string): boolean {
+  const normalized = stripInlineMarkdown(value).trim();
+  if (normalized === "") return false;
+  if (pendingStatus(normalized)) return false;
+  return /[a-z]/i.test(normalized);
 }
 
 /**
@@ -125,12 +150,16 @@ export function legacyDoneStatus(value: string): boolean {
  */
 export function taskRowDone(statusCell: string, commitCell: string): boolean {
   if (hasCommitSha(commitCell) || hasCommitSha(statusCell)) return true;
-  return legacyDoneStatus(statusCell);
+  if (legacyDoneStatus(statusCell) || legacyDoneStatus(commitCell)) return true;
+  const cell = statusCell.trim() !== "" ? statusCell : commitCell;
+  return proseStatusDone(cell);
 }
 
-/** Whether a task bullet (`- T1 ... Commit: \`sha\``) is done: only its commit SHA counts. */
+/** Whether a task bullet is done: a commit SHA, a `[x]` checkbox, or done prose marks it. */
 export function taskBulletDone(line: string): boolean {
-  return hasCommitSha(line);
+  if (hasCommitSha(line)) return true;
+  if (/^[-*]\s+\[[xX]\]/.test(line.trim())) return true;
+  return legacyDoneStatus(line);
 }
 
 export function isOddTaskId(value: string): boolean {
@@ -269,14 +298,13 @@ function parseTaskTable(lines: string[]): { tasks: OddTask[]; progress: OddProgr
   if (columns === null) return null;
 
   const tasks: OddTask[] = [];
-  let done = 0;
+  const explicitDone: boolean[] = [];
   for (const cells of dataRows) {
     const id = cellAt(cells, columns.id);
     if (id === "") continue;
     const statusCell = columns.status === null ? "" : cellAt(cells, columns.status);
     const commitCell = columns.commit === null ? "" : cellAt(cells, columns.commit);
-    const isDone = taskRowDone(statusCell, commitCell);
-    if (isDone) done += 1;
+    explicitDone.push(taskRowDone(statusCell, commitCell));
     tasks.push({
       id,
       specs: parseSpecIds(columns.specs === null ? "" : cellAt(cells, columns.specs)),
@@ -285,15 +313,20 @@ function parseTaskTable(lines: string[]): { tasks: OddTask[]; progress: OddProgr
       status: statusCell !== "" ? statusCell : commitCell,
     });
   }
-
-  return { tasks, progress: { done, total: tasks.length } };
+  // Tasks run in order and are not skipped: once a later task is done, every earlier row counts
+  // as done too (inline/verify rows often carry prose instead of a commit SHA).
+  let lastDone = -1;
+  for (let index = 0; index < explicitDone.length; index += 1) {
+    if (explicitDone[index] === true) lastDone = index;
+  }
+  return { tasks, progress: { done: lastDone + 1, total: tasks.length } };
 }
 
 function parseTaskBullets(
   lines: string[],
 ): { tasks: OddTask[]; progress: OddProgressResult } | null {
   const tasks: OddTask[] = [];
-  let done = 0;
+  const explicitDone: boolean[] = [];
   for (const raw of lines) {
     const line = raw.trim();
     const match = TASK_BULLET.exec(line);
@@ -301,7 +334,7 @@ function parseTaskBullets(
     const id = (match[1] ?? "").toUpperCase();
     const rest = (match[2] ?? "").trim();
     const isDone = taskBulletDone(line);
-    if (isDone) done += 1;
+    explicitDone.push(isDone);
     tasks.push({
       id,
       specs: parseSpecIds(rest),
@@ -311,7 +344,11 @@ function parseTaskBullets(
     });
   }
   if (tasks.length === 0) return null;
-  return { tasks, progress: { done, total: tasks.length } };
+  let lastDone = -1;
+  for (let index = 0; index < explicitDone.length; index += 1) {
+    if (explicitDone[index] === true) lastDone = index;
+  }
+  return { tasks, progress: { done: lastDone + 1, total: tasks.length } };
 }
 
 function parseRoute(text: string): string {
@@ -332,6 +369,10 @@ function readFirstTable(lines: string[]): string[] | null {
   }
 
   return table.length >= 2 ? table : null;
+}
+
+export function splitTableRow(line: string): string[] {
+  return splitRow(line);
 }
 
 function splitRow(line: string): string[] {

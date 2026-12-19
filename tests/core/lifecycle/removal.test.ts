@@ -190,38 +190,24 @@ describe("removeWorkspace", () => {
     expect(existsSync(workspace.path)).toBe(false);
   });
 
-  it("blocks removal while ignored local artifacts would be destroyed", async () => {
+  it("removes a worktree with ignored local artifacts without blocking", async () => {
     await writeFileAt(h.repo, ".gitignore", "locals/\n");
     await commitAll(h.repo, "ignore locals");
     const workspace = await createRootWorkspace(h.context());
     await writeFileAt(workspace.path, "locals/notes.txt", "local notes");
 
-    const codes = await blockerCodes(removeWorkspace(h.context({ workspaceId: workspace.id })));
-
-    expect(codes).toContain("local-artifacts");
-    expect(existsSync(workspace.path)).toBe(true);
-
-    const result = await removeWorkspace(
-      h.context({ workspaceId: workspace.id, discardDirty: true }),
-    );
+    const result = await removeWorkspace(h.context({ workspaceId: workspace.id }));
 
     expect(result.discarded?.notBackedUp).toContain("locals/notes.txt");
     expect(existsSync(workspace.path)).toBe(false);
   });
 
-  it("blocks removal while the workspace holds unique commits", async () => {
+  it("removes a worktree holding unique commits without blocking and keeps its branch", async () => {
     const workspace = await createRootWorkspace(h.context());
     await commitAll(workspace.path, "unique work");
     const branch = String(workspace.branch);
 
-    const codes = await blockerCodes(removeWorkspace(h.context({ workspaceId: workspace.id })));
-
-    expect(codes).toContain("unique-commits");
-    expect(existsSync(workspace.path)).toBe(true);
-
-    const result = await removeWorkspace(
-      h.context({ workspaceId: workspace.id, acknowledgeUniqueCommits: true }),
-    );
+    const result = await removeWorkspace(h.context({ workspaceId: workspace.id }));
 
     expect(result.discarded?.uniqueCommits).toBe(1);
     expect(existsSync(workspace.path)).toBe(false);

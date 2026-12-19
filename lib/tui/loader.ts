@@ -617,36 +617,57 @@ async function readGitFacts(
   }
 }
 
-/** Uncommitted line counts and commits ahead of and behind the base ref, when readable. */
+/**
+ * Commits and changed lines the workspace branch carries over the current principal branch,
+ * computed like `/files`: the branch's committed paths against the merge-base with main, then a
+ * tree diff of HEAD vs the current main limited to those paths. After a merge — or a squash merge
+ * — main holds the same content, so the line deltas and the ahead/behind counts drop to zero;
+ * only work still missing from main shows as `↑ahead`/`↓behind` and `+added · -removed`.
+ */
 async function readChanges(
   workspace: WorkspaceRecord,
   baseRef: string | null,
 ): Promise<WorkspaceRow["changes"]> {
   let added = 0;
   let removed = 0;
-  const numstat = await runGit(workspace.path, ["diff", "--numstat", "HEAD"], {
-    allowFailure: true,
-  });
-  if (numstat.code === 0) {
-    for (const line of numstat.stdout.split("\n")) {
-      const [a, r] = line.split("\t");
-      if (a === undefined || r === undefined) continue;
-      const n = Number(a);
-      const m = Number(r);
-      if (Number.isFinite(n)) added += n;
-      if (Number.isFinite(m)) removed += m;
-    }
-  }
   let ahead = 0;
   let behind = 0;
   const base = baseRef;
-  if (base !== null) {
+  if (base === null) return { added, removed, ahead, behind };
+  const mergeBase = await runGit(workspace.path, ["merge-base", base, "HEAD"], {
+    allowFailure: true,
+  });
+  const mergeRef = mergeBase.code === 0 ? mergeBase.stdout.trim() : "";
+  if (mergeRef === "") return { added, removed, ahead, behind };
+  const names = await runGit(workspace.path, ["diff", "--name-only", mergeRef, "HEAD"], {
+    allowFailure: true,
+  });
+  const branchPaths =
+    names.code === 0 ? names.stdout.split("\n").filter((line) => line.trim() !== "") : [];
+  let contentMatchesMain = false;
+  if (branchPaths.length > 0) {
+    const numstat = await runGit(
+      workspace.path,
+      ["diff", "--numstat", base, "HEAD", "--", ...branchPaths],
+      { allowFailure: true },
+    );
+    if (numstat.code === 0) {
+      for (const line of numstat.stdout.split("\n")) {
+        const [a, r] = line.split("\t");
+        if (a === undefined || r === undefined) continue;
+        const n = Number(a);
+        const m = Number(r);
+        if (Number.isFinite(n)) added += n;
+        if (Number.isFinite(m)) removed += m;
+      }
+      contentMatchesMain = added === 0 && removed === 0;
+    }
+  }
+  if (!contentMatchesMain) {
     const count = await runGit(
       workspace.path,
       ["rev-list", "--left-right", "--count", `${base}...HEAD`],
-      {
-        allowFailure: true,
-      },
+      { allowFailure: true },
     );
     if (count.code === 0) {
       const [left, right] = count.stdout.trim().split(/\s+/);

@@ -133,18 +133,21 @@ describe("/odd listing scope and source tags", () => {
     const view = host.mounts[0]?.component;
     if (!view) return;
     await waitFor(
-      () => rowLabels(view).includes("main-odd") && rowLabels(view).includes("unregistered-odd"),
+      () =>
+        rowLabels(view, 220).includes("main-odd") &&
+        rowLabels(view, 220).includes("unregistered-odd"),
       "the full listing",
     );
-    const labels = rowLabels(view);
+    const labels = rowLabels(view, 220);
     expect(labels).toEqual(
       expect.arrayContaining(["main-odd", "registered-odd", "unregistered-odd"]),
     );
-    const rows = listRows(view);
+    const rows = listRows(view, 220);
     const metaOf = (label: string) => rows.find((row) => row.label === label)?.meta;
     expect(metaOf("main-odd")).toBe("main");
-    expect(metaOf("registered-odd")).toBe("registered-wt");
-    expect(metaOf("unregistered-odd")).toBe("unregistered-wt");
+    // The tag names the branch the worktree holds, never the worktree directory id.
+    expect(metaOf("registered-odd")).toBe("feat/registered");
+    expect(metaOf("unregistered-odd")).toBe("feat/unregistered");
     view.handleInput("\u001b");
     await pending;
   });
@@ -169,8 +172,8 @@ describe("/odd listing scope and source tags", () => {
       () => textOf(view).includes("BODY-FOCUSED-DOCUMENT"),
       "the focused document body",
     );
-    expect(focusedRow(view)?.label).toBe("focus-odd");
-    expect(focusedRow(view)?.meta).toBe("focus-wt");
+    expect(focusedRow(view, 220)?.label).toBe("focus-odd");
+    expect(focusedRow(view, 220)?.meta).toBe("feat/focus");
     view.handleInput("\u001b");
     await pending;
   });

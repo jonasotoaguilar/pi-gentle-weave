@@ -251,11 +251,17 @@ describe("/skills list (S9, S8)", () => {
     const text = textOf(mount.component);
     expect(text).toContain("Skills");
     expect(text).not.toContain("gone-skill");
-    // Scope is identified per row (S8/S9): the literal lowercase scope word.
+    // Totals ride above the list, and scope is a separate bracketed badge per row (S2).
+    expect(text).toContain("total: 3 skills");
+    expect(text).toContain("enabled: 2");
+    expect(text).toContain("disabled: 1");
+    expect(text).toContain("hooks off: 1");
+    expect(text).toContain("[global] 2");
+    expect(text).toContain("[project] 1");
     const alphaLine0 = text.split("\n").find((line) => line.includes("alpha-skill")) ?? "";
     const betaLine0 = text.split("\n").find((line) => line.includes("beta-skill")) ?? "";
-    expect(alphaLine0).toContain("global");
-    expect(betaLine0).toContain("project");
+    expect(alphaLine0).toContain("[global]");
+    expect(betaLine0).toContain("[project]");
     // Deterministic order by name: alpha (global), beta (project), mid (global).
     const alphaAt = text.indexOf("alpha-skill");
     const betaAt = text.indexOf("beta-skill");
@@ -329,23 +335,33 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     const text = textOf(mount.component);
     // S2: detail title names the skill; header rows are lowercase value rows (S4).
     expect(text).toContain("Skills · alpha-skill");
-    expect(text).toContain("scope: global");
-    expect(text).toContain(alphaPath);
-    expect(text).toContain("enabled: on (global: on · project: default)");
-    expect(text).toContain("hooks on");
-    expect(text).toContain("available: yes");
+    expect(text).toContain("scope: [global]");
+    expect(text).toContain(alphaPath.replace(/^\/home\/[^/]+\//, "~/"));
+    expect(text).toContain("status: enabled · hooks on");
+    expect(text).toContain("global: on · project: default · override: none");
+    expect(text).toContain("available: yes (automatic)");
+    expect(text).toContain("prompt");
+    expect(text).toContain("pretool");
     expect(text).toContain("g toggle global");
     expect(text).toContain("p toggle project");
     expect(text).toContain("h toggle hooks");
     expect(text).not.toContain("space toggle skill");
     expect(text).toContain("esc back");
-    expect(text).toContain("alpha prompt rule");
-    expect(text).toContain("alpha pre bash");
-    expect(text).toContain("alpha pre read");
-    expect(text).toContain("alpha post read");
-    expect(text).toContain("alpha post edit");
-    // A tool list with no configured rules says so instead of vanishing.
-    expect(text).toContain("(none)");
+    // The hook list scrolls inside the compact panel; every phase is reachable across steps.
+    const frames: string[] = [text];
+    for (let step = 0; step < 8; step += 1) {
+      mount.component.handleInput("j");
+      frames.push(textOf(mount.component));
+    }
+    const seen = frames.join("\n");
+    expect(seen).toContain("alpha prompt rule");
+    expect(seen).toContain("alpha pre bash");
+    expect(seen).toContain("alpha pre read");
+    expect(seen).toContain("posttool");
+    expect(seen).toContain("alpha post read");
+    expect(seen).toContain("alpha post edit");
+    // Empty tool rows and empty phases are omitted from the hook listing.
+    expect(text).not.toContain("(none)");
     mount.component.handleInput("\u001b"); // back to the list
     expect(textOf(mount.component)).toContain("beta-skill");
     mount.component.handleInput("\u001b"); // close
@@ -361,7 +377,8 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\r"); // alpha-skill (global)
     mount.component.handleInput("g"); // g toggles the global entry
     const text = textOf(mount.component);
-    expect(text).toContain("enabled: off (global: off · project: default)");
+    expect(text).toContain("status: disabled");
+    expect(text).toContain("global: off · project: default");
     const globalAfter = readRegistry(globalFile);
     const alpha = globalAfter[alphaPath];
     expect(alpha?.enabled).toBe(false);
@@ -381,7 +398,8 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\u001b[B"); // beta-skill (project)
     mount.component.handleInput("\r");
     mount.component.handleInput("p"); // p toggles the project entry
-    expect(textOf(mount.component)).toContain("enabled: off (project: off · global: default)");
+    expect(textOf(mount.component)).toContain("status: disabled");
+    expect(textOf(mount.component)).toContain("global: default · project: off");
     const project = readRegistry(projectFile);
     expect(project[betaPath]?.enabled).toBe(false);
     expect(project[betaPath]?.available).toBe(true);
@@ -399,14 +417,16 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\r"); // alpha-skill (global)
     mount.component.handleInput("p");
     const text = textOf(mount.component);
-    expect(text).toContain("enabled: off (project override; global: on)");
+    expect(text).toContain("status: disabled");
+    expect(text).toContain("global: on · project: off · override: project");
     const project = readRegistry(projectFile);
     expect(project[alphaPath]).toEqual({ name: "alpha-skill", path: alphaPath, enabled: false });
     expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
     expect(readRegistry(globalFile)[alphaPath]?.available).toBe(true);
     // Toggling project back writes enabled:true in the override; global stays untouched.
     mount.component.handleInput("p");
-    expect(textOf(mount.component)).toContain("enabled: on (project override; global: on)");
+    expect(textOf(mount.component)).toContain("status: enabled");
+    expect(textOf(mount.component)).toContain("global: on · project: on · override: project");
     expect(readRegistry(projectFile)[alphaPath]).toEqual({
       name: "alpha-skill",
       path: alphaPath,
@@ -420,7 +440,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     expect(listText.match(/alpha-skill/g)).toHaveLength(1);
     const alphaLine = listText.split("\n").find((line) => line.includes("alpha-skill")) ?? "";
     expect(alphaLine).toContain("disabled");
-    expect(alphaLine).toContain("project");
+    expect(alphaLine).toContain("override");
     mount.component.handleInput("\u001b");
     await running;
   });
@@ -432,9 +452,11 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\u001b[B");
     mount.component.handleInput("j"); // mid-skill (global, enabled: false)
     mount.component.handleInput("\r");
-    expect(textOf(mount.component)).toContain("enabled: off (global: off · project: default)");
+    expect(textOf(mount.component)).toContain("status: disabled");
+    expect(textOf(mount.component)).toContain("global: off · project: default");
     mount.component.handleInput("p");
-    expect(textOf(mount.component)).toContain("enabled: on (project override; global: off)");
+    expect(textOf(mount.component)).toContain("status: enabled");
+    expect(textOf(mount.component)).toContain("global: off · project: on · override: project");
     expect(readRegistry(projectFile)[midPath]?.enabled).toBe(true);
     expect(readRegistry(globalFile)[midPath]?.enabled).toBe(false);
     expect(readRegistry(globalFile)[midPath]?.available).toBe(true);
@@ -468,7 +490,8 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("g");
     expect(readRegistry(globalFile)[alphaPath]?.enabled).toBe(false);
     mount.component.handleInput("g");
-    expect(textOf(mount.component)).toContain("enabled: on (global: on · project: default)");
+    expect(textOf(mount.component)).toContain("status: enabled");
+    expect(textOf(mount.component)).toContain("global: on · project: default");
     expect(readRegistry(globalFile)[alphaPath]?.enabled).toBe(true);
     expect(readRegistry(globalFile)[alphaPath]?.available).toBe(true);
     expect(readRegistry(projectFile)[alphaPath]).toBeUndefined();
@@ -484,8 +507,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("\r"); // alpha-skill
     mount.component.handleInput("h");
     const text = textOf(mount.component);
-    expect(text).toContain("enabled: on (global: on · project: default)");
-    expect(text).toContain("hooks off");
+    expect(text).toContain("status: enabled · hooks off");
     const alpha = readRegistry(globalFile)[alphaPath];
     const hooks = alpha?.hooks as Record<string, unknown> | undefined;
     expect(hooks?.enabled).toBe(false);

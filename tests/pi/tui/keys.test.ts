@@ -41,8 +41,8 @@ describe("/workspace manager key bindings", () => {
 
     // The legend names the single focus glyph; the column arrows stay hidden accelerators.
     const rendered = view.render();
-    expect(rendered).toContain("[tab] focus");
-    expect(rendered).toContain("[↑↓] navigate");
+    expect(rendered).toContain("[⇄] altern focus");
+    expect(rendered).toContain("[↑↓] move");
     expect(rendered).not.toContain("[←]");
     expect(rendered).not.toContain("[→]");
     expect(rendered).not.toContain("[Tab]");

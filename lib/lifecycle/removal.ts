@@ -136,11 +136,7 @@ export async function inspectWorkspaceLoss(
   const uniqueCommits = state === null ? 0 : Math.max(state.uniqueCommits, 0);
   const notBackedUp = state === null ? [] : state.notBackedUp;
   const hasLoss =
-    dirtyFiles > 0 ||
-    uniqueCommits > 0 ||
-    notBackedUp.length > 0 ||
-    children.length > 0 ||
-    integrationIds.length > 0;
+    dirtyFiles > 0 || notBackedUp.length > 0 || children.length > 0 || integrationIds.length > 0;
 
   return {
     workspaceId: workspace.id,
@@ -520,23 +516,6 @@ function removalStateBlockers(
     blockers.push({
       code: "uncommitted-work",
       detail: `${state.paths.length} path(s) hold uncommitted state; discardDirty is required`,
-    });
-  }
-  if (state.uniqueCommits !== 0 && options.acknowledgeUniqueCommits !== true) {
-    blockers.push({
-      code: "unique-commits",
-      detail:
-        state.uniqueCommits < 0
-          ? "the unique commit state is unknown"
-          : `${state.uniqueCommits} commit(s) are not integrated`,
-    });
-  }
-  const artifacts = state.notBackedUp;
-  if (artifacts.length > 0 && options.discardDirty !== true) {
-    // Ignored local files are not backed up; removal never deletes them silently.
-    blockers.push({
-      code: "local-artifacts",
-      detail: `${artifacts.length} ignored local file(s) are not backed up`,
     });
   }
   return blockers;

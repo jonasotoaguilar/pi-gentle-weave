@@ -55,9 +55,9 @@ describe("parseOddTaskFile", () => {
     expect(parsed.tasks[1]?.status).toBe("in progress");
   });
 
-  it("counts a task as done only for done, [x]/[X] or ✅ statuses, case-insensitively", () => {
+  it("counts earlier tasks as done once a later task is done (tasks run in order)", () => {
     const parsed = parseOddTaskFile(FEATURE_MD, "odd/tasks/pi-workspaces.md");
-    expect(parsed.progress).toEqual({ done: 4, total: 5 });
+    expect(parsed.progress).toEqual({ done: 5, total: 5 });
   });
 
   it("accepts an uppercase DONE status", () => {
@@ -178,7 +178,7 @@ describe("parseOddTaskFile", () => {
 
     expect(first.path).not.toBe(second.path);
     expect(first.title).not.toBe(second.title);
-    expect(first.progress).toEqual({ done: 4, total: 5 });
+    expect(first.progress).toEqual({ done: 5, total: 5 });
     expect(second.progress).toEqual({ done: 0, total: 1 });
   });
 
@@ -285,7 +285,7 @@ describe("parseOddDocument current format and legacy compatibility", () => {
     expect(parsed.progress).toEqual({ done: 1, total: 3 });
   });
 
-  it("accepts the legacy table Commit/Commits column, requiring a SHA shape, not 1 or todo", () => {
+  it("accepts legacy tables with done prose, escaped pipes and monotonic earlier tasks", () => {
     const markdown = [
       "# Legacy commit table",
       "",
@@ -306,7 +306,67 @@ describe("parseOddDocument current format and legacy compatibility", () => {
       route: "inline",
       status: "`9ec89e2`",
     });
-    expect(parsed.progress).toEqual({ done: 2, total: 4 });
+    expect(parsed.progress).toEqual({ done: 4, total: 4 });
+  });
+
+  it("marks done prose, merged outcomes and escaped pipes in legacy tables", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Work | Route | Status |",
+      "|---|---|---|---|---|",
+      "| W1 | S1 | done before this phase | worker | done — wired in src/pi/extension.ts |",
+      '| W2 | S1 | register workspace_reconcile({ action: "inspect" \\| "integrate" \\| "discard", id }) | worker | done — commit 5c85ed6 |',
+      "| W3 | S2 | full verification | inline | merged with PR #2 |",
+      "| W4 | S2 | next phase | worker | todo |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/legacy-prose.md");
+    expect(parsed.tasks.map((task) => task.id)).toEqual(["W1", "W2", "W3", "W4"]);
+    expect(parsed.progress).toEqual({ done: 3, total: 4 });
+    expect(parsed.tasks[1]?.status).toContain("done");
+  });
+
+  it("counts mechanical/evidence tasks with prose statuses such as evidence only", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Task | Specs | Route | Commit |",
+      "|---|---|---|---|---|",
+      "| T1 | inventory | S1 | explorer | evidence only (L7) |",
+      "| T2 | design | S2 | worker | 4b9d3f2 |",
+      "| T3 | docs | S2 | inline | done — ready |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/mechanical.md");
+    expect(parsed.progress).toEqual({ done: 3, total: 3 });
+  });
+
+  it("counts numeric short SHAs and done cells in a Commit column", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Route | Commit |",
+      "|---|---|---|---|",
+      "| T1 | S1 | inline: one | done |",
+      "| T2 | S2 | inline: two | done |",
+      "| T3 | S2 | inline: three | 1087389 |",
+      "| T4 | S2 | inline: four | todo |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/commit-cell.md");
+    expect(parsed.progress).toEqual({ done: 3, total: 4 });
+  });
+
+  it("counts an earlier todo row as done when a later row records a commit", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Route | Commit |",
+      "|---|---|---|---|",
+      "| F7 | S6 | verify: rounds | six scoped rounds |",
+      "| F8 | S6 | inline: checks | todo |",
+      "| F9 | S1 | inline: next | dc345f6 |",
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/order.md");
+    expect(parsed.progress).toEqual({ done: 3, total: 3 });
   });
 
   it("accepts a Task column that holds task IDs when Commit is present", () => {
