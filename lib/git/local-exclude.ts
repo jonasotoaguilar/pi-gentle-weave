@@ -123,7 +123,7 @@ export async function ensureLocalExclude(
   await mkdir(dirname(excludePath), { recursive: true });
   let contentBefore: string | null = null;
   try {
-    contentBefore = await readFile(excludePath, "utf8");
+    contentBefore = await readFile(excludePath, "latin1");
   } catch (error) {
     if (!isEnoent(error)) throw error;
   }
@@ -134,7 +134,7 @@ export async function ensureLocalExclude(
     outcome = "already-present";
   } else {
     const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-    await appendFile(excludePath, `${prefix}${marker}\n${rule}\n`);
+    await appendFile(excludePath, `${prefix}${marker}\n${rule}\n`, "latin1");
     outcome = "appended";
     appended = true;
   }
@@ -208,7 +208,7 @@ export async function resolveLocalExcludePath(
 /** Read an exclude file; `null` when it does not exist yet. */
 export async function readLocalExcludeContent(excludePath: string): Promise<string | null> {
   try {
-    return await readFile(excludePath, "utf8");
+    return await readFile(excludePath, "latin1");
   } catch (error) {
     if (isEnoent(error)) return null;
     throw error;
@@ -225,7 +225,7 @@ export async function restoreLocalExcludeContent(
     return;
   }
   await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, snapshot);
+  await writeFile(excludePath, snapshot, "latin1");
 }
 
 export interface MarkedLocalExcludeAppend {
@@ -254,7 +254,7 @@ export async function appendMarkedLocalExclude(
     return { excludePath, contentBefore, appended: false };
   }
   await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, withMarkedLocalExclude(content, marker, rule));
+  await writeFile(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
   return { excludePath, contentBefore, appended: true };
 }
 
@@ -277,6 +277,6 @@ export async function removeMarkedLocalExclude(
   if (contentBefore === null || !hasMarkedLocalExclude(contentBefore, marker, rule)) {
     return { excludePath, contentBefore, removed: false };
   }
-  await writeFile(excludePath, withoutMarkedLocalExclude(contentBefore, marker, rule));
+  await writeFile(excludePath, withoutMarkedLocalExclude(contentBefore, marker, rule), "latin1");
   return { excludePath, contentBefore, removed: true };
 }
