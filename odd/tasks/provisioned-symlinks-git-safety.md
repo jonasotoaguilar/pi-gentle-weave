@@ -11,7 +11,7 @@ Feature: `provisioned-symlinks-git-safety`. Branch `feat/shared-odd-worktrees` (
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Provisioning symlink git-safety audit: local-exclude guarding for provisioned dependency dirs/symlinks when not already ignored, integration in provisioning, real-git tests across strategies and ignore sources, docs | S1, S2 | worker | 66dd43f |
+| T1 | Provisioning symlink git-safety audit: local-exclude guarding for provisioned dependency dirs/symlinks when not already ignored, integration in provisioning, real-git tests across strategies and ignore sources, docs | S1, S2 | worker | 515ff90, 48d5a73 |
 
 ## Log
 

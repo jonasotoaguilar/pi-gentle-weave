@@ -111,7 +111,7 @@ flowchart TB
   `/workspace` inspect, and direct candidate inspection bypasses the scope step.
 - `/odd` includes unregistered worktrees, never shows `a`/`r` scope/reload keys, and `alt+o` invokes
   the same handler as `/odd`. Its listing never draws documents from `git worktree list`
-  entries Git flags `prunable` (directory gone) or from the ephemeral `.workers/<id>` /
+  entries Git flags `prunable` (directory gone) or `locked`, or from the ephemeral `.workers/<id>` /
   `.children/<id>` layouts, in any scope — a removed worker worktree's never-committed
   document can never enter the list. Every listed entry carries its checkout's branch (or
   HEAD sha when detached) as `branch`/`ref`; if the file is gone when selected, the reader

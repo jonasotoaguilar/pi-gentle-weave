@@ -124,7 +124,7 @@ rule primitives in `lib/git/local-exclude.ts`, and the registration in `lib/comm
 (`/odd-tracked on|off` applies without the panel).
 
 The `/odd` listing scope is narrower than `git worktree list`: entries Git flags `prunable`
-(their directory is gone) and worktrees under the ephemeral `.workers/<id>` / `.children/<id>`
+(their directory is gone) or `locked`, and worktrees under the ephemeral `.workers/<id>` / `.children/<id>`
 layouts never contribute documents, in any scope, so a removed worker worktree's
 never-committed document can never enter the list or surface later. Every listed document
 carries its checkout's branch (or HEAD sha when detached); when its file is gone at read
