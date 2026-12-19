@@ -25,6 +25,24 @@ function nameOf(value: unknown): string | null {
 }
 
 /**
+ * The agent-facing copy of a host-resolved skill that must stay out of the model view.
+ *
+ * Keeps the host list entry (never drops it) and returns a clone carrying
+ * `disableModelInvocation: true`: Pi omits it from `<available_skills>`, and Gentle Shell's
+ * effective-skills block then treats its path as already known and skips it instead of
+ * re-advertising the on-disk copy of a skill that left the host list. The original object
+ * is never mutated; non-object input is returned unchanged. Never throws.
+ */
+export function hiddenSkillForPrompt<T>(skill: T): T {
+  try {
+    if (typeof skill !== "object" || skill === null || Array.isArray(skill)) return skill;
+    return { ...(skill as Record<string, unknown>), disableModelInvocation: true } as T;
+  } catch {
+    return skill;
+  }
+}
+
+/**
  * The set of skill names to hide for a host-loaded skill list: exactly
  * `{gentle-ai-chained-pr}` when a skill named `chained-pr` is present (by name,
  * regardless of its path), and an empty set otherwise. Malformed input fails open

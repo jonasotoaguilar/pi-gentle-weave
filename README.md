@@ -51,8 +51,12 @@ workspace lifecycle.
   or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
   automatic type labels, and writes per-layer PR bodies in a second pass (repository template
   preserved plus Chain Context, 📍 diagram, commits, files table and scope). While this skill is
-  loaded, the superseded `gentle-ai-chained-pr` skill is hidden from the agent context by name and
-  its triggers are muted.
+  loaded, the superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
+  entry is marked `disableModelInvocation` (so Pi omits it from `<available_skills>` and Gentle
+  Shell's effective-skills block drops its on-disk duplicate), its registry entry is set to
+  `enabled: false` regardless of its path (and restored to `enabled: true` once our skill is
+  gone), and its triggers are muted; `/skill:` still works and Gentle Shell itself is never
+  modified.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
