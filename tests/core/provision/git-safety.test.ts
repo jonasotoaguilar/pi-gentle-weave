@@ -345,6 +345,24 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
     );
   });
 
+  it("committed !/deps/ negation overrides local exclude: rejects git-exclude-failed, rolls back created deps, leaves no stageable artifacts", async () => {
+    const { repo, ws } = await makeFixture("!/deps/\n");
+    let error: unknown = null;
+    try {
+      await provisionWorkspace({ sourcePath: repo, workspacePath: ws, dependencyDirs: ["deps"] });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: "git-exclude-failed" });
+    // The dependency dir/symlinks created by this call are rolled back; source tree intact.
+    expect(await exists(join(ws, "deps"))).toBe(false);
+    expect(await readFile(join(repo, "deps/pkg/code.js"), "utf8")).toBe("code\n");
+    expect(await readFile(join(ws, ".gitignore"), "utf8")).toBe("!/deps/\n");
+    await g(ws, ["add", "-A"]);
+    expect(await g(ws, ["ls-files", "--", "deps"])).toBe("");
+    expect((await g(ws, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+  });
+
   it("allowlist symlink source is copied as a regular file, never a symlink (audit)", async () => {
     const { repo, ws } = await makeFixture();
     await writeAt(repo, "real.env", "SECRET=1\n");
