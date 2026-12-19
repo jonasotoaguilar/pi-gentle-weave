@@ -108,7 +108,7 @@ The block carries only the variable facts: the integration id and the child work
 `Retained for diagnosis: ...` when there are protected paths). Every static rule — verify the
 candidate before deciding, apply corrections in its own worktree, what `integrate`/`discard` do,
 both remove the worktree, never remove it by hand — lives once in the `candidate_changes` tool
-description instead of repeating on every completion. Whether the parent verifies inline or
+metadata (description + guideline) instead of repeating on every completion. Whether the parent verifies inline or
 delegates a verify agent stays the orchestrator instructions' business; the tool description
 only says what verifying means (review the diff, run its checks). Do not add a separate review
 action.
@@ -123,9 +123,7 @@ in the `subagent_run` tool result; background attaches it to the `gentle-agents.
 Tool description (`candidate_changes`, codemode exposure):
 
 ```text
-Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.
-Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.
-integrate never commits and never stages.
+Integrate a finished worker's retained candidate changes into your current worktree at a safe boundary, or discard them and their isolated worktree; neither action commits or stages, and never remove a candidate worktree manually.
 ```
 
 Tool output on a clean decision:
@@ -158,7 +156,7 @@ median 5.85pp but steps by 67%, so compact complete beats verbose).
 - Keep it compact and single-spaced: schemas and descriptions are tokens on every request.
 - Length budget: 3-4 sentences / roughly 100-150 tokens (Anthropic: at least 3-4 sentences; arXiv:2602.14878:
   compact variants keep reliability at lower token cost). This repo's `candidate_changes` description is
-  ~361 chars / ~91 tokens; codemode-exposed tools cost less per request because Pi does not declare
+  ~230 chars / ~58 tokens; codemode-exposed tools cost less per request because Pi does not declare
   them to the model unless activated (it lists only a one-line entry), but the text still pays when read
   through `api()`/`describeTool()` or a declared loadout.
 - Prove the shipped text with a golden-string test (`tests/pi/tool-reconcile.test.ts`).

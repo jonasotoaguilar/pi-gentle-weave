@@ -182,16 +182,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     try {
       const text = reminderText(reminders);
       if (text === "") return;
-      const names = reminders
-        .map((entry) =>
-          typeof entry?.name === "string" && entry.name !== "" ? `\`${entry.name}\`` : "",
-        )
-        .filter((name) => name !== "")
-        .join(", ");
-      const header =
-        names === ""
-          ? `Skill hook \u00b7 ${trigger}`
-          : `Skill hook \u00b7 ${trigger} \u00b7 ${names}`;
+      const header = `Skill hook \u00b7 ${trigger}`;
       host.sendMessage(
         { customType: "pi-workspaces.skill-hook", content: `${header}\n${text}`, display: true },
         { deliverAs: "steer" },

@@ -955,7 +955,7 @@ describe("continuing a retained worker", () => {
     expect(staleReason).toContain("marked integrating");
     expect(staleReason).toContain("may still be running");
     expect(staleReason).toContain("may have been interrupted");
-    expect(staleReason).toContain("nothing was changed");
+    expect(staleReason).toContain("Nothing was changed");
     expect(staleReason).toContain("Repeat the continuation");
     expect(staleReason).toContain("candidate_changes");
     expect(staleReason).toContain("resolves the mark only when the retained data is still intact");
@@ -1359,7 +1359,7 @@ describe("continuing a retained worker", () => {
     );
     expect(interruptedReason).toContain("child-changed");
     expect(interruptedReason).not.toContain("settles it");
-    expect(interruptedReason).toContain("nothing was changed");
+    expect(interruptedReason).toContain("Nothing was changed");
     expect(interruptedReason).not.toContain("another operation");
     expect(executionOf(worker.delegationId)).toBe("succeeded");
     expect(await refExists(changesetRef(worker.integrationId))).toBe(true);

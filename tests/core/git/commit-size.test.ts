@@ -105,9 +105,9 @@ describe("threshold and reminder text", () => {
     expect(shouldRemindCommit(Number.NaN)).toBe(false);
   });
 
-  it("uses the exact reminder sentence naming the count and both limits", () => {
+  it("uses the exact reminder sentence naming the count and the threshold", () => {
     expect(commitReminderText(401)).toBe(
-      "Commit size reminder: this commit changed 401 authored lines. Keep commits at most 400 changed lines (hard limit 800) by splitting the remaining work into smaller commits.",
+      "Commit size reminder: this commit changed 401 authored lines. Split the next commit so each stays at most 400 authored lines.",
     );
     expect(commitReminderText(1234)).toContain("1234 authored lines");
   });

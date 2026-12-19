@@ -220,7 +220,7 @@ export function missingNotice(binding: Extract<SessionBinding, { kind: "missing"
   const closed = binding.workspace?.closed === true;
   const situation = closed ? "is closed" : "is missing";
   const restore =
-    "Run /workspace-status for the recorded state, then restore the workspace from /workspace (or run git worktree add for its branch), or write an ODD under odd/tasks/ to get a workspace. Nothing was written; read-only tools keep working.";
+    "Run /workspace-status for the recorded state, then restore the workspace from /workspace, or write an ODD under odd/tasks/ to get a workspace. Nothing was written; read-only tools keep working.";
   return {
     kind: "warning",
     message: `pi-workspaces: the workspace recorded for this conversation ${situation}: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. ${restore}`,

@@ -168,7 +168,7 @@ export const NO_MANAGED_WORKSPACE_REASON =
   "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Write an ODD under odd/tasks/ so this session gets its workspace, or switch to a non-default branch and work in a worktree.";
 
 export const NO_WRITER_LEASE_REASON =
-  "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Run /workspace-status to see who holds it before delegating.";
+  "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). The user can run /workspace-status to see who holds it before delegating.";
 
 export const INACTIVE_ADAPTER_REASON =
   "pi-workspaces blocked this delegation launch: the delegation adapter could not be discovered, so strict mode refuses a launch that may write.";
@@ -178,7 +178,7 @@ export const REGISTRY_UNAVAILABLE_REASON =
 
 /** Why a launch that names the protected primary checkout creates nothing. */
 export function primaryCheckoutRefusal(path: string): string {
-  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child born from it would integrate into that checkout, so nothing was created.`;
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child created from it would integrate into that checkout, so nothing was created. Delegate from a worktree, or switch the primary checkout to another branch.`;
 }
 
 /** Why a launch that names a managed workspace which is no longer live creates nothing. */
@@ -186,7 +186,7 @@ export function retiredParentRefusal(
   workspace: WorkspaceRecord,
   reasons: readonly string[],
 ): string {
-  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), which is not a live parent (${reasons.join("; ")}), so nothing was created.`;
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), which is not a live parent (${reasons.join("; ")}), so nothing was created. Restore it from /workspace, or delegate from a live worktree.`;
 }
 
 /** Why a launch that delegates into a workspace another writer owns creates nothing. */
@@ -200,12 +200,12 @@ export function parentLeaseRefusal(
     blocker.code === "active-lease"
       ? `is held by the live ${owner}`
       : `belongs to ${owner}, whose process cannot be verified`;
-  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), whose writer lease ${why}, so nothing was created.`;
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), whose writer lease ${why}, so nothing was created. Delegate from another worktree, or wait for that session to finish, then retry.`;
 }
 
 /** Why a launch whose parent worktree is not a directory anymore creates nothing. */
 function deadParentPathRefusal(path: string): string {
-  return `pi-workspaces refused this delegation launch: the parent worktree ${path} is not a directory any more, so no child workspace can be born from it.`;
+  return `pi-workspaces refused this delegation launch: the parent worktree ${path} is not a directory any more, so no child workspace can be created from it and nothing was created. Restore the parent worktree, or delegate from a live worktree.`;
 }
 
 /** Why a continuation cannot resume the child worktree recorded for its task id. */
@@ -821,7 +821,7 @@ function childCapacityRefusals(
 
 /** Why a role this configuration blocks never runs its batch in strict mode. */
 function blockedRoleRefusal(role: AgentRole): string {
-  return `role ${role} has no isolation policy in this configuration, so it never gets an isolated child worktree and strict mode blocks this launch`;
+  return `pi-workspaces refused this delegation launch: role ${role} has no isolation policy in this configuration, and strict mode blocks a launch without isolation, so nothing was created.`;
 }
 
 /** Continuation entries of one call, as the claim under the parent lock sees them. */
@@ -866,7 +866,7 @@ function interruptedDecisionRefusal(integrationId: IntegrationId | null): string
     integrationId === null
       ? "an integration of this delegation is marked integrating"
       : `integration ${integrationId} of this delegation is marked integrating`;
-  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted: nothing was changed. Repeat the continuation once that decision has finished. If the mark persists once no decision is running, review the retained result and the parent worktree; running candidate_changes on that integration again resolves the mark only when the retained data is still intact, and it refuses (child-changed) when the child worktree holds edits that were not captured.`;
+  return `pi-workspaces refused this continuation: ${subject}, so a decision over this retained result may still be running or may have been interrupted. Nothing was changed. Repeat the continuation once no decision is running. If the mark persists, running candidate_changes on that integration resolves the mark only when the retained data is still intact; it refuses (child-changed) when the child worktree holds edits that were not captured.`;
 }
 
 /**

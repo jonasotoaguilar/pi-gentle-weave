@@ -4,7 +4,9 @@
  *
  * A managed worker's changes are captured and retained in its own isolated child worktree;
  * nothing is ever applied on its own. This codemode-only tool is the one place the parent decides:
- * `integrate` applies the retained changes at a safe boundary and `discard` drops them. Neither
+ * `integrate` applies retained changes at a safe boundary; `discard` permanently deletes them and
+ * is only for work that is unwanted, obsolete or no longer applicable (fix useful candidates in
+ * their own worktree, then integrate). Neither
  * action commits: staging and committing stay the parent's own Git work (S15). Both remove the
  * isolated child worktree once the changeset is settled (S16, S21). The parent reviews the
  * worktree path directly with ordinary tools.
@@ -142,11 +144,11 @@ async function requireRootSession(state: RuntimeState, integrationId: string): P
       // This session DID launch the result; the refusal is about the parent workspace,
       // so say that instead of claiming the session did not launch it.
       throw new Error(
-        `${CANDIDATE_CHANGES_TOOL} belongs to the session that launched this result (${state.sessionId}); this session launched this result, but its parent workspace ${
+        `${CANDIDATE_CHANGES_TOOL}: this session launched this result, but its parent workspace ${
           parent === null
             ? "was not recorded"
-            : `(${parent.displayName} ${parent.id} at ${parent.path}) is not associated with this session`
-        } and is not the primary checkout, so the retained result was left untouched.`,
+            : `(${parent.displayName} ${parent.id} at ${parent.path}) is not associated with this session and is not the primary checkout`
+        }, so the retained result was left untouched. Run ${CANDIDATE_CHANGES_TOOL} from the owning root session; nothing was changed.`,
       );
     }
     if (delegation !== null) {
@@ -290,20 +292,23 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
     name: CANDIDATE_CHANGES_TOOL,
     label: "Candidate changes",
     description:
-      "Bring the candidate changes into your current worktree with integrate, or discard them with discard; both actions remove the isolated worktree, so never remove it manually.\n" +
-      "Before integrating or discarding, inspect and verify the candidate changes; if corrections are needed, apply them in the candidate's own worktree.\n" +
-      "integrate never commits and never stages.",
+      "Integrate a finished worker's retained candidate changes into your current worktree at a safe boundary, or discard them and their isolated worktree; neither action commits or stages, and never remove a candidate worktree manually.",
     exposure: "codemode",
-    promptSnippet: `Integrate or discard candidate changes (${CANDIDATE_CHANGES_TOOL})`,
+    promptSnippet: `Integrate or discard worker candidate changes (${CANDIDATE_CHANGES_TOOL})`,
     promptGuidelines: [
-      `Use ${CANDIDATE_CHANGES_TOOL} to integrate or discard a worker's candidate changes (it never commits); never remove a candidate worktree manually.`,
+      `Use ${CANDIDATE_CHANGES_TOOL} to integrate a useful candidate change or discard one only when the whole change is unwanted, obsolete or no longer applicable. Apply corrections in the candidate's own worktree; never discard useful work just to start over.`,
     ],
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["action", "id"],
       properties: {
-        action: { type: "string", enum: [...ACTIONS] },
+        action: {
+          type: "string",
+          enum: [...ACTIONS],
+          description:
+            "integrate applies the retained changes to your current worktree; discard permanently deletes them and the isolated worktree.",
+        },
         id: {
           type: "string",
           description:

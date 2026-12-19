@@ -28,17 +28,16 @@ describe("orchestrator section (I12, ODD-first)", () => {
     expect(ORCHESTRATOR_BLOCK).toContain("associates this session with it");
   });
 
-  it("says no worktree tool exists and forbids creating one with git worktree add", () => {
-    expect(ORCHESTRATOR_BLOCK).toMatch(/do not call a worktree tool/i);
-    expect(ORCHESTRATOR_BLOCK).toMatch(/none exists/i);
-    expect(ORCHESTRATOR_BLOCK).toContain("`git worktree add`");
-    expect(ORCHESTRATOR_BLOCK).toMatch(/do not create one with/i);
+  it("says worktrees are created by writing the ODD, with no worktree tool", () => {
+    expect(ORCHESTRATOR_BLOCK).toContain("Create worktrees by writing the ODD");
+    expect(ORCHESTRATOR_BLOCK).toMatch(/there is no worktree tool/i);
+    expect(ORCHESTRATOR_BLOCK).toContain("`git worktree add` is not part of this route");
   });
 
-  it("covers the primary-checkout refusal naming the next step", () => {
-    expect(ORCHESTRATOR_BLOCK).toContain("primary checkout");
-    expect(ORCHESTRATOR_BLOCK).toContain("refused until the ODD exists");
-    expect(ORCHESTRATOR_BLOCK).toContain("names writing the ODD as the next step");
+  it("covers the primary-checkout refusal on its principal branch", () => {
+    expect(ORCHESTRATOR_BLOCK).toContain("primary checkout on its principal branch");
+    expect(ORCHESTRATOR_BLOCK).toContain("writes are blocked");
+    expect(ORCHESTRATOR_BLOCK).toContain("write an ODD for a worktree, or switch branches");
   });
 
   it("covers delegation as a worker worktree of the parent ODD", () => {
@@ -61,7 +60,7 @@ describe("orchestrator section (I12, ODD-first)", () => {
     const markers = [
       "odd/tasks/<feature>.md",
       "redirects the write there",
-      "refused until the ODD exists",
+      "primary checkout on its principal branch",
       "worker worktree of that ODD",
       "associated, not moved to",
       "adopted in place",
