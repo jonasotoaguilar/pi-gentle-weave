@@ -1,0 +1,400 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { formatChainOutcome, publishChain } from "../../../lib/chained-pr/publish.ts";
+import {
+  branchExists,
+  branchSha,
+  cleanupTempDirs,
+  commitFile,
+  FakeGhRunner,
+  git,
+  makeRepo,
+  makeSourceBranch,
+} from "./helpers.ts";
+
+afterEach(() => {
+  cleanupTempDirs();
+});
+
+const THREE_COMMITS: [string, string, string?][] = [
+  ["src/core.ts", "feat(core): add the core", "export const a = 1;\n"],
+  ["src/api.ts", "feat(api): add the api", "export const b = 2;\n"],
+  ["docs/guide.md", "docs: document the guide", "# guide\n"],
+];
+
+describe("publishChain preflight", () => {
+  it("rejects a single-commit branch pointing to a plain single PR, creating nothing", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: [["one.ts", "feat: only one"]] });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/single PR/);
+    expect(outcome.recommendation).toBe("single-pr");
+    expect(branchExists(dir, "feat/only-one")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("rejects non-conventional commits listing the offender, creating nothing", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, {
+      commits: [
+        ["a.ts", "feat: good one"],
+        ["b.ts", "just a random message"],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/just a random message/);
+    expect(branchExists(dir, "feat/good-one")).toBe(false);
+  });
+
+  it("rejects merge commits, creating nothing", async () => {
+    const { dir } = makeRepo();
+    git(dir, "checkout", "-b", "side", "--quiet");
+    commitFile(dir, "side.ts", "side\n", "feat: side work");
+    git(dir, "checkout", "-b", "feature/big-chain", "main", "--quiet");
+    commitFile(dir, "a.ts", "a\n", "feat: first layer");
+    // Non-fast-forward merge of `side` into the source branch.
+    git(dir, "merge", "--no-ff", "-m", "Merge branch 'side'", "side", "--quiet");
+    commitFile(dir, "b.ts", "b\n", "fix: second layer");
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/merge commit/i);
+    expect(branchExists(dir, "feat/first-layer")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("rejects a missing source branch", async () => {
+    const { dir } = makeRepo();
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/does-not-exist",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/does-not-exist.*does not exist/);
+  });
+
+  it("rejects a dirty worktree", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    commitFile(dir, "dirty.txt", "dirty\n", "chore: temp"); // committed, then dirty below
+    git(dir, "reset", "--soft", "HEAD~1", "--quiet");
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/not clean/);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+  });
+
+  it("rejects when a planned layer branch already exists locally", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, { commits: THREE_COMMITS });
+    git(dir, "branch", "feat/add-the-core", shas[0] as string);
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/already exist/);
+    expect(outcome.error).toMatch(/feat\/add-the-core/);
+    // No further layer branches may be created.
+    expect(branchExists(dir, "feat/add-the-api")).toBe(false);
+  });
+
+  it("rejects ambiguous remotes with a clear error", async () => {
+    const { dir } = makeRepo({ extraRemotes: ["upstream"] });
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/multiple git remotes/);
+    expect(outcome.error).toMatch(/origin/);
+    expect(outcome.error).toMatch(/upstream/);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+  });
+});
+
+describe("publishChain stacked-to-main", () => {
+  it("publishes layers at cumulative SHAs with per-layer bodies, labels and issue only on the main PR", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({
+      labels: ["feat", "feature", "type:feature", "docs"],
+      issueLabels: ["docs"],
+    });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      issue: 42,
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.mainPr?.branch).toBe("docs/document-the-guide");
+
+    // Layer branches at cumulative SHAs.
+    expect(branchSha(dir, "feat/add-the-core")).toBe(shas[0]);
+    expect(branchSha(dir, "feat/add-the-api")).toBe(shas[1]);
+    expect(branchSha(dir, "docs/document-the-guide")).toBe(shas[2]);
+
+    // gh stack init/submit arguments.
+    const initCalls = fake.callsWith(["stack", "init"]);
+    expect(initCalls).toHaveLength(1);
+    expect(initCalls[0]?.args).toEqual([
+      "stack",
+      "init",
+      "--base",
+      "main",
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    const submitCalls = fake.callsWith(["stack", "submit"]);
+    expect(submitCalls.map((c) => c.args)).toEqual([["stack", "submit", "--auto", "--open"]]);
+
+    // PRs, labels: most specific label wins (type:feature > feature > feat).
+    expect(outcome.prs.map((p) => p.branch)).toEqual([
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    expect(outcome.prs.map((p) => p.label)).toEqual(["type:feature", "type:feature", "docs"]);
+    expect(outcome.prs.every((p) => p.draft === false)).toBe(true);
+    expect(fake.prByBranch.get("feat/add-the-core")?.labels).toEqual(["type:feature"]);
+
+    // Bodies differ per layer, carry Chain Context/diagram/files; issue only on last.
+    const bodies = outcome.prs.map((p) => fake.bodies.get(p.number) ?? "");
+    for (const body of bodies) {
+      expect(body).toContain("## Chain Context");
+      expect(body).toContain("## Chain Overview");
+      expect(body).toContain("📍");
+      expect(body).toContain("| File | Status | Additions | Deletions |");
+    }
+    expect(new Set(bodies).size).toBe(3);
+    expect(bodies[0]).toContain("Position | 1 of 3");
+    expect(bodies[2]).toContain("Position | 3 of 3");
+    expect(bodies[0]).not.toContain("Closes #42");
+    expect(bodies[1]).not.toContain("Closes #42");
+    expect(bodies[2]).toContain("Closes #42");
+    // File lists are per-layer.
+    expect(bodies[0]).toContain("src/core.ts");
+    expect(bodies[0]).not.toContain("src/api.ts");
+    expect(bodies[1]).toContain("src/api.ts");
+
+    // Compact summary without bodies.
+    const summary = formatChainOutcome(outcome);
+    expect(summary.split("\n").length).toBeLessThanOrEqual(12);
+    expect(summary).toContain("main=#");
+    expect(summary).not.toContain("Chain Context");
+    expect(summary).not.toContain("src/core.ts");
+  });
+
+  it("still succeeds when a commit changes more than 400 lines (S4: no budget check here)", async () => {
+    const { dir } = makeRepo();
+    const big = `${Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")}\n`;
+    makeSourceBranch(dir, {
+      commits: [
+        ["big.ts", "feat: huge layer", big],
+        ["small.ts", "fix: tiny layer", "x\n"],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.prs).toHaveLength(2);
+  });
+
+  it("honors the base override for the stack trunk", async () => {
+    const { dir } = makeRepo();
+    git(dir, "branch", "dev", "main");
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      base: "dev",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(fake.callsWith(["stack", "init"])[0]?.args).toContain("dev");
+  });
+});
+
+describe("publishChain feature-branch-chain", () => {
+  it("creates an empty draft tracker at base, stacks children open on it, issue only on tracker", async () => {
+    const { dir, baseSha } = makeRepo();
+    const shas = makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      issue: 7,
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+
+    // Empty tracker at base SHA, pushed to origin.
+    const trackerBranch = "feature/big-chain-tracker";
+    expect(branchSha(dir, trackerBranch)).toBe(baseSha);
+    const remoteTracker = git(dir, "ls-remote", "origin", trackerBranch);
+    expect(remoteTracker).toContain(trackerBranch);
+
+    // Draft tracker PR created against base.
+    const createCalls = fake.callsWith(["pr", "create"]);
+    expect(createCalls).toHaveLength(1);
+    const createArgs = createCalls[0]?.args ?? [];
+    expect(createArgs).toContain("--base");
+    expect(createArgs[createArgs.indexOf("--base") + 1]).toBe("main");
+    expect(createArgs[createArgs.indexOf("--head") + 1]).toBe(trackerBranch);
+    expect(createArgs).toContain("--draft");
+    expect(createArgs[createArgs.indexOf("--title") + 1]).toBe("feat: big chain");
+
+    // Stack init uses the tracker as trunk; children submitted open.
+    expect(fake.callsWith(["stack", "init"])[0]?.args).toEqual([
+      "stack",
+      "init",
+      "--base",
+      trackerBranch,
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    expect(branchSha(dir, "feat/add-the-core")).toBe(shas[0]);
+
+    // mainPr is the tracker; children are open (not draft).
+    expect(outcome.mainPr?.branch).toBe(trackerBranch);
+    const trackerNumber = outcome.mainPr?.number as number;
+    const layerPrs = outcome.prs.filter((p) => p.branch !== trackerBranch);
+    expect(layerPrs.every((p) => p.draft === false)).toBe(true);
+    expect(fake.prByBranch.get(trackerBranch)?.draft).toBe(true);
+
+    // Tracker body aggregates the chain and carries the issue; children do not.
+    const trackerBody = fake.bodies.get(trackerNumber) ?? "";
+    expect(trackerBody).toContain("feat/add-the-core");
+    expect(trackerBody).toContain("Closes #7");
+    for (const pr of layerPrs) {
+      const body = fake.bodies.get(pr.number) ?? "";
+      expect(body).not.toContain("Closes #7");
+      expect(body).toContain("## Chain Context");
+    }
+  });
+});
+
+describe("publishChain gh stack failures", () => {
+  it("exit 9 reports stacked PRs disabled, recommends single-pr, and builds no hand-made chain", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({ submitCode: 9 });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.code).toBe(9);
+    expect(outcome.recommendation).toBe("single-pr");
+    expect(outcome.error).toMatch(/stacked PRs are disabled/);
+    // No hand-built gh pr create fallback for layers.
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(formatChainOutcome(outcome)).toContain("recommendation: single-pr");
+  });
+
+  it("exit 3 produces a conflict outcome", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({ submitCode: 3 });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.code).toBe(3);
+    expect(outcome.conflict).toBe(true);
+    expect(outcome.error).toMatch(/conflict/);
+  });
+});
+
+describe("publishChain draft fallback and label failures", () => {
+  it("retries as drafts when --open fails with no PRs created, and reports draftFallback", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({ failOpenOnce: true });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.draftFallback).toBe(true);
+    expect(outcome.prs.every((p) => p.draft === true)).toBe(true);
+    const submits = fake.callsWith(["stack", "submit"]).map((c) => c.args.join(" "));
+    expect(submits).toEqual(["stack submit --auto --open", "stack submit --auto"]);
+    expect(formatChainOutcome(outcome)).toContain("draft");
+  });
+
+  it("records a skipped label when the label edit fails but still succeeds", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    // First allocated PR number is 101.
+    const fake = new FakeGhRunner({ labelEditFailPrNumbers: new Set([101]) });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.skippedLabels).toHaveLength(1);
+    expect(outcome.skippedLabels[0]).toMatchObject({
+      branch: "feat/add-the-core",
+      prNumber: 101,
+      label: "type:feature",
+    });
+    // The other layers still got their labels.
+    expect(outcome.prs[1]?.label).toBe("type:feature");
+  });
+});
