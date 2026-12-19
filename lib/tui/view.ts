@@ -43,6 +43,8 @@ export interface EntryRow {
   current?: boolean;
   /** A small live marker right after the name (a folded project holding an open session). */
   mark?: { glyph: string; role: Parameters<ManagerTheme["fg"]>[0] };
+  /** Explicit state word right after the name, so state is never colour alone (unfinished rows). */
+  tag?: { text: string; role: Parameters<ManagerTheme["fg"]>[0] };
 }
 
 export interface EntryLine {
@@ -116,17 +118,31 @@ export function tagsOf(workspace: WorkspaceRow): WorkspaceTagState {
 }
 
 /**
- * Whether the worktree path is gone (closed): the detail close line and Enter-to-restore key off
- * this internal core signal only. It is never rendered as a panel tag, glyph, header count or
- * filter; the panel tags are `finished` and, for everything else, `in progress`.
+ * Whether the worktree path is gone (closed): the detail close fact row and Enter-to-restore
+ * key off this core signal. A closed, not-finished workspace is panel-tagged `unfinished`;
+ * there is never a separate `close` tag.
  */
 export function isClosedWorkspace(workspace: WorkspaceRow): boolean {
   return workspace.closed === true || tagsOf(workspace).close;
 }
 
-/** The panel tag of a row: `finished`, otherwise `in progress` (a closed workspace included). */
-function isFinishedWorkspace(workspace: WorkspaceRow): boolean {
-  return tagsOf(workspace).finished;
+/** The three panel buckets: `finished`, `unfinished` (closed + not finished), `in progress`. */
+export type WorkspacePanelTag = "in progress" | "finished" | "unfinished";
+
+/**
+ * Panel bucket of a row: `finished` when every ODD task is done (open or closed — a
+ * closed+finished workspace stays `finished`); `unfinished` when the worktree is closed and
+ * not finished; otherwise `in progress`. The primary checkout is always `in progress`.
+ */
+export function panelTagOf(workspace: WorkspaceRow): WorkspacePanelTag {
+  if (workspace.isPrimaryCheckout === true) return "in progress";
+  if (tagsOf(workspace).finished) return "finished";
+  if (isClosedWorkspace(workspace)) return "unfinished";
+  return "in progress";
+}
+
+function isUnfinishedWorkspace(workspace: WorkspaceRow): boolean {
+  return panelTagOf(workspace) === "unfinished";
 }
 
 /**
@@ -154,6 +170,14 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
     return ROW_GLYPH[workspace.status];
   }
   if (tags.finished) return { glyph: "✓", role };
+  // Unfinished keeps the usual open/idle glyph family, painted in the `error` role; the
+  // list row and the detail chip both carry the explicit `unfinished` word, never colour alone.
+  if (isUnfinishedWorkspace(workspace)) {
+    return {
+      glyph: workspace.open === true || workspace.isCurrent === true ? "●" : "○",
+      role: "error",
+    };
+  }
   return workspace.open === true || workspace.isCurrent === true
     ? { glyph: "●", role }
     : { glyph: "○", role };
@@ -169,6 +193,11 @@ function workspaceRow(workspace: WorkspaceRow, now: number): EntryRow {
     // The accent is the whole marker: a row that says "current" in words repeats what the colour
     // and the glyph already carry.
     current: workspace.isCurrent,
+    // Every unfinished list row names its state in words, selected or not; the detail
+    // chip alone would leave a non-selected row colour-only. The word uses `error`.
+    ...(isUnfinishedWorkspace(workspace)
+      ? { tag: { text: "unfinished", role: "error" as const } }
+      : {}),
     tail: formatAge(now, workspace.lastActivityAt),
   };
 }
@@ -260,14 +289,8 @@ function manageableRows(
 }
 
 function matchesTagFilter(workspace: WorkspaceRow, filter: WorkspaceTagFilter): boolean {
-  switch (filter) {
-    case "in progress":
-      return !isFinishedWorkspace(workspace);
-    case "finished":
-      return isFinishedWorkspace(workspace);
-    case "all":
-      return true;
-  }
+  if (filter === "all") return true;
+  return panelTagOf(workspace) === filter;
 }
 
 /** Counts the header states: the panel tag totals of the active scope (S18). */
@@ -276,11 +299,9 @@ export function listCounts(
   view: Pick<ManagerViewState, "allProjects">,
 ): { shown: number; tags: WorkspacePanelTagCounts } {
   const rows = manageableRows(data, view);
-  const finished = rows.filter(isFinishedWorkspace).length;
-  return {
-    shown: rows.length,
-    tags: { "in progress": rows.length - finished, finished },
-  };
+  const tags: WorkspacePanelTagCounts = { "in progress": 0, finished: 0, unfinished: 0 };
+  for (const row of rows) tags[panelTagOf(row)] += 1;
+  return { shown: rows.length, tags };
 }
 
 /**
@@ -318,8 +339,9 @@ export function visibleEntries(
 
   // Archived and suspended records are tombstones, not rows: only live and closed workspaces
   // are listed, then filtered by the tag scope `F` cycles.
-  const tagFilter = view.tagFilter ?? "all";
-  const members = manageableRows(data, view).filter(
+  const tagFilter = view.tagFilter ?? "in progress";
+  const scoped = manageableRows(data, view);
+  const members = scoped.filter(
     (workspace) => matchesSearch(workspace, search) && matchesTagFilter(workspace, tagFilter),
   );
   const entryFor = (workspace: WorkspaceRow): ManagerEntry => ({ kind: "managed", workspace });
@@ -356,7 +378,7 @@ export function visibleEntries(
     heading(
       search !== ""
         ? `no workspace matches "${search}"`
-        : tagFilter === "all"
+        : scoped.length === 0
           ? "no workspaces"
           : `no ${tagFilter} workspaces`,
     );
@@ -490,11 +512,9 @@ export const workspaceWindow = (viewport: number): number => viewport + BODY_EXT
 /** Lines the detail facts above the Sessions list occupy, used to size the session window. */
 export function detailHeadCount(workspace: WorkspaceRow | null): number {
   if (workspace === null) return 1;
-  const tags = tagsOf(workspace);
-  let rows = 1; // detail title row
+  let rows = 1; // detail title row (the panel tag chip lives on this row; no caption line)
   if (workspace.isPrimaryCheckout !== true) {
-    if (tags.finished) rows += 1;
-    else if (!isClosedWorkspace(workspace) && workspace.status === "missing") rows += 1;
+    if (!isClosedWorkspace(workspace) && workspace.status === "missing") rows += 1;
     else if (
       !isClosedWorkspace(workspace) &&
       workspace.changes !== undefined &&
@@ -591,7 +611,7 @@ function headerLine(
   const { theme, data, view } = input;
   const scope = view.allProjects ? "all projects" : (currentProjectName(data) ?? "this project");
   // The header states the active status filter's own count; only `all` lists every total.
-  const filter = view.tagFilter ?? "all";
+  const filter = view.tagFilter ?? "in progress";
   const tagParts = [
     {
       tag: "in progress",
@@ -600,6 +620,10 @@ function headerLine(
     {
       tag: "finished",
       lbl: paint(theme, "customMessageLabel", `${counts.tags.finished} finished`),
+    },
+    {
+      tag: "unfinished",
+      lbl: paint(theme, "error", `${counts.tags.unfinished} unfinished`),
     },
   ].filter((part) => filter === "all" || part.tag === filter);
   const tagText = tagParts.map((part) => part.lbl).join(paint(theme, "dim", " · "));
@@ -704,17 +728,35 @@ function listRow(theme: ManagerTheme, width: number, row: EntryRow, selected: bo
   const tail = row.tail === "" ? "" : clip(row.tail, Math.max(0, room - 6), "");
   const tailWidth = tail === "" ? 0 : visibleWidth(tail) + 1;
   const mark = row.mark === undefined ? "" : ` ${row.mark.glyph}`;
-  const name = clip(row.name, Math.max(1, room - 2 - tailWidth - visibleWidth(mark)));
-  const gap = Math.max(1, room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tail));
+  const tag = row.tag === undefined ? "" : ` ${row.tag.text}`;
+  const name = clip(
+    row.name,
+    Math.max(1, room - 2 - tailWidth - visibleWidth(mark) - visibleWidth(tag)),
+  );
+  const gap = Math.max(
+    1,
+    room - 2 - visibleWidth(name) - visibleWidth(mark) - visibleWidth(tag) - visibleWidth(tail),
+  );
   const glyph = paint(theme, row.role, row.glyph);
   // The name never changes colour: the glyph's colour is what says whether a session is there.
   const label = `${
     selected ? theme.bold(paint(theme, "text", name)) : paint(theme, "text", name)
-  }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}`;
+  }${row.mark === undefined ? "" : paint(theme, row.mark.role, mark)}${
+    row.tag === undefined ? "" : ` ${paint(theme, row.tag.role, row.tag.text)}`
+  }`;
   const marker = selected ? keyCap(theme, "▸") : " ";
   const line = `${marker} ${glyph} ${label}${" ".repeat(gap)}${paint(theme, "dim", tail)}`;
   const fill = " ".repeat(
-    Math.max(0, width - 4 - visibleWidth(name) - visibleWidth(mark) - gap - visibleWidth(tail)),
+    Math.max(
+      0,
+      width -
+        4 -
+        visibleWidth(name) -
+        visibleWidth(mark) -
+        visibleWidth(tag) -
+        gap -
+        visibleWidth(tail),
+    ),
   );
   return selected && theme.bg !== undefined ? theme.bg("selectedBg", `${line}${fill}`) : line;
 }
@@ -777,16 +819,19 @@ function tailPath(path: string, width: number): string {
   return `…${path.slice(path.length - Math.max(1, width - 1))}`;
 }
 
-function tagChips(theme: ManagerTheme, tags: WorkspaceTagState): string {
-  // The only panel tags: `finished`, otherwise `in progress` — a closed workspace included.
-  if (tags.finished) return paint(theme, "customMessageLabel", "✓ finished");
+function tagChips(theme: ManagerTheme, workspace: WorkspaceRow): string {
+  // The three panel tags: `finished`, `unfinished` (closed + not finished, error role)
+  // and `in progress`. The word always shows, never colour alone.
+  const tag = panelTagOf(workspace);
+  if (tag === "finished") return paint(theme, "customMessageLabel", "✓ finished");
+  if (tag === "unfinished") return paint(theme, "error", "○ unfinished");
   return paint(theme, "success", "● in progress");
 }
 
 /** Detail title row: title left, status chips right-aligned; title truncates before chips. */
 function detailTitle(theme: ManagerTheme, workspace: WorkspaceRow, width: number): string {
   const leaseMark = workspace.lease !== null ? paint(theme, "warning", " ⚠") : "";
-  const chips = `${tagChips(theme, tagsOf(workspace))}${leaseMark}`;
+  const chips = `${tagChips(theme, workspace)}${leaseMark}`;
   const chipsWidth = visibleWidth(chips);
   const title = theme.bold(paint(theme, "customMessageLabel", workspaceLabel(workspace)));
   const room = Math.max(1, width - chipsWidth - 1);
@@ -814,14 +859,12 @@ function sessionColumn(
     return lines;
   }
 
-  const tags = tagsOf(workspace);
   const state = workspaceGlyph(workspace);
   lines.push(detailTitle(theme, workspace, width));
   if (workspace.isPrimaryCheckout === true) {
     // No caption: the row is called primary checkout, and a sentence repeated on every project
-    // was just noise above the facts.
-  } else if (tags.finished) {
-    lines.push(paint(theme, "customMessageLabel", "✓ finished — all ODD tasks are done"));
+    // was just noise above the facts. The finished/unfinished state is the title-row tag chip
+    // plus the tasks counter below, never a repeated sentence line.
   } else if (!isClosedWorkspace(workspace) && workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
   } else if (
@@ -848,7 +891,15 @@ function sessionColumn(
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.isPrimaryCheckout !== true && isClosedWorkspace(workspace)) {
-    lines.push(paint(theme, "warning", "close worktree path removed (enter to restores)"));
+    // An aligned fact row like branch/activity/path: dim `close` label, warning value.
+    lines.push(
+      fact(
+        theme,
+        "close",
+        paint(theme, "warning", "worktree path removed (enter to restores)"),
+        width,
+      ),
+    );
   }
   if (workspace.pendingMove !== null) {
     lines.push(paint(theme, "warning", `pending move: ${workspace.pendingMove}`));
@@ -994,8 +1045,8 @@ function sessionLine(
 /**
  * The legend follows focus and stays short: `⇄ altern` first at the left in every legend,
  * then what the selected row can do, then the few keys that always work. Keys are lowercase
- * words (`enter` confirm, `↑↓` navigate); tab and the column arrows keep working as
- * accelerators without adding entries to the legend.
+ * words (`enter` confirm); tab and the column arrows keep working as accelerators without
+ * adding entries to the legend, and no `navigate`/`move`/arrow token is advertised.
  */
 export function actionLegend(
   view: ManagerViewState,
@@ -1008,17 +1059,16 @@ export function actionLegend(
     const candidateTab =
       candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
     if (candidateTab) {
-      return [["⇄ altern", "↑↓", "enter inspect", "i integrate", "x discard"].join(" · ")];
+      return [["⇄ altern", "enter inspect", "i integrate", "x discard"].join(" · ")];
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const busy = workspace !== null && workspaceSessionBusy(workspace);
     const resume = usable && !busy ? ["enter resume"] : [];
     const remove = usable ? ["x delete"] : [];
-    return [["⇄ altern", "↑↓", ...resume, ...remove].join(" · ")];
+    return [["⇄ altern", ...resume, ...remove].join(" · ")];
   }
   const generalKeys = [
-    "↑↓",
     "f status",
     view.allProjects ? "a this project" : "a all projects",
     "/ search",

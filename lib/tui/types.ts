@@ -21,13 +21,14 @@ export type CleanupMode = "clean" | "force";
 /** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
 
-/** Tag filter scope cycled with `F` (S15): `all` (default), `in progress`, `finished`. */
-export type WorkspaceTagFilter = "in progress" | "finished" | "all";
+/** Tag filter scope cycled with `F`: `in progress` (default), `finished`, `unfinished`, `all`. */
+export type WorkspaceTagFilter = "in progress" | "finished" | "unfinished" | "all";
 
-/** Panel tag totals: every manageable workspace is either finished or in progress. */
+/** Panel tag totals: every manageable workspace is in progress, finished or unfinished. */
 export interface WorkspacePanelTagCounts {
   "in progress": number;
   finished: number;
+  unfinished: number;
 }
 
 /** ODD progress shown for a workspace: current shared progress or a retained snapshot. */
@@ -94,10 +95,9 @@ export interface WorkspaceRow {
   /** Closed workspace: worktree path removed, record/ODD/sessions kept; Enter restores it. */
   closed?: boolean;
   /**
-   * Tag state computed by the core (S14). The panel derives its tags from `finished` alone:
-   * a finished workspace shows `finished`, every other one (including a closed one) shows
-   * `in progress`. The core `close` flag stays an internal closed-worktree signal for the
-   * detail close line and restore, never a panel tag or filter.
+   * Tag state computed by the core (S14). The panel derives three buckets from it: `finished`
+   * when the ODD is done (open or closed), `unfinished` when the worktree is closed and the
+   * ODD is not finished, otherwise `in progress` (the primary checkout always included).
    */
   tags?: WorkspaceTagState;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
@@ -164,7 +164,7 @@ export interface ManagerViewState {
   sessionIndex: number;
   /** False lists the session's project only; true lists every project as its own section. */
   allProjects: boolean;
-  /** Tag filter scope cycled by `F`: all (default), in progress, finished. */
+  /** Tag filter scope cycled by `F`: in progress (default), finished, unfinished, all. */
   tagFilter?: WorkspaceTagFilter;
   /** Live search text; while it is non-empty it matches across every tab of the chosen scope. */
   search?: string;

@@ -30,25 +30,31 @@ function expectAlternFirst(lines: string[]): void {
 }
 
 describe("workspace manager legend: plain altern, always first (S1, S2)", () => {
-  it("general pane: altern precedes enter and the bare move token", () => {
+  it("general pane: altern precedes enter with no navigation arrow token", () => {
     const lines = actionLegend(view(), { kind: "managed", workspace: plain });
     expectAlternFirst(lines);
-    expect(lines.join(" · ")).toContain("enter files");
-    expect(lines.join(" · ")).toContain("↑↓");
+    const flat = lines.join(" · ");
+    expect(flat).toContain("enter files");
+    expect(flat).not.toContain("↑↓");
+    expect(flat).not.toContain("navigate");
   });
 
-  it("general pane with nothing focused: altern precedes the bare move token", () => {
-    expectAlternFirst(actionLegend(view(), null));
+  it("general pane with nothing focused: altern first, no arrow token", () => {
+    const lines = actionLegend(view(), null);
+    expectAlternFirst(lines);
+    expect(lines.join(" · ")).not.toContain("↑↓");
   });
 
-  it("sessions pane: altern precedes move, resume and delete", () => {
+  it("sessions pane: altern precedes resume and delete, without arrows", () => {
     const lines = actionLegend(view({ pane: "sessions" }), {
       kind: "managed",
       workspace: plain,
     });
     expectAlternFirst(lines);
-    expect(lines.join(" · ")).toContain("enter resume");
-    expect(lines.join(" · ")).toContain("x delete");
+    const flat = lines.join(" · ");
+    expect(flat).toContain("enter resume");
+    expect(flat).toContain("x delete");
+    expect(flat).not.toContain("↑↓");
   });
 
   it("sessions pane with candidates ahead: altern is plain, not altern candidates", () => {

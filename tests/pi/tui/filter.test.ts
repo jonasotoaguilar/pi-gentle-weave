@@ -31,7 +31,7 @@ describe("/workspace manager list", () => {
 
     const rendered = view.render();
     expect(rendered).toContain("1 in progress");
-    expect(rendered).toContain("0 finished");
+    expect(rendered).not.toContain("0 finished");
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
   });
 
@@ -151,7 +151,7 @@ describe("/workspace manager focus and action bar", () => {
     expect(sessionsBar).toContain("[enter] resume");
     expect(sessionsBar).toContain("[x] delete");
     expect(sessionsBar).not.toContain("[c] cleanup");
-    expect(sessionsBar).toContain("[↑↓]");
+    expect(sessionsBar).not.toContain("[↑↓]");
     expect(sessionsBar).not.toContain("move");
   });
 

@@ -306,7 +306,11 @@ describe("per-ODD rows in component/actions/view (S1/S4)", () => {
       directoryExists: false,
       odds: [{ path: "odd/tasks/a.md", progress: "unknown", source: "unknown" }],
     });
-    const view = harness({ data: managerData({ workspaces: [closed] }) });
+    const view = harness({
+      data: managerData({ workspaces: [closed] }),
+      initial: { tagFilter: "unfinished" },
+    });
+    expect(view.render()).toContain("○ unfinished");
     view.input("\r");
     await view.settle();
     view.input("\r");
