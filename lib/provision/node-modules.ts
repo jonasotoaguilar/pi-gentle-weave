@@ -431,7 +431,7 @@ async function copyTree(
   return { strategy, bytes, materialized: true };
 }
 
-function symlinkType(info: Awaited<ReturnType<typeof lstat>>): "file" | "dir" | "junction" {
+export function symlinkType(info: Awaited<ReturnType<typeof lstat>>): "file" | "dir" | "junction" {
   if (!info.isDirectory()) return "file";
   return process.platform === "win32" ? "junction" : "dir";
 }

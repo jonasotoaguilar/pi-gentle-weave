@@ -8,6 +8,7 @@ export * from "./changeset.ts";
 export * from "./default-branch.ts";
 export * from "./errors.ts";
 export * from "./identity.ts";
+export * from "./local-exclude.ts";
 export * from "./merge.ts";
 export * from "./repository.ts";
 export * from "./runner.ts";

@@ -12,10 +12,12 @@ import {
   pathExists,
   releaseAll,
   repoScope,
+  requireRepository,
   resolveRecordRepository,
 } from "./env.ts";
 import { AdoptionRefusedError } from "./errors.ts";
 import { gitOps } from "./gitops.ts";
+import { ensureSharedOdd } from "./odd-shared.ts";
 import { reopenPresentWorkspace } from "./restore.ts";
 import { applyPendingMovesLocked } from "./transitions.ts";
 import type {
@@ -107,6 +109,17 @@ async function reconcileLocked(
         const marker = await env.git.readIdentityMarker(entry.adminDir);
         if (marker === null) await env.git.writeIdentityMarker(entry.adminDir, workspace.id);
       }
+      // Best-effort shared-odd repair for a present worktree: an existing correct link
+      // is a no-op and versioned layouts are untouched; a foreign entry fails closed
+      // at creation, so here it is left exactly as found instead of breaking startup.
+      if (workspace.kind === "root") {
+        await ensureSharedOdd({
+          primaryPath: repository.primaryPath,
+          workspacePath: workspace.path,
+          baseRevision: workspace.baseRevision ?? entry.head ?? undefined,
+          runGit: env.git.runGit,
+        }).catch(() => undefined);
+      }
       continue;
     }
 
@@ -159,6 +172,17 @@ async function finishInterruptedCreation(
   const marker = await env.git.readIdentityMarker(entry.adminDir);
   if (marker !== null && marker !== workspace.id) return null;
   await env.git.writeIdentityMarker(entry.adminDir, workspace.id);
+  // Creation was interrupted before (or without) the shared-odd step: finish it now
+  // from the workspace's recorded base, exactly as creation would have.
+  if (workspace.kind === "root") {
+    const repository = requireRepository(env, workspace.repositoryId);
+    await ensureSharedOdd({
+      primaryPath: repository.primaryPath,
+      workspacePath: workspace.path,
+      baseRevision: workspace.baseRevision ?? entry.head ?? undefined,
+      runGit: env.git.runGit,
+    });
+  }
   return env.registry.workspaces.markCreated(workspace.id, {
     gitAdminDir: entry.adminDir,
     branch: entry.branch ?? workspace.branch,

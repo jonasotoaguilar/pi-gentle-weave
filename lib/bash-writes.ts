@@ -9,7 +9,7 @@
  * plugins/CLIs and downloads are never blocked; only writes it can point at are reported.
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -59,10 +59,27 @@ const GIT_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "apply",
 ]);
 
+/** Whether `path` is a shared `odd/tasks` symlink (worktree -> primary checkout). */
+function isSharedOddTasks(path: string): boolean {
+  if (basename(path) !== "tasks" || basename(dirname(path)) !== "odd") return false;
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function canonicalizeAbsolute(absolute: string): string {
   const rest: string[] = [];
   let current = absolute;
   for (;;) {
+    // A shared `odd/tasks` symlink is matched logically first: realpathing through it
+    // would report the primary checkout instead of the worktree the write was
+    // addressed through. Only its real `odd/` parent is canonicalized.
+    if (isSharedOddTasks(current)) {
+      const parentReal = realpathSync(dirname(current));
+      return join(parentReal, "tasks", ...rest.reverse());
+    }
     try {
       const real = realpathSync(current);
       return rest.length === 0 ? real : join(real, ...rest.reverse());

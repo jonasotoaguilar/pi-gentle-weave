@@ -31,6 +31,7 @@ import {
   workspaceScope,
 } from "./env.ts";
 import { ChildWorkspaceLimitError, DestinationExistsError, LifecycleError } from "./errors.ts";
+import { ensureSharedOdd } from "./odd-shared.ts";
 import type { ChildWorkspaceOptions, RootWorkspaceOptions } from "./types.ts";
 
 type DestinationState = "absent" | "own" | "occupied";
@@ -167,6 +168,14 @@ async function createRootLocked(
       allowlist: env.config.provisioning.allowlist,
       dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
+    });
+    // Unversioned `odd/` is shared from the primary checkout (real `odd/` dir plus an
+    // `odd/tasks` symlink, hidden via the local exclude); versioned `odd/` is untouched.
+    await ensureSharedOdd({
+      primaryPath: repository.primaryPath,
+      workspacePath: path,
+      baseRevision,
+      runGit: env.git.runGit,
     });
     const created = env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
