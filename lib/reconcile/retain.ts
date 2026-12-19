@@ -14,7 +14,8 @@
  * returning to the base content is retained with its real content, never removed as empty.
  * The result commit is pinned on `refs/pi-workspaces/changesets/<integrationId>` (the ref
  * convention `captureChangeset` already owns), so an aggressive `git gc` cannot prune the retained
- * result trees before the parent decides.
+ * result trees before the parent decides. A failure anywhere after the pin is written removes
+ * that pin again, so a failed attempt never leaks an orphan changeset ref with no integration.
  */
 
 import type { WorkspaceConfig } from "../config.ts";
@@ -95,92 +96,108 @@ export async function retainWorkerResult(
 
   // The integration id names the pin of the result trees, so it exists before the capture.
   const integrationId = newId();
-  const capture = await captureChangeset(child.path, baseTreeHash, { changesetId: integrationId });
-  // A staged/committed edit masked by restoring the working copy to base never reaches the
-  // working result tree above. Rebuild the retained tree against base/HEAD/index and, when it
-  // differs, re-pin the changeset on the real content and recompute the delta from it.
-  const retainedTree = await buildRetainedWorktreeTree(child.path, baseTreeHash);
-  let resultTreeHash = capture.resultTreeHash;
-  let resultCommitHash = capture.resultCommitHash;
-  let changes = capture.changes;
-  if (retainedTree.treeHash !== capture.resultTreeHash) {
-    resultTreeHash = retainedTree.treeHash;
-    resultCommitHash = await commitTree(
-      child.path,
-      resultTreeHash,
-      retainedTree.headRevision,
-      `pi-workspaces changeset ${integrationId}`,
-    );
-    await runGit(child.path, [
-      "update-ref",
-      `refs/pi-workspaces/changesets/${integrationId}`,
-      resultCommitHash,
-    ]);
-    changes = await diffTreeChanges(child.path, baseTreeHash, resultTreeHash);
-  }
-  // The delegation records the role that produced the result; the workspace kind records what the
-  // child was created for. Both agree in production and the delegation is the primary record.
-  const role = delegation?.role ?? child.kind;
-  const protection = verifyRoleProtection(role, changes);
-  const files = {
-    changed: deltaPathsOf(changes),
-    conflicts: protection.unexpected.map((change) => change.path),
-  };
-
-  if (changes.length === 0) {
-    // There is no changeset to retain, so its pin must not outlive this call.
-    await deleteChangesetRef(child.path, integrationId);
-    await removeChildWorkspace({
-      registry,
-      config: options.config,
-      ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
-      workspaceId: child.id,
-      expectedTreeHash: resultTreeHash,
-      reason: "no delta to retain",
+  try {
+    const capture = await captureChangeset(child.path, baseTreeHash, {
+      changesetId: integrationId,
     });
-    return { integrationId: null, files, empty: true, unexpectedChanges: [] };
+    // A staged/committed edit masked by restoring the working copy to base never reaches the
+    // working result tree above. Rebuild the retained tree against base/HEAD/index and, when it
+    // differs, re-pin the changeset on the real content and recompute the delta from it.
+    const retainedTree = await buildRetainedWorktreeTree(child.path, baseTreeHash);
+    let resultTreeHash = capture.resultTreeHash;
+    let resultCommitHash = capture.resultCommitHash;
+    let changes = capture.changes;
+    if (retainedTree.treeHash !== capture.resultTreeHash) {
+      resultTreeHash = retainedTree.treeHash;
+      resultCommitHash = await commitTree(
+        child.path,
+        resultTreeHash,
+        retainedTree.headRevision,
+        `pi-workspaces changeset ${integrationId}`,
+      );
+      await runGit(child.path, [
+        "update-ref",
+        `refs/pi-workspaces/changesets/${integrationId}`,
+        resultCommitHash,
+      ]);
+      changes = await diffTreeChanges(child.path, baseTreeHash, resultTreeHash);
+    }
+    // The delegation records the role that produced the result; the workspace kind records what the
+    // child was created for. Both agree in production and the delegation is the primary record.
+    const role = delegation?.role ?? child.kind;
+    const protection = verifyRoleProtection(role, changes);
+    const files = {
+      changed: deltaPathsOf(changes),
+      conflicts: protection.unexpected.map((change) => change.path),
+    };
+
+    if (changes.length === 0) {
+      // There is no changeset to retain, so its pin must not outlive this call.
+      await deleteChangesetRef(child.path, integrationId);
+      await removeChildWorkspace({
+        registry,
+        config: options.config,
+        ...(options.lockDir === undefined ? {} : { lockDir: options.lockDir }),
+        workspaceId: child.id,
+        expectedTreeHash: resultTreeHash,
+        reason: "no delta to retain",
+      });
+      return { integrationId: null, files, empty: true, unexpectedChanges: [] };
+    }
+
+    const descriptor: ChangesetDescriptor = {
+      workspacePath: child.path,
+      role,
+      baseTreeHash,
+      resultTreeHash,
+      baseRevision,
+      changes,
+      // `createChildWorkspace` pins the base snapshot on `refs/pi-workspaces/snapshots/<childId>`.
+      snapshotId: child.id,
+    };
+    // Persist the record before creating the integration row, so a failure here leaves
+    // neither a row pointing at a missing record nor (via the catch) a pin without one.
+    await saveChangesetRecord(stateDir, {
+      id: integrationId,
+      integrationId,
+      parentWorkspaceId: parent.id,
+      repoPath: parent.path,
+      delegationId: delegation?.id ?? null,
+      descriptor,
+      verifier: options.verifier ?? NOT_FRESH,
+      createdAt: Date.now(),
+    });
+
+    // The integration is created only for a real delta: an empty capture is not a decision.
+    registry.integrations.create({
+      id: integrationId,
+      workspaceId: child.id,
+      delegationId: delegation?.id ?? null,
+      status: "pending",
+      sourceRevision: resultCommitHash,
+      targetRevision: baseRevision,
+    });
+    if (delegation !== null) {
+      registry.delegations.setIntegrationStatus(delegation.id, "pending");
+    }
+
+    return {
+      integrationId,
+      files,
+      empty: false,
+      unexpectedChanges: protection.unexpected,
+    };
+  } catch (error) {
+    // The capture may already have pinned this attempt's changeset ref; a failed retention
+    // must leave the private refs exactly as they were, never an orphan pin with no record.
+    // Deleting an absent ref is a no-op, and a cleanup failure must not mask the real one.
+    try {
+      await deleteChangesetRef(child.path, integrationId);
+    } catch {
+      // Preserve the original failure.
+    }
+    throw error;
   }
-
-  // The integration is created only for a real delta: an empty capture is not a decision.
-  registry.integrations.create({
-    id: integrationId,
-    workspaceId: child.id,
-    delegationId: delegation?.id ?? null,
-    status: "pending",
-    sourceRevision: resultCommitHash,
-    targetRevision: baseRevision,
-  });
-  if (delegation !== null) {
-    registry.delegations.setIntegrationStatus(delegation.id, "pending");
-  }
-
-  const descriptor: ChangesetDescriptor = {
-    workspacePath: child.path,
-    role,
-    baseTreeHash,
-    resultTreeHash,
-    baseRevision,
-    changes,
-    // `createChildWorkspace` pins the base snapshot on `refs/pi-workspaces/snapshots/<childId>`.
-    snapshotId: child.id,
-  };
-  await saveChangesetRecord(stateDir, {
-    id: integrationId,
-    integrationId,
-    parentWorkspaceId: parent.id,
-    repoPath: parent.path,
-    delegationId: delegation?.id ?? null,
-    descriptor,
-    verifier: options.verifier ?? NOT_FRESH,
-    createdAt: Date.now(),
-  });
-
-  return {
-    integrationId,
-    files,
-    empty: false,
-    unexpectedChanges: protection.unexpected,
-  };
 }
 
 /**

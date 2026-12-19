@@ -294,7 +294,10 @@ export interface RetainedTreeResult extends TreeBuildResult {
  * later restored to the base content is masked in the working result tree alone, so for every
  * path where the working result still equals base but HEAD or the index differs from base, the
  * HEAD/index entry (index preferred, as the later layer) is overlaid onto the working tree.
- * Paths the working tree changed itself are kept as-is. When HEAD and the index both equal the
+ * Paths the working tree changed itself are kept as-is, so an overlay entry that would sit at
+ * the same path as a file/directory the working tree now has (`generated` staged, then
+ * `generated/kept.txt` in the working copy, or the reverse) is dropped in favour of the working
+ * content. When HEAD and the index both equal the
  * base tree this is exactly `buildWorktreeTree`. The workspace index, HEAD and working files
  * are never modified: the index tree is read with `write-tree` and the overlay is staged in a
  * private temporary index.
@@ -342,7 +345,11 @@ export async function buildRetainedWorktreeTree(
     ...indexEntries.keys(),
     ...workingEntries.keys(),
   ]);
-  const overlay: Array<{ path: string; entry: { mode: string; hash: string } | null }> = [];
+  const overlay: Array<{
+    path: string;
+    entry: { mode: string; hash: string } | null;
+    source: "index" | "head";
+  }> = [];
   for (const path of paths) {
     if (isExcludedPath(path, exclude)) continue;
     // Only a path the working copy left at its base state can be masked; a working change
@@ -352,14 +359,38 @@ export async function buildRetainedWorktreeTree(
     const headEntry = headEntries.get(path);
     const baseEntry = baseEntries.get(path);
     if (!sameEntry(indexEntry, baseEntry)) {
-      overlay.push({ path, entry: indexEntry ?? null });
+      overlay.push({ path, entry: indexEntry ?? null, source: "index" });
     } else if (!sameEntry(headEntry, baseEntry)) {
-      overlay.push({ path, entry: headEntry ?? null });
+      overlay.push({ path, entry: headEntry ?? null, source: "head" });
     }
   }
-  if (overlay.length === 0) return result;
+  // A masked entry can name a file where the working tree now has a directory (or the reverse):
+  // the working change at the neighbouring path is the worker's latest word, so the overlay
+  // entry conflicting with a working path that stays in the tree is dropped. Between overlay
+  // entries themselves the index, as the later layer, wins over HEAD.
+  const overlayByPath = new Map(overlay.map((item) => [item.path, item]));
+  const retainedWorkingPaths = [...workingEntries.keys()].filter(
+    (path) => !overlayByPath.has(path),
+  );
+  const structurallyConflicts = (path: string, other: string): boolean =>
+    other.startsWith(`${path}/`) || path.startsWith(`${other}/`);
+  const effectiveOverlay = overlay.filter((item) => {
+    if (item.entry === null) return true;
+    if (retainedWorkingPaths.some((other) => structurallyConflicts(item.path, other))) {
+      return false;
+    }
+    return !overlay.some(
+      (other) =>
+        other !== item &&
+        other.entry !== null &&
+        other.source === "index" &&
+        item.source === "head" &&
+        structurallyConflicts(item.path, other.path),
+    );
+  });
+  if (effectiveOverlay.length === 0) return result;
 
-  const submodulePaths = overlay
+  const submodulePaths = effectiveOverlay
     .filter((item) => item.entry?.mode === "160000")
     .map((item) => item.path);
   if (submodulePaths.length > 0) {
@@ -367,7 +398,7 @@ export async function buildRetainedWorktreeTree(
   }
   const lfsPaths = await detectLfsPaths(
     topLevel,
-    overlay.map((item) => item.path),
+    effectiveOverlay.map((item) => item.path),
     {},
   );
   if (lfsPaths.length > 0) {
@@ -378,7 +409,13 @@ export async function buildRetainedWorktreeTree(
   const env: Record<string, string> = { GIT_INDEX_FILE: join(tempDir, "index") };
   try {
     await runGit(topLevel, ["read-tree", working.treeHash], { env });
-    for (const { path, entry } of overlay) {
+    // Removals first: adding a file where a masked directory's entries still sit in the
+    // temporary index (or the reverse) is a file/directory conflict for `update-index`.
+    const orderedOverlay = [
+      ...effectiveOverlay.filter((item) => item.entry === null),
+      ...effectiveOverlay.filter((item) => item.entry !== null),
+    ];
+    for (const { path, entry } of orderedOverlay) {
       if (entry === null) {
         await runGit(topLevel, ["update-index", "--force-remove", "--", path], { env });
         continue;
