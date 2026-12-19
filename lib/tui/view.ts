@@ -1103,7 +1103,6 @@ export function actionLegend(
     "c cleanup",
   ];
   const general = generalKeys.join(" · ");
-  const generalWithAltern = ["⇄ altern", ...generalKeys].join(" · ");
   const own = ((): string[] => {
     if (focused === null) return [];
     if (focused.kind === "project") {
@@ -1128,9 +1127,10 @@ export function actionLegend(
     // there never offers close.
     return [...filesHint, ...oddHint, ...(liveSession ? [] : ["x close"])];
   })();
-  // `⇄ altern` leads the whole legend: on the row's own line when there is one, otherwise
-  // at the head of the general line (S2). It is spelled plainly, with no destination suffix (S1).
-  return own.length === 0 ? [generalWithAltern] : [["⇄ altern", ...own].join(" · "), general];
+  // `⇄ altern` always leads the row's own line, spelled plainly with no destination suffix (S1,
+  // S2). The two rows are fixed so moving the selection never changes the panel height: a row
+  // with no actions of its own keeps row 1 as the lone `⇄ altern`.
+  return [["⇄ altern", ...own].join(" · "), general];
 }
 
 /** Legend as plain lines. */
