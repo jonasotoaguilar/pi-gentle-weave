@@ -17,3 +17,4 @@ Feature: `legend-altern-first`. Branch `skills-panel-ux-pass` (delivered alongsi
 
 - **L1** (user): "[Image#18] altern focus no, dejalo solo como \"altern\" y es siempre la primera, a la izquerda en todas"
 - **L2** (context): Image#18 shows the Workspaces session-pane legend `[↑↓] move · [enter] resume · [x] delete · [⇄] altern back`; requirement applies to every legend where the altern hint appears, with `altern` as the leftmost token.
+- **L3** (evidence): implemented in `a77596b`: every legend altern hint is exactly `⇄ altern` and leads every legend it appears in (workspace manager general/sessions/candidate legends, files list/preview legends with priority 110 compaction so it stays first at narrow widths). Focused `tests/pi/tui/legend-altern.test.ts tests/pi/files-legend.test.ts` and affected suites green (158 tests in the combined tui/files run); full suite 144 files / 1536 tests passed; typecheck clean; lint 0 errors.

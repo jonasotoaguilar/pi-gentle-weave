@@ -1,0 +1,28 @@
+{
+  "title": "Skills panel detail, hooks subsection and list density",
+  "brief": "Give /skills the pi-studio-generation picker colors (theme border, title and key roles) and remove the move legend word (Image#1, Image#3, Image#5); show ~5 skills in the list (Image#2); enlarge the detail and replace the inline hook dump with a hooks subsection showing only prompt/pretool/posttool totals, where enter opens a separate hooks detail view (Image#4).",
+  "feature": "odd/tasks/skills-panel-ux-pass.md",
+  "artboards": [
+    {
+      "file": "01-picker-parity.html",
+      "title": "Picker parity",
+      "tradeoff": "Aligned totals rows scan like the reference picker; costs one blank row before the hooks block.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "02-inline-hooks-totals.html",
+      "title": "Inline hooks totals",
+      "tradeoff": "Shortest detail (10 rows); labels and numbers alternate so scanning counts is slower.",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "03-phase-rows-focusable.html",
+      "title": "Focusable phase rows",
+      "tradeoff": "Fastest path to one phase, but adds nested selection state inside the detail.",
+      "width": 1440,
+      "height": 1000
+    }
+  ]
+}
