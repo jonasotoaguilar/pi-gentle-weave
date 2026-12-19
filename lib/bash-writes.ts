@@ -337,8 +337,9 @@ function lex(command: string): Token[] {
     heredocStripTabs?: boolean,
   ): void => {
     const token: RedirectToken = { kind: "redir", op };
-    // Input reads, fd duplication and heredoc delimiters never name a written file.
-    if (target !== undefined && !HEREDOCS.has(op) && op !== "<" && op !== "<&") {
+    // Input reads (`<`) name no written file, but their target is retained so path-mention
+    // extraction can point at it; fd duplication and heredoc delimiters never name a file.
+    if (target !== undefined && !HEREDOCS.has(op) && op !== "<&") {
       token.target = target;
     }
     if (heredocDelimiter !== undefined) {
@@ -452,7 +453,7 @@ function lex(command: string): Token[] {
       } else if (op === "<<<") {
         pushRedirect(op, target.word);
       } else if (op === "<" || op === "<&") {
-        pushRedirect(op, undefined);
+        pushRedirect(op, target.word);
       } else {
         pushRedirect(op, target.word);
       }
@@ -507,6 +508,7 @@ interface ExpandedWord {
 
 interface AnalyzerContext {
   targets: Set<string>;
+  mentions?: Set<string>;
 }
 
 function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext): void {
@@ -537,6 +539,13 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
     const absolute = resolvePath(text, base);
     if (absolute === null) return;
     ctx.targets.add(canonicalizeAbsolute(absolute));
+  };
+
+  const addMention = (text: string, base: EvalState): void => {
+    if (ctx.mentions === undefined || text === "") return;
+    const absolute = resolvePath(text, base);
+    if (absolute === null) return;
+    ctx.mentions.add(canonicalizeAbsolute(absolute));
   };
 
   const expandWord = (word: Word, base: EvalState): ExpandedWord => {
@@ -611,6 +620,19 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
 
     const expanded: ExpandedWord[] = [];
     for (const word of words) expanded.push(expandWord(word, base));
+
+    if (ctx.mentions !== undefined) {
+      for (const item of expanded) {
+        if (!item.dynamic && item.text !== "") addMention(item.text, base);
+      }
+      for (const redirect of redirects) {
+        if (redirect.target === undefined) continue;
+        const expandedTarget = expandWord(redirect.target, base);
+        if (!expandedTarget.dynamic && expandedTarget.text !== "") {
+          addMention(expandedTarget.text, base);
+        }
+      }
+    }
 
     // Leading assignments: NAME=value, applied to the command environment.
     let start = 0;
@@ -1523,6 +1545,16 @@ function analyzeCode(
   const tokens = tokenizeCode(code, language);
   const strings = new Map<string, string>();
   const paths = new Map<string, string>();
+  const mentionPathText = (text: string): void => {
+    if (ctx.mentions === undefined) return;
+    const expanded = expandHome(text);
+    const absolute = isAbsolute(expanded)
+      ? expanded
+      : base.cwd === null
+        ? null
+        : resolve(base.cwd, expanded);
+    if (absolute !== null) ctx.mentions.add(canonicalizeAbsolute(absolute));
+  };
   const resolvePathText = (text: string): void => {
     const expanded = expandHome(text);
     const absolute = isAbsolute(expanded)
@@ -1531,6 +1563,7 @@ function analyzeCode(
         ? null
         : resolve(base.cwd, expanded);
     if (absolute !== null) ctx.targets.add(canonicalizeAbsolute(absolute));
+    mentionPathText(text);
   };
   const tokenAt = (index: number): CodeToken | undefined => tokens[index];
   const argValue = (index: number): string | null => {
@@ -1603,6 +1636,11 @@ function analyzeCode(
     "cpSync",
     "cp",
   ]);
+  const JS_FS_READERS: ReadonlySet<string> = new Set([
+    "readFileSync",
+    "readFile",
+    "createReadStream",
+  ]);
 
   let i = 0;
   while (i < tokens.length) {
@@ -1643,7 +1681,10 @@ function analyzeCode(
           else if (PATH_TWO_ARG.has(method.value)) {
             const dest = argValue(i + 7);
             if (dest !== null) resolvePathText(dest);
+          } else if (method.value === "read_text" || method.value === "read_bytes") {
+            mentionPathText(path);
           } else if (method.value === "open") {
+            mentionPathText(path);
             const mode = argValue(i + 7);
             if (mode !== null && WRITE_MODE.test(mode)) resolvePathText(path);
           }
@@ -1660,7 +1701,10 @@ function analyzeCode(
         else if (PATH_TWO_ARG.has(method.value)) {
           const dest = argValue(i + 4);
           if (dest !== null) resolvePathText(dest);
+        } else if (method.value === "read_text" || method.value === "read_bytes") {
+          mentionPathText(path);
         } else if (method.value === "open") {
+          mentionPathText(path);
           const mode = argValue(i + 4);
           if (mode !== null && WRITE_MODE.test(mode)) resolvePathText(path);
         }
@@ -1670,9 +1714,12 @@ function analyzeCode(
     // Builtin open("path", "w").
     if (isIdent(i, "open") && isPunct(i + 1, "(")) {
       const path = argValue(i + 2);
-      if (path !== null && isPunct(i + 3, ",")) {
-        const mode = argValue(i + 4);
-        if (mode !== null && WRITE_MODE.test(mode)) resolvePathText(path);
+      if (path !== null) {
+        mentionPathText(path);
+        if (isPunct(i + 3, ",")) {
+          const mode = argValue(i + 4);
+          if (mode !== null && WRITE_MODE.test(mode)) resolvePathText(path);
+        }
       }
     }
 
@@ -1726,8 +1773,12 @@ function analyzeCode(
             if (JS_FS_WRITERS.has(method.value)) {
               const target = argValue(argStart);
               if (target !== null) resolvePathText(target);
+            } else if (JS_FS_READERS.has(method.value)) {
+              const target = argValue(argStart);
+              if (target !== null) mentionPathText(target);
             } else if (method.value === "openSync" || method.value === "open") {
               const target = argValue(argStart);
+              if (target !== null) mentionPathText(target);
               if (target !== null && isPunct(argStart + 1, ",")) {
                 const mode = argValue(argStart + 2);
                 if (mode !== null && WRITE_MODE.test(mode)) resolvePathText(target);
@@ -1749,12 +1800,15 @@ function analyzeCode(
     if (
       language === "js" &&
       token.kind === "ident" &&
-      (JS_FS_WRITERS.has(token.value) || JS_FS_TWO_ARG.has(token.value)) &&
+      (JS_FS_WRITERS.has(token.value) ||
+        JS_FS_TWO_ARG.has(token.value) ||
+        JS_FS_READERS.has(token.value)) &&
       isPunct(i + 1, "(")
     ) {
       const first = argValue(i + 2);
       if (first !== null) {
-        if (JS_FS_WRITERS.has(token.value)) resolvePathText(first);
+        if (JS_FS_READERS.has(token.value)) mentionPathText(first);
+        else if (JS_FS_WRITERS.has(token.value)) resolvePathText(first);
         else {
           resolvePathText(first);
           if (isPunct(i + 3, ",")) {
@@ -1794,4 +1848,22 @@ export function bashWriteTargets(command: string, cwd: string = process.cwd()): 
     return [];
   }
   return [...ctx.targets];
+}
+
+/**
+ * Absolute canonical paths this bash command literally mentions (words and redirect targets,
+ * plus literal paths in inline Python/Node code). Dynamic words stay uncollected.
+ */
+export function bashPathMentions(command: string, cwd: string = process.cwd()): string[] {
+  if (typeof command !== "string" || command.trim() === "") return [];
+  const ctx: AnalyzerContext = { targets: new Set(), mentions: new Set() };
+  try {
+    const env = new Map<string, string | null>();
+    const home = process.env.HOME;
+    if (home !== undefined) env.set("HOME", home);
+    analyzeCommand(command, cwd, env, ctx);
+  } catch {
+    return [];
+  }
+  return [...(ctx.mentions ?? [])];
 }
