@@ -39,7 +39,14 @@ workspace lifecycle.
   its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
   matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
-  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers.
+  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers; the chained-PR compatibility filter still hides `gentle-ai-chained-pr` by name in children.
+- Ships the `chained_pr` tool and its `chained-pr-tool` skill for chained/stacked PRs: one call turns
+  a branch of conventional commits into layer branches at cumulative SHAs, builds the chain with
+  `gh stack` (stacked to the default branch, or a draft tracker for a feature-branch chain), opens
+  PRs ready for review with draft fallback and automatic type labels, and writes per-layer PR bodies
+  in a second pass (repository template preserved plus Chain Context, 📍 diagram, commits, files
+  table and scope). While this skill is loaded, the superseded `gentle-ai-chained-pr` skill is hidden
+  from the agent context by name and its triggers are muted.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.

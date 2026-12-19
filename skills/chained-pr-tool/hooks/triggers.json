@@ -1,0 +1,19 @@
+{
+  "prompt": [],
+  "bash": [
+    {
+      "when": "before",
+      "match": [
+        "gh pr create",
+        "gh pr edit",
+        "gh pr ready",
+        "gh pr merge",
+        "gh stack init",
+        "gh stack submit",
+        "gh stack rebase",
+        "gh stack merge",
+        "gh stack unstack"
+      ]
+    }
+  ]
+}

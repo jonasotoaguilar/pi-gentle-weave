@@ -33,6 +33,9 @@
       "./extensions/pi-workspaces.ts",
       "./extensions/files.ts",
       "./extensions/odd.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "scripts": {
