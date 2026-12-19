@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runGit as libRunGit } from "../../lib/git/index.ts";
 import {
@@ -260,5 +260,109 @@ describe("odd-tracked engine (S1/S5)", () => {
     expect(on.ok).toBe(true);
     expect(countLine(await excludeText(repo), "/odd/")).toBe(0);
     expect(await git(wt, ["ls-files", "--", "odd"])).toContain("odd/tasks/feature.md");
+  });
+});
+
+describe("odd-tracked verifier regressions (C1-C3)", () => {
+  it("C1: literal staging of note*.md does not stage the matching symlink", async () => {
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "base");
+    await writeFileAt(repo, "odd/tasks/note*.md", "# Note\n");
+    await symlink(join(repo, "odd/tasks/note*.md"), join(repo, "odd/tasks/note-link.md"));
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.ok).toBe(true);
+    expect(on.stagedFiles).toEqual(["odd/tasks/note*.md"]);
+    expect(await git(repo, ["ls-files", "--", "odd"])).toBe("odd/tasks/note*.md\n");
+  });
+
+  it("C1: literal staging of bracket[1].md does not stage the matching symlink", async () => {
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "base");
+    await writeFileAt(repo, "odd/tasks/bracket[1].md", "# Bracket\n");
+    await symlink(join(repo, "odd/tasks/bracket[1].md"), join(repo, "odd/tasks/bracket1.md"));
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.ok).toBe(true);
+    expect(on.stagedFiles).toEqual(["odd/tasks/bracket[1].md"]);
+    expect(await git(repo, ["ls-files", "--", "odd"])).toBe("odd/tasks/bracket[1].md\n");
+  });
+
+  it("C2a: committed /odd/ policy before any odd directory exists is never, unchanged", async () => {
+    await writeFileAt(repo, ".gitignore", "/odd/\n");
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "ignore odd");
+    expect(existsSync(join(repo, "odd"))).toBe(false);
+    expect((await getOddTrackedStatus(repo, opts)).state).toBe("never");
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.state).toBe("never");
+    expect(on.stagedFiles).toEqual([]);
+    expect(await readFile(join(repo, ".gitignore"), "utf8")).toBe("/odd/\n");
+    expect((await git(repo, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+  });
+
+  it("C2b: committed !/odd/ negation is not policy; on stages the real local file", async () => {
+    await writeFileAt(repo, ".gitignore", "!/odd/\n");
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "negate odd");
+    await writeFileAt(repo, "odd/tasks/local.md", "# Local\n");
+    expect((await disableOddVersioning(repo, opts)).ok).toBe(true);
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.ok).toBe(true);
+    expect(on.state).toBe("on");
+    expect(on.stagedFiles).toEqual(["odd/tasks/local.md"]);
+    expect(await git(repo, ["diff", "--cached", "--name-only"])).toBe("odd/tasks/local.md\n");
+    expect(await readFile(join(repo, ".gitignore"), "utf8")).toBe("!/odd/\n");
+  });
+
+  it("C2c: opening status does not rewrite the live exclude rule (bytes or mtime)", async () => {
+    await versionedOdd();
+    expect((await disableOddVersioning(repo, opts)).ok).toBe(true);
+    const excludePath = await infoExcludePath(repo);
+    const beforeText = await readFile(excludePath, "utf8");
+    const old = new Date("2001-02-03T04:05:06.000Z");
+    await utimes(excludePath, old, old);
+    const beforeStat = await stat(excludePath);
+    const status = await getOddTrackedStatus(repo, opts);
+    expect(status.state).toBe("off");
+    expect(await readFile(excludePath, "utf8")).toBe(beforeText);
+    expect((await stat(excludePath)).mtimeMs).toBe(beforeStat.mtimeMs);
+  });
+
+  it("C2d: orphan marker preserves unmarked user rules byte-identically and stages nothing", async () => {
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "base");
+    const content = "# pi-workspaces: shared odd\n/unrelated/\n# user rule\n/odd/\n";
+    const excludePath = await infoExcludePath(repo);
+    await mkdir(dirname(excludePath), { recursive: true });
+    await writeFile(excludePath, content);
+    await writeFileAt(repo, "odd/tasks/local.md", "# Local\n");
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.state).toBe("never");
+    expect(on.stagedFiles).toEqual([]);
+    expect(await readFile(excludePath, "utf8")).toBe(content);
+    expect((await git(repo, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+    expect(await git(repo, ["ls-files", "--", "odd"])).toBe("");
+  });
+
+  it("C3: primary policy must not expose a linked worktree shared symlink on enable", async () => {
+    await writeFileAt(repo, "README.md", "hi\n");
+    await commitAll(repo, "base");
+    const wt = join(root, "linked-policy");
+    await git(repo, ["worktree", "add", "-q", "-b", "linked", wt]);
+    await writeFileAt(repo, "odd/tasks/shared.md", "# Shared\n");
+    await mkdir(join(wt, "odd"), { recursive: true });
+    await symlink(join(repo, "odd/tasks"), join(wt, "odd/tasks"), "dir");
+    expect((await disableOddVersioning(repo, opts)).ok).toBe(true);
+    await writeFileAt(repo, ".gitignore", "/odd/\n");
+    await commitAll(repo, "policy ignore odd");
+    const excludeBefore = await excludeText(repo);
+    expect(countLine(excludeBefore, "/odd/")).toBe(1);
+    expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    const on = await enableOddVersioning(repo, opts);
+    expect(on.ok).toBe(false);
+    expect(on.message).toContain("symlink");
+    expect(await excludeText(repo)).toBe(excludeBefore);
+    expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    expect(await git(wt, ["ls-files", "--stage", "--", "odd"])).toBe("");
+    expect((await lstat(join(wt, "odd/tasks"))).isSymbolicLink()).toBe(true);
   });
 });

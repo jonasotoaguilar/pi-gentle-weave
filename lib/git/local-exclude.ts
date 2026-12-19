@@ -158,28 +158,36 @@ export async function ensureLocalExclude(
 
 // ---------------------------------------------------------------------------
 // Marked-rule primitives shared by the shared-odd helper and `/odd-tracked`.
-// A marked block is the marker comment line immediately followed (allowing the
-// rule to be the next non-marker line) by the rule line it labels. Both
+// A marked block is the marker comment line immediately followed by the
+// rule line it labels (an exact adjacent pair). Both
 // writers use these so the same `/odd/` rule is never duplicated or removed
 // twice, and an unmarked hand-written rule is never treated as ours.
 // ---------------------------------------------------------------------------
 
-/** Whether `content` carries the marked block (`marker` line + following `rule` line). */
+/** Whether `content` carries the marked block (a `marker` line immediately followed by its `rule` line). */
 export function hasMarkedLocalExclude(content: string, marker: string, rule: string): boolean {
-  const lines = content.split("\n");
-  const markerAt = lines.findIndex((line) => line.trim() === marker);
-  if (markerAt < 0) return false;
-  return lines.slice(markerAt + 1).some((line) => line.trim() === rule);
+  return markedBlockAt(content, marker, rule) >= 0;
 }
 
-/** `content` with the marked block removed (marker line and the first rule line after it). */
-export function withoutMarkedLocalExclude(content: string, marker: string, rule: string): string {
+/** Index of the first exact adjacent marker+rule pair, or -1. An orphan marker is not a pair. */
+function markedBlockAt(content: string, marker: string, rule: string): number {
   const lines = content.split("\n");
-  const markerAt = lines.findIndex((line) => line.trim() === marker);
+  for (let at = 0; at + 1 < lines.length; at += 1) {
+    if (lines[at]?.trim() === marker && lines[at + 1]?.trim() === rule) return at;
+  }
+  return -1;
+}
+
+/**
+ * `content` with only the exact paired block removed (the marker line and the
+ * immediately following rule line). An orphan marker, and any unmarked rule
+ * after it (hand-written user rules included), are left byte-identical.
+ */
+export function withoutMarkedLocalExclude(content: string, marker: string, rule: string): string {
+  const markerAt = markedBlockAt(content, marker, rule);
   if (markerAt < 0) return content;
-  lines.splice(markerAt, 1);
-  const ruleAt = lines.findIndex((line, at) => at >= markerAt && line.trim() === rule);
-  if (ruleAt >= 0) lines.splice(ruleAt, 1);
+  const lines = content.split("\n");
+  lines.splice(markerAt, 2);
   return lines.join("\n");
 }
 

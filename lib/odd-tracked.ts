@@ -11,15 +11,17 @@
  *   under `odd/` (never symlinks). When a project `.gitignore` or a global
  *   excludes file already ignores `odd/`, that policy is reported and nothing
  *   is staged or edited. When a shared `odd/tasks` symlink exists in the
- *   current or any linked worktree and no policy hides it, `on` is refused
- *   with the local rule left intact, so the symlink can never be exposed.
+ *   current or any linked worktree and removing the common rule would
+ *   expose it in that worktree (no policy of its own hides it), `on` is
+ *   refused with the local rule left intact, so the symlink can never be
+ *   exposed. Status/policy probes never write the exclude file.
  *
  * Every expected failure (outside a Git repository, policy, symlink refusal,
  * a failed Git write) returns a result object instead of throwing; a failed
  * write after the exclude file changed best-effort restores its snapshot.
  */
 
-import { lstat, readdir, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   appendMarkedLocalExclude,
@@ -122,53 +124,224 @@ interface PolicyProbe {
   pattern?: string;
 }
 
+function escapeRegExpChar(ch: string): string {
+  return /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+}
+
+function globMatches(pattern: string, value: string): boolean {
+  let re = "";
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i] as string;
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) {
+        re += "\\\\";
+        i += 1;
+      } else {
+        re += escapeRegExpChar(next);
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "*") {
+      let j = i;
+      while (pattern[j] === "*") j += 1;
+      if (j - i >= 2) {
+        if (pattern[j] === "/") {
+          re += "(?:.*/)?";
+          j += 1;
+        } else {
+          re += ".*";
+        }
+        i = j;
+      } else {
+        re += "[^/]*";
+        i = j;
+      }
+      continue;
+    }
+    if (ch === "?") {
+      re += "[^/]";
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      let j = i + 1;
+      let negate = false;
+      if (pattern[j] === "!" || pattern[j] === "^") {
+        negate = true;
+        j += 1;
+      }
+      let body = "";
+      if (pattern[j] === "]") {
+        body += "]";
+        j += 1;
+      }
+      let closed = false;
+      while (j < pattern.length) {
+        const c = pattern[j] as string;
+        if (c === "]") {
+          closed = true;
+          break;
+        }
+        if (c === "\\" && j + 1 < pattern.length) {
+          body += escapeRegExpChar(pattern[j + 1] as string);
+          j += 2;
+          continue;
+        }
+        body += c;
+        j += 1;
+      }
+      if (!closed) {
+        re += "\\[";
+        i += 1;
+        continue;
+      }
+      re += `[${negate ? "^" : ""}${body}]`;
+      i = j + 1;
+      continue;
+    }
+    re += escapeRegExpChar(ch);
+    i += 1;
+  }
+  return new RegExp(`^${re}$`).test(value);
+}
+
 /**
- * Whether `odd/` is ignored by policy — a source OTHER than the common
- * `info/exclude`. `git check-ignore -v --no-index` reports only the winning
- * pattern, and our marked rule would shadow any policy beneath it, so when
- * the marked block is present it is removed in memory, written, probed, and
- * the original bytes are restored before returning (finally).
+ * Last matching ignore decision in `content` for a repository-root-relative
+ * directory candidate (`odd` or `odd/tasks`): true when the last matching
+ * pattern ignores it, false when it is a negation, null when nothing matches.
+ * Patterns matching a parent prefix (`/odd/` for `odd/tasks`) count, mirroring
+ * Git's directory exclusion. Only used to uncover sources shadowed by our
+ * marked rule, where Git itself cannot report them without writing the file.
+ */
+function ignoreDecision(content: string, relPath: string): boolean | null {
+  const segments = relPath.split("/").filter((s) => s !== "");
+  const prefixes = segments.map((_, at) => segments.slice(0, at + 1).join("/"));
+  let decision: boolean | null = null;
+  for (const rawLine of content.split("\n")) {
+    let line = rawLine
+      .replace(/\r$/, "")
+      .replace(/(?<!\\)[ \t]+$/, "")
+      .replace(/\\ /g, " ");
+    if (line === "" || line.startsWith("#")) continue;
+    let negated = false;
+    if (line.startsWith("!")) {
+      negated = true;
+      line = line.slice(1);
+    } else if (line.startsWith("\\!") || line.startsWith("\\#")) {
+      line = line.slice(1);
+    }
+    if (line.endsWith("/")) line = line.replace(/\/+$/, "");
+    if (line === "") continue;
+    const anchored = line.includes("/");
+    if (line.startsWith("/")) line = line.slice(1);
+    if (line === "") continue;
+    const matched = anchored
+      ? prefixes.some((prefix) => globMatches(line, prefix))
+      : prefixes.some((prefix) => globMatches(line, prefix.split("/").pop() ?? prefix));
+    if (matched) decision = !negated;
+  }
+  return decision;
+}
+
+async function readTextOrNull(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (isEnoent(error)) return null;
+    throw error;
+  }
+}
+
+/** The global excludes file Git would read for `topLevel`, or null when none can be located. */
+async function resolveGlobalExcludesPath(topLevel: string, runGit: Runner): Promise<string | null> {
+  const configured = await runGit(topLevel, ["config", "--get", "core.excludesFile"], {
+    allowFailure: true,
+  });
+  const value = configured.code === 0 ? configured.stdout.trim() : "";
+  const home = process.env.HOME ?? "";
+  if (value !== "") {
+    if (value.startsWith("~/")) return home === "" ? null : join(home, value.slice(2));
+    if (isAbsolute(value)) return resolve(value);
+    const candidates = [resolve(topLevel, value)];
+    if (home !== "") candidates.push(join(home, value));
+    for (const candidate of candidates) {
+      try {
+        await lstat(candidate);
+        return candidate;
+      } catch (error) {
+        if (!isEnoent(error)) throw error;
+      }
+    }
+    return candidates[0] as string;
+  }
+  const xdg = process.env.XDG_CONFIG_HOME?.trim() ?? "";
+  if (xdg !== "") return join(isAbsolute(xdg) ? xdg : resolve(topLevel, xdg), "git/ignore");
+  return home === "" ? null : join(home, ".config/git/ignore");
+}
+
+/**
+ * Whether `candidate` (`odd/` by default, probed with a trailing slash so
+ * directory-only patterns match even before `odd/` exists) is ignored by
+ * policy — a source OTHER than our marked info/exclude pair. This never
+ * writes the exclude file: `git check-ignore -v` reports the winning source,
+ * and only when that winner is our own marked rule (which shadows lower
+ * sources) are the remaining, unmarked info/exclude lines and the global
+ * excludes file evaluated in memory. An unmarked user `/odd/` in
+ * info/exclude counts as policy; a winning negation pattern never does.
  */
 async function probeIgnore(
   topLevel: string,
   excludePath: string,
   content: string | null,
   runGit: Runner,
+  candidate = "odd/",
 ): Promise<PolicyProbe> {
   const marked =
     content !== null &&
     hasMarkedLocalExclude(content, ODD_TRACKED_EXCLUDE_MARKER, ODD_TRACKED_EXCLUDE_RULE);
-  const check = async (): Promise<PolicyProbe> => {
-    const result = await runGit(topLevel, ["check-ignore", "-v", "--no-index", "--", "odd"], {
-      allowFailure: true,
-    });
-    if (result.code === 1) return { policyIgnored: false, localIgnored: false };
-    if (result.code !== 0) {
-      throw new Error(
-        `cannot check whether odd/ is ignored: ${firstLine(result.stderr) || `git check-ignore exited ${result.code}`}`,
-      );
-    }
-    const line = firstLine(result.stdout);
-    const tabAt = line.indexOf("\t");
-    const left = tabAt >= 0 ? line.slice(0, tabAt) : line;
-    const match = /^(.*):(\d+):([\s\S]*)$/.exec(left);
-    const source = match?.[1] ?? left;
-    const pattern = match?.[3] ?? "";
-    if (sourceAbsolute(topLevel, source) === resolve(excludePath)) {
-      return { policyIgnored: false, localIgnored: true, source, pattern };
-    }
-    return { policyIgnored: true, localIgnored: false, source, pattern };
-  };
-  if (!marked || content === null) return check();
-  await writeFile(
-    excludePath,
-    withoutMarkedLocalExclude(content, ODD_TRACKED_EXCLUDE_MARKER, ODD_TRACKED_EXCLUDE_RULE),
-  );
-  try {
-    return await check();
-  } finally {
-    await restoreLocalExcludeContent(excludePath, content).catch(() => undefined);
+  const result = await runGit(topLevel, ["check-ignore", "-v", "--no-index", "--", candidate], {
+    allowFailure: true,
+  });
+  if (result.code === 1) return { policyIgnored: false, localIgnored: false };
+  if (result.code !== 0) {
+    throw new Error(
+      `cannot check whether odd/ is ignored: ${firstLine(result.stderr) || `git check-ignore exited ${result.code}`}`,
+    );
   }
+  const line = firstLine(result.stdout);
+  const tabAt = line.indexOf("\t");
+  const left = tabAt >= 0 ? line.slice(0, tabAt) : line;
+  const match = /^(.*):(\d+):([\s\S]*)$/.exec(left);
+  const source = match?.[1] ?? left;
+  const pattern = match?.[3] ?? "";
+  // Git can report a winning negation pattern; a negation means NOT ignored.
+  if (pattern.startsWith("!")) return { policyIgnored: false, localIgnored: false };
+  if (sourceAbsolute(topLevel, source) !== resolve(excludePath)) {
+    return { policyIgnored: true, localIgnored: false, source, pattern };
+  }
+  // The winner is info/exclude. Without our marked pair it is a user rule and
+  // counts as policy; with the pair, uncover what it was shadowing.
+  if (!marked) return { policyIgnored: true, localIgnored: true, source, pattern };
+  const relPath = candidate.replace(/\/+$/, "");
+  const remaining = withoutMarkedLocalExclude(
+    content ?? "",
+    ODD_TRACKED_EXCLUDE_MARKER,
+    ODD_TRACKED_EXCLUDE_RULE,
+  );
+  const infoDecision = ignoreDecision(remaining, relPath);
+  if (infoDecision === true) return { policyIgnored: true, localIgnored: true, source, pattern };
+  if (infoDecision === false) return { policyIgnored: false, localIgnored: false };
+  const globalPath = await resolveGlobalExcludesPath(topLevel, runGit);
+  if (globalPath !== null) {
+    const globalContent = await readTextOrNull(globalPath);
+    if (globalContent !== null && ignoreDecision(globalContent, relPath) === true) {
+      return { policyIgnored: true, localIgnored: false, source: globalPath, pattern };
+    }
+  }
+  return { policyIgnored: false, localIgnored: true, source, pattern };
 }
 
 async function topLevelOf(cwd: string, runGit: Runner): Promise<string | null> {
@@ -253,23 +426,50 @@ async function worktreePaths(topLevel: string, runGit: Runner): Promise<string[]
   return paths.length > 0 ? paths : [topLevel];
 }
 
+interface SymlinkHazard {
+  root: string;
+  path: string;
+}
+
 /**
- * A shared-symlink hazard: a symlink at `odd/` or `odd/tasks` in any worktree.
- * Exposing it via `on` would version the link (and potentially its target's
- * namespace), so Enable refuses while one exists and no policy hides `odd/`.
+ * Shared-symlink hazards: a symlink at `odd/` or `odd/tasks` in ANY worktree
+ * of the repository (via `git worktree list --porcelain`). Exposing one via
+ * `on` would version the link (and potentially its target's namespace).
  */
-async function sharedSymlinkHazard(topLevel: string, runGit: Runner): Promise<string | null> {
+async function sharedSymlinkHazards(topLevel: string, runGit: Runner): Promise<SymlinkHazard[]> {
+  const hazards: SymlinkHazard[] = [];
   for (const root of await worktreePaths(topLevel, runGit)) {
     for (const rel of ["odd", "odd/tasks"]) {
       try {
         const info = await lstat(join(root, rel));
-        if (info.isSymbolicLink()) return join(root, rel);
+        if (info.isSymbolicLink()) hazards.push({ root, path: join(root, rel) });
       } catch (error) {
         if (!isEnoent(error)) throw error;
       }
     }
   }
-  return null;
+  return hazards;
+}
+
+/**
+ * Whether removing the common marked rule would expose `hazard` in its own
+ * worktree: true unless that worktree's own policy (its `.gitignore`, an
+ * unmarked info/exclude rule, or the global excludes file — never our marked
+ * pair) already hides `odd/` or `odd/tasks` there. Probed without writing
+ * the common exclude file, from the hazard worktree itself so branch-
+ * specific `.gitignore` contents are honoured.
+ */
+async function hazardWouldBeExposed(
+  hazard: SymlinkHazard,
+  excludePath: string,
+  content: string | null,
+  runGit: Runner,
+): Promise<boolean> {
+  for (const candidate of ["odd/", "odd/tasks"]) {
+    const probe = await probeIgnore(hazard.root, excludePath, content, runGit, candidate);
+    if (probe.policyIgnored) return false;
+  }
+  return true;
 }
 
 /** Regular files under `<top>/odd`, relative POSIX paths; symlinks (files and dirs) are skipped, never followed. */
@@ -392,11 +592,12 @@ export async function disableOddVersioning(
 }
 
 /**
- * Enable (`on`): remove our marked rule and stage regular files under `odd/`.
- * Policy-ignored repos report the policy and stage nothing; a shared
- * `odd/tasks` symlink (current or linked worktree, not hidden by policy)
- * refuses the operation with the local rule intact. A failed stage restores
- * the exclude snapshot.
+ * Enable (`on`): remove our marked rule and stage regular files under `odd/`
+ * with literal pathspecs (never symlinks). Policy-ignored repos report the
+ * policy and stage nothing; a shared `odd/tasks` symlink in any worktree
+ * that removing the common rule would expose there (its own policy does not
+ * hide it) refuses the operation BEFORE any policy handling, with the local
+ * rule left intact. A failed stage restores the exclude snapshot.
  */
 export async function enableOddVersioning(
   cwd: string,
@@ -406,6 +607,30 @@ export async function enableOddVersioning(
   const topLevel = await topLevelOf(cwd, runGit);
   if (topLevel === null) return notGitResult("on");
   const status = await getOddTrackedStatus(topLevel, options);
+
+  // Cross-worktree exposure check BEFORE any removal (including the policy
+  // branch below): the common marked rule may be the only thing hiding a
+  // linked worktree's shared symlink, even when THIS worktree has its own
+  // `.gitignore` policy. Refuse and leave the rule byte-identical.
+  const hazards = await sharedSymlinkHazards(topLevel, runGit);
+  if (hazards.length > 0) {
+    const excludePath = status.excludePath ?? (await resolveLocalExcludePath(topLevel, { runGit }));
+    const excludeContent = await readLocalExcludeContent(excludePath);
+    for (const hazard of hazards) {
+      if (await hazardWouldBeExposed(hazard, excludePath, excludeContent, runGit)) {
+        return {
+          ...resultBase(
+            "on",
+            status.state,
+            `odd versioning was not enabled: ${hazard.path} is a symlink; the local exclude rule was left intact so the shared odd/tasks link stays hidden`,
+            { policyIgnored: status.policyIgnored, policySource: status.policySource },
+          ),
+          ok: false,
+          refused: true,
+        };
+      }
+    }
+  }
 
   if (status.policyIgnored) {
     await removeMarkedLocalExclude(topLevel, ODD_TRACKED_EXCLUDE_MARKER, ODD_TRACKED_EXCLUDE_RULE, {
@@ -423,20 +648,6 @@ export async function enableOddVersioning(
         policySource: status.policySource,
       },
     );
-  }
-
-  const hazard = await sharedSymlinkHazard(topLevel, runGit);
-  if (hazard !== null) {
-    return {
-      ...resultBase(
-        "on",
-        status.state,
-        `odd versioning was not enabled: ${hazard} is a symlink; the local exclude rule was left intact so the shared odd/tasks link stays hidden`,
-        { policyIgnored: false },
-      ),
-      ok: false,
-      refused: true,
-    };
   }
 
   const removal = await removeMarkedLocalExclude(
@@ -473,7 +684,11 @@ export async function enableOddVersioning(
     }
   }
   if (stageable.length > 0) {
-    const added = await runGit(topLevel, ["add", "--", ...stageable], { allowFailure: true });
+    // Literal pathspecs: a regular file named `note*.md` or `bracket[1].md`
+    // must never wildcard-expand to a neighbouring symlink.
+    const added = await runGit(topLevel, ["--literal-pathspecs", "add", "--", ...stageable], {
+      allowFailure: true,
+    });
     if (added.code !== 0) {
       let restoredNote = "the local exclude rule was restored";
       try {
