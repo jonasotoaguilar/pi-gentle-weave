@@ -138,7 +138,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { listOddDocsLocal, TASKS_DIR } from "./odd-docs.ts";
 import { runOddArgvAsync } from "./odd-runner.ts";
-import { ownedCheckouts, parseWorktreePorcelain } from "./worktree-registry.ts";
+import {
+  isEphemeralWorktreePath,
+  ownedCheckouts,
+  parseWorktreePorcelain,
+} from "./worktree-registry.ts";
 
 const MAIN = "main";
 // Git wants forward slashes even on Windows, and so does every path this module
@@ -198,15 +202,32 @@ const samePath = (a, b) =>
  * every owned worktree is in play. `all` is the unfiltered scope: every
  * listed worktree except main, registration and location ignored.
  */
+/** The branch-or-HEAD ref one listed entry names: its branch, or its HEAD sha when detached. */
+function refOfEntry(entry) {
+  if (!entry || typeof entry !== "object") return { branch: "", ref: "" };
+  const branch = typeof entry.branch === "string" ? entry.branch : "";
+  if (branch.length > 0) return { branch, ref: branch };
+  const head = typeof entry.head === "string" ? entry.head : "";
+  return { branch: "", ref: head };
+}
+
 function checkoutsOf(entries, repoRoot, scope, all) {
-  if (entries === null) return [{ root: repoRoot, name: MAIN }];
+  if (entries === null) return [{ root: repoRoot, name: MAIN, branch: "", ref: "" }];
   const main = mainOf(entries, repoRoot);
   const mainRoot = main.root;
-  const rest = entries.filter(
-    (entry) =>
-      entry !== main.entry &&
-      !(entry && typeof entry.path === "string" && samePath(entry.path, mainRoot)),
-  );
+  const rest = entries.filter((entry) => {
+    if (entry === main.entry) return false;
+    if (entry && typeof entry.path === "string" && samePath(entry.path, mainRoot)) return false;
+    // Stale/prunable entries (directory gone, Git still lists them) and the
+    // ephemeral `.workers/<id>` / `.children/<id>` layouts never contribute
+    // documents, in ANY scope: a removed worker worktree must never re-enter
+    // the listing from a stale registration. The stat guard in `scanDocs`
+    // plus this filter keep a deleted directory out twice over.
+    if (entry && entry.prunable === true) return false;
+    if (entry && typeof entry.path === "string" && isEphemeralWorktreePath(entry.path))
+      return false;
+    return true;
+  });
   // `all` is the ONE unfiltered scope — every listed worktree except main.
   // Otherwise registration (or its absence) decides, exactly as before.
   let worktrees = [];
@@ -217,14 +238,17 @@ function checkoutsOf(entries, repoRoot, scope, all) {
   } else {
     worktrees = scope === null ? ownedCheckouts(rest, mainRoot) : registeredCheckouts(rest, scope);
   }
-  const checkouts = [{ root: mainRoot, name: MAIN }];
+  const mainRef = refOfEntry(main.entry);
+  const checkouts = [{ root: mainRoot, name: MAIN, branch: mainRef.branch, ref: mainRef.ref }];
   for (const entry of worktrees.sort(compareCheckout)) {
     // The row tag names the branch the worktree holds (the branch where the ODD was born),
     // never the worktree directory id; detached worktrees fall back to the directory name.
-    const branch = typeof entry.branch === "string" && entry.branch.length > 0 ? entry.branch : "";
+    const { branch, ref } = refOfEntry(entry);
     checkouts.push({
       root: entry.path,
       name: branch !== "" ? branch : path.basename(entry.path),
+      branch,
+      ref,
     });
   }
   return checkouts;
@@ -459,14 +483,19 @@ function registeredCheckouts(entries, scope) {
  * be read all contribute nothing: every row this module returns carries a real
  * modification time.
  */
-function scanDocs(root) {
+function scanDocs(root, checkout) {
   const listing = listOddDocsLocal(root);
   if (listing.ok !== true) return [];
+  const branch = checkout && typeof checkout.branch === "string" ? checkout.branch : "";
+  const ref = checkout && typeof checkout.ref === "string" ? checkout.ref : branch;
   const docs = [];
   for (const doc of listing.docs) {
     const mtimeMs = readMtimeMs(doc.path);
     if (mtimeMs === null) continue;
-    docs.push({ name: doc.name, docPath: doc.path, mtimeMs });
+    // The checkout's branch/HEAD rides every entry, so a reader whose file
+    // vanished can fall back to the Git object (`git show <ref>:…`) without
+    // checking anything out. Empty strings when Git named neither.
+    docs.push({ name: doc.name, docPath: doc.path, mtimeMs, branch, ref });
   }
   return docs.sort(compareDocs);
 }
@@ -492,7 +521,9 @@ function mainGroup(checkout) {
     checkoutName: MAIN,
     checkoutRoot: checkout.root,
     isMain: true,
-    docs: scanDocs(checkout.root),
+    branch: typeof checkout.branch === "string" ? checkout.branch : "",
+    ref: typeof checkout.ref === "string" ? checkout.ref : "",
+    docs: scanDocs(checkout.root, checkout),
   };
 }
 
@@ -509,7 +540,7 @@ function mainGroup(checkout) {
  * cannot enter the election just because main moved on.
  */
 async function deltaOf({ checkout, mainRoot, mainByRel, head, opts }) {
-  const docs = scanDocs(checkout.root);
+  const docs = scanDocs(checkout.root, checkout);
   if (docs.length === 0) return [];
   const base = await mergeBaseOf(checkout.root, mainRoot, head, opts);
   if (base === null) return [];
@@ -763,6 +794,8 @@ async function groupOddDocs(input: any = undefined) {
       checkoutName: checkout.name,
       checkoutRoot: checkout.root,
       isMain: false,
+      branch: typeof checkout.branch === "string" ? checkout.branch : "",
+      ref: typeof checkout.ref === "string" ? checkout.ref : "",
       docs: await deltaOf({ checkout, mainRoot: main.root, mainByRel, head, opts }),
     });
   }

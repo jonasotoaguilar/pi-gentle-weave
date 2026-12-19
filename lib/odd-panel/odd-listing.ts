@@ -132,6 +132,17 @@ function groupOf(raw) {
     checkoutName: named ? raw.checkoutName : root === null ? "" : path.basename(root),
     checkoutRoot: root === null ? "" : root,
     isMain: raw.isMain === true,
+    // The checkout's branch/HEAD ref, carried so every entry below can fall
+    // back to a Git-object read when its file vanishes. Absent when unnamed.
+    branch: typeof raw.branch === "string" && raw.branch.length > 0 ? raw.branch : "",
+    ref:
+      typeof raw.ref === "string" && raw.ref.length > 0
+        ? raw.ref
+        : typeof raw.checkoutRef === "string" && raw.checkoutRef.length > 0
+          ? raw.checkoutRef
+          : typeof raw.branch === "string"
+            ? raw.branch
+            : "",
     docs: docsOf(raw),
   };
 }
@@ -153,6 +164,15 @@ function entryOf(raw) {
   if (target === null) return null;
   const entry = { path: target, name: raw.name, mtimeMs: sortTime(raw.mtimeMs) };
   if (typeof raw.origin === "string" && raw.origin.length > 0) entry.origin = raw.origin;
+  const branch = typeof raw.branch === "string" && raw.branch.length > 0 ? raw.branch : null;
+  const ref =
+    typeof raw.ref === "string" && raw.ref.length > 0
+      ? raw.ref
+      : typeof raw.checkoutRef === "string" && raw.checkoutRef.length > 0
+        ? raw.checkoutRef
+        : branch;
+  if (branch !== null) entry.branch = branch;
+  if (ref !== null) entry.ref = ref;
   return entry;
 }
 
@@ -309,6 +329,13 @@ function buildListing(input: any = undefined) {
   ];
   const groups = ordered.map((item) => {
     item.slots.sort(compareSlots);
+    // An entry the model gave no ref of its own inherits its group's: the
+    // reader fallback needs a ref on EVERY entry of a branch checkout.
+    for (const slot of item.slots) {
+      if (slot.entry.branch === undefined && item.group.branch !== "")
+        slot.entry.branch = item.group.branch;
+      if (slot.entry.ref === undefined && item.group.ref !== "") slot.entry.ref = item.group.ref;
+    }
     return {
       checkoutName: item.group.checkoutName,
       checkoutRoot: item.group.checkoutRoot,
@@ -361,7 +388,14 @@ function buildListing(input: any = undefined) {
   const menu = [];
   for (const group of groups) {
     for (const entry of group.entries) {
-      menu.push({ path: entry.path, name: entry.name, label: entry.label });
+      const row: Record<string, unknown> = {
+        path: entry.path,
+        name: entry.name,
+        label: entry.label,
+      };
+      if (typeof entry.branch === "string") row.branch = entry.branch;
+      if (typeof entry.ref === "string") row.ref = entry.ref;
+      menu.push(row);
     }
   }
   return { groups, menu };

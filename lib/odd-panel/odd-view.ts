@@ -417,11 +417,23 @@ function normalizeGroups(raw) {
   return out;
 }
 
+// A vanished document is a GONE state, never a raw path error: a caller that
+// already tried its Git-object fallback (or any ENOENT answer) is normalized
+// here so the pane paints a neutral line and the entry can be dropped on the
+// next listing instead of showing `unreadable: ENOENT … '<path>'` forever.
+function isMissingLoadError(error) {
+  return typeof error === "string" && /(?:ENOENT|no such file)/i.test(error);
+}
+
 function normalizeLoad(result) {
   if (!result || typeof result !== "object") return { ok: false, error: "document unreadable" };
   if (result.ok === true && typeof result.text === "string") return { ok: true, text: result.text };
-  if (result.ok === false)
-    return { ok: false, error: String(result.error || "document unreadable") };
+  if (result.ok === false) {
+    const error = String(result.error || "document unreadable");
+    if (result.gone === true || isMissingLoadError(error))
+      return { ok: false, error: "gone", gone: true };
+    return { ok: false, error };
+  }
   return { ok: false, error: "document unreadable" };
 }
 
@@ -712,6 +724,34 @@ function createOddView(options: OddViewOptions = {}) {
     };
   }
 
+  // Gone entries ask the caller to reload the listing ONCE per key (bounded,
+  // so a listing that keeps naming the same vanished path cannot reload in a
+  // loop). A later applied listing prunes the cached gone entry, so selecting
+  // the document again revalidates instead of replaying the cached failure.
+  const goneReloads = new Map();
+  const GONE_RELOAD_LIMIT = 2;
+  function noteGone(key) {
+    const count = goneReloads.get(key) || 0;
+    if (count >= GONE_RELOAD_LIMIT || typeof reloadDocs !== "function") return;
+    goneReloads.set(key, count + 1);
+    try {
+      const pending = reloadDocs();
+      if (pending && typeof pending.then === "function") pending.catch(() => {});
+    } catch {
+      // A reload that throws leaves the neutral gone state in place.
+    }
+  }
+
+  function pruneGoneEntries(keys) {
+    for (const [key, cached] of entries) {
+      if (!cached || cached.gone !== true) continue;
+      // Still listed: drop the cached failure so the next selection re-reads.
+      // No longer listed: drop it with its row.
+      entries.delete(key);
+      void keys;
+    }
+  }
+
   // One read per document per view: the entry keeps its text and rendered
   // lines, so re-selecting a document never re-reads or blocks a frame.
   function ensureEntry(docEntry) {
@@ -738,7 +778,16 @@ function createOddView(options: OddViewOptions = {}) {
       const normalized = normalizeLoad(result);
       if (normalized.ok) {
         entry.status = "ready";
+        entry.gone = false;
+        goneReloads.delete(key);
         renderLines(entry, normalized.text, entry.width || MIN_WIDTH);
+      } else if (normalized.gone === true) {
+        entry.status = "error";
+        entry.gone = true;
+        entry.error = "gone";
+        repaint();
+        noteGone(key);
+        return;
       } else {
         entry.status = "error";
         entry.error = normalized.error;
@@ -1024,6 +1073,8 @@ function createOddView(options: OddViewOptions = {}) {
           ),
         );
       }
+    } else if (entry.status === "error" && entry.gone === true) {
+      contentLines.push(paint(theme, "muted", "(no longer available)"));
     } else if (entry.status === "error") {
       contentLines.push(paint(theme, "error", `unreadable: ${entry.error}`));
     } else if (entry.status === "ready" && entry.lines.length === 0) {
@@ -1258,6 +1309,7 @@ function createOddView(options: OddViewOptions = {}) {
     let focusedKey = focused ? documentKey(focused) : null;
     docs = next.slice();
     loadingState = false;
+    pruneGoneEntries(new Set(docs.map((d) => documentKey(d))));
     if (pendingInitial !== null) {
       const located = locateDocument(pendingInitial);
       if (located) {
@@ -1285,6 +1337,7 @@ function createOddView(options: OddViewOptions = {}) {
     let focusedKey = focused ? documentKey(focused) : null;
     groups = normalizeGroups(next);
     loadingState = false;
+    pruneGoneEntries(new Set((groups || []).flatMap((g) => g.docs.map((d) => documentKey(d)))));
     if (pendingInitial !== null) {
       const located = locateDocument(pendingInitial);
       if (located) {

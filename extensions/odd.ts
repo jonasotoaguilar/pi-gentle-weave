@@ -466,6 +466,79 @@ async function oddClosedBranchDoc(target, cwd) {
   };
 }
 
+/** The `odd/tasks/<file>` repo-relative path of one listed document, or null. */
+function oddDocRelPath(doc) {
+  const target = doc && typeof doc === "object" ? (doc.path ?? doc.docPath) : "";
+  if (typeof target !== "string" || target.length === 0) return null;
+  const base = path.basename(target);
+  if (!/\.md$/i.test(base) || base.startsWith(".")) return null;
+  const segments =
+    typeof TASKS_DIR === "string" && TASKS_DIR.length > 0
+      ? TASKS_DIR.split(/[\\/]+/).filter((part) => part.length > 0)
+      : ["odd", "tasks"];
+  return [...segments, base].join("/");
+}
+
+/**
+ * The branch/HEAD ref carried on one listed document (from its checkout's
+ * porcelain entry), or null when it names none. A main-checkout entry with
+ * no ref of its own falls back to HEAD, which `git show` resolves in place.
+ */
+function oddDocRef(doc) {
+  if (!doc || typeof doc !== "object") return null;
+  const candidates = [doc.ref, doc.checkoutRef, doc.branch];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.length > 0) {
+      if (candidate.startsWith("-")) return null;
+      let invalid = false;
+      for (const ch of candidate) {
+        const code = ch.codePointAt(0) ?? 0;
+        if (code <= 32 || "~^:?*[\\".includes(ch)) invalid = true;
+      }
+      if (invalid) return null;
+      return candidate;
+    }
+  }
+  if (doc.checkout === "main" || doc.isMain === true) return "HEAD";
+  return null;
+}
+
+/**
+ * Read one listed document from Git objects (`git show <ref>:<rel>`) without
+ * checking out or switching branches. Runs in the primary repository when
+ * the checkout that listed it is gone, so a vanished worktree directory
+ * never blocks the read. Null when no candidate root and ref name a blob.
+ */
+async function oddGitObjectText(doc, roots) {
+  const ref = oddDocRef(doc);
+  const rel = oddDocRelPath(doc);
+  if (ref === null || rel === null) return null;
+  const seen = new Set();
+  for (const root of roots || []) {
+    if (typeof root !== "string" || root.length === 0) continue;
+    let repoRoot = path.resolve(root);
+    if (seen.has(repoRoot)) continue;
+    seen.add(repoRoot);
+    try {
+      const identity = await resolveRepository(repoRoot);
+      if (identity && typeof identity.primaryPath === "string" && identity.primaryPath.length > 0) {
+        repoRoot = identity.primaryPath;
+      }
+    } catch {
+      // Keep the candidate root when repository resolution fails.
+    }
+    if (seen.has(`repo:${repoRoot}`)) continue;
+    seen.add(`repo:${repoRoot}`);
+    try {
+      const shown = await runGit(repoRoot, ["show", `${ref}:${rel}`], { allowFailure: true });
+      if (shown && shown.code === 0 && typeof shown.stdout === "string") return shown.stdout;
+    } catch {
+      // Try the next candidate root.
+    }
+  }
+  return null;
+}
+
 function oddClosedGroup(request) {
   if (!request || request.kind !== "closed") return null;
   return {
@@ -874,13 +947,29 @@ async function executeOdd(rawArgs, ctx) {
           initialAll: true,
           checkoutName: path.basename(cwd),
           openExternal: (target) => openExternalSuspended(hostTui, target, { openExternal }),
-          loadDoc: (doc) => {
+          loadDoc: async (doc) => {
             const location = doc && (doc.path || doc.docPath);
             if (typeof location === "string") {
               const text = closedText.get(path.resolve(location));
               if (typeof text === "string") return { ok: true, text };
             }
-            return readOddDocAsync(doc);
+            const read = await readOddDocAsync(doc);
+            if (read.ok === true) return read;
+            // A path that is actually available (e.g. a shared-odd symlink
+            // whose target exists under the primary) is read normally above;
+            // never git-show a path that can be read from disk.
+            const missing =
+              read.ok === false &&
+              typeof read.error === "string" &&
+              /(?:ENOENT|no such file)/i.test(read.error);
+            if (!missing) return read;
+            // Deleted between listing and read (or its worktree root is
+            // gone): read the branch/HEAD blob without switching branches.
+            const blob = await oddGitObjectText(doc, [mainRoot, checkoutRoot, cwd]);
+            if (blob !== null) return { ok: true, text: blob };
+            // Never committed / branch deleted: gone, never a raw path error.
+            // The view drops the row on reload (or shows its neutral state).
+            return { ok: false, error: "gone", gone: true };
           },
           onToggleAll: (all) => {
             const scope = all === true;
@@ -1014,11 +1103,13 @@ async function executeOdd(rawArgs, ctx) {
                             checkoutName: "main",
                             checkoutRoot: mainRoot,
                             isMain: true,
+                            ref: "HEAD",
                             docs: oddMainListing(mainRoot).groups[0].entries.map((entry) => ({
                               name: entry.name,
                               docPath: entry.path,
                               mtimeMs: entry.mtimeMs,
                               label: entry.label,
+                              ref: "HEAD",
                             })),
                           },
                         ]
