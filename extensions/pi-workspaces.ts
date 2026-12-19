@@ -244,9 +244,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     triggerSession = null;
     commitReminderFired = false;
     lastLoadedSkills = null;
-    if (closing.repository !== null) {
-      releaseMergeCycle(closing.repository.primaryPath, closing.sessionId);
-    }
+    // A session that started outside Git joins every registered project's window too, so its
+    // release runs even with no repository of its own.
+    releaseMergeCycle(closing.repository?.primaryPath ?? "", closing.sessionId);
     // releaseAllLeases reports failures instead of throwing: a fenced or already released
     // lease must not throw during shutdown.
     releaseAllLeases(closing);

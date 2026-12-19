@@ -155,10 +155,21 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
       step === "resolve"
         ? `the working directory is not a Git repository (${errorMessage(error)})`
         : `the workspace registry is unavailable (${errorMessage(error)})`;
+    // Outside a Git repository the session stays unavailable, but the registry is still opened:
+    // the detached startup merge cycle scans every registered project (read-only proofs, no
+    // primary checkout fast-forwarded) even though this session has no repository of its own.
+    let openedRegistry: Registry | null = null;
+    if (step === "resolve") {
+      try {
+        openedRegistry = openRegistry(registryPath);
+      } catch {
+        openedRegistry = null;
+      }
+    }
     const state: RuntimeState = {
       config: input.config,
       adapter: input.adapter,
-      registry: null,
+      registry: openedRegistry,
       repository: null,
       reconcile: null,
       stateDir,

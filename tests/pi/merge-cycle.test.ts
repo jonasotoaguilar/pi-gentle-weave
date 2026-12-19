@@ -558,4 +558,93 @@ describe("merge cycle", () => {
       await rm(second.root, { recursive: true, force: true });
     }
   });
+
+  it("does not close on the listed-SHA proof alone when later workspace commits are unmerged", async () => {
+    const workspace = await createRootWorkspace(fixture.context());
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: ODD_PATH, aliases: [] },
+      activeOdd: ODD_PATH,
+    });
+    await writeFileAt(workspace.path, "feature.txt", "work\n");
+    const listedSha = await commitAll(workspace.path, "feature work");
+    await writeFileAt(
+      workspace.path,
+      ODD_PATH,
+      bulletOddMarkdown([`Route: inline. Commit: \`${listedSha}\``]),
+    );
+    await commitAll(workspace.path, "record ODD progress");
+    await writeFileAt(workspace.path, "not-landed.txt", "not landed\n");
+    await commitAll(workspace.path, "not landed work");
+
+    // origin/main carries only the listed task SHA; local main is reset behind it and dirty.
+    const base = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["merge", "--ff-only", listedSha]);
+    const originMain = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", originMain]);
+    await git(fixture.repo, ["reset", "--hard", base]);
+    await writeFileAt(fixture.repo, "primary-dirty.txt", "dirty\n");
+
+    await startSessionWithoutDetachedCycle();
+    const outcome = await runCycle();
+
+    expect(outcome?.removed).toEqual([]);
+    expect(existsSync(`${workspace.path}/not-landed.txt`)).toBe(true);
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+  });
+
+  it("closes a merged workspace in another registered project without moving its primary checkout", async () => {
+    const second = await secondRepo();
+    try {
+      const foreign = await completedWorkIn(second.repo, "second-workspace");
+      const base = (await git(second.repo, ["rev-parse", "HEAD"])).trim();
+      await git(second.repo, ["merge", "--no-ff", foreign.branch ?? "", "-m", "merge PR"]);
+      const mergedMain = (await git(second.repo, ["rev-parse", "HEAD"])).trim();
+      await git(second.repo, ["update-ref", "refs/remotes/origin/main", mergedMain]);
+      await git(second.repo, [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+      ]);
+      await git(second.repo, ["reset", "--hard", base]);
+
+      await startSessionWithoutDetachedCycle();
+      const outcome = await runCycle();
+
+      expect(outcome?.removed).toEqual([foreign.displayName]);
+      expect(existsSync(foreign.path)).toBe(false);
+      expect(fixture.registry.workspaces.get(foreign.id)?.closed).toBe(true);
+      // Project B's clean primary checkout is never fast-forwarded by project A's session.
+      expect((await git(second.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+    } finally {
+      await rm(second.root, { recursive: true, force: true });
+    }
+  });
+
+  it("scans registered projects at startup even when the session cwd is outside Git", async () => {
+    const workspace = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir });
+    const ctx = createFakeContext({ cwd: fixture.root, recordedCwd: fixture.root });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    // Non-blocking: session start resolved while the detached scan has not run yet.
+    expect(installed.state()?.binding.kind).toBe("unavailable");
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(ctx.notifications.some((notice) => notice.message.includes("cleaned"))).toBe(false);
+
+    await runCycle();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+    const cleaned = ctx.notifications.filter((notice) => notice.message.includes("cleaned"));
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0]?.message).toContain(workspace.displayName);
+  });
 });
