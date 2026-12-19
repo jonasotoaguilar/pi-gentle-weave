@@ -227,6 +227,147 @@ describe("retainWorkerResult", () => {
     );
   });
 
+  it.each(["staged", "committed"] as const)(
+    "retains a %s edit masked by restoring the working copy to base",
+    async (mode) => {
+      const fixture = await harness.fixture({ files: { "a.txt": "base\n" } });
+      await writeFileAt(fixture.workerPath, "a.txt", "edited\n");
+      if (mode === "committed") {
+        await commitAll(fixture.workerPath, "worker commit");
+      } else {
+        await git(fixture.workerPath, ["add", "a.txt"]);
+      }
+      // The working copy goes back to the base content, masking the edit in the
+      // working result tree (staged: `MM`, committed: ` M` against the new HEAD).
+      await writeFileAt(fixture.workerPath, "a.txt", "base\n");
+      const before = await workerFacts(fixture.workerPath);
+
+      const retained = await retainWorkerResult({
+        registry: fixture.registry,
+        config: fixture.config,
+        childWorkspaceId: fixture.workerWorkspaceId,
+        stateDir: fixture.stateDir,
+        lockDir: fixture.stateDir,
+      });
+
+      expect(retained.empty).toBe(false);
+      expect(retained.integrationId).not.toBeNull();
+      expect([...retained.files.changed].sort()).toEqual(["a.txt"]);
+      expect(existsSync(fixture.workerPath)).toBe(true);
+      expect(await workerFacts(fixture.workerPath)).toEqual(before);
+
+      const integrationId = must(retained.integrationId);
+      expect(must(fixture.registry.integrations.get(integrationId)).status).toBe("pending");
+      const record = must(await loadChangesetRecord(fixture.stateDir, integrationId));
+      expect(record.descriptor.changes.map((change) => change.path)).toEqual(["a.txt"]);
+      // The retained changeset captures the real staged/committed content, not the
+      // restored base content the working copy currently shows.
+      expect(
+        (await git(fixture.repo, ["show", `${changesetRef(integrationId)}:a.txt`])).trim(),
+      ).toBe("edited");
+      expect(
+        (await git(fixture.repo, ["rev-parse", `${changesetRef(integrationId)}^{tree}`])).trim(),
+      ).toBe(record.descriptor.resultTreeHash);
+    },
+  );
+
+  it("retains the working directory that replaced a staged file", async () => {
+    const fixture = await harness.fixture({ files: { "a.txt": "base\n" } });
+    await writeFileAt(fixture.workerPath, "generated", "staged blob\n");
+    await git(fixture.workerPath, ["add", "generated"]);
+    await rm(join(fixture.workerPath, "generated"));
+    await writeFileAt(fixture.workerPath, "generated/kept.txt", "latest working content\n");
+    const factsBefore = await workerFacts(fixture.workerPath);
+    const refsBefore = await privateRefs(fixture.repo);
+
+    let result: Awaited<ReturnType<typeof retainWorkerResult>>;
+    try {
+      result = await retainWorkerResult({
+        registry: fixture.registry,
+        config: fixture.config,
+        childWorkspaceId: fixture.workerWorkspaceId,
+        stateDir: fixture.stateDir,
+        lockDir: fixture.stateDir,
+      });
+    } catch (error) {
+      expect(await workerFacts(fixture.workerPath)).toEqual(factsBefore);
+      expect(await privateRefs(fixture.repo)).toEqual(refsBefore);
+      throw error;
+    }
+
+    expect(result.empty).toBe(false);
+    expect([...result.files.changed].sort()).toEqual(["generated/kept.txt"]);
+    const integrationId = must(result.integrationId);
+    expect(
+      await git(fixture.repo, ["show", `${changesetRef(integrationId)}:generated/kept.txt`]),
+    ).toBe("latest working content\n");
+    expect(await workerFacts(fixture.workerPath)).toEqual(factsBefore);
+    expect([...(await privateRefs(fixture.repo))].sort()).toEqual(
+      [...refsBefore, changesetRef(integrationId)].sort(),
+    );
+  });
+
+  it("retains the working file that replaced a staged directory", async () => {
+    const fixture = await harness.fixture({ files: { "a.txt": "base\n" } });
+    await writeFileAt(fixture.workerPath, "generated/kept.txt", "staged blob\n");
+    await git(fixture.workerPath, ["add", "generated/kept.txt"]);
+    await rm(join(fixture.workerPath, "generated"), { recursive: true });
+    await writeFileAt(fixture.workerPath, "generated", "latest working content\n");
+    const factsBefore = await workerFacts(fixture.workerPath);
+    const refsBefore = await privateRefs(fixture.repo);
+
+    const result = await retainWorkerResult({
+      registry: fixture.registry,
+      config: fixture.config,
+      childWorkspaceId: fixture.workerWorkspaceId,
+      stateDir: fixture.stateDir,
+      lockDir: fixture.stateDir,
+    });
+
+    expect(result.empty).toBe(false);
+    expect([...result.files.changed].sort()).toEqual(["generated"]);
+    const integrationId = must(result.integrationId);
+    expect(await git(fixture.repo, ["show", `${changesetRef(integrationId)}:generated`])).toBe(
+      "latest working content\n",
+    );
+    expect(await workerFacts(fixture.workerPath)).toEqual(factsBefore);
+    expect([...(await privateRefs(fixture.repo))].sort()).toEqual(
+      [...refsBefore, changesetRef(integrationId)].sort(),
+    );
+  });
+
+  it("leaves no orphan changeset pin when retaining fails after the pin", async () => {
+    const fixture = await harness.fixture({ files: { "a.txt": "base\n" } });
+    await writeFileAt(fixture.workerPath, "change.txt", "new\n");
+    const factsBefore = await workerFacts(fixture.workerPath);
+    const refsBefore = await privateRefs(fixture.repo);
+    const integrationsBefore = fixture.registry.integrations
+      .listForWorkspace(fixture.workerWorkspaceId)
+      .map((integration) => integration.id);
+    // A regular file where the state directory must be makes persisting the
+    // changeset record fail after the capture has pinned its ref.
+    const blockedStateDir = join(fixture.root, "state-as-file");
+    await writeFileAt(fixture.root, "state-as-file", "not a directory\n");
+
+    await expect(
+      retainWorkerResult({
+        registry: fixture.registry,
+        config: fixture.config,
+        childWorkspaceId: fixture.workerWorkspaceId,
+        stateDir: blockedStateDir,
+        lockDir: fixture.stateDir,
+      }),
+    ).rejects.toThrow();
+
+    expect(await workerFacts(fixture.workerPath)).toEqual(factsBefore);
+    expect(await privateRefs(fixture.repo)).toEqual(refsBefore);
+    expect(
+      fixture.registry.integrations
+        .listForWorkspace(fixture.workerWorkspaceId)
+        .map((integration) => integration.id),
+    ).toEqual(integrationsBefore);
+  });
+
   it("retains a verify child's source edits for diagnosis and reports them", async () => {
     const fixture = await harness.fixture({ files: { "src.ts": "one\n" }, role: "verify" });
     await writeFileAt(fixture.workerPath, "src.ts", "two\n");
