@@ -363,6 +363,41 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
     expect((await g(ws, ["diff", "--cached", "--name-only"])).trim()).toBe("");
   });
 
+  it("multi-dir !/deps/ negation: rejects git-exclude-failed, removes both dirs, restores common info/exclude byte-for-byte", async () => {
+    const { repo, ws } = await makeFixture("!/deps/\n");
+    await writeAt(repo, "a-deps/pkg/code.js", "a-code\n");
+    // Pre-existing user rules in the common info/exclude must survive byte-for-byte.
+    const excludePath = await infoExcludePath(ws);
+    await mkdir(dirname(excludePath), { recursive: true });
+    await writeFile(excludePath, "# user rule\n/unrelated/\n");
+    const excludeBefore = await readFile(excludePath);
+    let error: unknown = null;
+    try {
+      await provisionWorkspace({
+        sourcePath: repo,
+        workspacePath: ws,
+        dependencyDirs: ["a-deps", "deps"],
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: "git-exclude-failed" });
+    // Both dirs created by this call are rolled back; source trees intact.
+    expect(await exists(join(ws, "a-deps"))).toBe(false);
+    expect(await exists(join(ws, "deps"))).toBe(false);
+    expect(await readFile(join(repo, "a-deps/pkg/code.js"), "utf8")).toBe("a-code\n");
+    expect(await readFile(join(repo, "deps/pkg/code.js"), "utf8")).toBe("code\n");
+    // The earlier /a-deps/ append must not leak: common info/exclude is byte-identical.
+    const excludeAfter = await readFile(excludePath);
+    expect(excludeAfter.equals(excludeBefore)).toBe(true);
+    expect(excludeAfter.toString("utf8")).not.toContain("/a-deps/");
+    expect(excludeAfter.toString("utf8")).not.toContain("# pi-workspaces: provisioned symlinks");
+    expect(await readFile(join(ws, ".gitignore"), "utf8")).toBe("!/deps/\n");
+    await g(ws, ["add", "-A"]);
+    expect(await g(ws, ["ls-files", "--", "a-deps", "deps"])).toBe("");
+    expect((await g(ws, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+  });
+
   it("allowlist symlink source is copied as a regular file, never a symlink (audit)", async () => {
     const { repo, ws } = await makeFixture();
     await writeAt(repo, "real.env", "SECRET=1\n");

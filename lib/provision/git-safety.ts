@@ -2,6 +2,9 @@ import {
   ensureLocalExclude,
   isInsideGitWorkTree,
   type LocalExcludeGitRunner,
+  readLocalExcludeContent,
+  resolveLocalExcludePath,
+  restoreLocalExcludeContent,
 } from "../git/local-exclude.ts";
 import { ProvisionError } from "./errors.ts";
 
@@ -74,6 +77,12 @@ export function anchoredExcludeRule(provisioned: ProvisionedPath): string {
  * `git rev-parse --git-path info/exclude`. Tracked `.gitignore` is never edited and ignore rules
  * never affect tracked/versioned files. A workspace that is not a Git work tree (plain fixture
  * dirs) is left alone. Failures surface as {@link ProvisionError} without touching the Git index.
+ *
+ * The common `info/exclude` content is snapshotted before any path is ensured: each per-path
+ * call rolls back only its own append on failure, so without the snapshot an earlier path's
+ * successful append (e.g. `/a-deps/`) would leak when a later path fails (e.g. `!/deps/`).
+ * On any failure the full pre-call snapshot is restored when this call changed the file,
+ * preserving pre-existing user rules byte-for-byte, and the original error is rethrown.
  */
 export async function ensureProvisionedPathsExcluded(
   workspacePath: string,
@@ -87,11 +96,39 @@ export async function ensureProvisionedPathsExcluded(
     rule: anchoredExcludeRule(provisioned),
   }));
   if (!(await isInsideGitWorkTree(workspacePath, runGit))) return;
-  for (const { path, rule } of rules) {
-    await ensureLocalExclude(workspacePath, path, PROVISIONED_EXCLUDE_MARKER, rule, {
-      runGit,
-      subject: `provisioned path ${path}`,
-      makeError: (message) => new ProvisionError("git-exclude-failed", message, path),
-    });
+  // Snapshot before ensuring any path. If the snapshot cannot be taken, per-path
+  // resolution below surfaces the failure before appending (already-ignored paths
+  // append nothing), and no rollback snapshot is available.
+  let excludePath: string | null = null;
+  let snapshot: string | null = null;
+  let snapshotTaken = false;
+  try {
+    excludePath = await resolveLocalExcludePath(workspacePath, { runGit });
+    snapshot = await readLocalExcludeContent(excludePath);
+    snapshotTaken = true;
+  } catch {
+    excludePath = null;
+    snapshotTaken = false;
+  }
+  try {
+    for (const { path, rule } of rules) {
+      await ensureLocalExclude(workspacePath, path, PROVISIONED_EXCLUDE_MARKER, rule, {
+        runGit,
+        subject: `provisioned path ${path}`,
+        makeError: (message) => new ProvisionError("git-exclude-failed", message, path),
+      });
+    }
+  } catch (error) {
+    if (snapshotTaken && excludePath !== null) {
+      try {
+        const current = await readLocalExcludeContent(excludePath);
+        if (current !== snapshot) {
+          await restoreLocalExcludeContent(excludePath, snapshot);
+        }
+      } catch {
+        // Best effort: the original guard failure must be reported, not masked.
+      }
+    }
+    throw error;
   }
 }
