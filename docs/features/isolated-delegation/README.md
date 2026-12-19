@@ -48,7 +48,7 @@ flowchart TB
 
 | Component | Responsibility | Code |
 |---|---|---|
-| Gentle Shell adapter + interception | Detects `subagent_run`/`subagent_continue`, reads tool parameters, classifies roles, rewrites `workspace_root` to the prepared child, correlates native task ids, supports continuations. | `lib/adapter/gentle-shell.ts`, `lib/adapter/intercept.ts`, `lib/adapter/continuation.ts`, `lib/roles/classify.ts` |
+| Gentle Shell adapter + interception | Detects `subagent_run`/`subagent_continue`, reads tool parameters, classifies roles, rewrites `workspace_root` to the prepared child and rewrites prompt mentions of the parent/primary worktree paths to that child (`task`, `prompt`, `context`), correlates native task ids, supports continuations. | `lib/adapter/gentle-shell.ts`, `lib/adapter/intercept.ts`, `lib/adapter/continuation.ts`, `lib/delegation-prompt.ts`, `lib/roles/classify.ts` |
 | Role policy | Default `worker: isolated_write`; verify/explore/unknown remain `untouched`; non-isolation adapters refuse or downgrade per policy. | `lib/roles/policy.ts`, `lib/config.ts` |
 | Delegation coordinator | Creates/reuses child worktree and root/child delegation rows, enforces writer lease and repository/parent locks, handles admission-rejection rollback, attaches native task ids, correlates completion, captures result, blocks conflicting continuations during decisions. | `lib/delegation.ts`, `lib/lifecycle/sub-workspace.ts`, `lib/lease-set.ts` |
 | Child workspace lifecycle | Child layout `<parent>/.pi-worktrees/<project>/.workers/<id>` with layout/identity markers, root parent link, provisioning, safe continuation/resume checks, child removal. | `lib/lifecycle/sub-workspace.ts`, `lib/lifecycle/child-removal.ts`, `lib/naming/layout.ts` |

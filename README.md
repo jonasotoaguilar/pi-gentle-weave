@@ -17,8 +17,10 @@ workspace lifecycle.
 
 - Keeps the primary checkout protected: write-family tools are blocked there and no workspace is
   created for a session that starts in it.
-- Gives each Worker agent an independent worktree initialized from the parent's current state; Verify
-  and Explore are left untouched, with no plugin worktree, delegation record or guard.
+- Gives each Worker agent an independent worktree initialized from the parent's current state and
+  rewrites prompt mentions of the parent or primary worktree path to that isolated worktree, so
+  the worker's absolute paths match its injected `workspace_root`; Verify and Explore are left
+  untouched, with no plugin worktree, delegation record or guard.
 - Captures each worker's delta as a changeset on a private ref and integrates it with a journaled
   three-way reconciliation that stages content without ever committing.
 - Holds one writer lease per workspace, fenced by a monotonic generation.

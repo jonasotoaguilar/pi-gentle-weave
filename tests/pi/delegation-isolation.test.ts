@@ -139,6 +139,29 @@ describe("verify stays untouched", () => {
     });
   });
 
+  it("rewrites parent and primary worktree paths in the worker prompt to its isolated worktree", async () => {
+    const parent = await managedParent();
+    await start(parent.path);
+    const task = `Worktree: ${parent.path} (spec: ${parent.path}/odd/tasks/x.md)\nRepo: ${h.repo}`;
+    const input: Record<string, unknown> = {
+      agent: "worker",
+      task,
+      context: `Repo root: ${h.repo}`,
+      mode: "task",
+    };
+    const { result } = await launch(input);
+    expect(result).toBeUndefined();
+    const child = childOf(parent.id)[0];
+    if (child === undefined) throw new Error("expected worker child");
+    expect(input.workspace_root).toBe(child.path);
+    expect(input.task).toBe(
+      `Worktree: ${child.path} (spec: ${child.path}/odd/tasks/x.md)\nRepo: ${child.path}`,
+    );
+    expect(input.context).toBe(`Repo root: ${child.path}`);
+    expect(String(input.task)).not.toContain(parent.path);
+    expect(String(input.task)).not.toContain(h.repo);
+  });
+
   it("forwards a worker child workspace_root untouched when verify names it", async () => {
     const parent = await managedParent();
     await start(parent.path);

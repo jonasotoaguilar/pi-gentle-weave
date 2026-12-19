@@ -39,6 +39,7 @@ import {
   WORKSPACE_FIELD,
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
+import { rewriteLaunchPromptPaths } from "./delegation-prompt.ts";
 import { primaryBranchFacts, readHeadBranch, runGit } from "./git/index.ts";
 import { primaryBranchRefusal } from "./guard.ts";
 import { homeLease } from "./lease-set.ts";
@@ -1355,9 +1356,23 @@ export async function interceptDelegation(
       // Everything that is not prepared is written exactly as it was decided: a continuation
       // resumes what Gentle Shell recorded, a preserved launch names its own worktree, an untouched
       // one is not ours and a refused one was already reported (non-strict mode only).
+      case "resume": {
+        // A continuation resumes the recorded child worktree: redirect prompt mentions of the
+        // parent/primary paths into that child, as for a fresh isolated launch.
+        const parentPath = registry.workspaces.get(decision.parentWorkspaceId)?.path ?? null;
+        const childPath = registry.workspaces.get(decision.childWorkspaceId)?.path ?? null;
+        preparedEntries.push(
+          childPath === null
+            ? entry
+            : rewriteLaunchPromptPaths(entry, {
+                fromPaths: [parentPath, primaryPath],
+                toPath: childPath,
+              }),
+        );
+        continue;
+      }
       case "untouched":
       case "preserved":
-      case "resume":
       case "refused":
       case "primaryBlocked":
       case "failClosed":
@@ -1374,7 +1389,12 @@ export async function interceptDelegation(
           });
           createdDelegationIds.push(delegation.id);
           registry.delegations.attachChild(delegation.id, decision.child.id);
-          preparedEntry = attachLaunchPlan(entry, {
+          const parentPath = registry.workspaces.get(decision.parentWorkspaceId)?.path ?? null;
+          const launchEntry = rewriteLaunchPromptPaths(entry, {
+            fromPaths: [parentPath, primaryPath],
+            toPath: decision.child.path,
+          });
+          preparedEntry = attachLaunchPlan(launchEntry, {
             delegationId: delegation.id,
             workspaceId: decision.child.id,
             parentWorkspaceId: decision.parentWorkspaceId,
@@ -1456,8 +1476,24 @@ export async function interceptDelegation(
       continue;
     }
     createdDelegationIds.push(delegation.id);
+    const isolatedPath =
+      prepared.decision === "isolated"
+        ? (prepared.workspaceRoot ??
+          (prepared.workspaceId === null
+            ? null
+            : (registry.workspaces.get(prepared.workspaceId)?.path ?? null)))
+        : null;
+    // Redirect prompt mentions of the parent worktree/primary checkout into the isolated child,
+    // so the worker's absolute paths agree with the injected workspace_root.
+    const launchEntry =
+      isolatedPath === null
+        ? entry
+        : rewriteLaunchPromptPaths(entry, {
+            fromPaths: [parent.path, primaryPath],
+            toPath: isolatedPath,
+          });
     if (prepared.workspaceId !== null) {
-      preparedEntry = attachLaunchPlan(entry, {
+      preparedEntry = attachLaunchPlan(launchEntry, {
         delegationId: delegation.id,
         workspaceId: prepared.workspaceId,
         parentWorkspaceId: parent.id,
@@ -1468,6 +1504,8 @@ export async function interceptDelegation(
           prepared.workspaceRoot ?? registry.workspaces.get(prepared.workspaceId)?.path ?? null;
         if (childPath !== null) backgroundPaths.push(childPath);
       }
+    } else {
+      preparedEntry = launchEntry;
     }
     preparedEntries.push(preparedEntry);
   }
