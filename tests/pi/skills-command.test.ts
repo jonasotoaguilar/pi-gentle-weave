@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { registerSkillsCommand, setSkillsTuiLoader } from "../../lib/skills/skills-command.ts";
+import { createSkillsPanel } from "../../lib/skills/skills-panel.ts";
 import { helpers, stripAnsi, theme } from "../files/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -286,7 +287,9 @@ describe("/skills list (S9, S8)", () => {
     expect(lines[lines.length - 1]).toContain("╰");
     expect(lines[lines.length - 1]?.endsWith("╯")).toBe(true);
     expect(lines.some((line) => line.startsWith("│"))).toBe(true);
-    expect(text).toContain("↑↓ move");
+    expect(text).toContain("↑↓");
+    expect(text).not.toContain("↑↓ move");
+    expect(text).not.toContain("move");
     expect(text).toContain("enter open");
     expect(text).toContain("esc close");
     expect(text).not.toContain("↵");
@@ -327,44 +330,147 @@ describe("/skills list (S9, S8)", () => {
 });
 
 describe("/skills detail and toggles (S9, S10, S6)", () => {
-  it("shows path, enabled/hooks status and the configured hooks read-only (S10)", async () => {
+  it("shows path, status and hooks totals only in detail, then all rules in the hooks view (S3)", async () => {
     const pi = installExtension();
     const mounts: Mount[] = [];
     const { running, mount } = await openPanel(pi, mounts);
     mount.component.handleInput("\r");
     const text = textOf(mount.component);
-    // S2: detail title names the skill; header rows are lowercase value rows (S4).
     expect(text).toContain("Skills · alpha-skill");
     expect(text).toContain("scope: [global]");
     expect(text).toContain(alphaPath.replace(/^\/home\/[^/]+\//, "~/"));
     expect(text).toContain("status: enabled · hooks on");
     expect(text).toContain("global: on · project: default · override: none");
     expect(text).toContain("available: yes (automatic)");
-    expect(text).toContain("prompt");
-    expect(text).toContain("pretool");
+    // Hooks subsection: totals for all three phases, aligned, and no rule text inline.
+    expect(text).toContain("hooks");
+    expect(text).toMatch(/prompt\s+1/);
+    expect(text).toMatch(/pretool\s+2/);
+    expect(text).toMatch(/posttool\s+2/);
+    expect(text).not.toContain("alpha prompt rule");
+    expect(text).not.toContain("alpha pre bash");
+    expect(text).not.toContain("alpha pre read");
+    expect(text).not.toContain("alpha post read");
+    expect(text).not.toContain("alpha post edit");
+    expect(text).toContain("enter hooks");
     expect(text).toContain("g toggle global");
     expect(text).toContain("p toggle project");
     expect(text).toContain("h toggle hooks");
     expect(text).not.toContain("space toggle skill");
     expect(text).toContain("esc back");
-    // The hook list scrolls inside the compact panel; every phase is reachable across steps.
-    const frames: string[] = [text];
-    for (let step = 0; step < 8; step += 1) {
-      mount.component.handleInput("j");
-      frames.push(textOf(mount.component));
-    }
-    const seen = frames.join("\n");
-    expect(seen).toContain("alpha prompt rule");
-    expect(seen).toContain("alpha pre bash");
-    expect(seen).toContain("alpha pre read");
-    expect(seen).toContain("posttool");
-    expect(seen).toContain("alpha post read");
-    expect(seen).toContain("alpha post edit");
-    // Empty tool rows and empty phases are omitted from the hook listing.
-    expect(text).not.toContain("(none)");
-    mount.component.handleInput("\u001b"); // back to the list
+    expect(mount.component.render(120)).toHaveLength(11);
+    // Enter opens the separate hooks view listing every configured rule.
+    mount.component.handleInput("\r");
+    const hooksText = textOf(mount.component);
+    expect(hooksText).toContain("Skills · alpha-skill · hooks");
+    expect(hooksText).toContain("alpha prompt rule");
+    expect(hooksText).toContain("alpha pre bash");
+    expect(hooksText).toContain("alpha pre read");
+    expect(hooksText).toContain("alpha post read");
+    expect(hooksText).toContain("alpha post edit");
+    expect(hooksText).toContain("esc back");
+    expect(hooksText).not.toContain("↑↓ scroll");
+    expect(mount.component.render(120).length).toBeLessThanOrEqual(16);
+    mount.component.handleInput("\u001b"); // hooks -> detail
+    const backDetail = textOf(mount.component);
+    expect(backDetail).toContain("Skills · alpha-skill");
+    expect(backDetail).not.toContain("alpha prompt rule");
+    expect(backDetail).toContain("enter hooks");
+    mount.component.handleInput("\u001b"); // detail -> list
     expect(textOf(mount.component)).toContain("beta-skill");
     mount.component.handleInput("\u001b"); // close
+    await running;
+  });
+
+  it("scrolls the hooks view to every rule, ignores toggles there, and ctrl+c closes (S3)", async () => {
+    const manyPath = join(scratch, "many-hooks", "SKILL.md");
+    const promptRules = Array.from(
+      { length: 20 },
+      (_, at) => `rule-${String(at).padStart(2, "0")}`,
+    );
+    writeRegistry(projectFile, {
+      [manyPath]: {
+        name: "many-hooks",
+        enabled: true,
+        available: true,
+        path: manyPath,
+        hooks: {
+          enabled: true,
+          prompt: promptRules,
+          pretool: { bash: ["pre-bash-one", "pre-bash-two"] },
+          posttool: {},
+        },
+      },
+    });
+    writeRegistry(globalFile, {});
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    mount.component.handleInput("\r"); // detail
+    const detailText = textOf(mount.component);
+    expect(detailText).toMatch(/prompt\s+20/);
+    expect(detailText).toMatch(/pretool\s+2/);
+    expect(detailText).toMatch(/posttool\s+0/);
+    expect(detailText).not.toContain("rule-00");
+    mount.component.handleInput("\r"); // hooks view
+    const frames: string[] = [textOf(mount.component)];
+    const lengths: number[] = [mount.component.render(120).length];
+    expect(frames[0]).toContain("↓");
+    expect(frames[0]).toContain("↑↓ scroll");
+    // Toggles do nothing in the hooks view.
+    const before = readRegistry(projectFile);
+    mount.component.handleInput("g");
+    mount.component.handleInput("p");
+    mount.component.handleInput("h");
+    expect(readRegistry(projectFile)).toEqual(before);
+    for (let step = 0; step < 40; step += 1) {
+      mount.component.handleInput("j");
+      frames.push(textOf(mount.component));
+      lengths.push(mount.component.render(120).length);
+    }
+    const seen = frames.join("\n");
+    for (const rule of promptRules) expect(seen).toContain(rule);
+    expect(seen).toContain("pre-bash-one");
+    expect(seen).toContain("pre-bash-two");
+    expect(seen).toMatch(/↑ \d+ more/);
+    expect(Math.max(...lengths)).toBe(16);
+    // ctrl+j / ctrl+k scroll too.
+    mount.component.handleInput("\u000b"); // ctrl+k up
+    mount.component.handleInput("\n"); // ctrl+j down
+    mount.component.handleInput("\u0003"); // ctrl+c closes from hooks
+    await running;
+    expect(mount.doneCalls).toBe(1);
+  });
+
+  it("shows no hooks configured in the hooks view when the skill has none (S3)", async () => {
+    const plainPath = join(scratch, "plain", "SKILL.md");
+    writeRegistry(projectFile, {
+      [plainPath]: {
+        name: "plain-skill",
+        enabled: true,
+        available: true,
+        path: plainPath,
+        hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+      },
+    });
+    writeRegistry(globalFile, {});
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    mount.component.handleInput("\r");
+    const detailText = textOf(mount.component);
+    expect(detailText).toMatch(/prompt\s+0/);
+    expect(detailText).toMatch(/pretool\s+0/);
+    expect(detailText).toMatch(/posttool\s+0/);
+    mount.component.handleInput("\r");
+    const hooksText = textOf(mount.component);
+    expect(hooksText).toContain("Skills · plain-skill · hooks");
+    expect(hooksText).toContain("no hooks configured");
+    expect(hooksText).not.toContain("↑↓ scroll");
+    mount.component.handleInput("\u001b");
+    expect(textOf(mount.component)).toContain("plain-skill");
+    mount.component.handleInput("\u001b");
+    mount.component.handleInput("\u001b");
     await running;
   });
 
@@ -583,6 +689,35 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
 });
 
 describe("/skills scroll hints and refresh (S2, S4)", () => {
+  it("shows 5 skills at once in a 12-row list panel when rows allow (S2)", async () => {
+    const doc: RegistryDoc = {};
+    for (let at = 0; at < 30; at += 1) {
+      const skillPath = join(scratch, "many", `skill-${at}`, "SKILL.md");
+      doc[skillPath] = {
+        name: `skill-${String(at).padStart(2, "0")}`,
+        enabled: true,
+        available: true,
+        path: skillPath,
+        hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+      };
+    }
+    writeRegistry(projectFile, doc);
+    writeRegistry(globalFile, {});
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    const lines = mount.component.render(120);
+    expect(lines).toHaveLength(12);
+    const text = textOf(mount.component);
+    for (const name of ["skill-00", "skill-01", "skill-02", "skill-03", "skill-04"]) {
+      expect(text).toContain(name);
+    }
+    expect(text).not.toContain("skill-05");
+    expect(text).toMatch(/↓ 25 more/);
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
   it("shows up/down more hints when the list overflows the row budget (S2)", async () => {
     const doc: RegistryDoc = {};
     for (let at = 0; at < 30; at += 1) {
@@ -685,5 +820,70 @@ describe("/skills scroll hints and refresh (S2, S4)", () => {
     expect(textOf(mount.component)).toContain("alpha-skill");
     mount.component.handleInput("\u001b");
     await running;
+  });
+});
+
+describe("/skills theme painting (S1)", () => {
+  // The real host theme is a class instance whose fg/bg/bold use `this`.
+  class ClassTheme {
+    tag = "T";
+    fg(role: string, value: string): string {
+      return `[fg:${role}:${this.tag}:${value}]`;
+    }
+    bg(role: string, value: string): string {
+      return `[bg:${role}:${this.tag}:${value}]`;
+    }
+    bold(value: string): string {
+      return `[bold:${this.tag}:${value}]`;
+    }
+  }
+
+  class HostileTheme {
+    fg(): string {
+      throw new Error("boom");
+    }
+    bg(): string {
+      throw new Error("boom");
+    }
+    bold(): string {
+      throw new Error("boom");
+    }
+  }
+
+  function panelWith(themeValue: unknown) {
+    const entries = [
+      {
+        entry: {
+          name: "alpha-skill",
+          path: alphaPath,
+          enabled: true,
+          available: true,
+          hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+        },
+        scope: "global",
+        file: globalFile,
+      },
+    ] as never;
+    return createSkillsPanel({ entries, theme: themeValue, helpers, rowsAvailable: 16 });
+  }
+
+  it("paints border, title, keys and the selected band through a class theme (S1)", () => {
+    const panel = panelWith(new ClassTheme());
+    const raw = panel.render(120).join("\n");
+    expect(raw).toContain("[fg:border:T:");
+    expect(raw).toContain("[fg:customMessageLabel:T:Skills]");
+    expect(raw).toContain("[fg:accent:T:esc]");
+    expect(raw).toContain("[fg:dim:T:");
+    expect(raw).toContain("[fg:muted:T:");
+    expect(raw).toContain("[fg:text:T:alpha-skill]");
+    const focusedLine = panel.render(120).find((line) => line.includes("alpha-skill")) ?? "";
+    expect(focusedLine).toContain("[bg:selectedBg:T:");
+  });
+
+  it("falls back to plain text for a hostile theme (S1)", () => {
+    const panel = panelWith(new HostileTheme());
+    const text = panel.render(120).join("\n");
+    expect(text).toContain("Skills");
+    expect(text).toContain("alpha-skill");
   });
 });
