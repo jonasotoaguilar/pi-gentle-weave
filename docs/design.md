@@ -296,7 +296,10 @@ Delegated sub-workspaces are not rows: they are summarised under their parent ro
 (`N delegations`), because the panel selects sessions, not children. Each row's state glyph comes
 from Gentle Shell's `agent-status` files, matched by the row's cwd realpath (`●` working, `◐`
 blocked, `○` idle; a row with no status file, or one older than the 10 s heartbeat, is `○`),
-never from color alone — the detail repeats the state as a word. `/` searches workspace labels and
+never from color alone — the detail repeats the state as a word. The current session's own
+heartbeat never by itself marks a non-current row open/warning (only other sessions' live entries
+do, and its live state still shows on its own session row), and a registered ODD path readable
+nowhere emits no phantom `tasks unknown` row. `/` searches workspace labels and
 ODD titles. On a row whose writer lease another session holds while reporting `idle`, `Enter`
 offers takeover instead of opening: confirming takes the lease with a new, higher fencing
 generation, so the displaced session keeps its conversation but can no longer write there and

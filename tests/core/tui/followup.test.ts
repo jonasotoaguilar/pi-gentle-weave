@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -211,6 +211,13 @@ describe("panel loader live markers", () => {
       primaryOdd: { path: "odd/tasks/feature.md", aliases: [] },
       activeOdd: "odd/tasks/feature.md",
     });
+    // A readable doc: these live-marker tests are not about phantom ODDs (S2).
+    mkdirSync(join(path, "odd/tasks"), { recursive: true });
+    writeFileSync(
+      join(path, "odd/tasks/feature.md"),
+      "# Feature\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n",
+      "utf8",
+    );
     return registry.workspaces.get(created.id) ?? created;
   }
 

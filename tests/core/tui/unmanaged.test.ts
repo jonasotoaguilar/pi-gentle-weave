@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +99,35 @@ describe("unmanaged worktrees in the panel loader", () => {
       false,
     );
     expect(data.workspaces.some((workspace) => workspace.branch === "probe-worker-c1")).toBe(false);
+  });
+
+  it("ignores the current session's own heartbeat for open, but another live entry opens the row (S1)", async () => {
+    const path = join(root, "foreign-open");
+    await git(repo, ["worktree", "add", "-q", "-b", "feat/foreign-open", path]);
+    const cwd = realpathSync(path);
+    const entry = (sessionId: string | null) => ({
+      state: "working" as const,
+      pid: null,
+      cwd,
+      taskTitle: null,
+      sessionId,
+      updatedAt: Date.now(),
+    });
+    const loadWith = (sessionId: string | null) =>
+      loadManagerData({
+        registry,
+        repositoryId,
+        sessionId: "s-1",
+        currentWorkspaceId: null,
+        now: () => Date.now(),
+        agentStatus: new Map([[cwd, entry(sessionId)]]),
+      });
+    const own = await loadWith("s-1");
+    expect(own.workspaces.find((row) => row.path === path)?.open).toBe(false);
+    const foreign = await loadWith("someone-else");
+    expect(foreign.workspaces.find((row) => row.path === path)?.open).toBe(true);
+    const anonymous = await loadWith(null);
+    expect(anonymous.workspaces.find((row) => row.path === path)?.open).toBe(true);
   });
 
   it("leaves out a worktree whose directory is gone, even though Git still remembers it", async () => {

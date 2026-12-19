@@ -20,7 +20,12 @@ import type { Registry } from "../registry/index.ts";
 import { getLease, isProcessAlive } from "../registry/index.ts";
 import { readSessionFacts, type SessionFileFacts } from "../session/title.ts";
 import type { SessionRecord, WorkspaceRecord } from "../types.ts";
-import { loadOddDocInfo, sessionOddView, workspaceOddDocumentPaths } from "./odd.ts";
+import {
+  loadOddDocInfo,
+  sessionOddView,
+  workspaceOddDocumentPaths,
+  workspaceOddPaths,
+} from "./odd.ts";
 import { workspaceStatus } from "./status.ts";
 import type {
   ManagerData,
@@ -224,8 +229,10 @@ async function loadPrimaryCheckout(
   sortSessions(sessions);
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
   const open =
-    aliveEntriesAt(liveEntries, repository.primaryPath).length > 0 ||
-    sessions.some((session) => session.open === true && !session.isCurrent);
+    aliveEntriesAt(liveEntries, repository.primaryPath, input.sessionId).length > 0 ||
+    sessions.some(
+      (session) => session.open === true && !session.isCurrent && session.id !== input.sessionId,
+    );
   return {
     id: `primary:${repository.id}`,
     oddPath: null,
@@ -257,15 +264,24 @@ async function loadPrimaryCheckout(
   };
 }
 
-/** Every live Gentle Shell status entry currently at a directory. */
+/**
+ * Every live Gentle Shell status entry currently at a directory. The current session's own
+ * heartbeat is excluded when `excludeSessionId` is given: it must never mark its own
+ * (non-current) rows open/warning like another session running there. An entry with a null
+ * sessionId is not the current session and still counts. The current session's live state
+ * still shows on its session row via `liveFacts`, which this does not touch.
+ */
 function aliveEntriesAt(
   entries: readonly AgentStatusEntry[],
   directory: string,
+  excludeSessionId?: string,
 ): AgentStatusEntry[] {
   const target = realpathOrSelf(directory);
   return entries.filter(
     (entry) =>
-      realpathOrSelf(entry.cwd) === target && (entry.pid === null || isProcessAlive(entry.pid)),
+      (excludeSessionId === undefined || entry.sessionId !== excludeSessionId) &&
+      realpathOrSelf(entry.cwd) === target &&
+      (entry.pid === null || isProcessAlive(entry.pid)),
   );
 }
 
@@ -313,7 +329,7 @@ async function loadUnmanagedWorktrees(
       closed: false,
       tags: tagState(false, false),
       agentState: entry?.state ?? "idle",
-      open: aliveEntriesAt(liveEntries, path).length > 0,
+      open: aliveEntriesAt(liveEntries, path, input.sessionId).length > 0,
       leaseOwnerSessionId: null,
       takeoverIdle: false,
       status: "active",
@@ -570,7 +586,7 @@ async function loadWorkspaceRows(
   const agentState = statuses.get(realpathOrSelf(workspace.path))?.state ?? "idle";
   const directoryExists = existsSync(workspace.path);
   const closeTag = closed || !directoryExists;
-  const aliveHere = aliveEntriesAt(liveEntries, workspace.path).length > 0;
+  const aliveHere = aliveEntriesAt(liveEntries, workspace.path, input.sessionId).length > 0;
 
   const baseRow = (sessions: SessionRow[], rowIsCurrent: boolean): WorkspaceRow => ({
     id: workspace.id,
@@ -580,7 +596,11 @@ async function loadWorkspaceRows(
     delegationCount: delegationCount(registry, workspace),
     closed,
     agentState,
-    open: aliveHere || sessions.some((session) => session.open === true && !session.isCurrent),
+    open:
+      aliveHere ||
+      sessions.some(
+        (session) => session.open === true && !session.isCurrent && session.id !== input.sessionId,
+      ),
     leaseOwnerSessionId: lease?.ownerSessionId ?? null,
     takeoverIdle:
       lease !== null && lease.ownerSessionId !== input.sessionId && agentState === "idle",
@@ -627,8 +647,21 @@ async function loadWorkspaceRows(
       loadOddDocInfo(workspace, path, { repositoryPath: repository.primaryPath }),
     ),
   );
+  // Phantom ODDs (S2): a REGISTERED path with no readable document anywhere (worktree
+  // file, kept-branch `git show`, or primary checkout) is dropped — never a standalone
+  // `tasks unknown` row pointing at a nonexistent file. If the workspace had registered
+  // paths and NONE resolve, it emits no rows at all (no fallback to the no-ODD row).
+  // Scanned on-disk paths are unaffected; a readable zero-task doc is not a phantom.
+  const registeredPaths = new Set(workspaceOddPaths(workspace));
+  const isPhantom = (path: string, readable: boolean): boolean =>
+    registeredPaths.has(path) && !readable;
+  if (registeredPaths.size > 0 && infos.every((info) => !info.readable)) {
+    return [];
+  }
   const titleCounts = new Map<string, number>();
-  for (const info of infos) {
+  for (const [index, info] of infos.entries()) {
+    const oddPath = oddPaths[index];
+    if (oddPath === undefined || isPhantom(oddPath, info.readable)) continue;
     if (info.title !== null) titleCounts.set(info.title, (titleCounts.get(info.title) ?? 0) + 1);
   }
 
@@ -636,6 +669,7 @@ async function loadWorkspaceRows(
   for (const [index, oddPath] of oddPaths.entries()) {
     const info = infos[index];
     if (info === undefined) continue;
+    if (isPhantom(oddPath, info.readable)) continue;
     const rowSessions = startedSessions
       .filter((started) => attribution.get(started.session.id)?.has(oddPath) === true)
       .map((started) =>
