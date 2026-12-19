@@ -203,9 +203,7 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     });
     const row = data.workspaces.find((candidate) => candidate.workspaceId === workspace.id);
     expect(row?.sessions.map((session) => session.id)).toContain("session-current");
-    expect(row?.sessions.find((session) => session.id === "session-current")?.isCurrent).toBe(
-      true,
-    );
+    expect(row?.sessions.find((session) => session.id === "session-current")?.isCurrent).toBe(true);
     const primary = data.workspaces.find((candidate) => candidate.isPrimaryCheckout === true);
     expect(primary?.sessions.map((session) => session.id)).not.toContain("session-current");
   });
