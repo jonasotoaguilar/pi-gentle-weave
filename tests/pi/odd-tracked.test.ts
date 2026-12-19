@@ -392,6 +392,7 @@ describe("odd-tracked verifier regressions (C1-C3)", () => {
     expect(on.message).toContain("symlink");
     expect(await excludeText(repo)).toBe(excludeBefore);
     expect((await git(wt, ["status", "--porcelain"])).trim()).toBe("");
+    await git(wt, ["add", "-A"]);
     expect(await git(wt, ["ls-files", "--stage", "--", "odd"])).toBe("");
     expect((await git(repo, ["diff", "--cached", "--name-only"])).trim()).toBe("");
   });
