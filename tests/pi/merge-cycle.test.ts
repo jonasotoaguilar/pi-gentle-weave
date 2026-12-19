@@ -7,7 +7,7 @@ import { maybeRunMergeCycle, releaseMergeCycle } from "../../lib/merge-cycle.ts"
 import { workspaceTags } from "../../lib/odd/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
-import { commitAll, git, makeRepo, writeFileAt } from "../core/git/helpers.ts";
+import { commitAll, git, makeRepo, readText, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -148,6 +148,36 @@ async function workspaceWithBulletOdd(taskLines: readonly string[]): Promise<Wor
   await commitAll(workspace.path, "record ODD progress");
   await workOn(workspace.path);
   return workspace;
+}
+
+/** Poll on a short real delay until `predicate` holds or the deadline passes. */
+async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+  return predicate();
+}
+
+async function delay(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Advance the fabricated origin principal by one commit adding `incomingPath`, then put local
+ * main back at the base and point origin/main (and origin/HEAD) at the advanced commit.
+ */
+async function originMainAhead(
+  incomingPath = "incoming.txt",
+): Promise<{ base: string; advanced: string }> {
+  const base = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+  await writeFileAt(fixture.repo, incomingPath, "incoming work\n");
+  const advanced = await commitAll(fixture.repo, "incoming work");
+  await git(fixture.repo, ["reset", "--hard", base]);
+  await git(fixture.repo, ["update-ref", "refs/remotes/origin/main", advanced]);
+  await git(fixture.repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  return { base, advanced };
 }
 
 /** The cycle for this session's project, forced so the test does not depend on the TTL window. */
@@ -432,6 +462,227 @@ describe("merge cycle", () => {
       ctx,
     );
     expect(calls[0]).toMatchObject({ force: true, fetch: true });
+  });
+
+  it("forces an immediate cycle for merge-like commands in wrapped codemode inputs, but not for unrelated tools", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycle: async (input) => {
+        calls.push({ ...input });
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    calls.length = 0;
+
+    const result = (toolName: string, toolCallId: string, input: unknown) =>
+      pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName,
+          toolCallId,
+          input,
+          content: [{ type: "text", text: "done" }],
+          isError: false,
+        },
+        ctx,
+      );
+
+    // Unrelated wrapped and file-tool inputs never force a cycle.
+    await result("codemode", "code-status", {
+      code: "await tools.bash({command: 'git status --short'})",
+    });
+    expect(calls).toHaveLength(0);
+    await result("read", "read-merge-guide", { path: "docs/merge-guide.md" });
+    expect(calls).toHaveLength(0);
+
+    // A merge run through a wrapped codemode bash invocation forces immediately.
+    await result("codemode", "code-stack-merge", {
+      code: "await tools.bash({command: 'gh stack merge --squash'})",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+    calls.length = 0;
+
+    // A nested structured bash invocation under another wrapper also forces.
+    await result("codemode", "code-nested-pull", {
+      tools: [{ name: "bash", arguments: { command: "git pull --ff-only" } }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+    calls.length = 0;
+
+    await result("codemode", "code-git-merge", {
+      code: 'await tools.bash({command: "git merge origin/main"})',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+    calls.length = 0;
+
+    // Native bash still forces, as before.
+    await result("bash", "bash-rebase", { command: "git rebase origin/main" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+  });
+
+  it("runs the periodic auto-refresh non-forced with fetch while the session is active", async () => {
+    const calls: Array<{ state: unknown; force?: boolean; fetch?: boolean }> = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycleAutoRefreshIntervalMs: 10,
+      mergeCycle: async (input) => {
+        calls.push(input);
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(calls[0]).toMatchObject({ force: true, fetch: true });
+    calls.length = 0;
+
+    expect(await waitUntil(() => calls.length > 0)).toBe(true);
+    expect(calls[0]).toMatchObject({ force: false, fetch: true });
+    expect(calls[0]?.state).toBe(installed.state());
+  });
+
+  it("gives a session outside Git the periodic timer so registered projects still refresh", async () => {
+    const calls: Array<{ state: { repository: unknown }; force?: boolean; fetch?: boolean }> = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycleAutoRefreshIntervalMs: 10,
+      mergeCycle: async (input) => {
+        calls.push(input as { state: { repository: unknown } });
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.root, recordedCwd: fixture.root });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(installed.state()?.repository).toBeNull();
+    calls.length = 0;
+
+    expect(await waitUntil(() => calls.length > 0)).toBe(true);
+    expect(calls[0]).toMatchObject({ force: false, fetch: true });
+    expect(calls[0]?.state.repository).toBeNull();
+  });
+
+  it("stops the periodic timer on session shutdown and on closeState", async () => {
+    const calls: unknown[] = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycleAutoRefreshIntervalMs: 10,
+      mergeCycle: async () => {
+        calls.push({});
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    calls.length = 0;
+    expect(await waitUntil(() => calls.length > 0)).toBe(true);
+
+    await pi.fire("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+    expect(installed.state()).toBeNull();
+    const afterShutdown = calls.length;
+    await delay(60);
+    expect(calls).toHaveLength(afterShutdown);
+
+    // Restart and close through the installed extension's close(), which runs closeState.
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    calls.length = 0;
+    expect(await waitUntil(() => calls.length > 0)).toBe(true);
+    await installed.close();
+    const afterClose = calls.length;
+    await delay(60);
+    expect(calls).toHaveLength(afterClose);
+  });
+
+  it("does not fire the previous state's timer after the session state is replaced", async () => {
+    const calls: Array<{ state: unknown; force?: boolean }> = [];
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, {
+      stateDir: fixture.stateDir,
+      mergeCycleAutoRefreshIntervalMs: 10,
+      mergeCycle: async (input) => {
+        calls.push(input);
+        return { fetched: false, fastForwarded: false, removed: [] };
+      },
+    });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const firstState = installed.state();
+    expect(firstState).not.toBeNull();
+    expect(await waitUntil(() => calls.some((call) => call.force === false))).toBe(true);
+
+    await pi.fire("session_start", { type: "session_start", reason: "reload" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const secondState = installed.state();
+    expect(secondState).not.toBeNull();
+    expect(secondState).not.toBe(firstState);
+    expect(
+      await waitUntil(() =>
+        calls.some((call) => call.state === secondState && call.force === false),
+      ),
+    ).toBe(true);
+
+    const firstCount = calls.filter((call) => call.state === firstState).length;
+    const secondCount = calls.filter((call) => call.state === secondState).length;
+    await delay(60);
+    expect(calls.filter((call) => call.state === firstState)).toHaveLength(firstCount);
+    expect(calls.filter((call) => call.state === secondState).length).toBeGreaterThan(secondCount);
+  });
+
+  it("fast-forwards a primary with a non-colliding untracked file and keeps the file", async () => {
+    const { base, advanced } = await originMainAhead();
+    await writeFileAt(fixture.repo, "scratch.txt", "keep me\n");
+    await startSessionWithoutDetachedCycle();
+
+    const outcome = await runCycle();
+
+    expect(outcome?.fastForwarded).toBe(true);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(advanced);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).not.toBe(base);
+    expect(await readText(fixture.repo, "scratch.txt")).toBe("keep me\n");
+    expect(await readText(fixture.repo, "incoming.txt")).toBe("incoming work\n");
+  });
+
+  it("leaves a primary untouched when an untracked file would be overwritten by the fast-forward", async () => {
+    const { base } = await originMainAhead();
+    await writeFileAt(fixture.repo, "incoming.txt", "user untracked\n");
+    await startSessionWithoutDetachedCycle();
+
+    const outcome = await runCycle();
+
+    expect(outcome?.fastForwarded).toBe(false);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+    expect(await readText(fixture.repo, "incoming.txt")).toBe("user untracked\n");
+  });
+
+  it("still refuses to fast-forward a primary with a tracked dirty file", async () => {
+    await writeFileAt(fixture.repo, "tracked.txt", "tracked base\n");
+    await commitAll(fixture.repo, "track a file");
+    const { base } = await originMainAhead();
+    await writeFileAt(fixture.repo, "tracked.txt", "dirty tracked\n");
+    await startSessionWithoutDetachedCycle();
+
+    const outcome = await runCycle();
+
+    expect(outcome?.fastForwarded).toBe(false);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(base);
+    expect(await readText(fixture.repo, "tracked.txt")).toBe("dirty tracked\n");
+    expect(existsSync(`${fixture.repo}/incoming.txt`)).toBe(false);
   });
 
   it("closes a finished merged worktree from a second registered repository and reports it once", async () => {
