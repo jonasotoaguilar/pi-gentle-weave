@@ -420,4 +420,23 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
     expect((await lstat(copied)).isSymbolicLink()).toBe(false);
     expect(await readFile(copied, "utf8")).toBe("SECRET=1\n");
   });
+  it("writes UTF-8 dependency rules without rewriting existing exclude bytes", async () => {
+    const { repo, ws } = await makeFixture();
+    const dir = "café-deps";
+    await writeAt(repo, `${dir}/source.js`, "export {};\n");
+    const exclude = await infoExcludePath(ws);
+    const seed = Buffer.from("/caf\xe9/\n", "latin1");
+    await mkdir(dirname(exclude), { recursive: true });
+    await writeFile(exclude, seed);
+
+    await provisionWorkspace({ sourcePath: repo, workspacePath: ws, dependencyDirs: [dir] });
+
+    expect((await lstat(join(ws, dir, "source.js"))).isSymbolicLink()).toBe(true);
+    const after = await readFile(exclude);
+    expect(after.subarray(0, seed.length)).toEqual(seed);
+    expect(after.includes(Buffer.from(`/${dir}/\n`, "utf8"))).toBe(true);
+    await g(ws, ["check-ignore", "-q", "--", dir]);
+    await g(ws, ["add", "-A"]);
+    expect(await g(ws, ["diff", "--cached", "--name-only"])).toBe("");
+  });
 });
