@@ -1,8 +1,9 @@
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bashWriteTargets } from "../../lib/bash-writes.ts";
+import { bashPathMentions, bashWriteTargets } from "../../lib/bash-writes.ts";
 
 const writeTargets = (command: string, cwd = "/repo"): string[] => bashWriteTargets(command, cwd);
 
@@ -222,6 +223,78 @@ describe("bash write analysis: wrappers, nested shells and inline interpreters",
     ]) {
       expect(writeTargets(command), command).toEqual([]);
     }
+  });
+});
+
+describe("bash path mentions", () => {
+  it("collects a literal path named by cat", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bash-mentions-cat-"));
+    try {
+      const real = realpathSync(root);
+      const skillPath = join(real, "skills", "demo", "SKILL.md");
+      await mkdir(join(root, "skills", "demo"), { recursive: true });
+      await writeFile(skillPath, "# demo\n");
+      expect(bashPathMentions(`cat ${skillPath}`, real)).toContain(skillPath);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("tracks cd when collecting a relative path named by sed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bash-mentions-cd-"));
+    try {
+      const real = realpathSync(root);
+      const dir = join(real, "dir");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), "# demo\n");
+      expect(bashPathMentions(`cd ${dir} && sed -n 1p ./SKILL.md`, real)).toContain(
+        join(dir, "SKILL.md"),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("collects an input redirect target", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bash-mentions-redir-"));
+    try {
+      const real = realpathSync(root);
+      const skillPath = join(real, "SKILL.md");
+      await writeFile(skillPath, "# demo\n");
+      expect(bashPathMentions(`cat < ${skillPath}`, real)).toContain(skillPath);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("collects a literal path read by inline python", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bash-mentions-python-"));
+    try {
+      const real = realpathSync(root);
+      const skillPath = join(real, "SKILL.md");
+      await writeFile(skillPath, "# demo\n");
+      expect(bashPathMentions(`python3 -c "print(open('${skillPath}').read())"`, real)).toContain(
+        skillPath,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not collect a dynamic word", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bash-mentions-dynamic-"));
+    try {
+      const real = realpathSync(root);
+      const mentions = bashPathMentions("cat $UNKNOWN/file", real);
+      expect(mentions).not.toContain(join(real, "file"));
+      expect(mentions.some((mention) => mention.endsWith("/file"))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("returns an empty list for an empty command", () => {
+    expect(bashPathMentions("")).toEqual([]);
   });
 });
 

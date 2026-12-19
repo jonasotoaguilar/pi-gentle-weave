@@ -856,3 +856,89 @@ describe("skill read whole-file stripping (S2, S4)", () => {
     expect(input).toEqual({ path: notesPath, offset: 2, limit: 9 });
   });
 });
+
+describe("skill bash read guard (S1, S3)", () => {
+  const guardReason = (path: string) =>
+    `Blocked: skills are read completely with the read tool, never through bash. Use read on ${path}.`;
+
+  const fireBash = (pi: FakePi, ctx: FakeContext, command: string, id: string): Promise<unknown> =>
+    pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "bash", toolCallId: id, input: { command } },
+      ctx,
+    );
+
+  it("blocks cat, sed, head and inline-python reads of a skill file (S1)", async () => {
+    const skill = makeSkill("guarded-skill");
+    const referencePath = join(skill.baseDir, "references", "guide.md");
+    mkdirSync(join(skill.baseDir, "references"), { recursive: true });
+    writeFileSync(referencePath, "# guide\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const realSkill = realpathSync(skill.filePath);
+    const realReference = realpathSync(referencePath);
+    const cases: Array<[string, string, string]> = [
+      [`cat ${skill.filePath}`, realSkill, "guard-cat"],
+      [`sed -n '1,60p' ${skill.filePath}`, realSkill, "guard-sed"],
+      [`head -n 20 ${referencePath}`, realReference, "guard-head"],
+      [`python3 -c "print(open('${skill.filePath}').read())"`, realSkill, "guard-python"],
+    ];
+    for (const [command, expectedPath, id] of cases) {
+      expect(await fireBash(pi, ctx, command, id)).toEqual({
+        block: true,
+        reason: guardReason(expectedPath),
+      });
+    }
+  });
+
+  it("lets a bash command touching no skill file through (S1)", async () => {
+    const skill = makeSkill("untouched-skill");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    expect(
+      await fireBash(pi, ctx, `cat ${join(fixture.repo, "README.md")}`, "guard-ok"),
+    ).toBeUndefined();
+  });
+
+  it("failed read result does not settle, and blocked read settles no other skill (S3)", async () => {
+    const a = makeSkill("probe-a");
+    const b = makeSkill("probe-b", { bash: [{ when: "before", match: ["probe-fire"] }] });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [a, b], "hello");
+    expect(await fireBash(pi, ctx, `cat ${a.filePath} # probe-fire`, "p1")).toEqual({
+      block: true,
+      reason: guardReason(realpathSync(a.filePath)),
+    });
+    await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "read",
+        toolCallId: "p2",
+        input: { path: b.filePath },
+        content: [],
+        isError: true,
+      },
+      ctx,
+    );
+    expect(await fireBash(pi, ctx, "echo probe-fire", "p3")).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`probe-b\`: \`${b.filePath}\``,
+    });
+  });
+
+  it("a blocked bash read settles no skill, so the trigger still fires next (S3)", async () => {
+    const skill = makeSkill("guarded-trigger-skill", {
+      bash: [{ when: "before", match: ["guarded-trigger"] }],
+    });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    expect(
+      await fireBash(pi, ctx, `cat ${skill.filePath} # guarded-trigger`, "guard-settle-1"),
+    ).toEqual({ block: true, reason: guardReason(realpathSync(skill.filePath)) });
+    expect(await fireBash(pi, ctx, "echo guarded-trigger", "guard-settle-2")).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`${skill.name}\`: \`${skill.filePath}\``,
+    });
+  });
+});

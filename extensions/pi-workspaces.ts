@@ -34,7 +34,7 @@ import type {
   PiToolInfo,
   PiToolResultEvent,
 } from "../lib/api.ts";
-import { bashWriteTargets } from "../lib/bash-writes.ts";
+import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
@@ -71,7 +71,9 @@ import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
   type SkillFileScope,
+  skillFileOwner,
   skillFileScopes,
+  skillReadGuardReason,
   stripSkillReadLimits,
 } from "../lib/skills/skill-files.ts";
 import {
@@ -566,7 +568,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         let reminders: ReturnType<typeof noteBashCall> = [];
         if (event.toolName === "bash") {
           const command = inputString(event.input, "command");
-          if (command !== undefined) reminders = noteBashCall(triggerSession, command);
+          if (command !== undefined) {
+            for (const mention of bashPathMentions(command, ctx.cwd)) {
+              const owner = skillFileOwner(mention, ctx.cwd, skillScopes);
+              if (owner !== null) return { block: true, reason: skillReadGuardReason(owner) };
+            }
+            reminders = noteBashCall(triggerSession, command);
+          }
         } else if (
           event.toolName === "read" ||
           event.toolName === "write" ||
