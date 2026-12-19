@@ -119,7 +119,8 @@ marked `/odd/` rule the shared layout uses (`# pi-workspaces: shared odd`) once 
 `info/exclude` and untracks tracked `odd/` files from the current index; Enable removes only
 that marked rule and stages regular files under `odd/`, never symlinks. Enable refuses (leaving
 the local rule intact) while a shared `odd/tasks` symlink exists in any worktree and no policy
-hides it. Modules: `lib/odd-tracked.ts` (engine), `lib/odd-tracked-panel.ts` (panel), the marked
+hides its exact pathname (directory-only global patterns such as `/odd/tasks/` do not hide
+a symlink). Modules: `lib/odd-tracked.ts` (engine), `lib/odd-tracked-panel.ts` (panel), the marked
 rule primitives in `lib/git/local-exclude.ts`, and the registration in `lib/commands.ts`
 (`/odd-tracked on|off` applies without the panel).
 

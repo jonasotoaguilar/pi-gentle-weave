@@ -13,7 +13,7 @@ Feature: `odd-panel-stale-worktrees`. Branch `feat/shared-odd-worktrees`, base `
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Exclude prunable/ephemeral worker worktrees, carry branch ref on group docs, Git-object fallback read + drop/reload on missing blob, no raw ENOENT; tests + docs | S1-S4 | worker | 360bdc7, 983b676 |
+| T1 | Exclude prunable/ephemeral worker worktrees, carry branch ref on group docs, Git-object fallback read + drop/reload on missing blob, no raw ENOENT; tests + docs | S1-S4 | worker | 90c3636, 49b8b50 |
 
 ## Log
 

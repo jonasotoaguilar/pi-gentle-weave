@@ -14,7 +14,7 @@ Feature: `odd-tracked-command`. Branch `feat/shared-odd-worktrees` (delivered wi
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Implement `/odd-tracked` command (registration + local exclude/un-track/track logic + symlink/policy safety) and real-git tests + docs | S1-S5 | worker | 6ffcfdf, 2859b14 |
+| T1 | Implement `/odd-tracked` command (registration + local exclude/un-track/track logic + symlink/policy safety) and real-git tests + docs | S1-S5 | worker | 295b1e3, a013601 |
 
 ## Log
 
