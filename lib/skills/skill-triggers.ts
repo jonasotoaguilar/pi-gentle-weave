@@ -37,6 +37,8 @@ export interface TriggerRule {
 
 /** A parsed `triggers.json` manifest. */
 export interface TriggerManifest {
+  /** Hooks enabled by default; omitted means true. */
+  enabled?: boolean;
   bash: TriggerRule[];
   read: TriggerRule[];
   write: TriggerRule[];
@@ -193,15 +195,69 @@ function parseToolRules(value: unknown): TriggerRule[] | null {
   return rules;
 }
 
+const CANONICAL_HOOK_KEYS = new Set<string>(["enabled", "prompt", "pretool", "posttool"]);
+
+/** One canonical `pretool`/`posttool` phase: tool kind → match strings. */
+function parseCanonicalPhase(value: unknown): Partial<Record<TriggerKind, string[]>> | null {
+  if (value === undefined) return {};
+  if (!isPlainObject(value)) return null;
+  const phase: Partial<Record<TriggerKind, string[]>> = {};
+  for (const key of Object.keys(value)) {
+    if (!(KINDS as readonly string[]).includes(key)) return null;
+    const list = (value as Record<string, unknown>)[key];
+    if (!isStringArray(list)) return null;
+    phase[key as TriggerKind] = [...list];
+  }
+  return phase;
+}
+
 /**
- * Strictly parse an already-decoded manifest document. An unknown top-level or entry key, a
- * wrongly typed list, or an invalid `when` rejects the WHOLE document (returns null).
+ * Canonical complete hooks object, identical in shape to the registry entry's `hooks`:
+ * `{ enabled?, prompt, pretool, posttool }` (phases keyed by tool kind → match strings).
+ */
+function parseCanonicalManifestObject(document: Record<string, unknown>): TriggerManifest | null {
+  for (const key of Object.keys(document)) {
+    if (!CANONICAL_HOOK_KEYS.has(key)) return null;
+  }
+  const manifest = emptyManifest();
+  if (document.enabled !== undefined) {
+    if (typeof document.enabled !== "boolean") return null;
+    manifest.enabled = document.enabled;
+  }
+  const prompt = document.prompt;
+  if (prompt !== undefined) {
+    if (!isStringArray(prompt)) return null;
+    manifest.prompt = [...prompt];
+  }
+  const pretool = parseCanonicalPhase(document.pretool);
+  const posttool = parseCanonicalPhase(document.posttool);
+  if (pretool === null || posttool === null) return null;
+  for (const kind of KINDS) {
+    const before = pretool[kind] ?? [];
+    const after = posttool[kind] ?? [];
+    const rules: TriggerRule[] = [];
+    if (before.length > 0) rules.push({ when: WHEN_BEFORE, match: [...before] });
+    if (after.length > 0) rules.push({ when: WHEN_AFTER, match: [...after] });
+    manifest[kind] = rules;
+  }
+  return manifest;
+}
+
+/**
+ * Strictly parse an already-decoded manifest document. The canonical shape is the complete hooks
+ * object (`enabled`, `prompt`, `pretool`, `posttool`); the legacy flat tool-rule shape
+ * (`bash`/`read`/`write`/`edit` plus `prompt`) stays readable for older skills. An unknown key,
+ * a wrongly typed list, or an invalid `when` rejects the WHOLE document (returns null).
  */
 export function parseManifestObject(document: unknown): TriggerManifest | null {
   try {
     if (!isPlainObject(document)) return null;
+    const keys = Object.keys(document);
+    if (keys.some((key) => key === "pretool" || key === "posttool" || key === "enabled")) {
+      return parseCanonicalManifestObject(document);
+    }
     const allowed = new Set<string>([...KINDS, "prompt"]);
-    for (const key of Object.keys(document)) {
+    for (const key of keys) {
       if (!allowed.has(key)) return null;
     }
     const manifest = emptyManifest();

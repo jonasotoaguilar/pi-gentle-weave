@@ -4,7 +4,7 @@
 // `build` splits a source branch's conventional commits into layer branches, builds and
 // publishes the `gh stack` chain and writes per-layer PR bodies; `refresh` regenerates the
 // PR bodies of the active chain after a layer fix or rebase. Merge and correction mechanics
-// stay in the `chained-pr-tool` skill with ordinary `gh stack` commands.
+// stay in the `chained-pr` skill with ordinary `gh stack` commands.
 import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../lib/api.ts";
 import {
   type ChainOutcome,
@@ -86,11 +86,13 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
   return {
     name: CHAINED_PR_TOOL,
     label: "Chained PR",
+    exposure: "codemode",
     description:
-      "Build and publish a chained/stacked PR chain from an existing branch of 2+ conventional commits in one call, or refresh the per-layer PR bodies of the existing chain after fixing or rebasing a layer. Uses gh stack; refuses single-commit branches and non-conventional or merge commits.",
-    promptSnippet: `Build or refresh a chained/stacked PR chain (${CHAINED_PR_TOOL})`,
+      "Publish or refresh a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. Refuses single-commit branches and non-conventional or merge commits; exit 9 means the repository forbids stacks (use a single PR).",
+    promptSnippet: `Publish or refresh a chained/stacked PR chain (${CHAINED_PR_TOOL})`,
     promptGuidelines: [
-      `Use ${CHAINED_PR_TOOL} with branch + strategy to publish a chain from a branch of 2+ conventional commits in one call; use action "refresh" to regenerate per-layer PR bodies after a layer fix/rebase; use plain gh pr create for a single PR.`,
+      `Use ${CHAINED_PR_TOOL} from codemode (tools.${CHAINED_PR_TOOL}) with branch + strategy to publish a chain from 2+ conventional commits in one call, or action "refresh" to regenerate layer PR bodies after a fix or rebase; for a single PR use plain gh pr create.`,
+      `Ask the user for stacked-to-main vs feature-branch-chain before calling ${CHAINED_PR_TOOL} to build a chain; never choose the strategy yourself.`,
     ],
     parameters: {
       type: "object",
@@ -100,18 +102,18 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           type: "string",
           enum: [...ACTIONS],
           description:
-            'Defaults to "build" (split the branch into layer branches, build the chain, publish it). "refresh" regenerates the PR bodies of the existing chain.',
+            'Defaults to "build": split the branch into layers and publish the chain. "refresh" regenerates the existing chain PR bodies.',
         },
         branch: {
           type: "string",
           description:
-            "Source branch whose conventional commits become layers (required for build; optional for refresh, must belong to the active stack when given).",
+            "Branch whose conventional commits become layers (required for build; optional for refresh).",
         },
         strategy: {
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "stacked-to-main: layers land on the default branch in order, the last PR carries the issue. feature-branch-chain: an empty draft tracker branch carries the issue and layers stack on it. Required for build.",
+            "stacked-to-main: layers land on the default branch; last PR carries the issue. feature-branch-chain: draft tracker carries the issue; layers stack on it. Required for build.",
         },
         issue: {
           type: "integer",
@@ -121,7 +123,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         base: {
           type: "string",
           description:
-            "Optional base branch override (e.g. a gitflow dev branch); defaults to the repository's verified default branch.",
+            "Optional base branch override (e.g. gitflow dev); defaults to the verified default branch.",
         },
       },
     },

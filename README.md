@@ -34,21 +34,23 @@ workspace lifecycle.
   else (user `.pi`/`.agents` skills, packages) goes to the global file, and a missing global file
   is seeded read-only from a legacy `~/.agents/hooks.json`. A project registry entry may also override
   `enabled` for the same skill path; the project value wins over the global one for that cwd (both
-  context filtering and hooks). A skill's own `hooks/triggers.json`
-  only feeds its entry and updates are additive (user hooks, manual values, unknown keys and
-  disabled flags survive, no duplicates). `enabled: false` removes the skill from the agent
+  context filtering and hooks). A skill's own `hooks/triggers.json` uses the same complete hooks
+  object shape as its registry entry (`enabled`, `prompt`, `pretool`, `posttool`); older flat
+  tool-rule manifests stay readable. It only feeds its entry and updates are additive (user hooks,
+  manual values, unknown keys and disabled flags survive, no duplicates). `enabled: false` removes the skill from the agent
   context (`systemPromptOptions.skills`) and turns its hooks off; `hooks.enabled: false` turns only
   its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
   matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
   activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers; the chained-PR compatibility filter still hides `gentle-ai-chained-pr` by name in children.
-- Ships the `chained_pr` tool and its `chained-pr-tool` skill for chained/stacked PRs: one call turns
-  a branch of conventional commits into layer branches at cumulative SHAs, builds the chain with
-  `gh stack` (stacked to the default branch, or a draft tracker for a feature-branch chain), opens
-  PRs ready for review with draft fallback and automatic type labels, and writes per-layer PR bodies
-  in a second pass (repository template preserved plus Chain Context, 📍 diagram, commits, files
-  table and scope). While this skill is loaded, the superseded `gentle-ai-chained-pr` skill is hidden
-  from the agent context by name and its triggers are muted.
+- Ships the codemode-exposed `chained_pr` tool and its `chained-pr` skill for chained/stacked PRs:
+  call it from codemode as `tools.chained_pr`; one call turns a branch of conventional commits into
+  layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
+  or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
+  automatic type labels, and writes per-layer PR bodies in a second pass (repository template
+  preserved plus Chain Context, 📍 diagram, commits, files table and scope). While this skill is
+  loaded, the superseded `gentle-ai-chained-pr` skill is hidden from the agent context by name and
+  its triggers are muted.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.

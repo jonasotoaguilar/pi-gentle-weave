@@ -124,7 +124,7 @@ describe("hidden superseded skill (S12)", () => {
   it("hides gentle-ai-chained-pr by name in the primary session and mutes its bash trigger (S12)", async () => {
     // The gentle skill lives under an unrelated directory name: hiding must match by name.
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "somewhere-else/entirely");
-    const ours = makeSkill("chained-pr-tool");
+    const ours = makeSkill("chained-pr");
     const branchPr = makeSkill("branch-pr");
     const { pi, ctx } = await startSession();
 
@@ -132,7 +132,7 @@ describe("hidden superseded skill (S12)", () => {
     await pi.fire("before_agent_start", event, ctx);
 
     const contextSkills = event.systemPromptOptions.skills as SkillFixture[];
-    expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr-tool", "branch-pr"]);
+    expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr", "branch-pr"]);
     expect(contextSkills[0]).toBe(ours);
     expect(contextSkills[1]).toBe(branchPr);
     // Its prompt trigger is muted too: no reminder for the hidden skill.
@@ -147,7 +147,7 @@ describe("hidden superseded skill (S12)", () => {
     });
   });
 
-  it("keeps gentle-ai-chained-pr visible and its trigger firing when chained-pr-tool is absent (S12)", async () => {
+  it("keeps gentle-ai-chained-pr visible and its trigger firing when chained-pr is absent (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branchPr = makeSkill("branch-pr");
     const { pi, ctx } = await startSession();
@@ -167,7 +167,7 @@ describe("hidden superseded skill (S12)", () => {
 
   it("hides gentle-ai-chained-pr in a child session without running the registry refresh (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr-tool");
+    const ours = makeSkill("chained-pr");
     const branchPr = makeSkill("branch-pr");
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     try {
@@ -176,7 +176,7 @@ describe("hidden superseded skill (S12)", () => {
       await pi.fire("before_agent_start", event, ctx);
 
       const contextSkills = event.systemPromptOptions.skills as SkillFixture[];
-      expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr-tool", "branch-pr"]);
+      expect(contextSkills.map((skill) => skill.name)).toEqual(["chained-pr", "branch-pr"]);
       expect(contextSkills[1]).toBe(branchPr);
       expect(existsSync(registryFile)).toBe(false);
       expect(skillHookMessages(pi)).toHaveLength(0);
@@ -185,7 +185,7 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("keeps gentle-ai-chained-pr visible in a child session when chained-pr-tool is absent (S12)", async () => {
+  it("keeps gentle-ai-chained-pr visible in a child session when chained-pr is absent (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branchPr = makeSkill("branch-pr");
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
