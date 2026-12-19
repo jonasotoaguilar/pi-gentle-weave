@@ -47,6 +47,8 @@ export type {
   RepositoryInput,
   SessionFilter,
   SessionInput,
+  SessionOddAssociation,
+  SessionOddInput,
   SnapshotInput,
   WorkspaceFilter,
 } from "./registry.ts";

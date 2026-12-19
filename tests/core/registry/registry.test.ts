@@ -675,6 +675,95 @@ describe("session to workspace associations", () => {
   });
 });
 
+describe("session to ODD associations", () => {
+  it("records a touch, upserts on repeat keeping first_at, and lists by workspace and session", () => {
+    const repository = seedRepository();
+    const workspace = seedWorkspace(repository.id, { id: "ws-odd" });
+    const other = seedWorkspace(repository.id, { id: "ws-odd-other" });
+    registry.sessions.upsert({ id: "s-odd", repositoryId: repository.id });
+    registry.sessions.upsert({ id: "s-odd-2", repositoryId: repository.id });
+
+    const first = registry.sessionOdds.record({
+      sessionId: "s-odd",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/feature.md",
+    });
+    expect(first).toEqual({
+      sessionId: "s-odd",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/feature.md",
+      firstAt: 1_000,
+      lastAt: 1_000,
+    });
+
+    clock.advance(30);
+    const again = registry.sessionOdds.record({
+      sessionId: "s-odd",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/feature.md",
+    });
+    expect(again.firstAt).toBe(1_000);
+    expect(again.lastAt).toBe(1_030);
+    expect(registry.sessionOdds.listForWorkspace(workspace.id)).toHaveLength(1);
+
+    clock.advance(10);
+    registry.sessionOdds.record({
+      sessionId: "s-odd",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/second.md",
+    });
+    registry.sessionOdds.record({
+      sessionId: "s-odd",
+      workspaceId: other.id,
+      oddPath: "odd/tasks/feature.md",
+    });
+    registry.sessionOdds.record({
+      sessionId: "s-odd-2",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/feature.md",
+    });
+
+    expect(registry.sessionOdds.listForSession("s-odd").map((row) => row.oddPath)).toEqual([
+      "odd/tasks/feature.md",
+      "odd/tasks/second.md",
+      "odd/tasks/feature.md",
+    ]);
+    expect(registry.sessionOdds.listForWorkspace(workspace.id).map((row) => row.sessionId)).toEqual(
+      ["s-odd", "s-odd", "s-odd-2"],
+    );
+    expect(registry.sessionOdds.listForWorkspace(other.id)).toHaveLength(1);
+    expect(registry.sessionOdds.listForSession("missing")).toEqual([]);
+  });
+
+  it("rejects a touch for a session that does not exist", () => {
+    const repository = seedRepository();
+    seedWorkspace(repository.id, { id: "ws-odd-orphan" });
+    expect(() =>
+      registry.sessionOdds.record({
+        sessionId: "s-unknown",
+        workspaceId: "ws-odd-orphan",
+        oddPath: "odd/tasks/x.md",
+      }),
+    ).toThrow();
+    expect(registry.sessionOdds.listForWorkspace("ws-odd-orphan")).toEqual([]);
+  });
+
+  it("removes session ODD touches with their session", () => {
+    const repository = seedRepository();
+    const workspace = seedWorkspace(repository.id, { id: "ws-odd-remove" });
+    registry.sessions.upsert({ id: "s-odd-drop", repositoryId: repository.id });
+    registry.sessionOdds.record({
+      sessionId: "s-odd-drop",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/x.md",
+    });
+
+    expect(registry.sessions.removeMany(["s-odd-drop"])).toEqual(["s-odd-drop"]);
+    expect(registry.sessionOdds.listForSession("s-odd-drop")).toEqual([]);
+    expect(registry.sessionOdds.listForWorkspace(workspace.id)).toEqual([]);
+  });
+});
+
 describe("delegations", () => {
   it("correlates a delegation with its native task id", () => {
     const repository = seedRepository();

@@ -80,6 +80,7 @@ describe("registry migrations", () => {
     if (workspaceColumns.some((column) => column.name === "closed")) {
       raw.exec("ALTER TABLE workspaces DROP COLUMN closed");
     }
+    raw.exec("DROP TABLE IF EXISTS session_odds");
     raw.exec("PRAGMA user_version = 1");
     raw.close();
 
@@ -99,6 +100,46 @@ describe("registry migrations", () => {
     expect(created.launchingSessionId).toBe("session-9");
     expect(created.taskLabel).toBe("T2 · odd");
     migrated.close();
+  });
+
+  it("migrates a version-4 database by adding session_odds and keeping its rows", () => {
+    const dbPath = join(dir, "registry.db");
+    const first = openRegistry(dbPath);
+    const repository = first.repositories.upsert({
+      commonDir: join(dir, "repo.git"),
+      primaryPath: join(dir, "repo"),
+    });
+    const workspace = first.workspaces.createIntent({
+      id: "ws-v4",
+      repositoryId: repository.id,
+      kind: "root",
+      provenance: "automatic",
+      displayName: "v4",
+      path: join(dir, "v4"),
+    });
+    first.sessions.upsert({ id: "s-v4", repositoryId: repository.id });
+    first.close();
+
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("DROP TABLE IF EXISTS session_odds");
+    raw.exec("PRAGMA user_version = 4");
+    raw.close();
+
+    const migrated = openRegistry(dbPath);
+    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(migrated.workspaces.get("ws-v4")?.displayName).toBe("v4");
+    const touch = migrated.sessionOdds.record({
+      sessionId: "s-v4",
+      workspaceId: workspace.id,
+      oddPath: "odd/tasks/v4.md",
+    });
+    expect(touch.oddPath).toBe("odd/tasks/v4.md");
+    expect(migrated.sessionOdds.listForWorkspace(workspace.id)).toHaveLength(1);
+    migrated.close();
+
+    const reopened = openRegistry(dbPath);
+    expect(reopened.sessionOdds.listForSession("s-v4")).toHaveLength(1);
+    reopened.close();
   });
 
   it("creates the parent directory of a nested database path", () => {

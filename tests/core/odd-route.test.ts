@@ -715,3 +715,162 @@ describe("routeOddWrite not handled (rule 8)", () => {
     await commitAll(h.repo, "keep main");
   });
 });
+
+describe("routeOddWrite session-ODD association and workspace ODD metadata", () => {
+  async function managedState(homeId: string): Promise<RuntimeState> {
+    const home = h.registry.workspaces.get(homeId);
+    if (home === null) throw new Error("home workspace missing");
+    return runtimeState({
+      adapter: createStubAdapter(),
+      binding: { kind: "managed", workspace: home },
+      registry: h.registry,
+      repository: await repository(),
+      config: h.config,
+      stateDir: h.stateDir,
+      sessionId: "session-1",
+      leases: new Map([[homeId, 1]]),
+    });
+  }
+
+  it("created: records session-ODD for the new worktree and keeps its primary/active ODD", async () => {
+    const state = await primaryState();
+    const input: Record<string, unknown> = {
+      path: "odd/tasks/created-odd.md",
+      content: "# Created\n",
+    };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-session-odd-created",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled && !result.block ? result.kind : undefined).toBe("created");
+    const workspace = h.registry.workspaces.list()[0];
+    if (workspace === undefined) throw new Error("workspace was not created");
+    expect(workspace.primaryOdd).toEqual({ path: "odd/tasks/created-odd.md", aliases: [] });
+    expect(workspace.activeOdd).toBe("odd/tasks/created-odd.md");
+    expect(workspace.associatedOdds).toEqual([]);
+    const touches = h.registry.sessionOdds.listForSession("session-1");
+    expect(touches.map((touch) => [touch.workspaceId, touch.oddPath])).toEqual([
+      [workspace.id, "odd/tasks/created-odd.md"],
+    ]);
+    expect(h.registry.sessionOdds.listForWorkspace(workspace.id)).toHaveLength(1);
+  });
+
+  it("enter: a second ODD written into an existing worktree unions associatedOdds, moves activeOdd, keeps primary and does not duplicate on repeat", async () => {
+    const workspace = await createRootWorkspace({ ...h.context(), name: "multi-odd-work" });
+    h.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: "odd/tasks/first-odd.md", aliases: [] },
+      activeOdd: "odd/tasks/first-odd.md",
+    });
+    const state = await primaryState();
+    const target = join(workspace.path, "odd/tasks/second-odd.md");
+
+    for (const call of ["call-enter-1", "call-enter-2"]) {
+      const input: Record<string, unknown> = { path: target, content: "x\n" };
+      const result = await routeOddWrite({
+        state,
+        toolName: "write",
+        toolInput: input,
+        toolCallId: call,
+        cwd: h.repo,
+        host: host(),
+      });
+      expect(result?.handled && !result.block ? result.kind : undefined).toBe("enter");
+      expect(input.path).toBe(target);
+    }
+
+    const updated = h.registry.workspaces.get(workspace.id);
+    expect(updated?.primaryOdd).toEqual({ path: "odd/tasks/first-odd.md", aliases: [] });
+    expect(updated?.associatedOdds).toEqual([{ path: "odd/tasks/second-odd.md", aliases: [] }]);
+    expect(updated?.activeOdd).toBe("odd/tasks/second-odd.md");
+    expect(
+      h.registry.sessionOdds.listForWorkspace(workspace.id).map((touch) => touch.oddPath),
+    ).toEqual(["odd/tasks/second-odd.md"]);
+  });
+
+  it("resume: redirecting an owned ODD edit records session-ODD for the owner", async () => {
+    const created = await createOrReuseOddWorkspace(
+      h.context({ oddPath: "odd/tasks/owned-odd.md" }),
+    );
+    const state = await primaryState();
+    const input: Record<string, unknown> = {
+      path: "odd/tasks/owned-odd.md",
+      edits: [{ oldText: "a", newText: "b" }],
+    };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "edit",
+      toolInput: input,
+      toolCallId: "call-session-odd-resume",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled && !result.block ? result.kind : undefined).toBe("resume");
+    expect(
+      h.registry.sessionOdds.listForWorkspace(created.workspace.id).map((t) => t.oddPath),
+    ).toEqual(["odd/tasks/owned-odd.md"]);
+    expect(h.registry.workspaces.get(created.workspace.id)?.activeOdd).toBe(
+      "odd/tasks/owned-odd.md",
+    );
+  });
+
+  it("associate: writing another worktree's ODD from home records session-workspace and session-ODD without moving", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    const other = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/other-odd.md" }));
+    const state = await managedState(home.workspace.id);
+    const target = join(other.workspace.path, "odd/tasks/other-odd.md");
+    const input: Record<string, unknown> = { path: target, content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-session-odd-associate",
+      cwd: home.workspace.path,
+      host: host(),
+    });
+
+    expect(result?.handled && !result.block ? result.kind : undefined).toBe("associate");
+    expect(h.registry.associations.currentWorkspaceForSession("session-1")).toBe(
+      other.workspace.id,
+    );
+    expect(
+      h.registry.sessionOdds.listForSession("session-1").map((t) => [t.workspaceId, t.oddPath]),
+    ).toEqual([[other.workspace.id, "odd/tasks/other-odd.md"]]);
+  });
+
+  it("home-owned: a write to an ODD the home workspace owns records session-ODD and moves activeOdd, still returning undefined", async () => {
+    const home = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/home-odd.md" }));
+    h.registry.workspaces.setOdd(home.workspace.id, {
+      associatedOdds: [{ path: "odd/tasks/home-second.md", aliases: [] }],
+    });
+    const state = await managedState(home.workspace.id);
+    const input: Record<string, unknown> = { path: "odd/tasks/home-second.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-session-odd-home",
+      cwd: home.workspace.path,
+      host: host(),
+    });
+
+    expect(result).toBeUndefined();
+    expect(input.path).toBe("odd/tasks/home-second.md");
+    const updated = h.registry.workspaces.get(home.workspace.id);
+    expect(updated?.primaryOdd).toEqual({ path: "odd/tasks/home-odd.md", aliases: [] });
+    expect(updated?.associatedOdds).toEqual([{ path: "odd/tasks/home-second.md", aliases: [] }]);
+    expect(updated?.activeOdd).toBe("odd/tasks/home-second.md");
+    expect(
+      h.registry.sessionOdds.listForSession("session-1").map((t) => [t.workspaceId, t.oddPath]),
+    ).toEqual([[home.workspace.id, "odd/tasks/home-second.md"]]);
+  });
+});

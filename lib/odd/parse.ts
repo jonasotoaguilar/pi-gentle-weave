@@ -133,9 +133,10 @@ export function pendingStatus(value: string): boolean {
 }
 
 /**
- * A prose status cell in a Commit/Status column: a recorded outcome is done unless it says it is
+ * A prose cell in an explicit Status column: a recorded outcome is done unless it says it is
  * pending (`todo`, numeric placeholder, empty) — inline/verify tasks often carry a sentence or a
- * mention instead of a SHA.
+ * mention instead of a SHA. Never applied to a Commit column, where prose such as
+ * `this branch`, `inline` or `worker` is a placeholder, not commit evidence.
  */
 export function proseStatusDone(value: string): boolean {
   const normalized = stripInlineMarkdown(value).trim();
@@ -145,14 +146,15 @@ export function proseStatusDone(value: string): boolean {
 }
 
 /**
- * Whether a task row is done: a commit SHA (in Commit/Status cell) is the base rule; an old table
- * `Status` cell keeps its legacy done vocabulary as documented compatibility.
+ * Whether a task row is done: a commit SHA (in Commit/Status cell) is the base rule, and either
+ * cell keeps its legacy done vocabulary as documented compatibility. A Commit-column cell counts
+ * only on that evidence — placeholders (`this branch`, `inline`, `worker`, `pending`) are pending.
+ * Prose counts only in an explicit Status column.
  */
 export function taskRowDone(statusCell: string, commitCell: string): boolean {
   if (hasCommitSha(commitCell) || hasCommitSha(statusCell)) return true;
   if (legacyDoneStatus(statusCell) || legacyDoneStatus(commitCell)) return true;
-  const cell = statusCell.trim() !== "" ? statusCell : commitCell;
-  return proseStatusDone(cell);
+  return proseStatusDone(statusCell);
 }
 
 /** Whether a task bullet is done: a commit SHA, a `[x]` checkbox, or done prose marks it. */

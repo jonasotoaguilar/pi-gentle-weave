@@ -7,7 +7,9 @@ import {
   oddTaskCounterForContent,
   parseOddDocument,
   parseOddTaskFile,
+  progressAllTasksDone,
   progressSource,
+  taskRowDone,
 } from "../../../lib/odd/index.ts";
 
 /** Inline copy of the real `odd/tasks/*.md` shape (see odd/tasks/pi-workspaces.md). */
@@ -408,6 +410,99 @@ describe("parseOddDocument current format and legacy compatibility", () => {
     ].join("\n");
     const parsed = parseOddTaskFile(markdown, "odd/tasks/order.md");
     expect(parsed.progress).toEqual({ done: 3, total: 3 });
+  });
+
+  it("does not mark a task done for Commit-column placeholders such as this branch (S1)", () => {
+    // Regression shape of odd/tasks/skills-panel-ux-pass.md while it was being worked:
+    // every row carries `this branch` in Commit, which must read 0/5, never 5/5 finished.
+    const rows = ["T1", "T2", "T3", "T4", "T5"].map(
+      (id) => `| ${id} | S1 | work ${id} | inline | this branch |`,
+    );
+    const markdown = [
+      "# Skills panel UX pass",
+      "",
+      "## Tasks",
+      "",
+      "| ID | Specs | Work | Route | Commit |",
+      "|---|---|---|---|---|",
+      ...rows,
+    ].join("\n");
+    const parsed = parseOddTaskFile(markdown, "odd/tasks/skills-panel-ux-pass.md");
+    expect(parsed.tasks.map((task) => task.id)).toEqual(["T1", "T2", "T3", "T4", "T5"]);
+    expect(parsed.progress).toEqual({ done: 0, total: 5 });
+    expect(progressAllTasksDone(parsed.progress)).toBe(false);
+    expect(oddTaskCounterForContent(markdown)).toBe("0/5");
+  });
+
+  it("taskRowDone counts only SHA/legacy evidence in Commit, prose only in Status (S1)", () => {
+    // Commit-column placeholders are pending, not done.
+    for (const placeholder of ["this branch", "inline", "worker", "pending", "todo", "1"]) {
+      expect(taskRowDone("", placeholder)).toBe(false);
+    }
+    // A real SHA or legacy terminal vocabulary in Commit counts.
+    expect(taskRowDone("", "`250cec03`")).toBe(true);
+    expect(taskRowDone("", "1087389")).toBe(true);
+    expect(taskRowDone("", "done")).toBe(true);
+    expect(taskRowDone("", "done — commit `1ef0e30`")).toBe(true);
+    expect(taskRowDone("", "merged with PR #2")).toBe(true);
+    expect(taskRowDone("", "✅")).toBe(true);
+    // Prose is reserved for an explicit Status column.
+    expect(taskRowDone("evidence only (L7)", "")).toBe(true);
+    expect(taskRowDone("done — wired in src/pi/extension.ts", "")).toBe(true);
+    expect(taskRowDone("todo", "")).toBe(false);
+    expect(taskRowDone("in progress", "")).toBe(false);
+    expect(taskRowDone("", "")).toBe(false);
+  });
+
+  it("counts Commit placeholders as pending in a table while SHA/legacy rows stay done (S1)", () => {
+    const markdown = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Route | Commit |",
+      "|---|---|---|---|",
+      "| T1 | S1 | inline | inline |",
+      "| T2 | S1 | worker | worker |",
+      "| T3 | S1 | inline | 250cec03 |",
+      "| T4 | S1 | inline | pending |",
+    ].join("\n");
+    // T3's real SHA is done, so monotonic order counts only T1-T3 (3/4), not T4.
+    expect(parseOddDocument(markdown).progress).toEqual({ done: 3, total: 4 });
+    const noneDone = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Route | Commit |",
+      "|---|---|---|---|",
+      "| T1 | S1 | inline | inline |",
+      "| T2 | S1 | worker | worker |",
+      "| T3 | S1 | inline | pending |",
+      "| T4 | S1 | inline | this branch |",
+    ].join("\n");
+    expect(parseOddDocument(noneDone).progress).toEqual({ done: 0, total: 4 });
+  });
+
+  it("counts legacy done/merged Commit cells and explicit Status prose (S1)", () => {
+    const commitLegacy = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Route | Commit |",
+      "|---|---|---|---|---|",
+      "| T1 | S1 | inline | done |",
+      "| T2 | S1 | worker | merged with PR #2 |",
+      "| T3 | S1 | inline | todo |",
+    ].join("\n");
+    // done + merged are terminal in Commit too; todo after them stays pending.
+    expect(parseOddDocument(commitLegacy).progress).toEqual({ done: 2, total: 3 });
+
+    const statusProse = [
+      "## Tasks",
+      "",
+      "| ID | Specs | Work | Route | Status |",
+      "|---|---|---|---|---|",
+      "| T1 | S1 | inventory | explorer | evidence only (L7) |",
+      "| T2 | S1 | next | worker | todo |",
+    ].join("\n");
+    // Non-legacy prose in an explicit Status column still counts as done.
+    expect(parseOddDocument(statusProse).progress).toEqual({ done: 1, total: 2 });
   });
 
   it("accepts a Task column that holds task IDs when Commit is present", () => {
