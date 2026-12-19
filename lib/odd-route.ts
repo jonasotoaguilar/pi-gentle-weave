@@ -22,7 +22,7 @@ import { createOrReuseOddWorkspace } from "./lifecycle/odd-workspace.ts";
 import { canonicalOddPath, isOddTaskPath } from "./odd/index.ts";
 import { getLease } from "./registry/index.ts";
 import type { PendingMoveKind, RuntimeState } from "./runtime.ts";
-import { findOddOwner } from "./session/bind.ts";
+import { bindOdd, findOddOwner } from "./session/bind.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host the route needs: Gentle Shell session-worktree registration (S10). */
@@ -260,7 +260,7 @@ function finishHandled(
   input: RouteOddWriteInput,
   workspace: WorkspaceRecord,
   kind: PendingMoveKind,
-  _oddPath: string | null,
+  oddPath: string | null,
   registrationErrors: string[],
   note?: string,
 ): OddWriteRouteHandled {
@@ -272,7 +272,12 @@ function finishHandled(
     state.toolNotes ??= new Map<string, string>();
     state.toolNotes.set(input.toolCallId, note);
   }
-  recordSessionWorkspace(input, workspace);
+  recordSessionWorkspace(
+    input,
+    workspace,
+    oddPath,
+    kind === "created" ? "created" : "confirmed_edit",
+  );
   return {
     handled: true,
     kind,
@@ -282,8 +287,61 @@ function finishHandled(
   };
 }
 
+/** The workspace's own canonical path for an ODD written through one of its aliases. */
+function canonicalWorkspaceOddPath(workspace: WorkspaceRecord, oddPath: string): string {
+  if (
+    workspace.primaryOdd !== null &&
+    (workspace.primaryOdd.path === oddPath || workspace.primaryOdd.aliases.includes(oddPath))
+  ) {
+    return workspace.primaryOdd.path;
+  }
+  const associated = workspace.associatedOdds.find(
+    (odd) => odd.path === oddPath || odd.aliases.includes(oddPath),
+  );
+  return associated?.path ?? oddPath;
+}
+
+/**
+ * Record that this session worked on `oddPath` in `workspace`, and fold the ODD into the
+ * workspace metadata through `bindOdd`: a second ODD unions into `associatedOdds` and becomes
+ * `activeOdd` while `primaryOdd` stays intact, and a repeat write changes neither twice.
+ * Best-effort like the session-workspace association: a registry failure never fails the write.
+ */
+function recordSessionOdd(
+  input: RouteOddWriteInput,
+  workspace: WorkspaceRecord,
+  oddPath: string,
+  eventKind: "created" | "confirmed_edit",
+): void {
+  const { state } = input;
+  const registry = state.registry;
+  if (registry === null) return;
+  try {
+    const fresh = registry.workspaces.get(workspace.id) ?? workspace;
+    const canonical = canonicalWorkspaceOddPath(fresh, oddPath);
+    registry.sessionOdds.record({
+      sessionId: state.sessionId,
+      workspaceId: workspace.id,
+      oddPath: canonical,
+    });
+    bindOdd({
+      workspaceId: workspace.id,
+      oddPath: canonical,
+      event: { kind: eventKind },
+      registry,
+    });
+  } catch {
+    // Recording who worked on which ODD must not fail a write that already landed its redirect.
+  }
+}
+
 /** Attach the worktree to this session; the previous association history is kept. */
-function recordSessionWorkspace(input: RouteOddWriteInput, workspace: WorkspaceRecord): void {
+function recordSessionWorkspace(
+  input: RouteOddWriteInput,
+  workspace: WorkspaceRecord,
+  oddPath?: string | null,
+  eventKind: "created" | "confirmed_edit" = "confirmed_edit",
+): void {
   const { state } = input;
   const registry = state.registry;
   if (registry === null) return;
@@ -314,6 +372,9 @@ function recordSessionWorkspace(input: RouteOddWriteInput, workspace: WorkspaceR
       workspaceId: workspace.id,
       cwd: workspace.path,
     });
+    if (oddPath !== null && oddPath !== undefined) {
+      recordSessionOdd(input, workspace, oddPath, eventKind);
+    }
   } catch {
     // A registry that cannot record the association must not fail the write that was redirected.
   }
@@ -402,13 +463,7 @@ async function routeFromPrimary(
     const writable = writableBlockReason(state, workspace, subject);
     if (writable !== null) return blocked(writable);
     const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
-    return finishHandled(
-      input,
-      workspace,
-      "enter",
-      located.oddPath ?? workspace.primaryOdd?.path ?? null,
-      registrationErrors,
-    );
+    return finishHandled(input, workspace, "enter", located.oddPath, registrationErrors);
   }
 
   return undefined;
@@ -432,6 +487,7 @@ async function routeFromHome(
     const writable = writableBlockReason(state, owner, subject);
     if (writable !== null) return blocked(writable);
     const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, owner);
+    recordSessionWorkspace(input, owner, located.oddPath, "confirmed_edit");
     return {
       handled: true,
       kind: "associate",
@@ -448,8 +504,13 @@ async function routeFromHome(
     located.oddPath,
   );
 
-  // The home workspace already owns this ODD: nothing to do.
-  if (owner !== null && owner.id === home.id) return undefined;
+  // The home workspace already owns this ODD: the write needs no redirect, but the session
+  // still worked on this ODD here, so record the association and the active ODD before letting
+  // the write through untouched.
+  if (owner !== null && owner.id === home.id) {
+    recordSessionWorkspace(input, home, located.oddPath, "confirmed_edit");
+    return undefined;
+  }
   // An ODD owned elsewhere but not written inside that workspace stays untouched by the route.
   if (owner !== null) return undefined;
 

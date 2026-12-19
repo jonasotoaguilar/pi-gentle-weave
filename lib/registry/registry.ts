@@ -123,6 +123,24 @@ export interface AssociationInput {
   associatedAt?: number;
 }
 
+export interface SessionOddInput {
+  sessionId: SessionId;
+  workspaceId: WorkspaceId;
+  /** Canonical repository-relative ODD path, e.g. "odd/tasks/feature.md". */
+  oddPath: string;
+  /** Touch time; defaults to now. A repeat touch keeps first_at and advances last_at. */
+  at?: number;
+}
+
+/** One session's touch of one ODD document inside one workspace. */
+export interface SessionOddAssociation {
+  sessionId: SessionId;
+  workspaceId: WorkspaceId;
+  oddPath: string;
+  firstAt: number;
+  lastAt: number;
+}
+
 export interface DelegationInput {
   id?: DelegationId;
   attemptId?: string;
@@ -245,6 +263,12 @@ export interface Registry {
      * left with no association at all belongs to the project's primary checkout again.
      */
     removeForWorkspace(workspaceId: WorkspaceId): number;
+  };
+  sessionOdds: {
+    /** Record (or refresh) one session's touch of one ODD in one workspace. */
+    record(input: SessionOddInput): SessionOddAssociation;
+    listForSession(sessionId: SessionId): SessionOddAssociation[];
+    listForWorkspace(workspaceId: WorkspaceId): SessionOddAssociation[];
   };
   delegations: {
     create(input: DelegationInput): RegistryDelegationRecord;
@@ -381,6 +405,16 @@ function mapAssociation(row: Row): SessionAssociation {
     workspaceId: text(row.workspace_id),
     cwd: text(row.cwd),
     associatedAt: integer(row.associated_at),
+  };
+}
+
+function mapSessionOdd(row: Row): SessionOddAssociation {
+  return {
+    sessionId: text(row.session_id),
+    workspaceId: text(row.workspace_id),
+    oddPath: text(row.odd_path),
+    firstAt: integer(row.first_at),
+    lastAt: integer(row.last_at),
   };
 }
 
@@ -822,6 +856,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         db.prepare(`DELETE FROM session_workspaces WHERE session_id IN (${placeholders})`).run(
           ...ids,
         );
+        db.prepare(`DELETE FROM session_odds WHERE session_id IN (${placeholders})`).run(...ids);
         db.prepare(`DELETE FROM sessions WHERE id IN (${placeholders})`).run(...ids);
         return removed;
       });
@@ -923,6 +958,41 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
         mapAssociation,
       );
       return row === null ? null : row.workspaceId;
+    },
+  };
+
+  const sessionOdds: Registry["sessionOdds"] = {
+    record(input) {
+      const at = input.at ?? now();
+      return withTransaction(db, () => {
+        db.prepare(
+          `INSERT INTO session_odds (session_id, workspace_id, odd_path, first_at, last_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (session_id, workspace_id, odd_path)
+           DO UPDATE SET last_at = MAX(last_at, excluded.last_at)`,
+        ).run(input.sessionId, input.workspaceId, input.oddPath, at, at);
+        const row = query(
+          "SELECT * FROM session_odds WHERE session_id = ? AND workspace_id = ? AND odd_path = ?",
+          [input.sessionId, input.workspaceId, input.oddPath],
+          mapSessionOdd,
+        );
+        if (row === null) throw new Error("session ODD touch was not stored");
+        return row;
+      });
+    },
+    listForSession(sessionId) {
+      return queryAll(
+        "SELECT * FROM session_odds WHERE session_id = ? ORDER BY first_at ASC, last_at ASC, rowid ASC",
+        [sessionId],
+        mapSessionOdd,
+      );
+    },
+    listForWorkspace(workspaceId) {
+      return queryAll(
+        "SELECT * FROM session_odds WHERE workspace_id = ? ORDER BY first_at ASC, last_at ASC, rowid ASC",
+        [workspaceId],
+        mapSessionOdd,
+      );
     },
   };
 
@@ -1184,6 +1254,7 @@ export function openRegistry(dbPath: string, options: RegistryOptions = {}): Reg
     workspaces,
     sessions,
     associations,
+    sessionOdds,
     delegations,
     snapshots,
     integrations,
