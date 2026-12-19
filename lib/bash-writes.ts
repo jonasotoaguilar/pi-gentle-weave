@@ -11,7 +11,7 @@
 
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 type Part =
   | { kind: "lit"; text: string }
@@ -70,16 +70,24 @@ function isSharedOddTasks(path: string): boolean {
 }
 
 function canonicalizeAbsolute(absolute: string): string {
+  // A shared `odd/tasks` symlink is matched logically first: realpathing through it
+  // would report the primary checkout instead of the worktree the write was
+  // addressed through. Only its real `odd/` parent is canonicalized. Every ancestor
+  // prefix is checked before any realpath, so an existing file below the link
+  // resolves to the addressed worktree exactly like a not-yet-existing one.
+  for (let ancestor = absolute; ; ancestor = dirname(ancestor)) {
+    if (isSharedOddTasks(ancestor)) {
+      const parentReal = realpathSync(dirname(ancestor));
+      const rest = relative(ancestor, absolute);
+      return rest === ""
+        ? join(parentReal, "tasks")
+        : join(parentReal, "tasks", ...rest.split(sep));
+    }
+    if (dirname(ancestor) === ancestor) break;
+  }
   const rest: string[] = [];
   let current = absolute;
   for (;;) {
-    // A shared `odd/tasks` symlink is matched logically first: realpathing through it
-    // would report the primary checkout instead of the worktree the write was
-    // addressed through. Only its real `odd/` parent is canonicalized.
-    if (isSharedOddTasks(current)) {
-      const parentReal = realpathSync(dirname(current));
-      return join(parentReal, "tasks", ...rest.reverse());
-    }
     try {
       const real = realpathSync(current);
       return rest.length === 0 ? real : join(real, ...rest.reverse());

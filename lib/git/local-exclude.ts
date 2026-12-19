@@ -38,6 +38,41 @@ export async function isInsideGitWorkTree(
 }
 
 /**
+ * Whether Git actually hides `relativePath` (including negations in higher-precedence
+ * ignore sources such as a committed `.gitignore`). A directory-only `rule` is also probed
+ * with a trailing slash, which matches before the directory exists. Tracked paths are never
+ * reported ignored by a plain `check-ignore`, so a `--no-index` match counts only when the
+ * index really tracks something at/under the path.
+ */
+async function isHiddenByGit(
+  cwd: string,
+  relativePath: string,
+  rule: string,
+  runGit: LocalExcludeGitRunner,
+): Promise<boolean> {
+  const trimmed = relativePath.replace(/\/+$/, "");
+  const candidates =
+    rule.endsWith("/") && trimmed !== ""
+      ? [...new Set([relativePath, `${trimmed}/`])]
+      : [relativePath];
+  for (const candidate of candidates) {
+    const result = await runGit(cwd, ["check-ignore", "-q", "--", candidate], {
+      allowFailure: true,
+    });
+    if (result.code === 0) return true;
+  }
+  for (const candidate of candidates) {
+    const result = await runGit(cwd, ["check-ignore", "-q", "--no-index", "--", candidate], {
+      allowFailure: true,
+    });
+    if (result.code !== 0) continue;
+    const tracked = await runGit(cwd, ["ls-files", "--", candidate], { allowFailure: true });
+    if (tracked.code === 0 && tracked.stdout.trim() !== "") return true;
+  }
+  return false;
+}
+
+/**
  * Ensure `relativePath` is ignored in the worktree at `cwd`, touching no exclude file when Git
  * already ignores it (project `.gitignore`, nested ignores, global/user `core.excludesFile`, or an
  * existing `info/exclude` rule — all honored by `git check-ignore -q`). Only when the path is not
@@ -47,7 +82,12 @@ export async function isInsideGitWorkTree(
  *
  * `check-ignore` exit 1 (not ignored) appends; exit 0 (ignored) is a no-op; any other exit is a
  * failure surfaced through `makeError` (tracked paths and paths behind symlinks can also report
- * not-ignored, which the once-only rule-presence check keeps idempotent).
+ * not-ignored, which the once-only rule-presence check keeps idempotent). After appending (or
+ * finding the rule already present) the path is re-verified as actually hidden: a higher-
+ * precedence negation (e.g. a committed `.gitignore` `!/odd/`) overrides the local rule, so
+ * the call fails closed through `makeError` and rolls back the append made by this call,
+ * leaving every exclude file byte-identical to its pre-call snapshot. A pre-existing rule
+ * this call did not append is never removed.
  */
 export async function ensureLocalExclude(
   cwd: string,
@@ -81,16 +121,32 @@ export async function ensureLocalExclude(
     );
   }
   await mkdir(dirname(excludePath), { recursive: true });
-  let existing = "";
+  let contentBefore: string | null = null;
   try {
-    existing = await readFile(excludePath, "utf8");
+    contentBefore = await readFile(excludePath, "utf8");
   } catch (error) {
     if (!isEnoent(error)) throw error;
   }
-  if (existing.split("\n").some((line) => line.trim() === rule)) return "already-present";
-  const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-  await appendFile(excludePath, `${prefix}${marker}\n${rule}\n`);
-  return "appended";
+  const existing = contentBefore ?? "";
+  let outcome: EnsureLocalExcludeOutcome;
+  let appended = false;
+  if (existing.split("\n").some((line) => line.trim() === rule)) {
+    outcome = "already-present";
+  } else {
+    const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
+    await appendFile(excludePath, `${prefix}${marker}\n${rule}\n`);
+    outcome = "appended";
+    appended = true;
+  }
+  if (!(await isHiddenByGit(cwd, relativePath, rule, runGit))) {
+    if (appended) {
+      await restoreLocalExcludeContent(excludePath, contentBefore).catch(() => undefined);
+    }
+    throw makeError(
+      `cannot hide ${subject}: git still reports ${relativePath} as not ignored after ensuring the local exclude rule; a project or global policy (for example a negation in .gitignore) may override it`,
+    );
+  }
+  return outcome;
 }
 
 // ---------------------------------------------------------------------------

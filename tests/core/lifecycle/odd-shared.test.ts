@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { bashWriteTargets } from "../../../lib/bash-writes.ts";
 import { createWorktree, resolveRepository, runGit } from "../../../lib/git/index.ts";
 import { newId, shortId } from "../../../lib/ids.ts";
 import {
@@ -565,5 +566,58 @@ describe("shared odd (T2): branch association, panel helpers and workstate", () 
     await writeFile(join(workspace.path, "odd/tasks/local.md"), "# Local\n");
     const state = await collectWorkState(defaultGitOps, workspace.path, workspace.baseRevision);
     expect(state.notBackedUp).toContain("odd/tasks/local.md");
+  });
+});
+
+describe("shared odd: stack-verifier fixes (A1-A3)", () => {
+  it("A1: committed !/odd/ negation overrides the local exclude: fails closed, rolls back, stages nothing", async () => {
+    await writeFileAt(h.repo, ".gitignore", "!/odd/\n");
+    await writeFileAt(h.repo, "README.md", "hi\n");
+    await commitAll(h.repo, "negate odd");
+    const ws = join(h.root, "ws-negated");
+    await createWorktree({
+      repoPath: h.repo,
+      path: ws,
+      branch: "ws-negated",
+      startPoint: "HEAD",
+    });
+
+    await expect(
+      ensureSharedOdd({ primaryPath: h.repo, workspacePath: ws }),
+    ).rejects.toBeInstanceOf(LifecycleError);
+
+    // The symlink/dir created by this call (and its exclude append) are rolled back.
+    expect(existsSync(join(ws, "odd"))).toBe(false);
+    const exclude = await readFile(await infoExcludePath(ws), "utf8").catch(() => "");
+    expect(countLine(exclude, "/odd/")).toBe(0);
+    expect(countLine(exclude, "# pi-workspaces: shared odd")).toBe(0);
+    // .gitignore is never edited, and nothing can be staged from the failed setup.
+    expect(await readFile(join(h.repo, ".gitignore"), "utf8")).toBe("!/odd/\n");
+    await git(ws, ["add", "-A"]);
+    expect((await git(ws, ["ls-files", "--", "odd"])).trim()).toBe("");
+    expect((await git(ws, ["diff", "--cached", "--name-only"])).trim()).toBe("");
+    expect(await git(ws, ["status", "--porcelain"])).not.toContain("odd");
+  });
+
+  it("A2: bash write targets for existing and new shared odd/tasks files resolve to the addressed worktree", async () => {
+    await ignoreOddRepo();
+    const workspace = await createRootWorkspace(h.context({ name: "Manual Work" }));
+    await writeFile(join(h.repo, "odd/tasks/existing.md"), "# Existing\n");
+    const wsReal = await realpath(workspace.path);
+    for (const name of ["existing.md", "new.md"]) {
+      expect(bashWriteTargets(`printf text >> odd/tasks/${name}`, workspace.path)).toEqual([
+        join(wsReal, "odd/tasks", name),
+      ]);
+    }
+  });
+
+  it("A3: collectWorkState reports worktree-only odd/local-notes.txt but not the shared odd/tasks", async () => {
+    await ignoreOddRepo();
+    const workspace = await createRootWorkspace(h.context({ name: "Manual Work" }));
+    await writeFile(join(workspace.path, "odd/local-notes.txt"), "notes\n");
+    const state = await collectWorkState(defaultGitOps, workspace.path, workspace.baseRevision);
+    expect(state.notBackedUp).toContain("odd/local-notes.txt");
+    expect(state.notBackedUp).not.toContain("odd/tasks");
+    expect(state.notBackedUp.some((path) => path.startsWith("odd/tasks/"))).toBe(false);
   });
 });

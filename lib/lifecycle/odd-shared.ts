@@ -106,7 +106,11 @@ export async function ensureSharedOddExcluded(
  * odd`); an already-ignored `odd/` leaves every exclude file untouched. Idempotent; a
  * foreign symlink or real directory is never deleted
  * or overwritten — the call fails closed instead. On failure after creating its own
- * symlink/dir, only those creations are rolled back.
+ * symlink/dir, only those creations are rolled back. If a project/global negation
+ * (e.g. a committed `.gitignore` `!/odd/`) overrides the local exclude so `odd/` stays
+ * visible, verification fails closed with a {@link LifecycleError}: the exclude append
+ * made by this call is rolled back by `ensureLocalExclude`, and this call's
+ * symlink/dir creations are rolled back below, so nothing can be staged.
  */
 export async function ensureSharedOdd(
   options: EnsureSharedOddOptions,
@@ -165,6 +169,8 @@ export async function ensureSharedOdd(
     return { layout, linked: true };
   } catch (error) {
     // Roll back only what this call created; pre-existing entries stay untouched.
+    // (An exclude append created by this call was already rolled back inside
+    // `ensureLocalExclude` before it threw.)
     if (createdLink) await unlink(workspaceTasks).catch(() => undefined);
     if (createdOddDir) await rmdir(workspaceOdd).catch(() => undefined);
     throw error;
