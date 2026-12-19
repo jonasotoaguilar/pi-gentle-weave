@@ -1,0 +1,21 @@
+# Zero-task ODDs are finished (0 tasks, not unknown), finished ticks share one color, and stack-verifier doc is canonical ODD format
+
+Feature: `unknown-tasks-finished-and-ticks`. Branch `fix/odd-doc-format-and-finished-ticks`, base `main` (`4dd0850`).
+
+## Specs
+
+- **S1** — Readable ODD documents with no parseable tasks (no `## Tasks` section, empty tasks section, or no recognizable task rows) count as zero tasks and are `finished`, not `unknown`. Panel counters/details show `0/0` (zero tasks) instead of `unknown` for these readable docs; `progressAllTasksDone({done:0,total:0})` is true and `workspaceFinished` is true for such a doc; the merge cycle can auto-close a merged worktree whose ODD has 0 tasks just like any finished ODD, so it does not stay open after its commits/changes land in main. Unreadable/absent ODD files are not fabricated and keep the existing safe fallback. User: "los que son unknow diria que en su lugar sea 0 tasks, porque no es que no la detectemos es que no tienen, ahi la dejemaos como finished nomas, para que tras estar commits/cambios en main se cierre ese worktree igual, no quede ahi abierto".
+- **S2** — All finished rows' `✓` tick glyph uses the same theme role (`customMessageLabel`) as the finished tag, regardless of whether the worktree is open, closed, or current (selection band still marks the focused row); closed finished and open finished rows no longer show different tick colors. User: "[Image#3] igual nose si es idea mia pero hay tickes de diferente color, nose porque" and "[Image#4] son los que estan close diferentes creo".
+- **S3** — `odd/tasks/stack-verifier-fixes.md` was written in a nonstandard ad-hoc layout (Layer headings, no Specs/Tasks), so `/odd` showed `tasks unknown · specs 0` even though the file was ours from this session. Rewrite it in the usual Gentle Shell ODD format (`# title`, `## Specs` numbered `S#`, `## Tasks` bullet rows `- T1 [x] ... Route: ... Commit: \`<real merged sha>\``, `## Log` `L#`) preserving the blocker/evidence history, using real commit SHAs verified ancestors of `origin/main` (`4dd0850`) so the parser reports tasks done N/N, specs >0, log >0 (not unknown). The leftover pending candidate from the old worker (`6f9b212d...`) was already discarded. User: "ese odd lo armaste tu? /home/jona/dev/upstream/gentle-shell revisa gs, porque el odd lo veo muy diferente al forma usual no tiene task y tiene un candidate de nose que, nose si fue un error puntual o nuevo formato ... fue de esta sesion, porque sale unknown".
+- **S4** — Tests updated/added: parser/UI/completion tests for zero-task docs (0/0 display, finished tag, workspaceFinished true, no unknown), merge-cycle auto-close for merged 0-task ODD worktree, finished tick color same for open/closed/current rows, canonical `stack-verifier-fixes.md` parses tasks done with specs/log counts >0; existing tests that asserted unavailable/unknown for readable no-task docs updated to the new contract while unreadable-file behavior stays safe.
+
+## Tasks
+
+- T1 [x] S1-S4 — Readable zero-task docs = `0/0` finished (including merge-cycle auto-close); unified finished tick role (`customMessageLabel`); rewrite `stack-verifier-fixes.md` in canonical ODD format with verified merged SHAs; tests and docs updated — Route: worker. Commit: `89debf7`
+
+## Log
+
+- **L1** (user): "los que son unknow diria que en su lugar sea 0 tasks, porque no es que no la detectemos es que no tienen, ahi la dejemaos como finished nomas, para que tras estar commits/cambios en main se cierre ese worktree igual, no quede ahi abierto"
+- **L2** (user): "[Image#3] igual nose si es idea mia pero hay tickes de diferente color, nose porque" and "[Image#4] son los que estan close diferentes creo"
+- **L3** (user): "ese odd lo armaste tu? /home/jona/dev/upstream/gentle-shell revisa gs, porque el odd lo veo muy diferente al forma usual no tiene task y tiene un candidate de nose que, nose si fue un error puntual o nuevo formato ... fue de esta sesion, porque sale unknown"
+- **L4** (evidence): `odd/tasks/stack-verifier-fixes.md` was the only nonstandard doc under `odd/tasks`; upstream gentle-shell ODD docs use `## Specs`/`## Tasks`/`## Log` with bullet tasks (`- T1 [x] ... Route: ... Commit: \`sha\``). Candidate `6f9b212d-a71d-4cec-b21a-dc4c8dc99bcf` was discarded via `candidate_changes discard` before this branch.
