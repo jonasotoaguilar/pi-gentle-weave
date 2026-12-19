@@ -141,7 +141,15 @@ revision or kept branch and refuses unsafe/foreign/missing targets (`lib/lifecyc
 ## Merge cycle
 
 See [ODD worktrees flows](../odd-worktrees/flows.md#merge-cycle-and-auto-close): per-project shared
-window (TTL 5 minutes for non-forced calls), forced fetch at `session_start` and after a bash
-tool_result that may have merged, fast-forward of clean principal-branch primary, and auto-close of
-merged finished ODD worktrees passing all guards (`lib/merge-cycle.ts`,
-`extensions/pi-workspaces.ts`).
+window (TTL 5 minutes for non-forced calls), forced fetch at `session_start` and after a tool_result
+that may have merged (direct native `bash`, or a wrapped/nested input such as a `codemode` call
+carrying `gh pr/stack merge` or `git merge/pull/rebase/cherry-pick/worktree/reset`), plus a
+periodic auto-refresh: while a session is open a detached (`unref`), injectable 60-second timer
+re-runs the cycle non-forced with fetch — the TTL still gates real work, the timer is cleared on
+shutdown/restart/closeState, and a session started outside Git still scans every registered
+project read-only, so a PR merged on the remote fast-forwards local main with no new session or
+manual pull. The primary fast-forwards from its principal branch when it has no tracked
+dirty/conflicted paths: untracked files alone do not block it (`git merge --ff-only` refuses
+safely, leaving the checkout untouched, when an untracked path would be overwritten, and
+non-colliding untracked files survive), and auto-close retires merged finished ODD worktrees
+passing all guards (`lib/merge-cycle.ts`, `extensions/pi-workspaces.ts`).

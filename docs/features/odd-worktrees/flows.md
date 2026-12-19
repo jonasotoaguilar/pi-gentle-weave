@@ -73,10 +73,11 @@ sequenceDiagram
     participant M as merge-cycle.ts
     participant G as Git
     participant R as registry
-    E->>M: session_start force+fetch / bash merge tool_result force+fetch
+    E->>M: session_start force+fetch / merge tool_result force+fetch
+    E->>M: periodic 60s non-forced fetch while session is open (detached, cleared on close)
     M->>G: git fetch --prune on primary
     M->>G: resolve local principal branch and default base ref
-    M->>G: fast-forward primary when on principal branch and clean
+    M->>G: fast-forward primary when on principal branch and tracked-clean (untracked alone ok)
     loop active root workspaces with bounded concurrency
         M->>R: inspect workspace, children, integrations, lease
         M->>G: rev-parse HEAD, work state, merge-base or merge-tree
@@ -91,7 +92,20 @@ sequenceDiagram
 ```
 
 Fetch/fast-forward failures are best effort (`allowFailure`); a refused removal leaves the workspace
-for a later cycle (`lib/merge-cycle.ts`). `bashMayHaveMerged` matches merge-like shell commands
-(`merge`, `pull`, `rebase`, `cherry-pick`, `worktree`, `reset`) and forces fetch plus cycle
-immediately after that bash tool result; session start also fetches. Close and reopen remains the
-ODD panel refresh path (there is no `r` reload key).
+for a later cycle (`lib/merge-cycle.ts`). `toolInputMayHaveMerged` forces fetch plus cycle
+immediately after a tool result that may have moved a ref: a direct native `bash` call keeps the
+broad word scan (`merge`, `pull`, `rebase`, `cherry-pick`, `worktree`, `reset`), and any other
+tool — a wrapped/nested invocation such as a `codemode` call whose code runs
+`tools.bash({command: "gh stack merge ..."})` — forces only when one of its input strings carries
+an actual merge-like command (`gh pr/stack merge`, `git merge/pull/rebase/cherry-pick/worktree/reset`),
+so unrelated tool inputs never force a fetch. Session start also fetches, and while the session
+stays open a periodic timer (60 seconds by default, detached with `unref`, injectable through
+extension options for tests, cleared on shutdown/restart/closeState and guarded by state identity)
+runs the cycle non-forced with fetch, so the per-project 5-minute TTL gates real work while a PR
+merged on the remote still updates local main without a new session, a manual pull or a specific
+tool event; a session that started outside Git gets the timer too and scans every registered
+project read-only. Fast-forward of the primary requires the principal branch with no tracked
+dirty/conflicted paths: untracked files alone do not block it — `git merge --ff-only` refuses
+safely, leaving the checkout and the untracked file untouched, when an untracked path would be
+overwritten, and non-colliding untracked files survive a successful fast-forward. Close and
+reopen remains the ODD panel refresh path (there is no `r` reload key).

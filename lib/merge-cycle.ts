@@ -6,8 +6,10 @@
  *
  * 1. `git fetch --prune` on the primary checkout, best effort.
  * 2. Fast-forward only, and only for the session's own repository: if its primary checkout is
- *    on its principal branch and clean, it is fast-forwarded to the fetched ref. A diverged or
- *    dirty checkout is left exactly as it is, and another registered project's primary
+ *    on its principal branch with no tracked dirty/conflicted paths, it is fast-forwarded to
+ *    the fetched ref (untracked files alone do not block it; git refuses when one would be
+ *    overwritten). A diverged or tracked-dirty checkout is left exactly as it is, and another
+ *    registered project's primary
  *    checkout is never moved — those projects are proven against fresh origin refs read-only.
  * 3. Every active root workspace of every registered project is considered for auto-close only
  *    when all hold: its associated ODD exists and every task is done by commit-SHA evidence
@@ -436,7 +438,12 @@ export async function worktreeInLocalMain(
   return resultTree === mainTree.stdout.trim();
 }
 
-/** Fast-forward the primary checkout to `base` only when it is on its principal branch and clean. */
+/**
+ * Fast-forward the primary checkout to `base` only when it is on its principal branch and has no
+ * tracked dirty or conflicted paths. Untracked files alone never block it: `git merge --ff-only`
+ * refuses safely (leaving the checkout untouched) when an untracked path would be overwritten,
+ * and non-colliding untracked files survive a successful fast-forward.
+ */
 async function fastForwardPrimary(
   primary: string,
   principal: string,
@@ -446,7 +453,7 @@ async function fastForwardPrimary(
   if (head.code !== 0 || head.stdout.trim() !== principal) return false;
   try {
     const facts = await collectWorkState(defaultGitOps, primary, null);
-    if (facts.dirty || facts.untracked || facts.conflicted) return false;
+    if (facts.dirty || facts.conflicted) return false;
   } catch {
     return false;
   }

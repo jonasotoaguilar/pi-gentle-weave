@@ -37,7 +37,6 @@ import type {
 import { bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
-import type { WorkspaceConfig } from "../lib/config.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
   attachNativeTaskId,
@@ -103,7 +102,21 @@ export interface ExtensionOptions {
    * maybeRunMergeCycle; tests use a controlled promise to prove shutdown/close never waits on it.
    */
   mergeCycle?: (input: RunMergeCycleInput) => Promise<MergeCycleOutcome | null>;
+  /**
+   * Periodic auto-refresh cadence in milliseconds while a session is open; defaults to
+   * {@link DEFAULT_MERGE_CYCLE_AUTO_REFRESH_INTERVAL_MS}. The per-project TTL in the merge
+   * cycle still gates real fetch/fast-forward work, so a short interval is safe in tests.
+   * A non-positive value disables the timer.
+   */
+  mergeCycleAutoRefreshIntervalMs?: number;
 }
+
+/**
+ * How often an open session re-asks the merge cycle to fetch (non-forced): one minute, so
+ * the cycle's five-minute per-project TTL gates the actual git work while a PR merged on the
+ * remote still lands on local main without a new session or a manual pull.
+ */
+const DEFAULT_MERGE_CYCLE_AUTO_REFRESH_INTERVAL_MS = 60_000;
 
 export interface InstalledExtension {
   /** Current runtime object, or null while disabled or before `session_start`. */
@@ -125,6 +138,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   // can refresh both registries from it before loading (skills-panel-redesign S4).
   let lastLoadedSkills: unknown = null;
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
+  let mergeCycleTimer: ReturnType<typeof setInterval> | null = null;
 
   function emit(ctx: PiContext, notices: readonly PiNotice[]): void {
     for (const notice of notices) ctx.ui.notify(notice.message, notice.kind);
@@ -235,9 +249,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
+  /** Stop the periodic auto-refresh timer, if one is running for the closing session. */
+  function stopMergeCycleTimer(): void {
+    if (mergeCycleTimer !== null) {
+      clearInterval(mergeCycleTimer);
+      mergeCycleTimer = null;
+    }
+  }
+
   function closeState(): void {
     const closing = state;
     if (closing === null) return;
+    stopMergeCycleTimer();
     // Clear the active state first: the detached startup cycle checks against this reference and
     // turns its completion and notification into a no-op once the session is closed.
     state = null;
@@ -295,6 +318,27 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           })
           .catch(() => undefined);
       });
+      // Periodic auto-refresh (S1): while this session stays open, re-ask the cycle to fetch
+      // on an interval so a PR merged on the remote fast-forwards local main without a new
+      // session, a manual pull or a tool event. Non-forced, so the per-project TTL gates the
+      // real work; detached (`unref`) so it never keeps the process alive, and cleared by
+      // closeState on shutdown/restart. The state-identity guard mirrors the startup cycle:
+      // a replaced or closed state turns a late tick into a no-op. A session that started
+      // outside Git still gets the timer and scans every registered project read-only.
+      const intervalMs =
+        options.mergeCycleAutoRefreshIntervalMs ?? DEFAULT_MERGE_CYCLE_AUTO_REFRESH_INTERVAL_MS;
+      if (Number.isFinite(intervalMs) && intervalMs > 0) {
+        mergeCycleTimer = setInterval(() => {
+          if (state !== booted) return;
+          runMergeCycle({ state: booted, force: false, fetch: true })
+            .then((outcome) => {
+              if (state !== booted) return;
+              notifyMergeCycle(booted, outcome, (message) => ctx.ui.notify(message, "info"));
+            })
+            .catch(() => undefined);
+        }, intervalMs);
+        mergeCycleTimer.unref?.();
+      }
     } catch (error) {
       closeState();
       ctx.ui.notify(
@@ -715,18 +759,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // A bash call can create a worktree (`git worktree add`). Catch it at the tool result, register
     // it for this session through Gentle Shell, and say so in the output so the model knows it
     // does not have to register it by hand.
-    if (event.toolName === "bash") {
-      if (bashMayHaveAddedWorktree(event)) {
-        await adoptWorktreesFromBash(state, host, event.toolCallId);
-      }
-      // Only a command that can move a ref is worth asking the cycle about; anything else does
-      // not even look at the project window.
-      if (bashMayHaveMerged(event)) {
-        // A merge just ran through bash: fetch now and fast-forward local main immediately instead
-        // of waiting for the project TTL window, so the merged branch is visible right away.
-        const outcome = await runMergeCycle({ state, force: true, fetch: true }).catch(() => null);
-        notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
-      }
+    if (event.toolName === "bash" && bashMayHaveAddedWorktree(event)) {
+      await adoptWorktreesFromBash(state, host, event.toolCallId);
+    }
+    // Only a command that can move a ref is worth asking the cycle about; anything else does
+    // not even look at the project window. The scan covers wrapped/nested tool inputs too
+    // (S2): a merge run through a codemode `tools.bash(...)` call has no top-level `bash`
+    // tool name, so its input strings are searched for the merge-like command itself.
+    if (toolInputMayHaveMerged(event)) {
+      // A merge just ran: fetch now and fast-forward local main immediately instead of
+      // waiting for the project TTL window, so the merged branch is visible right away.
+      const outcome = await runMergeCycle({ state, force: true, fetch: true }).catch(() => null);
+      notifyMergeCycle(state, outcome, (message) => ctx.ui.notify(message, "info"));
     }
     const pending = state.pendingLaunches?.get(event.toolCallId);
     const pendingDelegationIds = pending === undefined ? [] : [...pending.delegationIds];
@@ -976,22 +1020,45 @@ async function applyOddIdentity(
   }
 }
 
-/** Whether a bash command can move a ref (merge, pull, rebase, cherry-pick, worktree, reset). */
-function bashMayHaveMerged(event: PiToolResultEvent): boolean {
-  const command =
-    typeof event.input === "object" && event.input !== null
-      ? String((event.input as { command?: unknown }).command ?? "")
-      : "";
-  return /\b(merge|pull|rebase|cherry-pick|worktree|reset)\b/.test(command);
+/**
+ * A merge-like shell command as it appears inside a command string or nested tool code
+ * (`gh pr/stack merge`, `git merge/pull/rebase/cherry-pick/worktree/reset`).
+ */
+const MERGE_LIKE_COMMAND =
+  /\b(?:gh\s+(?:pr|stack)\s+merge|git\s+(?:merge|pull|rebase|cherry-pick|worktree|reset))\b/;
+
+/**
+ * Whether any string carried by a tool input, however deeply wrapped (bounded depth),
+ * satisfies `test`. Short-circuits on the first match and copies nothing, so a large file
+ * content in an ordinary write/edit input is never materialized just to be scanned.
+ */
+function someInputString(value: unknown, test: (text: string) => boolean, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") return test(value);
+  if (Array.isArray(value)) return value.some((item) => someInputString(item, test, depth + 1));
+  if (typeof value === "object" && value !== null) {
+    return Object.values(value).some((item) => someInputString(item, test, depth + 1));
+  }
+  return false;
+}
+
+/**
+ * Whether a tool result may have moved a ref. A direct native `bash` call keeps the broad
+ * legacy word scan; any other tool (a wrapped/nested invocation such as `codemode` running
+ * `tools.bash({command: "gh stack merge ..."})`) forces only when one of its input strings
+ * actually carries a merge-like command, so ordinary unrelated inputs never force a fetch.
+ */
+function toolInputMayHaveMerged(event: PiToolResultEvent): boolean {
+  if (someInputString(event.input, (text) => MERGE_LIKE_COMMAND.test(text))) return true;
+  if (event.toolName !== "bash") return false;
+  return someInputString(event.input, (text) =>
+    /\b(merge|pull|rebase|cherry-pick|worktree|reset)\b/.test(text),
+  );
 }
 
 /** Whether a bash call looks like it created a worktree; the scan is cheap but not free. */
 function bashMayHaveAddedWorktree(event: PiToolResultEvent): boolean {
-  const command =
-    typeof event.input === "object" && event.input !== null
-      ? String((event.input as { command?: unknown }).command ?? "")
-      : "";
-  return /worktree\s+add/.test(command);
+  return someInputString(event.input, (text) => /worktree\s+add/.test(text));
 }
 
 /**
