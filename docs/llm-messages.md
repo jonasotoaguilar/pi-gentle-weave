@@ -14,7 +14,8 @@ status: current
 # LLM-facing messages, rules and guards
 
 This document records how pi-workspaces writes text that an LLM reads: block/guard refusals, tool
-descriptions, completion blocks, announcement messages and custom tool results. The goal is short,
+descriptions, completion blocks, announcement messages and custom tool results. Where each surface
+lives, its required shape and its pinning tests are in [authoring.md](authoring.md). The goal is short,
 imperative, unambiguous text that changes what the model does without wasting context tokens or
 repeating facts the model already has.
 

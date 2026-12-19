@@ -368,9 +368,11 @@ including package skills, is recorded in the global file. `available` is automat
 while Pi loads that exact path, `false` once it is no longer detected; entries are append-only and
 never deleted. A same-name collision records both entries and only the path Pi loaded is available.
 A missing global file is seeded once from a legacy `~/.agents/hooks.json` (read-only, never
-deleted). Each skill's own `hooks/triggers.json` (parsed as data, never executed) only feeds its
-entry and updates are additive: user-added hooks, manual values, unknown keys and disabled flags
-survive; nothing is deleted or duplicated. Bytes that are not a valid JSON object are left
+deleted). Each skill's own `hooks/triggers.json` (parsed as data, never executed) uses the same
+complete hooks object shape as the registry entry (`enabled`, `prompt`, `pretool`, `posttool`;
+legacy flat tool-rule manifests stay readable) and only feeds its entry; updates are additive:
+user-added hooks, manual values, unknown keys and disabled flags survive; nothing is deleted or
+duplicated. Bytes that are not a valid JSON object are left
 untouched and contribute no triggers or filtering; a malformed entry is skipped without breaking
 its siblings. A project registry entry for the same skill path overrides `enabled`: the project value wins over the
 global entry for that cwd in both context filtering and hooks, and a minimal project override holds

@@ -11,7 +11,7 @@ configuration defaults and development checks (`npm ci`, `npm test`, `npm run ty
 - [Glossary](glossary.md) — domain terms and code references.
 - [System context (C4 level 1)](architecture/c4-context.md) → [Containers (C4 level 2)](architecture/c4-containers.md).
 - [Design](design.md) — behavior, flows and states; [Architecture module map](architecture.md) — modules, durable state layout, invariants.
-- [Configuration](configuration.md), [Compatibility](compatibility.md), [Testing](testing.md), [Releasing](releasing.md), [LLM-facing messages](llm-messages.md).
+- [Configuration](configuration.md), [Compatibility](compatibility.md), [Testing](testing.md), [Releasing](releasing.md), [LLM-facing messages](llm-messages.md), [Authoring tools, guards, messages and skills](authoring.md).
 - Historical: [ODD-first workspaces analysis](odd-workspaces-analysis.md) records the original design analysis; current behavior lives in the feature docs below. The product specification is [PRD.md](../PRD.md).
 
 ## Features
@@ -29,6 +29,7 @@ configuration defaults and development checks (`npm ci`, `npm test`, `npm run ty
 - [Releasing](releasing.md) — tag-driven npm Trusted Publishing; no repository release notes file.
 - [Testing](testing.md) — test layout and coverage gates.
 - [LLM-facing messages](llm-messages.md) — guard/refusal wording evidence and rules.
+- [Authoring tools, guards, messages and skills](authoring.md) — how to add or change a tool, guard, skill or hooks manifest and the checks that pin it.
 - Security scope: this package keeps state locally under `<stateDir>` (default `~/.pi/workspaces`),
   stores no credentials or file contents in the registry/debug log, and copies allowlisted dotenv files
   as private worktree copies; no formal `security/` threat model document exists yet (`TBD (owner: maintainers)`).

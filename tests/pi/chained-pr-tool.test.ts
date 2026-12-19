@@ -55,7 +55,14 @@ describe("chained_pr tool extension", () => {
     ]);
     expect(schema.properties.strategy?.enum).toEqual(["stacked-to-main", "feature-branch-chain"]);
     expect(schema.properties.action?.enum).toEqual(["build", "refresh"]);
-    expect(definition.description).toContain("chained");
+    expect(definition.exposure).toBe("codemode");
+    expect(definition.promptSnippet).toBe(
+      "Publish or refresh a chained/stacked PR chain (chained_pr)",
+    );
+    expect(definition.description).toContain("exit 9 means the repository forbids stacks");
+    const guidelines = (definition.promptGuidelines ?? []).join("\n");
+    expect(guidelines).toContain("tools.chained_pr");
+    expect(guidelines).toContain("Ask the user for stacked-to-main vs feature-branch-chain");
     // A host without registerTool never breaks extension loading.
     expect(() => chainedPrExtension(null)).not.toThrow();
     expect(() => chainedPrExtension({})).not.toThrow();

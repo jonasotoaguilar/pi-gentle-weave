@@ -626,7 +626,7 @@ function hooksFromManifest(manifest: TriggerManifest | null): SkillHooksEntry {
     ? uniqueStrings(rawPrompt.filter((item): item is string => typeof item === "string"))
     : [];
   return {
-    enabled: true,
+    enabled: manifest?.enabled !== false,
     prompt,
     pretool: phaseFromManifest(manifest, "before"),
     posttool: phaseFromManifest(manifest, "after"),
@@ -730,7 +730,7 @@ function mergeIntoExistingRegistryEntry(
     merged.hooks = hooks;
   } else {
     merged.hooks = {
-      enabled: true,
+      enabled: freshHooks.enabled,
       prompt: [...freshHooks.prompt],
       pretool: { ...freshHooks.pretool },
       posttool: { ...freshHooks.posttool },
