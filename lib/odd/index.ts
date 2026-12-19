@@ -6,6 +6,11 @@ export {
   workspaceFinished,
   workspaceOddPath,
 } from "./completion.ts";
+export {
+  formatOddTaskCounter,
+  oddTaskCounterForContent,
+  UNKNOWN_ODD_TASK_COUNTER,
+} from "./counter.ts";
 export type {
   NonQualifyingOddEventKind,
   OddEvent,

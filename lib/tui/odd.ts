@@ -11,13 +11,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runGit } from "../git/runner.ts";
-import { parseOddTaskFile } from "../odd/index.ts";
+import { oddTaskCounterForContent, UNKNOWN_ODD_TASK_COUNTER } from "../odd/index.ts";
 import type { WorkspaceRecord } from "../types.ts";
 import type { OddRow, SessionOddView } from "./types.ts";
 
 export type OddFileReader = (path: string) => Promise<string>;
 
-export const UNKNOWN_ODD = "unknown";
+export const UNKNOWN_ODD = UNKNOWN_ODD_TASK_COUNTER;
 
 /** Repository-relative ODD paths of a workspace: active first, then primary, then associated. */
 export function workspaceOddPaths(workspace: WorkspaceRecord): string[] {
@@ -43,9 +43,7 @@ export async function readOddProgress(
 ): Promise<string> {
   try {
     const content = await read(join(workspacePath, oddPath));
-    const parsed = parseOddTaskFile(content, oddPath);
-    if (parsed.progress === "unavailable") return UNKNOWN_ODD;
-    return `${parsed.progress.done}/${parsed.progress.total}`;
+    return oddTaskCounterForContent(content);
   } catch {
     return UNKNOWN_ODD;
   }
@@ -55,16 +53,6 @@ export interface LoadOddRowsOptions {
   /** Primary checkout path used as fallback when a closed worktree path is gone. */
   repositoryPath?: string | null;
   read?: OddFileReader;
-}
-
-function parseProgressContent(content: string, path: string): string {
-  try {
-    const parsed = parseOddTaskFile(content, path);
-    if (parsed.progress === "unavailable") return UNKNOWN_ODD;
-    return `${parsed.progress.done}/${parsed.progress.total}`;
-  } catch {
-    return UNKNOWN_ODD;
-  }
 }
 
 async function readOddContent(
@@ -114,7 +102,7 @@ export async function loadOddRows(
   const rows: OddRow[] = [];
   for (const path of workspaceOddPaths(workspace)) {
     const content = await readOddContent(workspace, path, options);
-    const progress = content === null ? UNKNOWN_ODD : parseProgressContent(content, path);
+    const progress = content === null ? UNKNOWN_ODD : oddTaskCounterForContent(content);
     rows.push({
       path,
       progress: progressLabel(progress),

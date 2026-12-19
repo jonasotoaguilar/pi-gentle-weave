@@ -376,4 +376,45 @@ describe("/odd view rendering basics", () => {
     view.handleInput("\u001b");
     await pending;
   });
+
+  it("shows tasks unknown (not 0/0) for an unavailable Tasks parse in the header", async () => {
+    const fixture = await harness.repo();
+    const repo = fixture.repo;
+    await git(repo, ["checkout", "-q", "-B", "main"]);
+    await writeFileAt(
+      repo,
+      "odd/tasks/garbled-format.md",
+      [
+        "# Garbled format",
+        "",
+        "## Specs",
+        "",
+        "- **S1** — rule one",
+        "",
+        "## Tasks",
+        "",
+        "| ID | Specs | Work |",
+        "|---|---|---|",
+        "| T1 | S1 | Work without a status column |",
+        "",
+        "## Log",
+        "",
+        '- **L1** (user): "first"',
+        "",
+      ].join("\n"),
+    );
+    await commitAll(repo, "init garbled format");
+    const { commands } = loadOddExtension();
+    const host = mountHost();
+    const pending = commands.get("odd")?.handler("", ctxFor(repo, host.ui) as never);
+    await waitFor(() => host.mounts.length === 1, "the panel mounts");
+    const view = host.mounts[0]?.component;
+    if (!view) return;
+    await waitFor(() => textOf(view).includes("Garbled format"), "the markdown content");
+    const frame = textOf(view);
+    expect(frame).toContain("tasks unknown · specs 1 · log 1");
+    expect(frame).not.toContain("tasks 0/0");
+    view.handleInput("\u001b");
+    await pending;
+  });
 });

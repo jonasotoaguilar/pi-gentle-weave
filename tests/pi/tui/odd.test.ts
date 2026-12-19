@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { oddTaskCounterForContent } from "../../../lib/odd/index.ts";
 import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
 import { loadManagerData, workspaceStatus } from "../../../lib/tui/index.ts";
 import type { WorkspaceRecord } from "../../../lib/types.ts";
@@ -145,6 +146,53 @@ describe("manager data loading", () => {
     expect(rendered).toMatch(/ODD\s+odd\/tasks\/feature\.md/);
     expect(rendered).not.toContain("(current)");
     expect(rendered).toMatch(/tasks\s+2\/3/);
+  });
+
+  it("shows the same shared counter as /odd for valid, empty and unavailable documents", async () => {
+    const cases = [
+      {
+        name: "shared-valid",
+        content: "# F\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | done |\n",
+        expected: "1/1",
+      },
+      {
+        name: "shared-empty",
+        content: "# F\n\n## Tasks\n\n| ID | Status |\n|---|---|\n",
+        expected: "0/0",
+      },
+      {
+        name: "shared-garbled",
+        content: "# F\n\n## Tasks\n\n| ID | Specs | Work |\n|---|---|---|\n| T1 | S1 | Work |\n",
+        expected: "unknown",
+      },
+    ];
+    const created: WorkspaceRecord[] = [];
+    for (const [index, entry] of cases.entries()) {
+      created.push(
+        await workspace({
+          name: entry.name,
+          lifecycle: "active",
+          odd: { path: `odd/tasks/shared-${index}.md`, content: entry.content },
+        }),
+      );
+    }
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "s-current",
+      currentWorkspaceId: null,
+      now: () => now,
+      probeGit: false,
+    });
+
+    for (const [index, entry] of cases.entries()) {
+      const shared = oddTaskCounterForContent(entry.content);
+      expect(shared).toBe(entry.expected);
+      const row = data.workspaces.find((item) => item.id === created[index]?.id);
+      expect(row?.odds[0]?.progress).toBe(shared === "unknown" ? "unknown" : `${shared} tasks`);
+      expect(row?.odds[0]?.source).toBe(shared === "unknown" ? "unknown" : "current");
+    }
   });
 
   it("shows unknown instead of fabricated counts when the ODD file is unreadable", async () => {
