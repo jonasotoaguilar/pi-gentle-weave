@@ -12,13 +12,7 @@
  */
 
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import {
-  countWorkspaceTags,
-  primaryTagState,
-  tagState,
-  type WorkspaceTagCounts,
-  type WorkspaceTagState,
-} from "../odd/index.ts";
+import { primaryTagState, tagState, type WorkspaceTagState } from "../odd/index.ts";
 import type {
   ManagerData,
   ManagerStatus,
@@ -26,6 +20,7 @@ import type {
   ManagerViewState,
   PendingIntegrationRow,
   SessionRow,
+  WorkspacePanelTagCounts,
   WorkspaceRow,
   WorkspaceTagFilter,
 } from "./types.ts";
@@ -103,13 +98,27 @@ export function workspaceLabel(workspace: WorkspaceRow): string {
   return workspace.displayName;
 }
 
-/** Tag state of a row: computed by the loader from core tags, active fallback for partial rows. */
+/** Tag state of a row: computed by the loader from core tags, fallback for partial rows. */
 export function tagsOf(workspace: WorkspaceRow): WorkspaceTagState {
   if (workspace.tags !== undefined) return workspace.tags;
   if (workspace.isPrimaryCheckout === true) return primaryTagState();
   const close =
     workspace.closed === true || workspace.status === "archived" || workspace.status === "missing";
   return tagState(close, false);
+}
+
+/**
+ * Whether the worktree path is gone (closed): the detail close line and Enter-to-restore key off
+ * this internal core signal only. It is never rendered as a panel tag, glyph, header count or
+ * filter; the panel tags are `finished` and, for everything else, `in progress`.
+ */
+export function isClosedWorkspace(workspace: WorkspaceRow): boolean {
+  return workspace.closed === true || tagsOf(workspace).close;
+}
+
+/** The panel tag of a row: `finished`, otherwise `in progress` (a closed workspace included). */
+function isFinishedWorkspace(workspace: WorkspaceRow): boolean {
+  return tagsOf(workspace).finished;
 }
 
 /**
@@ -126,11 +135,9 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
     ? "accent"
     : workspace.open
       ? "warning"
-      : tags.close
-        ? "warning"
-        : tags.finished
-          ? "customMessageLabel"
-          : "muted";
+      : tags.finished
+        ? "customMessageLabel"
+        : "muted";
   // The project's own checkout is not a worktree: it carries the checkout glyph, not a dot.
   if (workspace.isPrimaryCheckout === true) return { glyph: "⌂", role: liveRole };
   // A worktree nobody registered: listed like any other, marked as outside the plugin's records.
@@ -138,7 +145,6 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
-  if (tags.close) return { glyph: "×", role };
   if (tags.finished) return { glyph: "✓", role };
   return workspace.open === true || workspace.isCurrent === true
     ? { glyph: "●", role }
@@ -245,26 +251,27 @@ function manageableRows(
 }
 
 function matchesTagFilter(workspace: WorkspaceRow, filter: WorkspaceTagFilter): boolean {
-  const tags = tagsOf(workspace);
   switch (filter) {
-    case "active":
-      return tags.active;
+    case "in progress":
+      return !isFinishedWorkspace(workspace);
     case "finished":
-      return tags.finished;
-    case "close":
-      return tags.close;
+      return isFinishedWorkspace(workspace);
     case "all":
       return true;
   }
 }
 
-/** Counts the header states: the tag totals of the active scope (S18). */
+/** Counts the header states: the panel tag totals of the active scope (S18). */
 export function listCounts(
   data: ManagerData,
   view: Pick<ManagerViewState, "allProjects">,
-): { shown: number; tags: WorkspaceTagCounts } {
+): { shown: number; tags: WorkspacePanelTagCounts } {
   const rows = manageableRows(data, view);
-  return { shown: rows.length, tags: countWorkspaceTags(rows.map(tagsOf)) };
+  const finished = rows.filter(isFinishedWorkspace).length;
+  return {
+    shown: rows.length,
+    tags: { "in progress": rows.length - finished, finished },
+  };
 }
 
 /**
@@ -302,7 +309,7 @@ export function visibleEntries(
 
   // Archived and suspended records are tombstones, not rows: only live and closed workspaces
   // are listed, then filtered by the tag scope `F` cycles.
-  const tagFilter = view.tagFilter ?? "active";
+  const tagFilter = view.tagFilter ?? "all";
   const members = manageableRows(data, view).filter(
     (workspace) => matchesSearch(workspace, search) && matchesTagFilter(workspace, tagFilter),
   );
@@ -327,8 +334,8 @@ export function visibleEntries(
     heading(
       search !== ""
         ? `no workspace matches "${search}"`
-        : tagFilter === "active"
-          ? "no active workspaces"
+        : tagFilter === "all"
+          ? "no workspaces"
           : `no ${tagFilter} workspaces`,
     );
   } else if (view.allProjects) {
@@ -464,12 +471,14 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
   const tags = tagsOf(workspace);
   let rows = 1; // detail title row
   if (workspace.isPrimaryCheckout !== true) {
-    if (tags.close) rows += 1;
     if (tags.finished) rows += 1;
-    if (!tags.close && !tags.finished) {
-      if (workspace.status === "missing") rows += 1;
-      else if (workspace.changes !== undefined && workspace.status !== "archived") rows += 1;
-    }
+    else if (!isClosedWorkspace(workspace) && workspace.status === "missing") rows += 1;
+    else if (
+      !isClosedWorkspace(workspace) &&
+      workspace.changes !== undefined &&
+      workspace.status !== "archived"
+    )
+      rows += 1;
   }
   const shownOdds = Math.min(workspace.odds.length, 2);
   rows += shownOdds * 2; // ODD path + tasks row for each shown ODD
@@ -477,6 +486,7 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
   rows += 1; // branch
   rows += 1; // activity
   rows += 1; // path
+  if (workspace.isPrimaryCheckout !== true && isClosedWorkspace(workspace)) rows += 1; // close line
   if (workspace.pendingMove !== null) rows += 1;
   rows += 1; // Sessions heading
   return rows;
@@ -555,19 +565,21 @@ function bodyHeight(input: RenderInput): number {
 function headerLine(
   input: RenderInput,
   width: number,
-  counts: { shown: number; tags: WorkspaceTagCounts },
+  counts: { shown: number; tags: WorkspacePanelTagCounts },
 ): string {
   const { theme, data, view } = input;
   const scope = view.allProjects ? "all projects" : (currentProjectName(data) ?? "this project");
   // The header states the active status filter's own count; only `all` lists every total.
-  const filter = view.tagFilter ?? "active";
+  const filter = view.tagFilter ?? "all";
   const tagParts = [
-    { tag: "active", lbl: paint(theme, "success", `${counts.tags.active} active`) },
+    {
+      tag: "in progress",
+      lbl: paint(theme, "success", `${counts.tags["in progress"]} in progress`),
+    },
     {
       tag: "finished",
       lbl: paint(theme, "customMessageLabel", `${counts.tags.finished} finished`),
     },
-    { tag: "close", lbl: paint(theme, "warning", `${counts.tags.close} close`) },
   ].filter((part) => filter === "all" || part.tag === filter);
   const tagText = tagParts.map((part) => part.lbl).join(paint(theme, "dim", " · "));
   const left =
@@ -745,11 +757,9 @@ function tailPath(path: string, width: number): string {
 }
 
 function tagChips(theme: ManagerTheme, tags: WorkspaceTagState): string {
-  const chips: string[] = [];
-  if (tags.finished) chips.push(paint(theme, "customMessageLabel", "✓ finished"));
-  if (tags.close) chips.push(paint(theme, "warning", "× close"));
-  if (tags.active) chips.push(paint(theme, "success", "● active"));
-  return chips.join(" ");
+  // The only panel tags: `finished`, otherwise `in progress` — a closed workspace included.
+  if (tags.finished) return paint(theme, "customMessageLabel", "✓ finished");
+  return paint(theme, "success", "● in progress");
 }
 
 /** Detail title row: title left, status chips right-aligned; title truncates before chips. */
@@ -789,22 +799,15 @@ function sessionColumn(
   if (workspace.isPrimaryCheckout === true) {
     // No caption: the row is called primary checkout, and a sentence repeated on every project
     // was just noise above the facts.
-  } else if (tags.close) {
-    lines.push(
-      paint(
-        theme,
-        "warning",
-        "× close — worktree path removed; enter restores it from its kept branch",
-      ),
-    );
-    if (tags.finished) {
-      lines.push(paint(theme, "customMessageLabel", "✓ finished — all ODD tasks are done"));
-    }
   } else if (tags.finished) {
     lines.push(paint(theme, "customMessageLabel", "✓ finished — all ODD tasks are done"));
-  } else if (workspace.status === "missing") {
+  } else if (!isClosedWorkspace(workspace) && workspace.status === "missing") {
     lines.push(`${paint(theme, state.role, state.glyph)} directory missing`);
-  } else if (workspace.changes !== undefined && workspace.status !== "archived") {
+  } else if (
+    !isClosedWorkspace(workspace) &&
+    workspace.changes !== undefined &&
+    workspace.status !== "archived"
+  ) {
     lines.push(changeLine(theme, workspace.changes));
   }
   if (workspace.odds.length > 0) {
@@ -827,6 +830,9 @@ function sessionColumn(
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
+  if (workspace.isPrimaryCheckout !== true && isClosedWorkspace(workspace)) {
+    lines.push(paint(theme, "warning", "close worktree path removed (enter to restores)"));
+  }
   if (workspace.pendingMove !== null) {
     lines.push(paint(theme, "warning", `pending move: ${workspace.pendingMove}`));
   }
@@ -986,7 +992,7 @@ export function actionLegend(
       candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
     if (candidateTab) {
       const switchHint = bothTabs ? "⇄ altern sessions" : "⇄ altern back";
-      return [["↑↓ move", "enter inspect", "i integrate", "x discard", switchHint].join(" · ")];
+      return [["↑↓", "enter inspect", "i integrate", "x discard", switchHint].join(" · ")];
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
@@ -994,10 +1000,10 @@ export function actionLegend(
     const resume = usable && !busy ? ["enter resume"] : [];
     const remove = usable ? ["x delete"] : [];
     const switchHint = bothTabs ? "⇄ altern candidates" : "⇄ altern back";
-    return [["↑↓ move", ...resume, ...remove, switchHint].join(" · ")];
+    return [["↑↓", ...resume, ...remove, switchHint].join(" · ")];
   }
   const general = [
-    "↑↓ move",
+    "↑↓",
     "⇄ altern focus",
     "f status",
     view.allProjects ? "a this project" : "a all projects",
@@ -1015,7 +1021,7 @@ export function actionLegend(
     if (workspace.isPrimaryCheckout === true || workspace.unmanaged === true) {
       return ["enter files", ...oddHint];
     }
-    if (tagsOf(workspace).close || workspace.closed === true) {
+    if (isClosedWorkspace(workspace)) {
       return ["enter restore", ...oddHint, "x close"];
     }
     const liveSession =
@@ -1056,7 +1062,7 @@ function legendRow(theme: ManagerTheme, line: string): string {
     .split(" · ")
     .map((entry) => {
       const space = entry.indexOf(" ");
-      if (space < 0) return keyCap(theme, entry);
+      if (space < 0) return keyCap(theme, `[${entry}]`);
       return `${keyCap(theme, `[${entry.slice(0, space)}]`)}${paint(theme, "muted", entry.slice(space))}`;
     })
     .join(paint(theme, "dim", " · "));

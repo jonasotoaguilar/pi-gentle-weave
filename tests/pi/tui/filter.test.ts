@@ -30,7 +30,8 @@ describe("/workspace manager list", () => {
     const view = harness({ data: managerData({ workspaces: [MANUAL_UNNAMED] }) });
 
     const rendered = view.render();
-    expect(rendered).toContain("1 active");
+    expect(rendered).toContain("1 in progress");
+    expect(rendered).toContain("0 finished");
     expect(rendered).toContain(MANUAL_UNNAMED.displayName);
   });
 
@@ -53,8 +54,8 @@ describe("/workspace manager layout and empty states", () => {
   it("shows an empty state when the registry has no workspaces at all", () => {
     const view = harness({ data: managerData() });
     const rendered = view.render();
-    expect(rendered).toContain("no active workspaces");
-    expect(rendered).toContain("no active workspaces");
+    expect(rendered).toContain("no workspaces");
+    expect(rendered).not.toContain("no active workspaces");
   });
 
   it("renders a single pane at narrow widths instead of overflowing", () => {
@@ -150,6 +151,8 @@ describe("/workspace manager focus and action bar", () => {
     expect(sessionsBar).toContain("[enter] resume");
     expect(sessionsBar).toContain("[x] delete");
     expect(sessionsBar).not.toContain("[c] cleanup");
+    expect(sessionsBar).toContain("[↑↓]");
+    expect(sessionsBar).not.toContain("move");
   });
 
   it("marks the focused pane and the selected row", () => {
