@@ -13,7 +13,7 @@ Feature: `workspace-unfinished-tag`. Branch `feat/shared-odd-worktrees` (deliver
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Add `unfinished` panel tag (closed + not finished) with error color, filter option/order `in progress -> finished -> unfinished -> all`, counts, detail/row rendering and tests | S1-S4 | worker | 1af7b7a, ab1ed63 |
+| T1 | Add `unfinished` panel tag (closed + not finished) with error color, filter option/order `in progress -> finished -> unfinished -> all`, counts, detail/row rendering and tests | S1-S4 | worker | de5b663, 66c2a7a |
 
 ## Log
 

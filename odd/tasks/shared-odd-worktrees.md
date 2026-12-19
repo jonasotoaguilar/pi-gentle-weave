@@ -15,8 +15,8 @@ Feature: `shared-odd-worktrees`. Branch `feat/shared-odd-worktrees`, base `main`
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Real git probes for symlink ignore/info-exclude/worktree-remove; shared-odd detection + link helper (ensure primary `odd/` first, idempotent, fail-closed) + exclude hiding + wire into ODD/manual worktree creation; tests + docs | S1-S3, S6 (creation/removal core) | worker | f1f6573, d2e4bd7, 14b344f |
-| T2 | Shared-mode route/canonicalization (logical odd prefix before realpath), lease/attribution, restore/reopen/reconcile/move re-assert, removal/cleanup/workstate safety, branch association tests + end-to-end multi-worktree tests | S4-S6 | worker | f1f6573, d2e4bd7, 14b344f |
+| T1 | Real git probes for symlink ignore/info-exclude/worktree-remove; shared-odd detection + link helper (ensure primary `odd/` first, idempotent, fail-closed) + exclude hiding + wire into ODD/manual worktree creation; tests + docs | S1-S3, S6 (creation/removal core) | worker | f1f6573, d2e4bd7, 14b344f, 81a202b |
+| T2 | Shared-mode route/canonicalization (logical odd prefix before realpath), lease/attribution, restore/reopen/reconcile/move re-assert, removal/cleanup/workstate safety, branch association tests + end-to-end multi-worktree tests | S4-S6 | worker | f1f6573, d2e4bd7, 14b344f, 81a202b |
 
 ## Log
 

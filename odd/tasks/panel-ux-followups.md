@@ -14,7 +14,7 @@ Feature: `panel-ux-followups`. Branch `feat/shared-odd-worktrees`, base `main` (
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Skills `↑↓ navigate`, workspace legends without any arrow token, default filter `in progress` with `in progress → finished → unfinished → all`, aligned `close` fact row, remove redundant finished sentence; tests + docs | S1-S5 | inline | 1af7b7a, ab1ed63 |
+| T1 | Skills `↑↓ navigate`, workspace legends without any arrow token, default filter `in progress` with `in progress → finished → unfinished → all`, aligned `close` fact row, remove redundant finished sentence; tests + docs | S1-S5 | inline | de5b663, 66c2a7a |
 
 ## Log
 
