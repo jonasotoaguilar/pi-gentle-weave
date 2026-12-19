@@ -249,7 +249,7 @@ describe("manager data loading", () => {
     expect(rendered).not.toContain("✓ finished");
   });
 
-  it("shows unknown instead of fabricated counts when the ODD file is unreadable", async () => {
+  it("drops the phantom row instead of showing unknown when the registered ODD file is unreadable (S2)", async () => {
     const missing = await workspace({
       name: "lost-odd",
       lifecycle: "active",
@@ -266,12 +266,11 @@ describe("manager data loading", () => {
       probeGit: false,
     });
     const row = data.workspaces.find((entry) => entry.workspaceId === missing.id);
-    expect(row?.odds[0]?.progress).toBe("unknown");
-    expect(row?.odds[0]?.source).toBe("unknown");
+    expect(row).toBeUndefined();
 
     const rendered = harness({ data }).render();
-    expect(rendered).toContain("odd/tasks/gone.md");
-    expect(rendered).not.toContain("0/0");
+    expect(rendered).not.toContain("odd/tasks/gone.md");
+    expect(rendered).not.toContain("tasks unknown");
   });
 
   it("Workspaces row/detail progress equals the shared /odd counter for a pending task and a zero-task doc (S3 parity)", async () => {

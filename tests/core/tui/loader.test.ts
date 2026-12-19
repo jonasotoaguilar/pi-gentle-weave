@@ -10,6 +10,8 @@ import {
   type Registry,
 } from "../../../lib/registry/index.ts";
 import { loadManagerData } from "../../../lib/tui/loader.ts";
+import { workspaceGlyph } from "../../../lib/tui/view.ts";
+import { git, writeFileAt } from "../git/helpers.ts";
 
 const NOW = 1_700_000_000_000;
 const ODD_MD = "# Panel rows for ODDs\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n";
@@ -81,24 +83,41 @@ function associateNamedSession(workspaceId: string, sessionId: string) {
   });
 }
 
+type AgentStatusMap = Map<
+  string,
+  {
+    state: "working" | "blocked" | "idle";
+    pid: number | null;
+    cwd: string;
+    taskTitle: string | null;
+    sessionId: string | null;
+    updatedAt: number;
+  }
+>;
+
+function statusEntry(
+  cwd: string,
+  sessionId: string | null,
+): AgentStatusMap extends Map<string, infer V> ? V : never {
+  return {
+    state: "working",
+    pid: null,
+    cwd,
+    taskTitle: null,
+    sessionId,
+    updatedAt: NOW,
+  };
+}
+
 async function load(
-  agentStatus?: Map<
-    string,
-    {
-      state: "working" | "blocked" | "idle";
-      pid: number | null;
-      cwd: string;
-      taskTitle: string | null;
-      sessionId: string | null;
-      updatedAt: number;
-    }
-  >,
+  agentStatus?: AgentStatusMap,
+  overrides?: { sessionId?: string; currentWorkspaceId?: string | null },
 ) {
   return loadManagerData({
     registry,
     repositoryId,
-    sessionId: "session-current",
-    currentWorkspaceId: null,
+    sessionId: overrides?.sessionId ?? "session-current",
+    currentWorkspaceId: overrides?.currentWorkspaceId ?? null,
     now: () => NOW,
     probeGit: false,
     ...(agentStatus ? { agentStatus } : { configHome: join(stateDir, "no-agent-status") }),
@@ -126,7 +145,7 @@ describe("panel loader ODD rows", () => {
     const stem = makeWorkspace({
       name: "stem-ws",
       oddPath: "odd/tasks/some-feature.md",
-      oddContent: null,
+      oddContent: "no heading here\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n",
     });
     associateNamedSession(stem.id, "s-stem");
     const data = await load();
@@ -408,5 +427,168 @@ describe("panel loader session activity and started rows", () => {
     const data = await load();
     const row = data.workspaces.find((workspaceRow) => workspaceRow.workspaceId === workspace.id);
     expect(row).toBeUndefined();
+  });
+});
+
+describe("panel loader self-heartbeat open (S1: own heartbeat never marks a row open)", () => {
+  const primaryPathOf = () => join(stateDir, "repo");
+
+  it("own heartbeat at the primary path does not open the non-current primary row, but the session row still shows live", async () => {
+    mkdirSync(primaryPathOf(), { recursive: true });
+    const managed = makeWorkspace({ name: "current-managed" });
+    registry.sessions.upsert({ id: "session-current", repositoryId, name: "me" });
+    const cwd = realpathSync(primaryPathOf());
+    const data = await load(new Map([[cwd, statusEntry(cwd, "session-current")]]), {
+      currentWorkspaceId: managed.id,
+    });
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.isCurrent).toBe(false);
+    expect(primary?.open).toBe(false);
+    expect(primary === undefined ? undefined : workspaceGlyph(primary).role).not.toBe("warning");
+    // The current session's own live state still shows on its session row.
+    expect(primary?.sessions.find((s) => s.id === "session-current")?.open).toBe(true);
+  });
+
+  it("another session's heartbeat at the primary path opens it with the warning glyph role", async () => {
+    mkdirSync(primaryPathOf(), { recursive: true });
+    const managed = makeWorkspace({ name: "current-managed-2" });
+    const cwd = realpathSync(primaryPathOf());
+    const data = await load(new Map([[cwd, statusEntry(cwd, "other-session")]]), {
+      currentWorkspaceId: managed.id,
+    });
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.open).toBe(true);
+    expect(primary === undefined ? undefined : workspaceGlyph(primary).role).toBe("warning");
+  });
+
+  it("an entry with sessionId null at the primary path counts as another live entry", async () => {
+    mkdirSync(primaryPathOf(), { recursive: true });
+    const cwd = realpathSync(primaryPathOf());
+    const data = await load(new Map([[cwd, statusEntry(cwd, null)]]));
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.open).toBe(true);
+  });
+
+  it("managed rows ignore the own heartbeat but see another session's", async () => {
+    const target = makeWorkspace({ name: "target-ws" });
+    const other = makeWorkspace({ name: "other-current-ws" });
+    associateNamedSession(target.id, "s-target");
+    const cwd = realpathSync(target.path);
+    const own = await load(new Map([[cwd, statusEntry(cwd, "session-current")]]), {
+      currentWorkspaceId: other.id,
+    });
+    expect(own.workspaces.find((row) => row.workspaceId === target.id)?.open).toBe(false);
+    const foreign = await load(new Map([[cwd, statusEntry(cwd, "someone-else")]]), {
+      currentWorkspaceId: other.id,
+    });
+    expect(foreign.workspaces.find((row) => row.workspaceId === target.id)?.open).toBe(true);
+  });
+
+  it("the current session's live state still shows on its own managed session row", async () => {
+    const ws = makeWorkspace({ name: "own-home-ws" });
+    associateNamedSession(ws.id, "session-current");
+    const cwd = realpathSync(ws.path);
+    const data = await load(new Map([[cwd, statusEntry(cwd, "session-current")]]), {
+      currentWorkspaceId: ws.id,
+    });
+    const row = data.workspaces.find((entry) => entry.workspaceId === ws.id);
+    expect(row?.sessions.find((s) => s.id === "session-current")?.open).toBe(true);
+    expect(row?.open).toBe(false);
+  });
+});
+
+describe("panel loader phantom ODD rows (S2: unreadable registered paths are dropped)", () => {
+  const PENDING = "# Kept doc\n\n## Tasks\n\n| ID | Status |\n|---|---|\n| T1 | todo |\n";
+
+  it("closed workspace whose registered ODD is missing everywhere emits no row for that workspace", async () => {
+    const ws = makeWorkspace({
+      name: "phantom-ws",
+      oddPath: "odd/tasks/gone.md",
+      oddContent: null,
+    });
+    registry.workspaces.setClosed(ws.id, true);
+    associateNamedSession(ws.id, "s-phantom");
+    const data = await load();
+    expect(data.workspaces.filter((row) => row.workspaceId === ws.id)).toEqual([]);
+  });
+
+  it("keeps the closed row when the doc is committed on the kept branch", async () => {
+    const primary = join(stateDir, "repo");
+    mkdirSync(primary, { recursive: true });
+    await git(primary, ["init", "-q", "-b", "main"]);
+    await git(primary, ["config", "user.email", "test@example.com"]);
+    await git(primary, ["config", "user.name", "Test"]);
+    await git(primary, ["config", "commit.gpgsign", "false"]);
+    await writeFileAt(primary, "README.md", "base\n");
+    await git(primary, ["add", "-A"]);
+    await git(primary, ["commit", "-q", "-m", "base"]);
+    const ws = makeWorkspace({ name: "branch-ws", oddPath: "odd/tasks/kept.md", oddContent: null });
+    registry.workspaces.setClosed(ws.id, true);
+    associateNamedSession(ws.id, "s-branch");
+    await git(primary, ["checkout", "-q", "-b", ws.branch ?? "workspace/branch-ws"]);
+    await writeFileAt(primary, "odd/tasks/kept.md", PENDING);
+    await git(primary, ["add", "-A"]);
+    await git(primary, ["commit", "-q", "-m", "kept doc"]);
+    await git(primary, ["checkout", "-q", "main"]);
+    const data = await load();
+    const rows = data.workspaces.filter((row) => row.workspaceId === ws.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.oddPath).toBe("odd/tasks/kept.md");
+    expect(rows[0]?.odds[0]?.progress).toBe("0/1 tasks");
+  });
+
+  it("keeps the closed row when the doc exists only in the primary checkout", async () => {
+    const ws = makeWorkspace({
+      name: "primary-only-ws",
+      oddPath: "odd/tasks/primary-only.md",
+      oddContent: null,
+    });
+    registry.workspaces.setClosed(ws.id, true);
+    associateNamedSession(ws.id, "s-primary-only");
+    await writeFileAt(join(stateDir, "repo"), "odd/tasks/primary-only.md", PENDING);
+    const data = await load();
+    const rows = data.workspaces.filter((row) => row.workspaceId === ws.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.oddPath).toBe("odd/tasks/primary-only.md");
+    expect(rows[0]?.odds[0]?.progress).toBe("0/1 tasks");
+  });
+
+  it("with two registered paths, one missing and one resolvable, expands only the resolvable row", async () => {
+    const ws = makeWorkspace({
+      name: "two-path-ws",
+      oddPath: "odd/tasks/missing.md",
+      oddContent: null,
+    });
+    const real = join(ws.path, "odd/tasks/real.md");
+    mkdirSync(join(real, ".."), { recursive: true });
+    writeFileSync(real, PENDING, "utf8");
+    registry.workspaces.setOdd(ws.id, {
+      associatedOdds: [{ path: "odd/tasks/real.md", aliases: [] }],
+    });
+    registry.sessions.upsert({ id: "s-two", repositoryId, name: "chat s-two" });
+    registry.associations.append({ sessionId: "s-two", workspaceId: ws.id, cwd: ws.path });
+    registry.sessionOdds.record({
+      sessionId: "s-two",
+      workspaceId: ws.id,
+      oddPath: "odd/tasks/missing.md",
+    });
+    registry.sessionOdds.record({
+      sessionId: "s-two",
+      workspaceId: ws.id,
+      oddPath: "odd/tasks/real.md",
+    });
+    const data = await load();
+    const rows = data.workspaces.filter((row) => row.workspaceId === ws.id);
+    expect(rows.map((row) => row.oddPath)).toEqual(["odd/tasks/real.md"]);
+  });
+
+  it("closed workspace with zero registered ODD paths keeps its normal single row", async () => {
+    const ws = makeWorkspace({ name: "closed-plain-ws" });
+    registry.workspaces.setClosed(ws.id, true);
+    associateNamedSession(ws.id, "s-closed-plain");
+    const data = await load();
+    const rows = data.workspaces.filter((row) => row.workspaceId === ws.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.oddPath ?? null).toBeNull();
   });
 });

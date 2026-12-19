@@ -3,8 +3,9 @@
  *
  * Progress comes from the real Gentle Shell ODD task files through `lib/odd/`: a workspace's
  * active/primary/associated documents are parsed once per load, a retained document of an archived
- * workspace is labelled as a historical snapshot, and an unreadable or unparsable document shows
- * "unknown" instead of a fabricated count. Session rows never borrow the live shared progress for a
+ * workspace is labelled as a historical snapshot, and an unreadable document shows "unknown"
+ * instead of a fabricated count (a readable zero-task document shows `0/0 tasks` and is
+ * finished). Session rows never borrow the live shared progress for a
  * past conversation: without a recorded end-of-session snapshot they show unknown.
  */
 
@@ -160,13 +161,15 @@ export interface OddDocInfo {
   row: OddRow;
   finished: boolean;
   title: string | null;
+  /** True when a document was readable from some source (worktree, kept branch, or primary). */
+  readable: boolean;
 }
 
 /**
- * Load the facts of ONE ODD document of a workspace. `finished` is true only when this
- * document's own task table parses with every task done; an unreadable/unparsable document
- * is never finished (S1/S3). The title is the document's first `# Title`, falling back to
- * the file stem.
+ * Load the facts of ONE ODD document of a workspace. `finished` is true when this document's
+ * parsed progress has done === total, including a readable zero-task document (0/0); an
+ * unreadable document is never finished. The title is the document's first `# Title`,
+ * falling back to the file stem.
  */
 export async function loadOddDocInfo(
   workspace: WorkspaceRecord,
@@ -186,6 +189,7 @@ export async function loadOddDocInfo(
       row: { path: oddPath, progress: UNKNOWN_ODD, source: "unknown" },
       finished: false,
       title: stem === "" ? null : stem,
+      readable: false,
     };
   }
   const progress = oddTaskCounterForContent(content);
@@ -196,7 +200,7 @@ export async function loadOddDocInfo(
     finished = progressAllTasksDone(parsed.progress);
     title = parsed.title !== "" ? parsed.title : null;
   } catch {
-    // Unparsable: counter already reports unknown; finished stays false.
+    // Parse failure: finished stays false; the counter above still reflects any parsed progress.
   }
   if (title === null) {
     const stem = basename(oddPath).replace(/\.md$/i, "");
@@ -210,6 +214,7 @@ export async function loadOddDocInfo(
     },
     finished,
     title,
+    readable: true,
   };
 }
 

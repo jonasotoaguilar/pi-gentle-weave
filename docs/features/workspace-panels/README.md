@@ -87,7 +87,13 @@ flowchart TB
   under a single filter only its own. A closed worktree's detail shows an aligned `close` fact row
   whose warning-role value is `worktree path removed (enter to restores)`, and the redundant
   `finished — all ODD tasks are done` sentence is never shown (the `finished` tag and tasks counter
-  carry that state).
+  carry that state). A registered ODD path with no readable document anywhere (worktree file,
+  kept-branch `git show`, or primary checkout) is dropped as a phantom: it never emits a standalone
+  `tasks unknown` row, and a workspace whose registered paths none resolve emits no rows at all
+  (not the no-ODD fallback row); a readable zero-task document is not a phantom and still shows
+  `0/0`. A row's `open`/warning state comes only from other sessions' live entries — the current
+  session's own heartbeat never marks its own non-current rows open (an entry with no session id
+  counts as another live entry), while its live state still shows on its session row and detail.
 
 - `/workspace` keeps the panel height stable: body rows are fit to the available viewport, the scope
   header and `esc` never move, and transient feedback (errors, notices, confirmations, busy) uses one
