@@ -177,7 +177,11 @@ describe("/workspace manager wiring", () => {
   it("o on a workspace row closes the panel and reports the ODD path to open", async () => {
     const workspacePath = join(stateDir, "worktrees/odd-work");
     await mkdir(join(workspacePath, "odd/tasks"), { recursive: true });
-    await writeFile(join(workspacePath, "odd/tasks/odd-work.md"), "# Odd work\n", "utf8");
+    await writeFile(
+      join(workspacePath, "odd/tasks/odd-work.md"),
+      "# Odd work\n\n## Tasks\n- T1 [ ] S1 — pending work\n",
+      "utf8",
+    );
     const created = registry.workspaces.markCreated(
       registry.workspaces.createIntent({
         repositoryId,

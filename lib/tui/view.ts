@@ -169,7 +169,9 @@ export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: 
   if (workspace.status === "archived" || workspace.status === "missing") {
     return ROW_GLYPH[workspace.status];
   }
-  if (tags.finished) return { glyph: "✓", role };
+  // Every finished tick shares the finished tag's role, whatever the row's open/closed/current
+  // state; the selection band, not the tick colour, marks focus.
+  if (tags.finished) return { glyph: "✓", role: "customMessageLabel" };
   // Unfinished keeps the usual open/idle glyph family, painted in the `error` role; the
   // list row and the detail chip both carry the explicit `unfinished` word, never colour alone.
   if (isUnfinishedWorkspace(workspace)) {

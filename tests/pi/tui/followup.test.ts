@@ -334,6 +334,46 @@ describe("panel tags, header counts and filters", () => {
     expect(spy.seen).toContainEqual({ role: "error", text: "○" });
   });
 
+  it("paints every finished row tick in customMessageLabel, open, closed or current (S2)", () => {
+    const spy = roleTheme();
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "ws-fin-open",
+            displayName: "open-finished",
+            open: true,
+            tags: tagState(false, true),
+          }),
+          workspaceRow({
+            id: "ws-fin-current",
+            displayName: "current-finished",
+            isCurrent: true,
+            open: true,
+            tags: tagState(false, true),
+          }),
+          workspaceRow({
+            id: "ws-fin-closed",
+            displayName: "closed-finished",
+            closed: true,
+            directoryExists: false,
+            tags: tagState(true, true),
+          }),
+        ],
+      }),
+      theme: spy.theme,
+      initial: { tagFilter: "all" },
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("open-finished");
+    expect(rendered).toContain("closed-finished");
+    const tickRoles = spy.seen.filter((entry) => entry.text === "✓").map((entry) => entry.role);
+    expect(tickRoles.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(tickRoles)).toEqual(new Set(["customMessageLabel"]));
+    expect(spy.seen).not.toContainEqual({ role: "accent", text: "✓" });
+    expect(spy.seen).not.toContainEqual({ role: "warning", text: "✓" });
+  });
+
   it("search still narrows within the unfinished bucket", () => {
     const view = harness({
       data: managerData({ workspaces: [ACTIVE, CLOSED, FINISHED] }),

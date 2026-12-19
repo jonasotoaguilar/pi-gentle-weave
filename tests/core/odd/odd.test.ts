@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   canonicalOddPath,
@@ -110,14 +111,14 @@ describe("parseOddTaskFile", () => {
     expect(parsed.tasks[0]?.work).toBe("a | b");
   });
 
-  it("returns unavailable when there is no Tasks table", () => {
+  it("reports 0/0 when there is no Tasks section", () => {
     const markdown = "# Feature\n\n## Specs\n\n- S1: something\n\n## Log\n\n- L1: started\n";
     const parsed = parseOddTaskFile(markdown, "odd/tasks/no-tasks.md");
     expect(parsed.tasks).toEqual([]);
-    expect(parsed.progress).toBe("unavailable");
+    expect(parsed.progress).toEqual({ done: 0, total: 0 });
   });
 
-  it("returns unavailable for a table missing the Status column", () => {
+  it("reports 0/0 for a table missing the Status column (no recognizable task rows)", () => {
     const markdown = [
       "## Tasks",
       "",
@@ -127,22 +128,28 @@ describe("parseOddTaskFile", () => {
     ].join("\n");
     const parsed = parseOddTaskFile(markdown, "odd/tasks/garbled-columns.md");
     expect(parsed.tasks).toEqual([]);
-    expect(parsed.progress).toBe("unavailable");
+    expect(parsed.progress).toEqual({ done: 0, total: 0 });
   });
 
-  it("returns unavailable for a header row without a separator row", () => {
+  it("reports 0/0 for a header row without a separator row", () => {
     const markdown = ["## Tasks", "", "| ID | Status |", "| T1 | done |"].join("\n");
     const parsed = parseOddTaskFile(markdown, "odd/tasks/garbled-no-separator.md");
     expect(parsed.tasks).toEqual([]);
-    expect(parsed.progress).toBe("unavailable");
+    expect(parsed.progress).toEqual({ done: 0, total: 0 });
   });
 
-  it("returns unavailable for entirely unrelated markdown", () => {
+  it("reports 0/0 for entirely unrelated markdown", () => {
     const parsed = parseOddTaskFile("# Notes\n\nSome prose, no structure.\n", "odd/tasks/x.md");
     expect(parsed.title).toBe("Notes");
     expect(parsed.specs).toEqual([]);
     expect(parsed.tasks).toEqual([]);
-    expect(parsed.progress).toBe("unavailable");
+    expect(parsed.progress).toEqual({ done: 0, total: 0 });
+  });
+
+  it("reports 0/0 for an empty Tasks section", () => {
+    const parsed = parseOddTaskFile("# F\n\n## Tasks\n\n", "odd/tasks/empty-section.md");
+    expect(parsed.tasks).toEqual([]);
+    expect(parsed.progress).toEqual({ done: 0, total: 0 });
   });
 
   it("reports zero tasks without fabricating counts for a valid empty table", () => {
@@ -225,10 +232,26 @@ describe("shared ODD task counter", () => {
     expect(oddTaskCounterForContent(emptyTable)).toBe("0/0");
   });
 
-  it("formats an unavailable progress as unknown, never a fabricated count", () => {
+  it("formats a synthetic unavailable progress as unknown, but readable zero-task content as 0/0", () => {
     expect(formatOddTaskCounter("unavailable")).toBe("unknown");
-    expect(oddTaskCounterForContent(garbled)).toBe("unknown");
-    expect(oddTaskCounterForContent("# Notes\n\nNo Tasks section.\n")).toBe("unknown");
+    expect(oddTaskCounterForContent(garbled)).toBe("0/0");
+    expect(oddTaskCounterForContent("# Notes\n\nNo Tasks section.\n")).toBe("0/0");
+  });
+});
+
+describe("canonical stack-verifier-fixes document (S3)", () => {
+  it("parses tasks done===total with specs and log counts > 0 (no unknown)", () => {
+    const markdown = readFileSync(
+      new URL("../../../odd/tasks/stack-verifier-fixes.md", import.meta.url),
+      "utf8",
+    );
+    const parsed = parseOddDocument(markdown);
+    expect(parsed.progress).not.toBe("unavailable");
+    expect(parsed.specs.length).toBeGreaterThan(0);
+    expect(parsed.logs.length).toBeGreaterThan(0);
+    expect(parsed.tasks.length).toBeGreaterThan(0);
+    expect(parsed.progress).toEqual({ done: parsed.tasks.length, total: parsed.tasks.length });
+    expect(oddTaskCounterForContent(markdown)).not.toBe("unknown");
   });
 });
 

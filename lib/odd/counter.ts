@@ -1,8 +1,9 @@
 /**
  * The ONE ODD task-counter string shared by every panel.
  *
- * `done/total` when the Tasks structure parses (a valid empty table is
- * `0/0`), and `unknown` when progress is unavailable — never a fabricated
+ * `done/total` for a readable document, including `0/0` when it has no
+ * recognizable tasks, and `unknown` only for a synthetic unavailable
+ * progress (unreadable files never reach the parser) — never a fabricated
  * count. Callers go through the content helper so no panel re-implements
  * the parse-to-counter mapping.
  */

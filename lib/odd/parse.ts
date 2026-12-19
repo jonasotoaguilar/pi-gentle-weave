@@ -9,7 +9,10 @@
  * recognizing `done`/`✅`/`[x]` as a fallback.
  *
  * `## Specs` and `## Log` bullets tolerate markdown emphasis and `:`, `-`, `—` separators.
- * Anything that cannot be read returns `progress: "unavailable"`: counts are never fabricated.
+ * A readable document with no recognizable tasks (no `## Tasks` section, an empty Tasks
+ * section, or no recognizable task rows) reports `{ done: 0, total: 0 }` — zero tasks, which
+ * is finished — instead of `"unavailable"`. `"unavailable"` remains only for synthetic
+ * callers that fabricate no document at all; unreadable files never reach this parser.
  */
 
 import { canonicalOddPath } from "./paths.ts";
@@ -286,7 +289,8 @@ function parseTasks(lines: string[]): { tasks: OddTask[]; progress: OddProgressR
   }
   const bullets = parseTaskBullets(lines);
   if (bullets !== null) return bullets;
-  return { tasks: [], progress: "unavailable" };
+  // Readable document, no recognizable task rows: zero tasks (0/0), finished — not unknown.
+  return { tasks: [], progress: { done: 0, total: 0 } };
 }
 
 function parseTaskTable(lines: string[]): { tasks: OddTask[]; progress: OddProgressResult } | null {
