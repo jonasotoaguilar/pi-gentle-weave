@@ -304,8 +304,11 @@ only `{ name, path, enabled }` without hiding the owning entry's availability or
 `enabled: false` filters the skill out of `event.systemPromptOptions.skills` (gone
 from the agent context, still loaded in Pi) and turns its hooks off; `hooks.enabled: false` keeps
 the skill visible and turns only its hooks off; `available: false` disables its hooks
-automatically. `pretool` refuses the matching call once with the reminder as the reason,
-`posttool` steers a reminder after the tool and `prompt` matches the user's prompt; matching
+automatically. `pretool` refuses the matching call once with the reminder as the reason
+(the tool's own block error), `posttool` steers a reminder after the tool and `prompt` matches the
+user's prompt; prompt and posttool activations also send a visible TUI block titled
+`Skill hook · <trigger> · <skill>` (whether a hook ever fires depends on the skill's configured
+`prompt`/`posttool` rules — skills that only ship `pretool` rules never produce one); matching
 settles a skill once per session and a successful `read` of its `SKILL.md` or `/skill:<name>`
 settles it earlier. A toggle disables its skill for the next turn and prunes its trigger state so a
 later re-enable re-indexes it. Delegated child sessions skip both the registry and the triggers.

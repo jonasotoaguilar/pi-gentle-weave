@@ -155,14 +155,31 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
-  /** Steer a settled-skill reminder into the run; a host rejection never breaks the handler. */
-  function sendSkillHookReminders(reminders: Parameters<typeof reminderText>[0]): void {
+  /**
+   * Steer a settled-skill reminder into the run and show it apart in the TUI: prompt and posttool
+   * hooks get a visible activation line naming the hook kind and skill(s) (pretool stays a tool
+   * block reason). A host rejection never breaks the handler.
+   */
+  function sendSkillHookReminders(
+    reminders: Parameters<typeof reminderText>[0],
+    trigger: "prompt" | "posttool",
+  ): void {
     if (reminders.length === 0) return;
     try {
       const text = reminderText(reminders);
       if (text === "") return;
+      const names = reminders
+        .map((entry) =>
+          typeof entry?.name === "string" && entry.name !== "" ? `\`${entry.name}\`` : "",
+        )
+        .filter((name) => name !== "")
+        .join(", ");
+      const header =
+        names === ""
+          ? `Skill hook \u00b7 ${trigger}`
+          : `Skill hook \u00b7 ${trigger} \u00b7 ${names}`;
       host.sendMessage(
-        { customType: "pi-workspaces.skill-hook", content: text, display: true },
+        { customType: "pi-workspaces.skill-hook", content: `${header}\n${text}`, display: true },
         { deliverAs: "steer" },
       );
     } catch {
@@ -450,7 +467,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           }
         }
         if (event.messageType === "user" && typeof event.prompt === "string") {
-          sendSkillHookReminders(notePrompt(triggerSession, event.prompt));
+          sendSkillHookReminders(notePrompt(triggerSession, event.prompt), "prompt");
         }
       }
     } catch {
@@ -649,7 +666,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         if (event.toolName === "bash") {
           const command = inputString(event.input, "command");
           if (command !== undefined) {
-            sendSkillHookReminders(noteBashCommand(triggerSession, command));
+            sendSkillHookReminders(noteBashCommand(triggerSession, command), "posttool");
           }
         } else if (
           event.toolName === "read" ||
@@ -660,6 +677,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           if (toolPath !== undefined) {
             sendSkillHookReminders(
               noteToolResult(triggerSession, event.toolName, toolPath, ctx.cwd),
+              "posttool",
             );
           }
         }

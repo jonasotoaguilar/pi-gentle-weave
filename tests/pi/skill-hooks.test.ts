@@ -199,7 +199,9 @@ describe("skill registry wiring", () => {
     });
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
-    expect(messages[0]?.content).toBe(`Read and follow the skill \`alpha\`: \`${alpha.filePath}\``);
+    expect(messages[0]?.content).toBe(
+      `Skill hook · prompt · \`alpha\`\nRead and follow the skill \`alpha\`: \`${alpha.filePath}\``,
+    );
     expect(messages[0]?.display).toBe(true);
     expect(deliverAs(messages[0] as FakePi["sentMessages"][number])).toBe("steer");
 
@@ -262,7 +264,7 @@ describe("skill registry wiring", () => {
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toBe(
-      `Read and follow the skill \`manual-skill\`: \`${manual.filePath}\``,
+      `Skill hook · prompt · \`manual-skill\`\nRead and follow the skill \`manual-skill\`: \`${manual.filePath}\``,
     );
     const offCall = await pi.fire(
       "tool_call",
@@ -303,7 +305,7 @@ describe("skill registry wiring", () => {
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toBe(
-      `Read and follow the skill \`keeper\`: \`${keeper.filePath}\``,
+      `Skill hook · prompt · \`keeper\`\nRead and follow the skill \`keeper\`: \`${keeper.filePath}\``,
     );
     const goneCall = await pi.fire(
       "tool_call",
@@ -400,7 +402,7 @@ describe("skill registry wiring", () => {
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toBe(
-      `Read and follow the skill \`proj-on\`: \`${skill.filePath}\``,
+      `Skill hook · prompt · \`proj-on\`\nRead and follow the skill \`proj-on\`: \`${skill.filePath}\``,
     );
     const call = await pi.fire(
       "tool_call",
@@ -446,7 +448,7 @@ describe("skill registry wiring", () => {
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toBe(
-      `Read and follow the skill \`flip-skill\`: \`${skill.filePath}\``,
+      `Skill hook · prompt · \`flip-skill\`\nRead and follow the skill \`flip-skill\`: \`${skill.filePath}\``,
     );
   });
 
@@ -682,7 +684,7 @@ describe("skill registry wiring", () => {
     expect(postResult).toBeUndefined();
     expect(skillHookMessages(pi)).toHaveLength(1);
     expect(skillHookMessages(pi)[0]?.content).toBe(
-      `Read and follow the skill \`post\`: \`${post.filePath}\``,
+      `Skill hook · posttool · \`post\`\nRead and follow the skill \`post\`: \`${post.filePath}\``,
     );
 
     await pi.fire(
