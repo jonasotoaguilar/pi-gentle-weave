@@ -338,7 +338,8 @@ describe("panel loader live markers", () => {
         second.path,
         {
           state: "working" as const,
-          pid: process.pid,
+          // Another live Pi is another process: this one is the panel's own process.
+          pid: process.ppid,
           cwd: second.path,
           taskTitle: null,
           sessionId: "s-other",

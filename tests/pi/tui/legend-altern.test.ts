@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ManagerViewState } from "../../../lib/tui/types.ts";
 import { actionLegend } from "../../../lib/tui/view.ts";
-import { sessionRow, workspaceRow } from "./helpers.ts";
+import { harness, managerData, sessionRow, workspaceRow } from "./helpers.ts";
 
 const view = (overrides: Partial<ManagerViewState> = {}): ManagerViewState => ({
   pane: "workspaces",
@@ -89,5 +89,48 @@ describe("workspace manager legend: plain altern, always first (S1, S2)", () => 
     );
     expectAlternFirst(lines);
     expect(lines.join(" · ")).toContain("enter inspect");
+  });
+});
+
+describe("workspace manager legend: fixed two-row format (S2, panel never changes height)", () => {
+  const mine = workspaceRow({
+    id: "ws-mine",
+    displayName: "mine",
+    repositoryId: "repo-1",
+    isCurrent: true,
+    sessions: [sessionRow({ id: "s-mine", name: "Mine" })],
+    sessionCount: 1,
+  });
+  const theirs = workspaceRow({
+    id: "ws-theirs",
+    displayName: "primary checkout",
+    repositoryId: "repo-2",
+    isPrimaryCheckout: true,
+    sessions: [sessionRow({ id: "s-theirs", name: "Theirs" })],
+    sessionCount: 1,
+  });
+  const general = "f status · a all projects · / search · c cleanup";
+
+  it("always renders row 1 as altern plus the focused row's actions and row 2 as the general keys", () => {
+    const ownProject = actionLegend(view(), { kind: "managed", workspace: mine }, 0, "repo-1");
+    expect(ownProject).toEqual(["⇄ altern · enter files", general]);
+
+    const otherProject = actionLegend(view(), { kind: "managed", workspace: theirs }, 0, "repo-1");
+    expect(otherProject).toEqual(["⇄ altern", general]);
+
+    const nothingFocused = actionLegend(view(), null, 0, "repo-1");
+    expect(nothingFocused).toEqual(["⇄ altern", general]);
+  });
+
+  it("keeps the panel height and the general legend row fixed while moving between this project's row and another project's", () => {
+    const data = managerData({ workspaces: [mine, theirs] });
+    const home = harness({ data, initial: { workspaceIndex: 0 } }).component.render(160);
+    const away = harness({ data, initial: { workspaceIndex: 1 } }).component.render(160);
+    expect(away).toHaveLength(home.length);
+    expect(home.at(-3)).toContain("[⇄] altern · [enter] files");
+    expect(home.at(-2)).toContain("[f] status · [a] all projects · [/] search · [c] cleanup");
+    expect(away.at(-3)?.trim().startsWith("│ [⇄] altern")).toBe(true);
+    expect(away.at(-3)).not.toContain("enter files");
+    expect(away.at(-2)).toContain("[f] status · [a] all projects · [/] search · [c] cleanup");
   });
 });

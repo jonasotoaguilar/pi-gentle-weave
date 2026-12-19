@@ -449,6 +449,31 @@ describe("panel loader self-heartbeat open (S1: own heartbeat never marks a row 
     expect(primary?.sessions.find((s) => s.id === "session-current")?.open).toBe(true);
   });
 
+  it("own-process heartbeat carrying a previous session id neither opens the workspace nor hides the current row's live state", async () => {
+    mkdirSync(primaryPathOf(), { recursive: true });
+    registry.sessions.upsert({ id: "session-current", repositoryId, name: "me" });
+    const cwd = realpathSync(primaryPathOf());
+    const stale = { ...statusEntry(cwd, "session-previous"), pid: process.pid };
+    const data = await load(new Map([[cwd, stale]]));
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.open).toBe(false);
+    expect(primary === undefined ? undefined : workspaceGlyph(primary).role).not.toBe("warning");
+    expect(primary?.sessions.find((s) => s.id === "session-current")?.open).toBe(true);
+    expect(primary?.sessions.find((s) => s.id === "session-previous")).toBeUndefined();
+  });
+
+  it("own-process heartbeat with a previous session id on the current managed workspace keeps its row live and unmarked", async () => {
+    const ws = makeWorkspace({ name: "own-home-stale" });
+    associateNamedSession(ws.id, "session-current");
+    const cwd = realpathSync(ws.path);
+    const stale = { ...statusEntry(cwd, "session-previous"), pid: process.pid };
+    const data = await load(new Map([[cwd, stale]]), { currentWorkspaceId: ws.id });
+    const row = data.workspaces.find((entry) => entry.workspaceId === ws.id);
+    expect(row?.open).toBe(false);
+    expect(row === undefined ? undefined : workspaceGlyph(row).role).not.toBe("warning");
+    expect(row?.sessions.find((s) => s.id === "session-current")?.open).toBe(true);
+  });
+
   it("another session's heartbeat at the primary path opens it with the warning glyph role", async () => {
     mkdirSync(primaryPathOf(), { recursive: true });
     const managed = makeWorkspace({ name: "current-managed-2" });
