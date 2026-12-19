@@ -1,12 +1,23 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
-import { git } from "../core/git/helpers.ts";
+import { bashWriteTargets } from "../../lib/bash-writes.ts";
+import { resolveRepository } from "../../lib/git/index.ts";
+import { createOrReuseOddWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
+import { routeOddWrite } from "../../lib/odd-route.ts";
+import type { RuntimeState } from "../../lib/runtime.ts";
+import type { WorkspaceRecord } from "../../lib/types.ts";
+import { commitAll, git, writeFileAt } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
-import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
+import {
+  createFakeContext,
+  createFakePi,
+  createStubAdapter,
+  type FakePi,
+  runtimeState,
+} from "./fake.ts";
 
 let fixture: LifecycleFixture;
 let installed: InstalledExtension | null = null;
@@ -145,5 +156,169 @@ describe("extension ODD write interception (I3)", () => {
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("primary checkout");
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
+  });
+});
+
+async function routeRepository() {
+  const info = await resolveRepository(fixture.repo);
+  const record = fixture.registry.repositories.upsert({
+    commonDir: info.commonDir,
+    primaryPath: info.primaryPath,
+  });
+  return {
+    id: record.id,
+    commonDir: record.commonDir,
+    topLevel: info.topLevel,
+    primaryPath: record.primaryPath,
+  };
+}
+
+async function sharedRouteFixture() {
+  await writeFileAt(fixture.repo, ".gitignore", "odd/\n");
+  await writeFileAt(fixture.repo, "README.md", "hi\n");
+  await commitAll(fixture.repo, "ignore odd");
+  await writeFileAt(fixture.repo, "odd/tasks/shared.md", "# Shared\n");
+  const owner = await createOrReuseOddWorkspace(
+    fixture.context({ oddPath: "odd/tasks/shared.md" }),
+  );
+  const second = await createRootWorkspace(fixture.context({ name: "Second Work" }));
+  return { owner: owner.workspace, second };
+}
+
+async function primaryRouteState(): Promise<RuntimeState> {
+  return runtimeState({
+    adapter: createStubAdapter(),
+    binding: { kind: "primary", primaryPath: fixture.repo },
+    registry: fixture.registry,
+    repository: await routeRepository(),
+    config: fixture.config,
+    stateDir: fixture.stateDir,
+    sessionId: "session-1",
+  });
+}
+
+async function managedRouteState(workspace: WorkspaceRecord): Promise<RuntimeState> {
+  return runtimeState({
+    adapter: createStubAdapter(),
+    binding: {
+      kind: "managed",
+      workspace: fixture.registry.workspaces.get(workspace.id) ?? workspace,
+    },
+    registry: fixture.registry,
+    repository: await routeRepository(),
+    config: fixture.config,
+    stateDir: fixture.stateDir,
+    sessionId: "session-1",
+    leases: new Map([[workspace.id, 1]]),
+  });
+}
+
+describe("shared odd (T2): routing through the odd/tasks symlink", () => {
+  it("from primary, a new ODD addressed through a second worktree symlink enters that worktree instead of creating one", async () => {
+    const { second } = await sharedRouteFixture();
+    const state = await primaryRouteState();
+    const target = join(second.path, "odd/tasks/brand-new.md");
+    const input: Record<string, unknown> = { path: target, content: "# New\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "shared-new",
+      cwd: fixture.repo,
+      host: createFakePi(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "kind" in result ? result.kind : undefined).toBe("enter");
+    expect(result && "workspaceId" in result ? result.workspaceId : undefined).toBe(second.id);
+    expect(input.path).toBe(target);
+    expect(fixture.registry.workspaces.list()).toHaveLength(2);
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      second.id,
+    );
+    await writeFile(target, "# New\n");
+    expect(await readFile(join(fixture.repo, "odd/tasks/brand-new.md"), "utf8")).toBe("# New\n");
+  });
+
+  it("from primary, an owned ODD addressed through a second worktree symlink is not rewritten to the owner", async () => {
+    const { second } = await sharedRouteFixture();
+    const state = await primaryRouteState();
+    const target = join(second.path, "odd/tasks/shared.md");
+    const input: Record<string, unknown> = { path: target, content: "# Edited\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "edit",
+      toolInput: input,
+      toolCallId: "shared-owned",
+      cwd: fixture.repo,
+      host: createFakePi(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "kind" in result ? result.kind : undefined).toBe("enter");
+    expect(result && "workspaceId" in result ? result.workspaceId : undefined).toBe(second.id);
+    expect(input.path).toBe(target);
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      second.id,
+    );
+  });
+
+  it("from a second worktree session, a write through the owner's symlink path associates with the owner", async () => {
+    const { owner, second } = await sharedRouteFixture();
+    const state = await managedRouteState(second);
+    const target = join(owner.path, "odd/tasks/shared.md");
+    const input: Record<string, unknown> = { path: target, content: "# Edited\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "shared-associate",
+      cwd: second.path,
+      host: createFakePi(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "kind" in result ? result.kind : undefined).toBe("associate");
+    expect(result && "workspaceId" in result ? result.workspaceId : undefined).toBe(owner.id);
+    expect(input.path).toBe(target);
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      owner.id,
+    );
+  });
+
+  it("from the owning worktree, a relative shared ODD write stays untouched and is recorded there", async () => {
+    const { owner } = await sharedRouteFixture();
+    const state = await managedRouteState(owner);
+    const input: Record<string, unknown> = { path: "odd/tasks/shared.md", content: "# Edited\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "shared-home",
+      cwd: owner.path,
+      host: createFakePi(),
+    });
+
+    expect(result).toBeUndefined();
+    expect(input.path).toBe("odd/tasks/shared.md");
+    expect(fixture.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      owner.id,
+    );
+    expect(fixture.registry.workspaces.list()).toHaveLength(2);
+  });
+
+  it("bash write targets through a shared symlink stay logically inside that worktree", async () => {
+    const { second } = await sharedRouteFixture();
+    const root = await realpath(second.path);
+    expect(bashWriteTargets("echo x > odd/tasks/bash-new.md", second.path)).toEqual([
+      join(root, "odd/tasks/bash-new.md"),
+    ]);
+    expect(
+      bashWriteTargets(`printf x > ${join(second.path, "odd/tasks/abs-new.md")}`, fixture.repo),
+    ).toEqual([join(root, "odd/tasks/abs-new.md")]);
   });
 });

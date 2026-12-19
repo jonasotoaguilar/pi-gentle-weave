@@ -37,6 +37,10 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
 
   beforeEach(async () => {
     fixture = await setupLifecycle();
+    // This suite pins per-worktree ODD completion tags: track odd/ so each worktree keeps its
+    // own real odd/ instead of sharing the primary via the unversioned-odd symlink.
+    await writeFileAt(fixture.repo, "odd/tasks/.keep", "");
+    await commitAll(fixture.repo, "version odd tasks");
   });
 
   afterEach(async () => {

@@ -90,6 +90,33 @@ function canonicalizeAbsolute(absolute: string): string {
   }
 }
 
+/** A checkout root as stored (`raw`) and as canonicalized (`canonical`), for logical matching. */
+interface LogicalRoot {
+  raw: string;
+  canonical: string;
+}
+
+/**
+ * The logical (pre-realpath) form of `absolute` when it lies inside `root/odd`, or null.
+ * In shared mode `<ws>/odd/tasks` is a symlink to the primary checkout, so realpathing a
+ * write through it would misattribute the write to the primary (or to the ODD's owner)
+ * instead of the worktree it was addressed through. Matching the workspace `odd` prefix
+ * first keeps the write logically inside that worktree; every other path keeps the
+ * existing realpath behaviour.
+ */
+function logicalOddAbsolute(absolute: string, root: LogicalRoot): string | null {
+  for (const base of [root.raw, root.canonical]) {
+    if (absolute === base) return root.canonical;
+    if (!absolute.startsWith(`${base}${sep}`)) continue;
+    const rel = absolute.slice(base.length + 1);
+    if (rel === "odd" || rel.startsWith(`odd${sep}`)) {
+      return join(root.canonical, ...rel.split(sep));
+    }
+    return null;
+  }
+  return null;
+}
+
 /** Repository-style relative path of `target` under `root`, or null when it is not inside. */
 function relativeInside(root: string, target: string): string | null {
   const rel = relative(root, target);
@@ -113,11 +140,29 @@ interface LocatedPath {
 }
 
 function locatePath(state: RuntimeState, cwd: string, rawPath: string): LocatedPath {
-  const absolute = canonicalizeAbsolute(resolve(cwd, rawPath));
-  const primary = canonicalizeAbsolute(state.repository?.primaryPath ?? cwd);
+  const lexical = resolve(cwd, rawPath);
+  const primaryRaw = resolve(state.repository?.primaryPath ?? cwd);
+  const primary = canonicalizeAbsolute(primaryRaw);
   const workspaces = (state.registry?.workspaces.list(
     state.repository === null ? {} : { repositoryId: state.repository.id },
   ) ?? []) as WorkspaceRecord[];
+  // A shared `odd/tasks` symlink must not pull the write into the primary checkout:
+  // match the logical workspace/primary `odd` prefix before any realpath resolution.
+  const logicalRoots: LogicalRoot[] = [
+    { raw: primaryRaw, canonical: primary },
+    ...workspaces.map((workspace) => ({
+      raw: resolve(workspace.path),
+      canonical: canonicalizeAbsolute(workspace.path),
+    })),
+  ];
+  let logical: string | null = null;
+  for (const root of logicalRoots) {
+    const candidate = logicalOddAbsolute(lexical, root);
+    if (candidate !== null && (logical === null || candidate.length > logical.length)) {
+      logical = candidate;
+    }
+  }
+  const absolute = logical ?? canonicalizeAbsolute(lexical);
 
   let containing: WorkspaceRecord | null = null;
   let containingRoot = "";

@@ -17,6 +17,7 @@ import { isAbsolute, resolve } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
 import type { StatusFacts } from "../git/index.ts";
 import { type GitOps, gitOps, WorkspaceNotFoundError } from "../lifecycle/index.ts";
+import { ensureSharedOdd } from "../lifecycle/odd-shared.ts";
 import { createDebugLog } from "../observability/index.ts";
 import {
   acquireParentLock,
@@ -278,6 +279,14 @@ async function restoreLocked(
     if ((await git.readIdentityMarker(adminDir)) !== workspace.id) {
       await git.writeIdentityMarker(adminDir, workspace.id);
     }
+    // Materialized (or reused) without going through creation: re-assert the shared
+    // `odd/tasks` layout from the recorded recovery revision, exactly as creation does.
+    await ensureSharedOdd({
+      primaryPath: repository.primaryPath,
+      workspacePath: workspace.path,
+      baseRevision: source.commit,
+      runGit: git.runGit,
+    });
     const restored = input.registry.workspaces.markCreated(workspace.id, {
       gitAdminDir: adminDir,
       branch: source.branch,

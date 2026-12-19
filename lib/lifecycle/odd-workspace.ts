@@ -17,6 +17,7 @@ import {
   resolveRecordRepository,
 } from "./env.ts";
 import { DestinationExistsError, LifecycleError } from "./errors.ts";
+import { ensureSharedOdd } from "./odd-shared.ts";
 import type { LifecycleContext } from "./types.ts";
 
 /** Inputs of `createOrReuseOddWorkspace`: the lifecycle environment plus the ODD identity. */
@@ -228,6 +229,14 @@ async function createOrReuseLocked(
       dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
+    // Unversioned `odd/` is shared from the primary checkout (real `odd/` dir plus an
+    // `odd/tasks` symlink, hidden via the local exclude); versioned `odd/` is untouched.
+    await ensureSharedOdd({
+      primaryPath: repository.primaryPath,
+      workspacePath: path,
+      baseRevision,
+      runGit: env.git.runGit,
+    });
     env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch,
@@ -243,7 +252,9 @@ async function createOrReuseLocked(
     if (updated.namingSource !== "odd" || updated.displayName !== slug) {
       updated = env.registry.workspaces.rename(id, slug, "odd");
     }
-    env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir });
+    // The completion payload keeps the branch and ODD association durable: completing
+    // replaces the start payload, so branch and oddPath are recorded here as well.
+    env.registry.journal.complete(journalId, { workspaceId: id, path, adminDir, branch, oddPath });
     env.debug.log("create", {
       workspace: id,
       repository: repository.id,

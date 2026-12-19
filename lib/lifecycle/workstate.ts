@@ -1,3 +1,5 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
 import type { GitOps } from "./gitops.ts";
 
@@ -28,7 +30,23 @@ function uniqueSorted(values: string[]): string[] {
   return [...new Set(values.filter((value) => value.length > 0))].sort();
 }
 
-/** Ignored local files of a worktree (repository-relative). */
+/** Whether the worktree shares the primary checkout's ODD documents (`odd/tasks` symlink). */
+async function hasSharedOddTasks(workspacePath: string): Promise<boolean> {
+  try {
+    return (await lstat(join(workspacePath, "odd", "tasks"))).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ignored local files of a worktree (repository-relative). In shared-odd mode the
+ * shared documents are backed up by living in the primary checkout, so only the
+ * shared `odd/tasks` symlink (and anything reported through it) is filtered out;
+ * worktree-only ignored files under `odd/` (e.g. `odd/local-notes.txt`) remain
+ * reportable exactly as before. In every other layout an ignored `odd/` file
+ * remains reportable exactly as before.
+ */
 export async function listIgnoredPaths(git: GitOps, workspacePath: string): Promise<string[]> {
   const result = await git.runGit(workspacePath, [
     "ls-files",
@@ -37,7 +55,12 @@ export async function listIgnoredPaths(git: GitOps, workspacePath: string): Prom
     "--ignored",
     "--exclude-standard",
   ]);
-  return uniqueSorted(splitNul(result.stdout));
+  const paths = uniqueSorted(splitNul(result.stdout));
+  if (!(await hasSharedOddTasks(workspacePath))) return paths;
+  return paths.filter(
+    (path) =>
+      path !== "odd" && path !== "odd/" && path !== "odd/tasks" && !path.startsWith("odd/tasks/"),
+  );
 }
 
 async function modifiedPaths(git: GitOps, workspacePath: string): Promise<string[]> {

@@ -17,6 +17,7 @@ import {
   workspaceScope,
 } from "./env.ts";
 import { LifecycleError, WorkspaceBlockedError } from "./errors.ts";
+import { ensureSharedOdd } from "./odd-shared.ts";
 import type {
   ApplyPendingMovesResult,
   PendingMoveOutcome,
@@ -293,6 +294,15 @@ async function relocateLocked(
     if (marker !== null && marker !== workspace.id) {
       throw new LifecycleError(`the relocated worktree holds another identity marker: ${marker}`);
     }
+    // The shared `odd/tasks` symlink targets the primary by absolute path, so a move
+    // keeps it valid; re-assert the layout anyway so a missing link is recreated at
+    // the new path (and a versioned layout stays untouched).
+    await ensureSharedOdd({
+      primaryPath: repository.primaryPath,
+      workspacePath: target,
+      baseRevision: workspace.baseRevision ?? undefined,
+      runGit: env.git.runGit,
+    });
     env.registry.workspaces.updatePath(workspace.id, target, {
       branch: toBranch ?? workspace.branch,
     });
