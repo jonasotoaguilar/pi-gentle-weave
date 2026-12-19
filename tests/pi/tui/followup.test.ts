@@ -80,6 +80,7 @@ describe("panel tags, header counts and filters", () => {
     });
     const rendered = view.render(70);
     expect(rendered).toContain("✓ finished");
+    expect(rendered).not.toContain("all ODD tasks are done");
     expect(rendered).not.toContain("× close");
     expect(rendered).not.toContain("● active");
     expect(rendered).not.toContain("● in progress");
@@ -125,7 +126,7 @@ describe("panel tags, header counts and filters", () => {
     expect(view.render()).toMatch(/odd\/tasks\/old\.md \(snapshot\)/);
   });
 
-  it("shows in progress and finished counts for the active scope and widens them with A", async () => {
+  it("shows in progress, finished and unfinished counts for the active scope and widens them with A", async () => {
     const other = workspaceRow({
       id: "ws-other",
       displayName: "other-active",
@@ -144,32 +145,53 @@ describe("panel tags, header counts and filters", () => {
     });
     const headerOf = (text: string) =>
       text.split("\n").find((line: string) => line.includes("✦")) ?? "";
-    // Default filter is `all`: both counts show. In progress = primary, active and the
-    // closed-not-finished workspace; finished = finished and closed-finished.
+    // Default filter is `in progress`: only its own count shows in the header.
+    // Buckets in repo-1: PRIMARY + ACTIVE in progress, FINISHED + CLOSED_FINISHED
+    // finished, CLOSED (closed, not finished) unfinished.
     const currentScope = headerOf(view.render());
-    expect(view.state().tagFilter).toBe("all");
-    expect(currentScope).toContain("3 in progress");
-    expect(currentScope).toContain("2 finished");
+    expect(view.state().tagFilter).toBe("in progress");
+    expect(currentScope).toContain("2 in progress");
+    expect(currentScope).not.toContain("finished");
+    expect(currentScope).not.toContain("unfinished");
     expect(currentScope).not.toContain("close");
     expect(currentScope).not.toContain("active");
 
-    // F narrows to in progress: only its own count shows in the header.
+    // F moves to finished: only the finished count shows.
     view.input("F");
-    expect(view.state().tagFilter).toBe("in progress");
+    expect(view.state().tagFilter).toBe("finished");
     const filtered = headerOf(view.render());
-    expect(filtered).toContain("3 in progress");
-    expect(filtered).not.toContain("finished");
+    expect(filtered).toContain("2 finished");
+    expect(filtered).not.toContain("in progress");
+    expect(filtered).not.toContain("unfinished");
 
-    // A widens the scope but keeps the in-progress filter: only that count shows.
+    // F moves to unfinished: only the unfinished count shows.
+    view.input("F");
+    expect(view.state().tagFilter).toBe("unfinished");
+    const unfinishedHeader = headerOf(view.render());
+    expect(unfinishedHeader).toContain("1 unfinished");
+    expect(unfinishedHeader).not.toContain("in progress");
+    expect(unfinishedHeader).not.toMatch(/\d finished/);
+
+    // F moves to all: all three scope counts show.
+    view.input("F");
+    expect(view.state().tagFilter).toBe("all");
+    const allCounts = headerOf(view.render());
+    expect(allCounts).toContain("2 in progress");
+    expect(allCounts).toContain("2 finished");
+    expect(allCounts).toContain("1 unfinished");
+    expect(allCounts).not.toContain("close");
+
+    // A widens the scope while keeping the all filter: counts include the other project.
     view.input("a");
     await view.settle();
     const allScope = headerOf(view.render());
-    expect(allScope).toContain("4 in progress");
-    expect(allScope).not.toContain("finished");
+    expect(allScope).toContain("3 in progress");
+    expect(allScope).toContain("2 finished");
+    expect(allScope).toContain("1 unfinished");
     expect(allScope).not.toContain("close");
   });
 
-  it("defaults to all and F cycles all -> in progress -> finished -> all, clamping selection", () => {
+  it("defaults to in progress and F cycles in progress -> finished -> unfinished -> all -> in progress, clamping selection", () => {
     const view = harness({
       data: managerData({
         workspaces: [PRIMARY, ACTIVE, FINISHED, CLOSED, CLOSED_FINISHED],
@@ -177,12 +199,59 @@ describe("panel tags, header counts and filters", () => {
       initial: { workspaceIndex: 4 },
     });
     const show = () => view.render();
-    // Default filter `all`: every workspace is visible on open.
-    expect(view.state().tagFilter).toBe("all");
+    // Default filter `in progress`: only in-progress workspaces are visible on open.
+    expect(view.state().tagFilter).toBe("in progress");
     expect(show()).toContain("[f] status");
     expect(show()).toContain("active-work");
     expect(show()).toContain("primary checkout");
+    expect(show()).not.toContain("closed-work");
+    expect(show()).not.toContain("finished-work");
+    expect(show()).not.toContain("closed-done");
+
+    view.input("F");
+    expect(view.state().tagFilter).toBe("finished");
+    expect(view.state().workspaceIndex).toBeLessThan(2);
+    expect(show()).toContain("[f] status");
     expect(show()).toContain("finished-work");
+    expect(show()).toContain("closed-done");
+    expect(show()).not.toContain("active-work");
+    expect(show()).not.toContain("closed-work");
+    const finishedHeader =
+      show()
+        .split("\n")
+        .find((line) => line.includes("✦")) ?? "";
+    expect(finishedHeader).toContain("finished");
+    expect(finishedHeader).not.toContain("in progress");
+    expect(finishedHeader).not.toContain("unfinished");
+    expect(finishedHeader).not.toContain("close");
+
+    view.input("F");
+    expect(view.state().tagFilter).toBe("unfinished");
+    expect(view.state().workspaceIndex).toBeLessThan(1);
+    expect(show()).toContain("closed-work");
+    expect(show()).not.toContain("active-work");
+    expect(show()).not.toContain("finished-work");
+    expect(show()).not.toContain("closed-done");
+    expect(show()).not.toContain("primary checkout");
+    const unfinishedOnlyHeader =
+      show()
+        .split("\n")
+        .find((line) => line.includes("✦")) ?? "";
+    expect(unfinishedOnlyHeader).toContain("1 unfinished");
+    expect(unfinishedOnlyHeader).not.toContain("in progress");
+    expect(unfinishedOnlyHeader).not.toMatch(/\d finished/);
+
+    view.input("F");
+    expect(view.state().tagFilter).toBe("all");
+    expect(show()).toContain("[f] status");
+    const allHeader =
+      show()
+        .split("\n")
+        .find((line) => line.includes("✦")) ?? "";
+    expect(allHeader).toContain("in progress");
+    expect(allHeader).toContain("finished");
+    expect(allHeader).toContain("unfinished");
+    expect(allHeader).not.toContain("close");
     expect(show()).toContain("closed-work");
     expect(show()).toContain("closed-done");
     const allRows = show();
@@ -198,79 +267,157 @@ describe("panel tags, header counts and filters", () => {
 
     view.input("F");
     expect(view.state().tagFilter).toBe("in progress");
-    expect(view.state().workspaceIndex).toBeLessThan(3);
-    expect(show()).toContain("[f] status");
     expect(show()).toContain("active-work");
-    expect(show()).toContain("primary checkout");
-    expect(show()).toContain("closed-work");
     expect(show()).not.toContain("finished-work");
-    expect(show()).not.toContain("closed-done");
-
-    view.input("F");
-    expect(view.state().tagFilter).toBe("finished");
-    expect(show()).toContain("[f] status");
-    expect(show()).toContain("finished-work");
-    expect(show()).toContain("closed-done");
-    expect(show()).not.toContain("active-work");
     expect(show()).not.toContain("closed-work");
-    const finishedHeader =
-      show()
-        .split("\n")
-        .find((line) => line.includes("✦")) ?? "";
-    expect(finishedHeader).toContain("finished");
-    expect(finishedHeader).not.toContain("in progress");
-    expect(finishedHeader).not.toContain("close");
+  });
 
-    view.input("F");
-    expect(view.state().tagFilter).toBe("all");
-    expect(show()).toContain("[f] status");
-    const allHeader =
-      show()
-        .split("\n")
-        .find((line) => line.includes("✦")) ?? "";
-    expect(allHeader).toContain("in progress");
-    expect(allHeader).toContain("finished");
-    expect(allHeader).not.toContain("close");
-    expect(show()).toContain("closed-work");
-    expect(show()).toContain("closed-done");
+  it("shows an unfinished empty state and header count when no closed-unfinished rows exist", () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE, FINISHED] }),
+      initial: { tagFilter: "unfinished" },
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("no unfinished workspaces");
+    expect(rendered).toContain("0 unfinished");
+    expect(rendered).not.toContain("active-work");
+  });
+
+  it("tags an open not-finished workspace and the primary checkout as in progress", () => {
+    const openUnfinished = harness({ data: managerData({ workspaces: [ACTIVE] }) });
+    expect(openUnfinished.render()).toContain("● in progress");
+    expect(openUnfinished.render()).not.toContain("unfinished");
+
+    const primary = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            id: "primary:repo-1",
+            displayName: "primary checkout",
+            isPrimaryCheckout: true,
+            provenance: "primary",
+            closed: true,
+            tags: tagState(true, false),
+          }),
+        ],
+      }),
+    });
+    const rendered = primary.render();
+    expect(rendered).toContain("⌂ primary checkout");
+    expect(rendered).toContain("● in progress");
+    expect(rendered).not.toContain("unfinished");
+  });
+
+  it("search still narrows within the unfinished bucket", () => {
+    const view = harness({
+      data: managerData({ workspaces: [ACTIVE, CLOSED, FINISHED] }),
+      initial: { tagFilter: "all" },
+    });
+    view.input("/");
+    for (const character of "closed-work") view.input(character);
+    view.input(KEY.enter);
+    const rendered = view.render();
+    expect(rendered).toContain("closed-work");
+    expect(rendered).not.toContain("active-work");
+    expect(rendered).not.toContain("finished-work");
+    expect(rendered).toContain("unfinished");
   });
 });
 
 describe("panel closed details, close/restore and ODD shortcut", () => {
-  it("shows finished tag and the exact warning close line below path on a finished closed row", () => {
+  it("shows finished tag and the aligned close fact row below path on a finished closed row", () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED_FINISHED] }),
+      initial: { tagFilter: "all" },
     });
     const rendered = view.render();
     expect(rendered).toContain("✓ finished");
+    // The finished tag suffices: no redundant sentence line under the title.
+    expect(rendered).not.toContain("✓ finished — all ODD tasks are done");
+    expect(rendered).not.toContain("all ODD tasks are done");
     expect(rendered).not.toContain("× close");
     expect(rendered).not.toContain("● in progress");
+    expect(rendered).not.toContain("○ unfinished");
     expect(rendered).not.toContain(
       "× close — worktree path removed; enter restores it from its kept branch",
     );
     expect(rendered).not.toContain("enter restores it from its kept branch");
-    expect(rendered).toMatch(/path[^\n]*\n[^\n]*close worktree path removed \(enter to restores\)/);
+    // Aligned fact row like branch/activity/path: `close` label, then the warning value.
+    expect(rendered).toMatch(
+      /path[^\n]*\n[^\n]*close\s+worktree path removed \(enter to restores\)/,
+    );
+    expect(rendered).toMatch(/close {5}worktree path removed \(enter to restores\)/);
     expect(rendered).toContain("[enter] restore");
     expect(rendered).toContain("[x] close");
   });
 
-  it("carries the in progress tag and exact warning close line, with no close tag, on a closed-not-finished row", () => {
+  it("carries the unfinished tag in the error role and aligned close fact row, with no close tag, on a closed-not-finished row", () => {
+    const spy = roleTheme();
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),
+      theme: spy.theme,
+      initial: { tagFilter: "unfinished" },
     });
     const rendered = view.render();
-    expect(rendered).toContain("● in progress");
+    expect(rendered).toContain("○ unfinished");
+    expect(rendered).not.toContain("● in progress");
     expect(rendered).not.toContain("● active");
     expect(rendered).not.toContain("× close");
     expect(rendered).not.toContain("✓ finished");
-    expect(rendered).toMatch(/path[^\n]*\n[^\n]*close worktree path removed \(enter to restores\)/);
+    expect(rendered).toMatch(
+      /path[^\n]*\n[^\n]*close\s+worktree path removed \(enter to restores\)/,
+    );
+    expect(rendered).toMatch(/close {5}worktree path removed \(enter to restores\)/);
     expect(rendered).toContain("[enter] restore");
+    // Never colour alone: the explicit unfinished word and the row glyph use `error`.
+    expect(spy.seen).toContainEqual({ role: "error", text: "○ unfinished" });
+    expect(spy.seen).toContainEqual({ role: "error", text: "○" });
+    // The close fact row: dim label in the label column, warning role on the value only.
+    expect(spy.seen).toContainEqual({ role: "dim", text: "close     " });
+    expect(spy.seen).toContainEqual({
+      role: "warning",
+      text: "worktree path removed (enter to restores)",
+    });
+    expect(spy.seen).not.toContainEqual({
+      role: "warning",
+      text: "close worktree path removed (enter to restores)",
+    });
   });
 
-  it("paints the detail close line in the warning role", () => {
+  it("keeps a closed finished row finished, never unfinished, with the tag and tasks intact and no sentence line", () => {
+    const view = harness({
+      data: managerData({
+        workspaces: [
+          workspaceRow({
+            ...CLOSED_FINISHED,
+            odds: [{ path: "odd/tasks/done.md", progress: "5/5 tasks", source: "current" }],
+          }),
+        ],
+      }),
+      initial: { tagFilter: "finished" },
+    });
+    const rendered = view.render();
+    expect(rendered).toContain("✓ finished");
+    expect(rendered).toMatch(/tasks\s+5\/5/);
+    expect(rendered).not.toContain("✓ finished — all ODD tasks are done");
+    expect(rendered).not.toContain("all ODD tasks are done");
+    expect(rendered).not.toContain("unfinished");
+    expect(rendered).not.toContain("● in progress");
+  });
+
+  it("paints only the close fact value in the warning role, its label dim like the other facts", () => {
     const spy = roleTheme();
-    harness({ data: managerData({ workspaces: [CLOSED_FINISHED] }), theme: spy.theme }).render();
+    harness({
+      data: managerData({ workspaces: [CLOSED_FINISHED] }),
+      theme: spy.theme,
+      initial: { tagFilter: "all" },
+    }).render();
+    expect(spy.seen).toContainEqual({ role: "dim", text: "close     " });
     expect(spy.seen).toContainEqual({
+      role: "warning",
+      text: "worktree path removed (enter to restores)",
+    });
+    expect(spy.seen).not.toContainEqual({
       role: "warning",
       text: "close worktree path removed (enter to restores)",
     });
@@ -329,6 +476,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
   it("Enter on a closed row asks before restoring the worktree", async () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),
+      initial: { tagFilter: "unfinished" },
     });
     expect(view.render()).toContain("[enter] restore");
     view.input(KEY.enter);
@@ -410,7 +558,7 @@ describe("panel closed details, close/restore and ODD shortcut", () => {
       initial: {
         allProjects: true,
         expandedProjects: ["repo-2"],
-        tagFilter: "in progress",
+        tagFilter: "all",
         workspaceIndex: 2,
       },
     });
@@ -714,6 +862,7 @@ describe("cleanup preview loss wording", () => {
   it("keeps the scope header and esc fixed while the confirmation uses the reserved row under it", async () => {
     const view = harness({
       data: managerData({ workspaces: [CLOSED] }),
+      initial: { tagFilter: "unfinished" },
     });
     const before = view.component.render(100);
     const headerBefore = before[1] ?? "";

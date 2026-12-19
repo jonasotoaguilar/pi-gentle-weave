@@ -99,7 +99,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     workspaceIndex: 0,
     sessionIndex: 0,
     allProjects: false,
-    tagFilter: "all",
+    tagFilter: "in progress",
     search: "",
     ...options.initial,
   };
@@ -321,12 +321,12 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     });
   }
 
-  const TAG_FILTERS = ["all", "in progress", "finished"] as const;
+  const TAG_FILTERS = ["in progress", "finished", "unfinished", "all"] as const;
 
   function cycleTagFilter(): void {
-    const current = view.tagFilter ?? "all";
+    const current = view.tagFilter ?? "in progress";
     const index = TAG_FILTERS.indexOf(current);
-    view.tagFilter = TAG_FILTERS[(index + 1) % TAG_FILTERS.length] ?? "all";
+    view.tagFilter = TAG_FILTERS[(index + 1) % TAG_FILTERS.length] ?? "in progress";
     clampSelection();
     revealWorkspace();
     changed();

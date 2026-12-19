@@ -287,7 +287,7 @@ describe("/skills list (S9, S8)", () => {
     expect(lines[lines.length - 1]).toContain("╰");
     expect(lines[lines.length - 1]?.endsWith("╯")).toBe(true);
     expect(lines.some((line) => line.startsWith("│"))).toBe(true);
-    expect(text).toContain("↑↓");
+    expect(text).toContain("↑↓ navigate");
     expect(text).not.toContain("↑↓ move");
     expect(text).not.toContain("move");
     expect(text).toContain("enter open");

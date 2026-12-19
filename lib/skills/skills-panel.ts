@@ -131,7 +131,7 @@ const MIN_PANEL_ROWS = 5;
 const TOOLS = ["bash", "read", "write", "edit"] as const;
 
 const LIST_FOOTER = Object.freeze([
-  { key: "↑↓", text: "↑↓", short: "↑↓", priority: 100 },
+  { key: "↑↓", text: "↑↓ navigate", short: "↑↓ navigate", priority: 100 },
   { key: "enter", text: "enter open", short: "enter", priority: 80 },
   { key: "esc", text: "esc close", short: "esc", priority: 60 },
 ]);

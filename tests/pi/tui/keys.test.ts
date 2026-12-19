@@ -45,9 +45,10 @@ describe("/workspace manager key bindings", () => {
     expect(rendered).toContain("[⇄] altern");
     expect(rendered).not.toContain("altern focus");
     expect(rendered.indexOf("[⇄] altern")).toBeLessThan(rendered.indexOf("[enter] files"));
-    expect(rendered).toContain("[↑↓]");
+    expect(rendered).not.toContain("[↑↓]");
     expect(rendered).not.toContain("[↑↓] move");
     expect(rendered).not.toContain("move");
+    expect(rendered).not.toContain("navigate");
     expect(rendered).not.toContain("[←]");
     expect(rendered).not.toContain("[→]");
     expect(rendered).not.toContain("[Tab]");
