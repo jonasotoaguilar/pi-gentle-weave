@@ -218,12 +218,15 @@ function checkoutsOf(entries, repoRoot, scope, all) {
   const rest = entries.filter((entry) => {
     if (entry === main.entry) return false;
     if (entry && typeof entry.path === "string" && samePath(entry.path, mainRoot)) return false;
-    // Stale/prunable entries (directory gone, Git still lists them) and the
-    // ephemeral `.workers/<id>` / `.children/<id>` layouts never contribute
-    // documents, in ANY scope: a removed worker worktree must never re-enter
-    // the listing from a stale registration. The stat guard in `scanDocs`
-    // plus this filter keep a deleted directory out twice over.
+    // Stale/prunable entries (directory gone, Git still lists them), locked
+    // entries (`git worktree add --lock`), and the ephemeral
+    // `.workers/<id>` / `.children/<id>` layouts never contribute documents,
+    // in ANY scope: a removed worker worktree must never re-enter the listing
+    // from a stale registration, and a locked worktree is excluded per spec
+    // S3 even though it is live. The stat guard in `scanDocs` plus this filter
+    // keep a deleted directory out twice over.
     if (entry && entry.prunable === true) return false;
+    if (entry && entry.locked === true) return false;
     if (entry && typeof entry.path === "string" && isEphemeralWorktreePath(entry.path))
       return false;
     return true;

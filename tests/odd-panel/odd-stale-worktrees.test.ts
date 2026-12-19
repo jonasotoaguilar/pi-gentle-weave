@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import oddExtension from "../../extensions/odd.ts";
 import { setFilesTuiLoader } from "../../lib/extension-support/files-seams.ts";
@@ -165,6 +165,37 @@ describe("grouping stale and ephemeral worktrees", () => {
     expect(realDoc.ref).toBe("feat/real");
     expect(realDoc.branch).toBe("feat/real");
     void real;
+  });
+
+  it("excludes locked worktrees in every scope", async () => {
+    const fixture = await harness.repo();
+    const repo = await makeOddRepo(fixture);
+    const lockedRoot = join(fixture.root, "repo-worktrees", "locked-wt");
+    mkdirSync(dirname(lockedRoot), { recursive: true });
+    await git(repo, ["worktree", "add", "-q", "--lock", "-b", "feat/locked", lockedRoot, "main"]);
+    await writeFileAt(
+      lockedRoot,
+      "odd/tasks/locked-odd.md",
+      "# Locked\n\n## Specs\n\n- S1: locked\n\nBODY-LOCKED\n",
+    );
+    await commitAll(lockedRoot, "add locked-odd");
+    const listed = parseWorktreePorcelain(
+      await git(repo, ["worktree", "list", "--porcelain", "-z"]),
+    ) as unknown as Array<{ path?: string; locked?: boolean }>;
+    expect(listed.find((e) => e.path === lockedRoot)?.locked).toBe(true);
+    for (const input of [
+      { repoRoot: repo, all: true, failClosed: true },
+      { repoRoot: repo, roots: [lockedRoot], failClosed: true },
+      { repoRoot: repo, failClosed: true },
+    ]) {
+      const groups = await groupOddDocs(input);
+      if (!Array.isArray(groups)) throw new Error("groups missing");
+      const names = groups.flatMap((g: { docs: Array<{ name: string }> }) =>
+        g.docs.map((d) => d.name),
+      );
+      expect(names).toContain("main-odd");
+      expect(names).not.toContain("locked-odd");
+    }
   });
 
   it("excludes a worktree whose directory was removed after listing as prunable", async () => {

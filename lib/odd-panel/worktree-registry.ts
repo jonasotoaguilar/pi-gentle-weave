@@ -30,6 +30,9 @@ function entryPath(entry) {
 export function ownedCheckouts(entries, mainRoot) {
   const directory = worktreeDirectoryPath(mainRoot);
   return (Array.isArray(entries) ? entries : []).filter((entry) => {
+    // Spec S3: prunable and locked porcelain entries are excluded even when
+    // they sit in the owned directory (parsing still carries both flags).
+    if (entry && (entry.prunable === true || entry.locked === true)) return false;
     const path = entryPath(entry);
     return path !== null && isInsideDirectory(path, directory);
   });
