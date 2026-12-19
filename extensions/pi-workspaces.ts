@@ -70,6 +70,11 @@ import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
+  type SkillFileScope,
+  skillFileScopes,
+  stripSkillReadLimits,
+} from "../lib/skills/skill-files.ts";
+import {
   entryForPath,
   isSkillEnabled,
   listRegistryEntries,
@@ -137,6 +142,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   // The last host-loaded skill list `before_agent_start` observed, so `/skills`
   // can refresh both registries from it before loading (skills-panel-redesign S4).
   let lastLoadedSkills: unknown = null;
+  let skillScopes: SkillFileScope[] = [];
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
   let mergeCycleTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -258,6 +264,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     triggerSession = null;
     commitReminderFired = false;
     lastLoadedSkills = null;
+    skillScopes = [];
     // A session that started outside Git joins every registered project's window too, so its
     // release runs even with no repository of its own.
     releaseMergeCycle(closing.repository?.primaryPath ?? "", closing.sessionId);
@@ -455,6 +462,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             (skill) =>
               typeof skill?.filePath !== "string" || isSkillEnabled(documents, skill.filePath),
           );
+          skillScopes = skillFileScopes(keptForContext);
           if (event.systemPromptOptions !== undefined) {
             event.systemPromptOptions.skills = keptForContext;
           }
@@ -566,6 +574,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ) {
           const toolPath = inputString(event.input, "path");
           if (toolPath !== undefined) {
+            if (event.toolName === "read") {
+              stripSkillReadLimits(event.input, toolPath, ctx.cwd, skillScopes);
+            }
             reminders = noteToolCall(triggerSession, event.toolName, toolPath, ctx.cwd);
           }
         }
