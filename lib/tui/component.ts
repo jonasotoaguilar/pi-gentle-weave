@@ -28,12 +28,12 @@ import {
   DEFAULT_VIEWPORT,
   frameLines,
   frameTitle,
+  isClosedWorkspace,
   type ManagerEntry,
   renderManager,
   scrollOffset,
   selectedEntry,
   sessionWindow,
-  tagsOf,
   visibleEntries,
   workspaceLabel,
   workspaceSessionBusy,
@@ -98,7 +98,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     workspaceIndex: 0,
     sessionIndex: 0,
     allProjects: false,
-    tagFilter: "active",
+    tagFilter: "all",
     search: "",
     ...options.initial,
   };
@@ -320,22 +320,19 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     });
   }
 
-  const TAG_FILTERS = ["active", "finished", "close", "all"] as const;
+  const TAG_FILTERS = ["all", "in progress", "finished"] as const;
 
   function cycleTagFilter(): void {
-    const current = view.tagFilter ?? "active";
+    const current = view.tagFilter ?? "all";
     const index = TAG_FILTERS.indexOf(current);
-    view.tagFilter = TAG_FILTERS[(index + 1) % TAG_FILTERS.length] ?? "active";
+    view.tagFilter = TAG_FILTERS[(index + 1) % TAG_FILTERS.length] ?? "all";
     clampSelection();
     revealWorkspace();
     changed();
   }
 
-  function isClosed(workspace: {
-    closed?: boolean;
-    tags?: Parameters<typeof tagsOf>[0]["tags"];
-  }): boolean {
-    return workspace.closed === true || (workspace.tags?.close ?? false);
+  function isClosed(workspace: WorkspaceRow): boolean {
+    return isClosedWorkspace(workspace);
   }
 
   function focusPane(pane: Pane): void {
@@ -470,7 +467,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       return;
     }
     const workspace = entry.workspace;
-    if (workspace.closed === true || tagsOf(workspace).close) {
+    if (isClosedWorkspace(workspace)) {
       const restore = actions.restoreWorkspace;
       if (restore === undefined) {
         say(
@@ -496,7 +493,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       say(false, "the primary checkout is not a worktree; nothing to close.");
       return;
     }
-    if (workspace.closed === true || tagsOf(workspace).close) {
+    if (isClosedWorkspace(workspace)) {
       say(false, "that worktree is already closed; press Enter on its row to restore it.");
       return;
     }

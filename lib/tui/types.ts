@@ -21,8 +21,14 @@ export type CleanupMode = "clean" | "force";
 /** The list the panel shows: live work by default, the paused and retired ones on demand. */
 export type Pane = "workspaces" | "sessions";
 
-/** Tag filter scope cycled with `F` (S15). */
-export type WorkspaceTagFilter = "active" | "finished" | "close" | "all";
+/** Tag filter scope cycled with `F` (S15): `all` (default), `in progress`, `finished`. */
+export type WorkspaceTagFilter = "in progress" | "finished" | "all";
+
+/** Panel tag totals: every manageable workspace is either finished or in progress. */
+export interface WorkspacePanelTagCounts {
+  "in progress": number;
+  finished: number;
+}
 
 /** ODD progress shown for a workspace: current shared progress or a retained snapshot. */
 export interface OddRow {
@@ -80,7 +86,12 @@ export interface WorkspaceRow {
   path: string;
   /** Closed workspace: worktree path removed, record/ODD/sessions kept; Enter restores it. */
   closed?: boolean;
-  /** Tag state computed by the core (S14): active, finished, close; close+finished may coexist. */
+  /**
+   * Tag state computed by the core (S14). The panel derives its tags from `finished` alone:
+   * a finished workspace shows `finished`, every other one (including a closed one) shows
+   * `in progress`. The core `close` flag stays an internal closed-worktree signal for the
+   * detail close line and restore, never a panel tag or filter.
+   */
   tags?: WorkspaceTagState;
   /** Whether the recorded directory is still on disk; a restore recreates it when it is not. */
   directoryExists: boolean;
@@ -146,7 +157,7 @@ export interface ManagerViewState {
   sessionIndex: number;
   /** False lists the session's project only; true lists every project as its own section. */
   allProjects: boolean;
-  /** Tag filter scope cycled by `F`: active (default), finished, close, all. */
+  /** Tag filter scope cycled by `F`: all (default), in progress, finished. */
   tagFilter?: WorkspaceTagFilter;
   /** Live search text; while it is non-empty it matches across every tab of the chosen scope. */
   search?: string;

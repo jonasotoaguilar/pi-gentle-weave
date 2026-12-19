@@ -42,7 +42,9 @@ describe("/workspace manager key bindings", () => {
     // The legend names the single focus glyph; the column arrows stay hidden accelerators.
     const rendered = view.render();
     expect(rendered).toContain("[⇄] altern focus");
-    expect(rendered).toContain("[↑↓] move");
+    expect(rendered).toContain("[↑↓]");
+    expect(rendered).not.toContain("[↑↓] move");
+    expect(rendered).not.toContain("move");
     expect(rendered).not.toContain("[←]");
     expect(rendered).not.toContain("[→]");
     expect(rendered).not.toContain("[Tab]");
@@ -50,7 +52,7 @@ describe("/workspace manager key bindings", () => {
 
   it("does not enter the empty right pane when no workspace is selected", () => {
     const view = harness({ data: managerData({ workspaces: [] }) });
-    expect(view.render()).toContain("no active workspaces");
+    expect(view.render()).toContain("no workspaces");
 
     view.input("\u001b[C");
     expect(view.state().pane).toBe("workspaces");
