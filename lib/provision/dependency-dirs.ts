@@ -91,18 +91,17 @@ async function isGitWorktree(sourceRoot: string): Promise<boolean> {
   return result.code === 0 && result.stdout.trim() === "true";
 }
 
-async function isIgnoredUntrackedDirectory(
-  sourceRoot: string,
-  relativeDir: string,
-): Promise<boolean> {
+/**
+ * Whether a matching directory is untracked (nothing versioned inside it). Ignored and
+ * not-yet-ignored untracked dependency dirs are both provisionable: provisioning guards any
+ * not-ignored provisioned dir with a local `info/exclude` rule (see `git-safety.ts`), so its
+ * symlinks can never be staged. Tracked directories are never provisioned over.
+ */
+async function isUntrackedDirectory(sourceRoot: string, relativeDir: string): Promise<boolean> {
   const tracked = await runGit(sourceRoot, ["ls-files", "-z", "--", relativeDir], {
     allowFailure: true,
   });
-  if (tracked.code !== 0 || tracked.stdout.length > 0) return false;
-  const ignored = await runGit(sourceRoot, ["check-ignore", "-q", "--", relativeDir], {
-    allowFailure: true,
-  });
-  return ignored.code === 0;
+  return tracked.code === 0 && tracked.stdout.length === 0;
 }
 
 async function walkDependencyDirs(
@@ -137,7 +136,7 @@ async function walkDependencyDirs(
     }
     if (allowed.has(entry.name)) {
       const valid = validRelativePath(candidate);
-      if (valid !== null && (await isIgnoredUntrackedDirectory(sourceRoot, valid))) {
+      if (valid !== null && (await isUntrackedDirectory(sourceRoot, valid))) {
         found.add(valid);
       }
       // Never descend into a matched dependency directory.
@@ -148,10 +147,11 @@ async function walkDependencyDirs(
 }
 
 /**
- * Discover ignored dependency directories matching `dependencyDirs` anywhere in the source
- * worktree. Git's ignored listing collapses matched directories so their contents are never
- * descended into; tracked paths are never returned. When Git cannot list the source (for example
- * a plain directory fixture), matching directories at the source root are used as a fallback.
+ * Discover untracked dependency directories matching `dependencyDirs` anywhere in the source
+ * worktree, whether already ignored or not (provisioning hides not-ignored ones locally).
+ * Matched directories are never descended into; tracked paths are never returned. When Git
+ * cannot list the source (for example a plain directory fixture), matching directories at the
+ * source root are used as a fallback.
  */
 export async function discoverDependencyDirs(
   sourceRoot: string,

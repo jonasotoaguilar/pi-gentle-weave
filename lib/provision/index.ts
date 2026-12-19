@@ -5,13 +5,15 @@
  * index is provided by the optional adapter in `../indexadapter`.
  */
 
-import { mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { copyAllowlisted, DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
 import {
   DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
   discoverDependencyDirs,
   validateDependencyDirs,
 } from "./dependency-dirs.ts";
+import { ensureProvisionedPathsExcluded, type ProvisionedPath } from "./git-safety.ts";
 import { provisionDependencyDir } from "./node-modules.ts";
 import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
 
@@ -24,6 +26,12 @@ export {
 } from "./dependency-dirs.ts";
 export type { ProvisionErrorCode } from "./errors.ts";
 export { ProvisionError } from "./errors.ts";
+export type { ProvisionedPath } from "./git-safety.ts";
+export {
+  anchoredExcludeRule,
+  ensureProvisionedPathsExcluded,
+  PROVISIONED_EXCLUDE_MARKER,
+} from "./git-safety.ts";
 export type { ReuseValidation } from "./node-modules.ts";
 export {
   PLATFORM_MARKER_FILE,
@@ -104,6 +112,23 @@ export async function provisionWorkspace(options: ProvisionOptions): Promise<Pro
     );
     if (entry) manifest.push(entry);
   }
+
+  // Git safety: provisioned dependency dirs are real dirs holding entry/source symlinks, and
+  // allowlist copies are regular files (a symlinked source is dereferenced, never recreated as
+  // a link). Any of these that Git does not already ignore would show as untracked and stage
+  // under `git add -A`, so guard each created path now: already-ignored paths touch no exclude
+  // file; the rest gain one marked, idempotent rule in the common `info/exclude`. Plain
+  // (non-Git) workspaces are skipped; tracked files are unaffected by ignore rules.
+  const provisionedPaths: ProvisionedPath[] = [];
+  for (const entry of manifest) {
+    if (entry.strategy !== "copy") {
+      provisionedPaths.push({ path: entry.path, kind: "dir" });
+      continue;
+    }
+    const info = await lstat(join(workspaceRoot, entry.path)).catch(() => null);
+    if (info?.isSymbolicLink()) provisionedPaths.push({ path: entry.path, kind: "path" });
+  }
+  await ensureProvisionedPathsExcluded(workspaceRoot, provisionedPaths);
 
   manifest.sort(comparePath);
   const bytesCopied = manifest.reduce((total, entry) => total + (entry.bytes ?? 0), 0);
