@@ -19,7 +19,7 @@ configuration defaults and development checks (`npm ci`, `npm test`, `npm run ty
 | Feature | What it does |
 |---|---|
 | [Workspace panels](features/workspace-panels/README.md) | `/workspace` manager (`alt+e`), `/files` changes picker (`alt+p`), `/odd` reader (`alt+o`): components, key contracts, candidate inspection, search, header notices/confirms. |
-| [ODD worktrees](features/odd-worktrees/README.md) | ODD-first root worktrees: ODD write routing creates/reuses a worktree, session association/move, ODD tags (`in progress`/`finished`), auto-close via merge cycle across registered projects, restore, `/odd` listing origin/stats. |
+| [ODD worktrees](features/odd-worktrees/README.md) | ODD-first root worktrees: ODD write routing creates/reuses a worktree, session association/move, ODD tags (`in progress`/`finished`/`unfinished`), shared or versioned `odd/` layouts, `/odd-tracked` local exclude toggle, auto-close via merge cycle across registered projects, restore, `/odd` listing origin/stats. |
 | [Isolated delegation](features/isolated-delegation/README.md) | Worker child worktrees under `.workers/<id>`: Gentle Shell intercept/role policy, leases, completion capture, retained changesets, `candidate_changes` and panel integrate/discard, child cleanup. |
 | [Workspace lifecycle](features/workspace-lifecycle/README.md) | Creation intent/provisioning, naming/layout/identity markers, session discovery/binding, writer leases and guard, close/restore/cleanup with live-session protection, merge cycle. |
 

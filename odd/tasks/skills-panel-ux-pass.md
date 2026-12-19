@@ -14,11 +14,11 @@ Feature: `skills-panel-ux-pass`. Branch `fix/skills-panel-ux-pass`, base `main` 
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Design artboards in `design/skills-panel-ux/` (3 directions) + canvas + feature Log link | S5 | inline | this branch |
-| T2 | Fix theme binding root cause in `guardedTheme` and align paint roles with the picker reference; tests | S1 | inline | this branch |
-| T3 | List 5-skill budget (12 rows), detail up to 16 rows, hooks totals subsection, hooks view on enter, updated tests | S2, S3 | inline | this branch |
-| T4 | Remove `move` from skills and workspace legends; tests | S4 | inline | this branch |
-| T5 | Visual proof PNG render + focused tests, typecheck, lint | S5 | inline | this branch |
+| T1 | Design artboards in `design/skills-panel-ux/` (3 directions) + canvas + feature Log link | S5 | inline | ed4624d |
+| T2 | Fix theme binding root cause in `guardedTheme` and align paint roles with the picker reference; tests | S1 | inline | 928d427 |
+| T3 | List 5-skill budget (12 rows), detail up to 16 rows, hooks totals subsection, hooks view on enter, updated tests | S2, S3 | inline | 928d427 |
+| T4 | Remove `move` from skills and workspace legends; tests | S4 | inline | 928d427, 44ffdc3 |
+| T5 | Visual proof PNG render + focused tests, typecheck, lint | S5 | inline | 928d427 |
 
 ## Log
 

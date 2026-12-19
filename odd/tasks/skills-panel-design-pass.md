@@ -18,11 +18,11 @@ Feature: `skills-panel-design-pass`. Branch `fix/skills-panel-design`, base `mai
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Skills compact redesign: totals header, scope badges, chips, designed detail, 10-row cap; tests updated | S1, S2, S3 | inline | this branch |
-| T2 | Legends: `⇄ altern` (no `tab`), `↑↓ move` (no `navigate`), workspace header filter count, `[f] status`; tests | S4, S5 | inline | this branch |
-| T3 | Changes vs current main in loader; cleanup/close loss truth (no commit loss, uncommitted only, `Remove worktree?`), normal cleanup only uncommitted; tests | S6 | inline | this branch |
-| T4 | `/odd` search row carries stats with `│` clipped search; tests | S7 | inline | this branch |
-| T5 | ODD task detector: shared cell splitter, done prose/SHA/numeric SHA/merged vocab, escaped pipes and monotonic order in parser and `/odd` row markers; workspace `finished` tag follows it; tests + audit of all `odd/tasks/*.md` | S8 | inline | this branch |
+| T1 | Skills compact redesign: totals header, scope badges, chips, designed detail, 10-row cap; tests updated | S1, S2, S3 | inline | ff00a0b |
+| T2 | Legends: `⇄ altern` (no `tab`), `↑↓ move` (no `navigate`), workspace header filter count, `[f] status`; tests | S4, S5 | inline | ff00a0b |
+| T3 | Changes vs current main in loader; cleanup/close loss truth (no commit loss, uncommitted only, `Remove worktree?`), normal cleanup only uncommitted; tests | S6 | inline | cc1dff5, fade01f |
+| T4 | `/odd` search row carries stats with `│` clipped search; tests | S7 | inline | ff00a0b |
+| T5 | ODD task detector: shared cell splitter, done prose/SHA/numeric SHA/merged vocab, escaped pipes and monotonic order in parser and `/odd` row markers; workspace `finished` tag follows it; tests + audit of all `odd/tasks/*.md` | S8 | inline | 3dbb50f |
 
 ## Log
 

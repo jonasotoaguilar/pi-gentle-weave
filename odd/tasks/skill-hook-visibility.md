@@ -11,7 +11,7 @@ Feature: `skill-hook-visibility`. Branch `fix/skill-hook-visibility`, base `main
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Prefix prompt/posttool skill-hook blocks with `Skill hook · <trigger> · <skill>` in `extensions/pi-workspaces.ts`; tests and docs | S1, S2 | inline | this branch |
+| T1 | Prefix prompt/posttool skill-hook blocks with `Skill hook · <trigger> · <skill>` in `extensions/pi-workspaces.ts`; tests and docs | S1, S2 | inline | 781cd15 |
 
 ## Log
 

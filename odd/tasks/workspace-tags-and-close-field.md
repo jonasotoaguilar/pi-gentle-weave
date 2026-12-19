@@ -12,7 +12,7 @@ Feature: `workspace-tags-and-close-field`. Branch `skills-panel-ux-pass` (delive
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Remove `close` tag/filter, rename `active` tag label to `in progress`, default filter `all`; detail close field under `path`; update tests | S1-S3 | worker | this branch |
+| T1 | Remove `close` tag/filter, rename `active` tag label to `in progress`, default filter `all`; detail close field under `path`; update tests | S1-S3 | worker | 44ffdc3 |
 
 ## Log
 

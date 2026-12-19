@@ -12,8 +12,8 @@ Feature: `odd-panel-origin-in-preview`. Branch `skills-panel-ux-pass` (delivered
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Map `/odd` list row/origin label rendering, preview header stats, pane width computation and related tests | S1-S3 | explorer | this branch |
-| T2 | Remove origin label from list rows, add `workspace: <rama>` to the preview header stats, narrow list/widen preview; tests + docs | S1-S3 | worker | this branch |
+| T1 | Map `/odd` list row/origin label rendering, preview header stats, pane width computation and related tests | S1-S3 | explorer | fd75698 |
+| T2 | Remove origin label from list rows, add `workspace: <rama>` to the preview header stats, narrow list/widen preview; tests + docs | S1-S3 | worker | fd75698 |
 
 ## Log
 

@@ -14,9 +14,9 @@ Feature: `odd-finished-detector-and-listing`. Branch `skills-panel-ux-pass` (del
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Fix finished/task-done detection so placeholder prose (`this branch`, `inline`, `worker`, `pending`) is pending, not done; regression tests incl. the current feature doc shape | S1 | worker | this branch |
-| T2 | List one row per ODD assigned to the worktree in the Workspaces list (multiple ODDs per worktree, same path/session), keep counter per ODD, and hide any workspace/ODD row with zero associated sessions (deleting the last session removes the row); keep `/odd` origin/worktree grouping; tests | S2, S3, S5 | worker | this branch |
-| T3 | Rename Workspaces panel title to `ODD Workspaces` (command stays `/workspace`); update tests/docs | S4 | worker | this branch |
+| T1 | Fix finished/task-done detection so placeholder prose (`this branch`, `inline`, `worker`, `pending`) is pending, not done; regression tests incl. the current feature doc shape | S1 | worker | 38e8097 |
+| T2 | List one row per ODD assigned to the worktree in the Workspaces list (multiple ODDs per worktree, same path/session), keep counter per ODD, and hide any workspace/ODD row with zero associated sessions (deleting the last session removes the row); keep `/odd` origin/worktree grouping; tests | S2, S3, S5 | worker | 38e8097, 85b5581 |
+| T3 | Rename Workspaces panel title to `ODD Workspaces` (command stays `/workspace`); update tests/docs | S4 | worker | 85b5581 |
 
 ## Log
 

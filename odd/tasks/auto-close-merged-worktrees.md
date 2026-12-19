@@ -11,9 +11,9 @@ Feature: `auto-close-merged-worktrees`. Branch `skills-panel-ux-pass` (delivered
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Map current merge/cleanup detector and session-start hooks (`lib/merge-cycle.ts`, `extensions/pi-workspaces.ts`, worktree registration) | S1, S2 | explorer | evidence in Log |
-| T2 | Implement session-start async scan across all registered projects/worktrees that closes merged worktrees and reports it once; fresh principal ref when local ff is blocked; tests | S1, S2 | worker | this branch |
-| T3 | Fix independent-verifier defects: listed-SHA proof must not close unmerged follow-up commits; never fast-forward another project's primary checkout; startup scan must cover registered projects even when session cwd is outside Git | S1, S2 | worker | this branch |
+| T1 | Map current merge/cleanup detector and session-start hooks (`lib/merge-cycle.ts`, `extensions/pi-workspaces.ts`, worktree registration) | S1, S2 | explorer | ef7e441 |
+| T2 | Implement session-start async scan across all registered projects/worktrees that closes merged worktrees and reports it once; fresh principal ref when local ff is blocked; tests | S1, S2 | worker | ef7e441 |
+| T3 | Fix independent-verifier defects: listed-SHA proof must not close unmerged follow-up commits; never fast-forward another project's primary checkout; startup scan must cover registered projects even when session cwd is outside Git | S1, S2 | worker | 266a0cd |
 
 ## Log
 

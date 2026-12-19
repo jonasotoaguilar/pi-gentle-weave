@@ -11,7 +11,7 @@ Feature: `odd-task-counter-shared`. Branch `skills-panel-ux-pass` (delivered alo
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Shared ODD task counter in `lib/odd/` consumed by `lib/odd-panel/odd-view.ts` and `lib/tui/odd.ts`; tests | S1, S2 | worker | this branch |
+| T1 | Shared ODD task counter in `lib/odd/` consumed by `lib/odd-panel/odd-view.ts` and `lib/tui/odd.ts`; tests | S1, S2 | worker | 4363897 |
 
 ## Log
 

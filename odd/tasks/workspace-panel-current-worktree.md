@@ -11,8 +11,8 @@ Feature: `workspace-panel-current-worktree`. Branch `skills-panel-ux-pass` (deli
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Map how the ODD write route creates/registers the worktree and associates the session, how the `/workspace` loader reads workspaces/sessions/open state, and why the live ODD worktree (`skills-panel-ux-pass-6572`) is missing from the panel | S1, S2 | explorer | evidence in Log |
-| T2 | Fix acquisition/refresh so live in-progress worktrees and the running session appear; tests | S1, S2 | worker | this branch |
+| T1 | Map how the ODD write route creates/registers the worktree and associates the session, how the `/workspace` loader reads workspaces/sessions/open state, and why the live ODD worktree (`skills-panel-ux-pass-6572`) is missing from the panel | S1, S2 | explorer | 38e8097 |
+| T2 | Fix acquisition/refresh so live in-progress worktrees and the running session appear; tests | S1, S2 | worker | 85b5581 |
 
 ## Log
 

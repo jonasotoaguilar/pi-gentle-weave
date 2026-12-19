@@ -12,9 +12,9 @@ Feature: `worker-integration-empty-detection`. Branch `skills-panel-ux-pass` (de
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Audit `retainWorkerResult`/empty detection (committed + uncommitted changes), shorten empty notice in `lib/delegation.ts`, confirm candidate notice is returned for partial/reused-pending completions, regression tests | S1-S3 | worker | this branch |
-| T2 | Fix verifier S2 defect: empty detection must also compare HEAD and index trees against base so staged/committed edits masked by restoring the working copy to base are retained, never removed; add verifier regression tests and partial reused-pending notice test | S2, S3 | worker | this branch |
-| T3 | Fix re-verification blocker: staged file replaced by a working directory (`generated` staged then `generated/kept.txt` in working copy) must retain working content without Git exit 128 file/directory conflict and never leak an orphan changeset pin ref on failure | S2 | worker | this branch |
+| T1 | Audit `retainWorkerResult`/empty detection (committed + uncommitted changes), shorten empty notice in `lib/delegation.ts`, confirm candidate notice is returned for partial/reused-pending completions, regression tests | S1-S3 | worker | 1b59730 |
+| T2 | Fix verifier S2 defect: empty detection must also compare HEAD and index trees against base so staged/committed edits masked by restoring the working copy to base are retained, never removed; add verifier regression tests and partial reused-pending notice test | S2, S3 | worker | bca25ad |
+| T3 | Fix re-verification blocker: staged file replaced by a working directory (`generated` staged then `generated/kept.txt` in working copy) must retain working content without Git exit 128 file/directory conflict and never leak an orphan changeset pin ref on failure | S2 | worker | 566effb |
 
 ## Log
 

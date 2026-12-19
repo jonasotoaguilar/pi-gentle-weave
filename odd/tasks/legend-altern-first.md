@@ -11,7 +11,7 @@ Feature: `legend-altern-first`. Branch `skills-panel-ux-pass` (delivered alongsi
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Replace every `altern ...` legend hint with plain `altern` and move it to the first (leftmost) position in every legend; update tests | S1, S2 | worker | this branch |
+| T1 | Replace every `altern ...` legend hint with plain `altern` and move it to the first (leftmost) position in every legend; update tests | S1, S2 | worker | 85b5581 |
 
 ## Log
 
