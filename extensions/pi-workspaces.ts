@@ -69,6 +69,7 @@ import { checkRequirements, type RequirementsResult } from "../lib/requirements.
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
+import { hiddenSkillNames } from "../lib/skills/hidden-skills.ts";
 import {
   type SkillFileScope,
   skillFileOwner,
@@ -444,8 +445,27 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
     // no registry or hook failure may break the turn or its system prompt.
     try {
-      if (triggerSession !== null && !isChildSession()) {
-        const rawSkills = event.systemPromptOptions?.skills;
+      // (S12) Name-based hiding: when our chained-PR skill is loaded, the superseded
+      // `gentle-ai-chained-pr` leaves the agent context and its hooks stop firing, matched
+      // by name regardless of path. Child sessions skip the registry block below, so they
+      // get this separate filter (no registry refresh ever runs in a child); the primary
+      // path derives the same hidden set from the raw list captured here, before any
+      // mutation, so `lastLoadedSkills` still replays the unfiltered host list.
+      const rawSkills = event.systemPromptOptions?.skills;
+      const hiddenNames = Array.isArray(rawSkills)
+        ? hiddenSkillNames(rawSkills)
+        : new Set<string>();
+      if (isChildSession()) {
+        if (
+          Array.isArray(rawSkills) &&
+          hiddenNames.size > 0 &&
+          event.systemPromptOptions !== undefined
+        ) {
+          event.systemPromptOptions.skills = rawSkills.filter(
+            (skill) => !(typeof skill?.name === "string" && hiddenNames.has(skill.name)),
+          );
+        }
+      } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
           lastLoadedSkills = rawSkills;
@@ -460,9 +480,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // stays loaded in Pi: the project override wins over the global entry, while
           // availability/hooks come from the owning entry. An invalid/unreadable document
           // (no boolean anywhere) never hides a skill.
+          // (S12) Hidden-by-name skills also leave the context here; the registry file is
+          // never written for this — filtering stays in memory per turn.
           const keptForContext = skills.filter(
             (skill) =>
-              typeof skill?.filePath !== "string" || isSkillEnabled(documents, skill.filePath),
+              (typeof skill?.filePath !== "string" || isSkillEnabled(documents, skill.filePath)) &&
+              !(typeof skill?.name === "string" && hiddenNames.has(skill.name)),
           );
           skillScopes = skillFileScopes(keptForContext);
           if (event.systemPromptOptions !== undefined) {
@@ -484,7 +507,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             if (typeof skill?.name !== "string" || skill.name === "") continue;
             const entry = typeof skill.filePath === "string" ? entryForSkill(skill.filePath) : null;
             const filePath = typeof skill.filePath === "string" ? skill.filePath : "";
-            if (isInactive(entry, filePath)) inactiveNames.add(skill.name);
+            if (hiddenNames.has(skill.name) || isInactive(entry, filePath))
+              inactiveNames.add(skill.name);
             else activeNames.add(skill.name);
           }
           // Registry-only names: the global entry owns a skill that also has a (possibly
@@ -497,7 +521,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             ),
           ]) {
             if (activeNames.has(entry.name)) continue;
-            if (isInactive(entry, entry.path)) inactiveNames.add(entry.name);
+            if (hiddenNames.has(entry.name) || isInactive(entry, entry.path))
+              inactiveNames.add(entry.name);
+          }
+          // (S12) A hidden name is never trigger-active, even if another trace saw it active.
+          for (const name of hiddenNames) {
+            inactiveNames.add(name);
+            activeNames.delete(name);
           }
           for (const name of inactiveNames) {
             if (activeNames.has(name)) continue;
@@ -506,9 +536,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             triggerSession.known.delete(name);
           }
           if (freshSkills(triggerSession, keptForContext).length > 0) {
-            setSkills(triggerSession, keptForContext, {
-              manifests: manifestsOfRegistry(documents),
-            });
+            const manifests = manifestsOfRegistry(documents);
+            for (const name of hiddenNames) delete manifests[name];
+            setSkills(triggerSession, keptForContext, { manifests });
           }
         }
         if (event.messageType === "user" && typeof event.prompt === "string") {
