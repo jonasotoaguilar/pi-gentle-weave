@@ -37,8 +37,9 @@ workspace lifecycle.
   disabled flags survive, no duplicates). `enabled: false` removes the skill from the agent
   context (`systemPromptOptions.skills`) and turns its hooks off; `hooks.enabled: false` turns only
   its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
-  matching tool call once pointing at the skill, `posttool` steers a reminder after the tool, and
-  `prompt` matches the user's prompt. Delegated child sessions skip the registry and the triggers.
+  matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
+  reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
+  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
