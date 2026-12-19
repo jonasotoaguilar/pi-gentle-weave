@@ -75,7 +75,11 @@ export function createWorkspaceManager(context: WorkspaceManagerContext): Worksp
           registry: state.registry,
           repositoryId: state.repository?.id ?? null,
           sessionId: state.sessionId,
-          currentWorkspaceId: state.binding.kind === "managed" ? state.binding.workspace.id : null,
+          // The session may have been associated with a worktree created mid-session, after the
+          // bootstrap binding was classified; the registry association is the freshest truth.
+          currentWorkspaceId:
+            state.registry?.associations.currentWorkspaceForSession(state.sessionId) ??
+            (state.binding.kind === "managed" ? state.binding.workspace.id : null),
           now: () => Date.now(),
         });
       } catch (error) {
@@ -165,7 +169,9 @@ export function workspaceListLines(state: RuntimeState): string[] {
     return lines;
   }
 
-  const currentId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  const currentId =
+    registry.associations.currentWorkspaceForSession(state.sessionId) ??
+    (state.binding.kind === "managed" ? state.binding.workspace.id : null);
   const workspaces = registry.workspaces
     .list({ repositoryId: repository.id, kind: "root" })
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt);

@@ -216,21 +216,22 @@ const ADDED_STATES = Object.freeze(["added", "new"]);
 // `ctrl+shift+j`/`ctrl+shift+k` scroll, `home`/`end` jump and `ctrl+home`/
 // `ctrl+end` reach the preview's edges, but no key hint names them.
 //
-// The `tab` token states the action it has on the focused row, and the
-// `ctrl+n` note key is named only while a fully selected file holds the focus, so
-// both are resolved per paint from the constants below instead of living in the
-// static legend.
+// The `⇄ altern` token is spelled plainly, with no destination suffix, leads every
+// legend it appears in, and outranks every other token so compaction at a narrow
+// width never drops it before a lower-priority token (S1, S2). The `ctrl+n` note key
+// is named only while a fully selected file holds the focus, so it is resolved per
+// paint from the constants below instead of living in the static legend.
 const TAB_SELECT_ENTRY = Object.freeze({
   key: "⇄",
-  text: "⇄ altern select",
-  short: "⇄ select",
-  priority: 80,
+  text: "⇄ altern",
+  short: "⇄ altern",
+  priority: 110,
 });
 const TAB_DESELECT_ENTRY = Object.freeze({
   key: "⇄",
-  text: "⇄ altern deselect",
-  short: "⇄ deselect",
-  priority: 80,
+  text: "⇄ altern",
+  short: "⇄ altern",
+  priority: 110,
 });
 const CTRL_N_ENTRY = Object.freeze({
   key: "ctrl+n",
@@ -245,17 +246,18 @@ const ENTER_INSERT_ENTRY = Object.freeze({
   priority: 95,
 });
 // The legend's order is the reader's route through the panel
-// — navigation first, with `→ preview` second because it is the other place the focus
-// can go, then the keys that change what the list SHOWS, then the keys that act on a
-// row, then the send and the exit. Display order is what `legendRow` paints; the
-// priorities are only what a narrow card drops first, lowest first.
+// — `⇄ altern` first at the left, then navigation, with `→ preview` because it is
+// another place the focus can go, then the keys that change what the list SHOWS,
+// then the keys that act on a row, then the send and the exit. Display order is what
+// `legendRow` paints; the priorities are only what a narrow card drops first,
+// lowest first — `⇄ altern` outranks them all, so it is dropped last.
 const FOOTER_ENTRIES = Object.freeze([
+  TAB_SELECT_ENTRY,
   { key: "\u2191/\u2193", text: "\u2191/\u2193 move", short: "\u2191/\u2193", priority: 90 },
   { key: "\u2192", text: "\u2192 preview", short: "\u2192", priority: 70 },
   { key: "ctrl+j/k", text: "ctrl+j/k scroll", short: "ctrl+j/k", priority: 30 },
   { key: "ctrl+o", text: "ctrl+o order", short: "ctrl+o", priority: 45 },
   { key: "ctrl+u", text: "ctrl+u clear", short: "ctrl+u", priority: 40 },
-  TAB_SELECT_ENTRY,
   CTRL_N_ENTRY,
   { key: "ctrl+e", text: "ctrl+e edit", short: "ctrl+e", priority: 60 },
   ENTER_INSERT_ENTRY,
@@ -284,10 +286,10 @@ const SHIFT_COLLAPSE_ENTRY = Object.freeze({
   short: "shift+space",
   priority: 35,
 });
-// The legend position the fold keys occupy: after move, preview, scroll and order —
-// beside `ctrl+o order`, because a fold changes what the list shows just as the order
-// does.
-const FOLD_FOOTER_AT = 4;
+// The legend position the fold keys occupy: after altern, move, preview, scroll and
+// order — beside `ctrl+o order`, because a fold changes what the list shows just as
+// the order does.
+const FOLD_FOOTER_AT = 5;
 // A tree legend: the list's own entries with the two fold keys spliced in at
 // `FOLD_FOOTER_AT`. The `tab` and `ctrl+n` entries are resolved per paint, so
 // the tree legend is composed from that list.
@@ -305,10 +307,9 @@ function treeLegend(list, shiftEntry) {
 // being typed swaps the whole legend for the save and its cancel — the only state
 // where `enter` does anything in this focus.
 //
-// The `tab` token states the action it has from the line focus — `deselect`
-// inside a stored fragment, `select` anywhere else — and the confirmation that asks
-// before that fragment goes swaps the legend for `enter delete` and `esc cancel`, so
-// the reader never has to guess which of the two a key means now.
+// The `⇄ altern` token is spelled plainly and leads the preview legend. The
+// confirmation that asks before a fragment goes swaps the legend for `enter delete`
+// and `esc cancel`.
 const PREVIEW_MOVE_ENTRY = Object.freeze({
   key: "\u2191/\u2193",
   text: "\u2191/\u2193 line",
@@ -317,15 +318,15 @@ const PREVIEW_MOVE_ENTRY = Object.freeze({
 });
 const PREVIEW_TAB_SELECT_ENTRY = Object.freeze({
   key: "⇄",
-  text: "⇄ altern select",
-  short: "⇄ select",
-  priority: 80,
+  text: "⇄ altern",
+  short: "⇄ altern",
+  priority: 110,
 });
 const PREVIEW_TAB_DESELECT_ENTRY = Object.freeze({
   key: "⇄",
-  text: "⇄ altern deselect",
-  short: "⇄ deselect",
-  priority: 80,
+  text: "⇄ altern",
+  short: "⇄ altern",
+  priority: 110,
 });
 // `c` opens the comment of the fragment the line focus rests
 // in, so it is named only while that focus IS inside a stored fragment — outside one,
@@ -343,13 +344,13 @@ const PREVIEW_BACK_ENTRY = Object.freeze({
   priority: 100,
 });
 const PREVIEW_LEGEND = Object.freeze([
-  PREVIEW_MOVE_ENTRY,
   PREVIEW_TAB_SELECT_ENTRY,
+  PREVIEW_MOVE_ENTRY,
   PREVIEW_BACK_ENTRY,
 ]);
 const PREVIEW_DESELECT_LEGEND = Object.freeze([
-  PREVIEW_MOVE_ENTRY,
   PREVIEW_TAB_DESELECT_ENTRY,
+  PREVIEW_MOVE_ENTRY,
   PREVIEW_COMMENT_ENTRY,
   PREVIEW_BACK_ENTRY,
 ]);
@@ -1934,17 +1935,14 @@ function createFilesPickerView(options = {}) {
   // only while a comment is being typed, the delete one only while the confirmation
   // holds the keyboard, because `enter` is inert otherwise.
   //
-  // In the list focus, `tab` states the action it has on the FOCUSED row —
-  // `deselect` on a whole-file mark and on a fragments-only row, `select` anywhere
-  // else — and `ctrl+n note` is named only while a fully selected file holds the
-  // focus, because a fragments-only file carries its comments in its fragments and
-  // every other row has no whole file to comment.
-  //
-  // In the preview focus the same key names its own action — `deselect` while the
-  // line focus is inside a stored fragment, `select` everywhere else.
+  // `⇄ altern` leads the legend in both focuses, spelled plainly; which entry
+  // backs it (select or deselect) is resolved per row below but never named.
+  // `ctrl+n note` is named only while a fully selected file holds the focus,
+  // because a fragments-only file carries its comments in its fragments and every
+  // other row has no whole file to comment.
   //
   // In the list focus the legend is the ORDERED list
-  // above; `tab` states the action it has on the FOCUSED row, `ctrl+n note` is named
+  // above; `⇄ altern` leads it, `ctrl+n note` is named
   // only while a fully selected file holds the focus (a fragments-only file carries its
   // comments in its fragments), `enter insert` only while the send would carry
   // something — a key that does nothing is never named — and the fragments-only

@@ -52,6 +52,17 @@ function message(error: unknown): string {
   return `pi-workspaces: ${errorMessage(error)}`;
 }
 
+/**
+ * The real registry workspace id behind a panel target: a per-ODD row id is
+ * `<workspaceId>#<oddPath>`, and worktree-targeting actions must never use the row-unique
+ * form. Unmanaged targets (`unmanaged:<path>`) pass through untouched.
+ */
+function targetWorkspaceId(target: string): string {
+  if (target.startsWith("unmanaged:")) return target;
+  const hash = target.indexOf("#");
+  return hash === -1 ? target : target.slice(0, hash) || target;
+}
+
 /** Plain words for a refused workspace operation, naming the workspace by its name. */
 const BLOCKER_WORDS: Readonly<Record<string, string>> = {
   "active-lease": "another live session is working in it",
@@ -149,14 +160,19 @@ export function createManagerActions(
   const registry = state.registry;
   const repository = state.repository;
   const config = state.config;
-  const currentWorkspaceId = state.binding.kind === "managed" ? state.binding.workspace.id : null;
+  // A worktree created mid-session gains this session's association after the bootstrap binding
+  // was classified, so the current workspace is derived from the registry association at load
+  // time, falling back to the binding when the session has no association yet.
+  const currentWorkspaceId = (): string | null =>
+    registry?.associations.currentWorkspaceForSession(state.sessionId) ??
+    (state.binding.kind === "managed" ? state.binding.workspace.id : null);
 
   async function load(allProjects = false) {
     return await loadManagerData({
       registry,
       repositoryId: repository?.id ?? null,
       sessionId: state.sessionId,
-      currentWorkspaceId,
+      currentWorkspaceId: currentWorkspaceId(),
       allProjects,
       now: () => Date.now(),
     });
@@ -215,7 +231,8 @@ export function createManagerActions(
      * renewal. A holder whose liveness cannot be verified is replaced the same way, since the
      * generation, not the pid, is what fences a write.
      */
-    async takeoverLease(workspaceId) {
+    async takeoverLease(rawWorkspaceId) {
+      const workspaceId = targetWorkspaceId(rawWorkspaceId);
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
@@ -286,7 +303,8 @@ export function createManagerActions(
       };
     },
 
-    async restoreWorkspace(workspaceId) {
+    async restoreWorkspace(rawWorkspaceId) {
+      const workspaceId = targetWorkspaceId(rawWorkspaceId);
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null) return missing ?? UNAVAILABLE;
@@ -486,7 +504,7 @@ export function createManagerActions(
           repoPath: repository.primaryPath,
           registry,
           config,
-          currentWorkspaceId,
+          currentWorkspaceId: currentWorkspaceId(),
           liveSessionPaths: liveSessionPaths(),
         };
         const preview = await engine.preview(request);
@@ -515,7 +533,7 @@ export function createManagerActions(
             repoPath: repository.primaryPath,
             registry,
             config,
-            currentWorkspaceId,
+            currentWorkspaceId: currentWorkspaceId(),
             liveSessionPaths: liveSessionPaths(),
           },
           token as CleanupPreview,
@@ -529,7 +547,8 @@ export function createManagerActions(
       }
     },
 
-    async previewWorktreeRemoval(target): Promise<CleanupActionResult> {
+    async previewWorktreeRemoval(rawTarget): Promise<CleanupActionResult> {
+      const target = targetWorkspaceId(rawTarget);
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) return missing ?? UNAVAILABLE;
@@ -543,7 +562,7 @@ export function createManagerActions(
           repoPath: repository.primaryPath,
           registry,
           config,
-          currentWorkspaceId,
+          currentWorkspaceId: currentWorkspaceId(),
           liveSessionPaths: liveSessionPaths(),
         };
         const preview = await engine.preview(request);
@@ -571,7 +590,8 @@ export function createManagerActions(
       }
     },
 
-    async deleteWorktree(target, token) {
+    async deleteWorktree(rawTarget, token) {
+      const target = targetWorkspaceId(rawTarget);
       const missing = unavailable();
       if (missing !== null) return missing;
       if (registry === null || repository === null) return missing ?? UNAVAILABLE;
@@ -585,7 +605,7 @@ export function createManagerActions(
             repoPath: repository.primaryPath,
             registry,
             config,
-            currentWorkspaceId,
+            currentWorkspaceId: currentWorkspaceId(),
             liveSessionPaths: liveSessionPaths(),
           },
           preview,

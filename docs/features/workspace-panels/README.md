@@ -70,6 +70,19 @@ flowchart TB
 
 ## Behavior contracts
 
+- The `/workspace` panel is titled `ODD Workspaces` (the command stays `/workspace`) and lists one
+  row per ODD document of a managed worktree: the union of the worktree's registered ODD paths and
+  the `odd/tasks/*.md` documents scanned on disk (registered paths only for closed/missing
+  worktrees). Several rows may share one worktree path; each row shows its own ODD path, tasks
+  counter and `finished`/`in progress` tag, and only the sessions attributed to that document
+  (recorded `session_odds` touches, with a transcript-history backfill for older sessions). A
+  worktree with no ODD document keeps a single row. A workspace/ODD row with zero attributed
+  sessions is not listed — deleting its last session removes the row (the record stays). Worktree
+  actions (restore, close, cleanup's only-list, lease) target the real workspace id behind a row,
+  never the per-ODD row id; `o` opens the focused row's own ODD document and `Enter` opens the
+  worktree path in `/files`. The current session's ODD row leads its worktree group and takes the
+  initial focus.
+
 - `/workspace` keeps the panel height stable: body rows are fit to the available viewport, the scope
   header and `esc` never move, and transient feedback (errors, notices, confirmations, busy) uses one
   clipped row under the header, blank when idle. Interactive choices/prompts use footer menus.

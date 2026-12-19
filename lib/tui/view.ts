@@ -93,9 +93,17 @@ const ROW_GLYPH: Record<ManagerStatus, { glyph: string; role: EntryRow["role"] }
   missing: { glyph: "×", role: "error" },
 };
 
-/** Row label: only the worktree name; the branch lives in the detail column. */
+/**
+ * Row label: a per-ODD row names its ODD document (its `label`); every other row is only
+ * the worktree name. The branch lives in the detail column.
+ */
 export function workspaceLabel(workspace: WorkspaceRow): string {
-  return workspace.displayName;
+  return workspace.label ?? workspace.displayName;
+}
+
+/** The real registry workspace id a row targets, when it carries one (per-ODD rows do). */
+export function targetWorkspaceId(workspace: WorkspaceRow): string {
+  return workspace.workspaceId ?? workspace.id;
 }
 
 /** Tag state of a row: computed by the loader from core tags, fallback for partial rows. */
@@ -202,6 +210,7 @@ export function matchesSearch(workspace: WorkspaceRow, query: string): boolean {
     workspaceLabel(workspace).toLowerCase(),
     workspace.displayName.toLowerCase(),
     (workspace.oddTitle ?? "").toLowerCase(),
+    (workspace.oddPath ?? "").toLowerCase(),
   ];
   return terms.every((term) => fields.some((field) => termMatches(field, term)));
 }
@@ -320,15 +329,28 @@ export function visibleEntries(
   });
   // ODD rows first, then the rest (loader order within each part).
   // The project's own checkout leads its project; after it the ODD worktrees, then the rest.
-  const ordered = (list: WorkspaceRow[]): WorkspaceRow[] => [
-    ...list.filter((w) => w.isPrimaryCheckout === true),
-    ...list.filter(
+  // Within one worktree's group of per-ODD rows the current row leads (stable otherwise).
+  const ordered = (list: WorkspaceRow[]): WorkspaceRow[] => {
+    const oddRows = list.filter(
       (w) => w.isPrimaryCheckout !== true && ((w.oddTitle ?? null) !== null || w.odds.length > 0),
-    ),
-    ...list.filter(
-      (w) => w.isPrimaryCheckout !== true && (w.oddTitle ?? null) === null && w.odds.length === 0,
-    ),
-  ];
+    );
+    const groups = new Map<string, WorkspaceRow[]>();
+    for (const row of oddRows) {
+      const key = targetWorkspaceId(row);
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    const groupedOddRows = [...groups.values()].flatMap((group) => [
+      ...group.filter((w) => w.isCurrent === true),
+      ...group.filter((w) => w.isCurrent !== true),
+    ]);
+    return [
+      ...list.filter((w) => w.isPrimaryCheckout === true),
+      ...groupedOddRows,
+      ...list.filter(
+        (w) => w.isPrimaryCheckout !== true && (w.oddTitle ?? null) === null && w.odds.length === 0,
+      ),
+    ];
+  };
 
   if (members.length === 0) {
     heading(
@@ -480,9 +502,8 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
     )
       rows += 1;
   }
-  const shownOdds = Math.min(workspace.odds.length, 2);
-  rows += shownOdds * 2; // ODD path + tasks row for each shown ODD
-  if (workspace.odds.length > shownOdds) rows += 1;
+  // Each row is a single ODD document: one ODD path + tasks pair, never a multi-ODD slice.
+  rows += workspace.odds.length * 2;
   rows += 1; // branch
   rows += 1; // activity
   rows += 1; // path
@@ -504,7 +525,7 @@ const keyCap = (theme: ManagerTheme, text: string): string => theme.bold(theme.f
 /** Frame title: the panel name and, muted, the scope of the list. */
 export function frameTitle(): { title: string; subtitle: string } {
   // The scope lives in the header line inside the frame; repeating it here would say it twice.
-  return { title: "Workspaces", subtitle: "" };
+  return { title: "ODD Workspaces", subtitle: "" };
 }
 
 /**
@@ -811,8 +832,7 @@ function sessionColumn(
     lines.push(changeLine(theme, workspace.changes));
   }
   if (workspace.odds.length > 0) {
-    const shown = workspace.odds.slice(0, 2);
-    for (const odd of shown) {
+    for (const odd of workspace.odds) {
       const historical = odd.source === "historical_snapshot" ? " (snapshot)" : "";
       lines.push(fact(theme, "ODD", `${odd.path}${historical}`, width));
       const progress =
@@ -822,9 +842,6 @@ function sessionColumn(
             ? odd.progress.slice(0, -" tasks".length)
             : odd.progress;
       lines.push(fact(theme, "tasks", progress, width));
-    }
-    if (workspace.odds.length > shown.length) {
-      lines.push(fact(theme, "", `+${workspace.odds.length - shown.length} more`, width));
     }
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
@@ -905,11 +922,11 @@ function sessionColumn(
   return [...lines, ...block];
 }
 
-/** Pending retained results whose parent is this workspace. */
+/** Pending retained results whose parent is this workspace (matched on the real id). */
 function candidatesOf(data: ManagerData, workspace: WorkspaceRow): PendingIntegrationRow[] {
   return data.integrations.filter((integration) =>
     integration.parentWorkspaceId !== undefined
-      ? integration.parentWorkspaceId === workspace.id
+      ? integration.parentWorkspaceId === targetWorkspaceId(workspace)
       : integration.workspaceName === workspace.displayName,
   );
 }
@@ -975,9 +992,10 @@ function sessionLine(
 }
 
 /**
- * The legend follows focus and stays short: first what the selected row can do, then the few
- * keys that always work. Keys are lowercase words (`enter` confirm, `tab` focus, `↑↓` navigate); tab and the
- * column arrows keep working as accelerators without adding entries to the legend.
+ * The legend follows focus and stays short: `⇄ altern` first at the left in every legend,
+ * then what the selected row can do, then the few keys that always work. Keys are lowercase
+ * words (`enter` confirm, `↑↓` navigate); tab and the column arrows keep working as
+ * accelerators without adding entries to the legend.
  */
 export function actionLegend(
   view: ManagerViewState,
@@ -987,29 +1005,27 @@ export function actionLegend(
   if (view.pane === "sessions") {
     const workspace = focused !== null && focused.kind === "managed" ? focused.workspace : null;
     const sessionCount = workspace !== null ? workspace.sessions.length : 0;
-    const bothTabs = candidateCount > 0 && sessionCount > 0;
     const candidateTab =
       candidateCount > 0 && ((view.candidateIndex ?? null) !== null || sessionCount === 0);
     if (candidateTab) {
-      const switchHint = bothTabs ? "⇄ altern sessions" : "⇄ altern back";
-      return [["↑↓", "enter inspect", "i integrate", "x discard", switchHint].join(" · ")];
+      return [["⇄ altern", "↑↓", "enter inspect", "i integrate", "x discard"].join(" · ")];
     }
     const selected = workspace === null ? null : (workspace.sessions[view.sessionIndex] ?? null);
     const usable = selected !== null && !selected.isCurrent && selected.open !== true;
     const busy = workspace !== null && workspaceSessionBusy(workspace);
     const resume = usable && !busy ? ["enter resume"] : [];
     const remove = usable ? ["x delete"] : [];
-    const switchHint = bothTabs ? "⇄ altern candidates" : "⇄ altern back";
-    return [["↑↓", ...resume, ...remove, switchHint].join(" · ")];
+    return [["⇄ altern", "↑↓", ...resume, ...remove].join(" · ")];
   }
-  const general = [
+  const generalKeys = [
     "↑↓",
-    "⇄ altern focus",
     "f status",
     view.allProjects ? "a this project" : "a all projects",
     "/ search",
     "c cleanup",
-  ].join(" · ");
+  ];
+  const general = generalKeys.join(" · ");
+  const generalWithAltern = ["⇄ altern", ...generalKeys].join(" · ");
   const own = ((): string[] => {
     if (focused === null) return [];
     if (focused.kind === "project") {
@@ -1031,7 +1047,9 @@ export function actionLegend(
     // offers close.
     return ["enter files", ...oddHint, ...(liveSession ? [] : ["x close"])];
   })();
-  return own.length === 0 ? [general] : [own.join(" · "), general];
+  // `⇄ altern` leads the whole legend: on the row's own line when there is one, otherwise
+  // at the head of the general line (S2). It is spelled plainly, with no destination suffix (S1).
+  return own.length === 0 ? [generalWithAltern] : [["⇄ altern", ...own].join(" · "), general];
 }
 
 /** Legend as plain lines. */

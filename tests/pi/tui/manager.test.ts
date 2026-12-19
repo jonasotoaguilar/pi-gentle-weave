@@ -5,11 +5,12 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createWorkspaceManager, MANAGER_FALLBACK_REASON } from "../../../lib/manager.ts";
 import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
-import type {
-  ManagerComponent,
-  ManagerComponentFactory,
-  ManagerKeybindings,
-  ManagerTui,
+import {
+  createManagerActions,
+  type ManagerComponent,
+  type ManagerComponentFactory,
+  type ManagerKeybindings,
+  type ManagerTui,
 } from "../../../lib/tui/index.ts";
 import { createFakeContext, createStubAdapter, runtimeState } from "../fake.ts";
 import { plainTheme } from "./helpers.ts";
@@ -32,10 +33,15 @@ afterEach(async () => {
   await rm(stateDir, { recursive: true, force: true });
 });
 
-function runtime() {
+function runtime(
+  binding: ReturnType<typeof runtimeState>["binding"] = {
+    kind: "primary",
+    primaryPath: join(stateDir, "repo"),
+  },
+) {
   return runtimeState({
     adapter: createStubAdapter(),
-    binding: { kind: "primary", primaryPath: join(stateDir, "repo") },
+    binding,
     registry,
     repository: {
       id: repositoryId,
@@ -68,7 +74,7 @@ describe("/workspace manager wiring", () => {
   it("opens the two-pane TUI through ctx.ui.custom and reports a closed outcome", async () => {
     const workspacePath = join(stateDir, "worktrees/feature-work");
     await mkdir(workspacePath, { recursive: true });
-    registry.workspaces.markCreated(
+    const created = registry.workspaces.markCreated(
       registry.workspaces.createIntent({
         repositoryId,
         kind: "root",
@@ -78,6 +84,7 @@ describe("/workspace manager wiring", () => {
       }).id,
       { lifecycle: "active" },
     );
+    associateSessionTo(created.id);
 
     const ctx = createFakeContext();
     let rendered: string[] = [];
@@ -120,7 +127,7 @@ describe("/workspace manager wiring", () => {
   it("lists an automatic workspace on first open", async () => {
     const workspacePath = join(stateDir, "worktrees/prov");
     await mkdir(workspacePath, { recursive: true });
-    registry.workspaces.markCreated(
+    const created = registry.workspaces.markCreated(
       registry.workspaces.createIntent({
         repositoryId,
         kind: "root",
@@ -130,6 +137,7 @@ describe("/workspace manager wiring", () => {
       }).id,
       { lifecycle: "active" },
     );
+    associateSessionTo(created.id);
     const ctx = createFakeContext();
     let rendered: string[] = [];
     (ctx.ui as unknown as Record<string, unknown>).custom = async (
@@ -184,6 +192,7 @@ describe("/workspace manager wiring", () => {
       primaryOdd: { path: "odd/tasks/odd-work.md", aliases: [] },
       activeOdd: "odd/tasks/odd-work.md",
     });
+    associateSessionTo(created.id);
 
     const ctx = createFakeContext();
     let outcome = await createWorkspaceManager({ state: runtime(), ctx }).open();
@@ -204,6 +213,85 @@ describe("/workspace manager wiring", () => {
       kind: "odd",
       oddPath: join(workspacePath, "odd/tasks/odd-work.md"),
     });
+  });
+
+  async function seedManagedWorktree(displayName: string) {
+    const workspacePath = join(stateDir, "worktrees", displayName);
+    await mkdir(workspacePath, { recursive: true });
+    return registry.workspaces.markCreated(
+      registry.workspaces.createIntent({
+        repositoryId,
+        kind: "root",
+        provenance: "automatic",
+        displayName,
+        path: workspacePath,
+      }).id,
+      { lifecycle: "active" },
+    );
+  }
+
+  function associateSessionTo(worktreeId: string) {
+    registry.sessions.upsert({ id: "session-1", repositoryId, name: "session one" });
+    registry.associations.append({
+      sessionId: "session-1",
+      workspaceId: worktreeId,
+      cwd: join(stateDir, "worktrees", "irrelevant"),
+    });
+  }
+
+  it("marks a mid-session-created worktree current at panel open from the session association, not the primary binding", async () => {
+    const managed = await seedManagedWorktree("current-work");
+    associateSessionTo(managed.id);
+
+    const actions = createManagerActions(runtime());
+    const data = await actions.reload();
+    expect(data.unavailable).toBeNull();
+    expect(data.currentWorkspaceId).toBe(managed.id);
+    const managedRow = data.workspaces.find((row) => row.id === managed.id);
+    const primaryRow = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(managedRow?.isCurrent).toBe(true);
+    expect(primaryRow?.isCurrent).not.toBe(true);
+
+    const ctx = createFakeContext();
+    let rendered: string[] = [];
+    (ctx.ui as unknown as Record<string, unknown>).custom = async (
+      factory: ManagerComponentFactory,
+    ): Promise<unknown> => {
+      const built = (await factory(fakeTui, plainTheme(), fakeKeys, () => {})) as ManagerComponent;
+      rendered = built.render(100);
+      return undefined;
+    };
+    await createWorkspaceManager({ state: runtime(), ctx }).open();
+    const lines = rendered.join("\n").split("\n");
+    expect(lines.some((line) => line.includes("current-work") && line.includes("current"))).toBe(
+      true,
+    );
+    expect(
+      lines.some((line) => line.includes("primary checkout") && line.includes("· current")),
+    ).toBe(false);
+  });
+
+  it("falls back to the managed binding when the session has no registry association", async () => {
+    const managed = await seedManagedWorktree("bound-work");
+    registry.sessions.upsert({ id: "session-1", repositoryId, name: "bound session" });
+    const state = runtime({ kind: "managed", workspace: managed });
+
+    const data = await createManagerActions(state).reload();
+    expect(data.currentWorkspaceId).toBe(managed.id);
+    expect(data.workspaces.find((row) => row.id === managed.id)?.isCurrent).toBe(true);
+    expect(data.workspaces.find((row) => row.isPrimaryCheckout === true)?.isCurrent).not.toBe(true);
+  });
+
+  it("prefers the latest session association over a stale managed binding", async () => {
+    const bound = await seedManagedWorktree("bound-stale");
+    const associated = await seedManagedWorktree("associated-now");
+    associateSessionTo(associated.id);
+    const state = runtime({ kind: "managed", workspace: bound });
+
+    const data = await createManagerActions(state).reload();
+    expect(data.currentWorkspaceId).toBe(associated.id);
+    expect(data.workspaces.find((row) => row.id === associated.id)?.isCurrent).toBe(true);
+    expect(data.workspaces.find((row) => row.id === bound.id)?.isCurrent).not.toBe(true);
   });
 
   it("degrades to a readable message when the custom surface throws", async () => {
