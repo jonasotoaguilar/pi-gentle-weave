@@ -110,15 +110,15 @@ describe("/files scope step", () => {
     if (!step) return;
     const text = textOf(step);
     expect(text).toContain("main");
-    expect(text).toContain("registered-one · feat/reg");
+    expect(text).toContain("registered-one");
     expect(text).toContain("±1 file");
-    expect(text).not.toContain("owned-only · feat/only");
+    expect(text).not.toContain("owned-only");
     expect(scopeRowCount(step, "main")).toBe(1);
     expect(text).toContain("a all");
 
     step.handleInput("a");
-    await waitFor(() => textOf(step).includes("owned-only · feat/only"), "the wider list");
-    expect(textOf(step)).toContain("registered-one · feat/reg");
+    await waitFor(() => textOf(step).includes("owned-only"), "the wider list");
+    expect(textOf(step)).toContain("registered-one");
     expect(scopeRowCount(step, "main")).toBe(1);
     expect(textOf(step)).toContain("a registered");
 
@@ -144,14 +144,14 @@ describe("/files scope step", () => {
     const step = host.mounts[0]?.component;
     expect(step).toBeDefined();
     if (!step) return;
-    expect(textOf(step)).not.toContain("child-one · feat/child");
-    expect(textOf(step)).not.toContain("child-two · feat/child-2");
+    expect(textOf(step)).not.toContain("child-one");
+    expect(textOf(step)).not.toContain("child-two");
 
     step.handleInput("a");
-    await waitFor(() => textOf(step).includes("root-one · feat/root"), "the wider list");
-    expect(textOf(step)).toContain("root-one · feat/root");
-    expect(textOf(step)).not.toContain("child-one · feat/child");
-    expect(textOf(step)).not.toContain("child-two · feat/child-2");
+    await waitFor(() => textOf(step).includes("root-one"), "the wider list");
+    expect(textOf(step)).toContain("root-one");
+    expect(textOf(step)).not.toContain("child-one");
+    expect(textOf(step)).not.toContain("child-two");
     step.handleInput("\u001b");
     await running;
   });
@@ -174,11 +174,11 @@ describe("/files scope step", () => {
     const step = host.mounts[0]?.component;
     if (!step) return;
     step.handleInput("a");
-    await waitFor(() => textOf(step).includes("root-keep · feat/keep"), "the wider list");
+    await waitFor(() => textOf(step).includes("root-keep"), "the wider list");
     const all = textOf(step);
-    expect(all).toContain("root-keep · feat/keep");
-    expect(all).not.toContain("gone · feat/gone");
-    expect(all).not.toContain("hidden · feat/hidden");
+    expect(all).toContain("root-keep");
+    expect(all).not.toContain("gone");
+    expect(all).not.toContain("hidden");
     expect(unregisteredChild).toBeTruthy();
     step.handleInput("\u001b");
     await running;
@@ -199,10 +199,10 @@ describe("/files scope step", () => {
     const step = host.mounts[0]?.component;
     if (!step) return;
     step.handleInput("a");
-    await waitFor(() => textOf(step).includes("ordinary-root · feat/ordinary"), "the wider list");
+    await waitFor(() => textOf(step).includes("ordinary-root"), "the wider list");
     const all = textOf(step);
-    expect(all).toContain("ordinary-root · feat/ordinary");
-    expect(all).toContain("manual-root · feat/manual");
+    expect(all).toContain("ordinary-root");
+    expect(all).toContain("manual-root");
     step.handleInput("\u001b");
     await running;
   });
@@ -362,7 +362,7 @@ describe("/files picker annotations and insertion", () => {
     const step = host.mounts[0]?.component;
     expect(step).toBeDefined();
     if (!step) return;
-    await waitFor(() => textOf(step).includes("pick-me · feat/pick"), "the worktree row");
+    await waitFor(() => textOf(step).includes("pick-me"), "the worktree row");
     step.handleInput("\u001b[B");
     step.handleInput("\r");
     await waitFor(() => host.mounts.length >= 2, "the picker mount");

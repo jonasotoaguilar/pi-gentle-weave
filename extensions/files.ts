@@ -244,11 +244,9 @@ async function filesCheckouts(cwd: string): Promise<FilesCheckouts> {
 }
 
 // The ODD directory IS a checkout's identity in this package,
-// so a worktree row reads `<odd> · <branch>`; a detached checkout names no branch
-// and keeps just its directory.
-function filesWorktreeLabel(root: string, branch: string | null | undefined) {
-  const name = path.basename(root);
-  return typeof branch === "string" && branch.length > 0 ? `${name} · ${branch}` : name;
+// so a worktree row reads just its directory name; the branch is not shown.
+function filesWorktreeLabel(root: string) {
+  return path.basename(root);
 }
 
 /** The canonical spelling of a path, or the one Git answered when it cannot be resolved. */
@@ -314,7 +312,7 @@ function filesAllWorktrees(checkouts: FilesCheckouts): FilesScopeRow[] {
     others.push({
       root: entry.path,
       kind: "worktree",
-      label: filesWorktreeLabel(entry.path, entry.branch),
+      label: filesWorktreeLabel(entry.path),
       base: checkouts.mainBranch,
     });
   }
@@ -429,7 +427,7 @@ function filesSessionScopes(
     scopes.push({
       root: entry.path,
       kind: "worktree",
-      label: filesWorktreeLabel(entry.path, entry.branch),
+      label: filesWorktreeLabel(entry.path),
       base: checkouts.mainBranch,
     });
   }
@@ -721,7 +719,7 @@ async function openFilesTarget(
       : {
           root: entry?.path ?? raw,
           kind: "worktree",
-          label: filesWorktreeLabel(entry?.path ?? raw, entry?.branch),
+          label: filesWorktreeLabel(entry?.path ?? raw),
           base: checkouts.mainBranch,
         };
   const run = filesRunner();
