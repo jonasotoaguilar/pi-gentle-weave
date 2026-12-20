@@ -8,9 +8,9 @@
  * the effective cwd, honouring `git -C <dir>`), and validates it with
  * {@link missingDescriptionSections}, and checks the subject matches the
  * conventional-commit format. Every commit must carry a conventional
- * subject and both the `What and why` and `How it was tested` sections; `--amend --no-edit`
- * without a new message is allowed because the message is unchanged (the
- * chained-PR preflight still validates that existing message).
+ * subject, both the `What and why` and `How it was tested` sections, and a
+ * `Risk:` trailer; `--amend --no-edit` without a new message validates the
+ * reused HEAD commit message instead of bypassing the guard.
  *
  * This module never throws: malformed input is blocked conservatively
  * when it looks like a commit, and skipped otherwise, so a parser failure

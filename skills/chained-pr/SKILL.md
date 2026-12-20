@@ -20,7 +20,7 @@ Load for a possible chained/stacked PR, or merge/refresh/fix/rebase of a chain. 
 - One conventional commit = one layer (`type/slug`); single-commit/non-conventional/merge commits refused.
 - Never choose the strategy yourself: ask a candidate among `stacked-to-main`, `feature-branch-chain`, `single-pr` (single-pr always offered).
 - Candidate only: **> 2 commits** AND authored changed lines **> 400** (additions+deletions via `git diff --numstat <base>...<branch>`, lockfile files excluded). Else direct single PR, no question: 1 commit (any size) or `<= 400` lines.
-- Never hand-edit PR bodies; call `action: "refresh"`.
+- Never hand-edit per-layer PR bodies; call `action: "refresh"`.
 - Run `gh stack` from a stack member (tool leaves top layer); source branch exits 2.
 - Exit 9 (stacks disabled): report, recommend single PR; never hand-build, auto-resolve conflicts, or force divergence.
 - Never run bare interactive `gh stack` forms (`submit`, `init`, `view`, `switch`, `modify`).
@@ -52,7 +52,7 @@ Pass `checks` only when the repo PR template has checklist sections (tool extrac
 
 ## Output Contract
 
-Report strategy, order, PR numbers/URLs, main PR, skipped labels, draft fallback, blockers; merge/fix/conflict: command path, target, checks, verified `gh stack view --json`.
+Report strategy, order, PRs, main PR, skipped labels, draft fallback, blockers; merge/fix/conflict: command path, target, checks, verified `gh stack view --json`.
 
 ## References
 
