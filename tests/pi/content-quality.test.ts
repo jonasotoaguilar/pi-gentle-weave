@@ -271,7 +271,9 @@ describe("content quality tool_result feedback", () => {
       const { pi, ctx } = await startSession(manager.getSettings());
       await fireWrite(pi, ctx, "global-layer");
       expect(contentQualityMessages(pi)).toHaveLength(1);
-      await pi.commands.get("content-quality")!.handler("status", ctx);
+      const command = pi.commands.get("content-quality");
+    if (command === undefined) throw new Error("content-quality command is not registered");
+    await command.handler("status", ctx);
       expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: global config)");
     } finally {
       rmSync(join(homeDir, "settings.json"), { force: true });
@@ -283,7 +285,9 @@ describe("content quality tool_result feedback", () => {
   it("refreshes the live marker when status observes a change from another session", async () => {
     const { pi, ctx } = await startSession({});
     expect((await setContentQualityToggle(fixture.repo, "on")).ok).toBe(true);
-    await pi.commands.get("content-quality")!.handler("status", ctx);
+    const command = pi.commands.get("content-quality");
+    if (command === undefined) throw new Error("content-quality command is not registered");
+    await command.handler("status", ctx);
     expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: per-repo marker on)");
     await fireWrite(pi, ctx, "after-marker-refresh");
     expect(contentQualityMessages(pi)).toHaveLength(1);

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { createChildWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
@@ -8,7 +9,7 @@ import { workspaceTags } from "../../lib/odd/index.ts";
 import { acquireLease, processStartMarker, releaseLease } from "../../lib/registry/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { commitAll, git, makeRepo, readText, writeFileAt } from "../core/git/helpers.ts";
-import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
+import { type LifecycleFixture, setupLifecycle, testConfig } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
 let fixture: LifecycleFixture;
@@ -276,8 +277,13 @@ describe("merge cycle", () => {
     expect(existsSync(workspace.path)).toBe(false);
   });
 
-  it("never retires a worktree that was born from main and has no work of its own", async () => {
+  it("never retires an ODD-associated worktree born from its base with no work of its own", async () => {
+    // The born-from-the-base skip applies to ODD-associated workspaces; a root with no ODD
+    // association retires on clean + merged proof even at its recorded base (see F5).
     const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    const head = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+    fixture.registry.workspaces.markCreated(workspace.id, { baseRevision: head });
     await startSession();
     await runCycle();
 
@@ -285,7 +291,7 @@ describe("merge cycle", () => {
     expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
   });
 
-  it("does not auto-close a merged branch with no associated ODD or with pending ODD tasks", async () => {
+  it("auto-closes a merged adopted root with no ODD association, but keeps a pending ODD open", async () => {
     const noOdd = await createRootWorkspace(fixture.context());
     await workOn(noOdd.path);
     await git(fixture.repo, ["merge", "--ff-only", noOdd.branch ?? ""]);
@@ -298,10 +304,564 @@ describe("merge cycle", () => {
     await startSession();
     await runCycle();
 
-    expect(existsSync(noOdd.path)).toBe(true);
+    expect(existsSync(noOdd.path)).toBe(false);
     expect(existsSync(pending.path)).toBe(true);
-    expect(fixture.registry.workspaces.get(noOdd.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(noOdd.id)?.closed).toBe(true);
     expect(fixture.registry.workspaces.get(pending.id)?.closed).toBe(false);
+  });
+
+  it("keeps a merged adopted root open when its branch is not merged", async () => {
+    const noOdd = await createRootWorkspace(fixture.context());
+    await workOn(noOdd.path);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(noOdd.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(noOdd.id)?.closed).toBe(false);
+  });
+
+  it("retires a finished merged root whose only ignored paths are provisioned artifacts", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n.env\nlocals/\n");
+    await writeFileAt(fixture.repo, "package.json", JSON.stringify({ name: "fixture" }));
+    await writeFileAt(fixture.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(fixture.repo, "ignore rules and manifests");
+    await writeFileAt(fixture.repo, ".env", "DUMMY=primary\n");
+    await writeFileAt(fixture.repo, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
+
+    const provisionedOnly = await createRootWorkspace(fixture.context());
+    await associateOdd(provisionedOnly, ["done", "done"]);
+    await workOn(provisionedOnly.path);
+    await git(fixture.repo, ["merge", "--ff-only", provisionedOnly.branch ?? ""]);
+
+    const userContent = await createRootWorkspace(fixture.context());
+    await associateOdd(userContent, ["done", "done"]);
+    await workOn(userContent.path, "feature-user.txt");
+    await git(fixture.repo, ["merge", "--ff-only", userContent.branch ?? ""]);
+    await writeFileAt(userContent.path, "locals/notes.txt", "user notes\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(provisionedOnly.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(provisionedOnly.id)?.closed).toBe(true);
+    expect(existsSync(userContent.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(userContent.id)?.closed).toBe(false);
+  });
+
+  it("retires a finished merged root whose directory is already absent, but keeps an absent pending root", async () => {
+    // Start the session (and let its detached cycle pass) before removing the directories:
+    // the absent-directory path is about a directory that vanished after registration.
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const absent = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", absent.branch ?? ""]);
+    await rm(absent.path, { recursive: true, force: true });
+
+    const absentPending = await createRootWorkspace(fixture.context());
+    // A distinct ODD path: both workspaces share the primary's `odd/tasks` through the
+    // shared symlink, so the pending document must not overwrite the finished one's.
+    const pendingOddPath = "odd/tasks/pending-feature.md";
+    fixture.registry.workspaces.setOdd(absentPending.id, {
+      primaryOdd: { path: pendingOddPath, aliases: [] },
+      activeOdd: pendingOddPath,
+    });
+    await writeFileAt(absentPending.path, pendingOddPath, oddMarkdown(["done", "todo"]));
+    await commitAll(absentPending.path, "record pending ODD progress");
+    await workOn(absentPending.path, "feature-pending.txt");
+    await git(fixture.repo, ["merge", "--ff-only", absentPending.branch ?? ""]);
+    await rm(absentPending.path, { recursive: true, force: true });
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed).toContain(absent.displayName);
+    expect(fixture.registry.workspaces.get(absent.id)?.lifecycle).toBe("archived");
+    expect(fixture.registry.workspaces.get(absent.id)?.closed).toBe(true);
+    expect(fixture.registry.workspaces.get(absentPending.id)?.lifecycle).toBe("active");
+    expect(fixture.registry.workspaces.get(absentPending.id)?.closed).toBe(false);
+  });
+
+  it("F5: retires a clean adopted root (no ODD) whose head equals its recorded base and is merged", async () => {
+    const adopted = await createRootWorkspace(fixture.context());
+    await workOn(adopted.path);
+    await git(fixture.repo, ["merge", "--ff-only", adopted.branch ?? ""]);
+    const head = (await git(adopted.path, ["rev-parse", "HEAD"])).trim();
+    // Adoption records the current HEAD as the base: work landed before adoption.
+    fixture.registry.workspaces.markCreated(adopted.id, { baseRevision: head });
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(adopted.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(adopted.id)?.closed).toBe(true);
+  });
+
+  it("F6: a missing worktree ODD blocks even when a finished copy exists in the primary checkout", async () => {
+    // Versioned odd layout so the workspace carries a real odd/tasks dir of its own.
+    await writeFileAt(fixture.repo, "odd/tasks/other.md", "# Other\n");
+    await commitAll(fixture.repo, "versioned odd");
+    const workspace = await createRootWorkspace(fixture.context());
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: ODD_PATH, aliases: [] },
+      activeOdd: ODD_PATH,
+    });
+    await workOn(workspace.path);
+    // The associated ODD never lands in the worktree; a finished copy appears only in primary.
+    await writeFileAt(fixture.repo, ODD_PATH, oddMarkdown(["done", "done"]));
+    await commitAll(fixture.repo, "finished ODD in primary");
+    await git(fixture.repo, ["merge", "--no-ff", workspace.branch ?? "", "-m", "merge PR"]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("F7: retires a missing-lifecycle root merged by branch proof, but not one whose branch is gone", async () => {
+    const missingMerged = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", missingMerged.branch ?? ""]);
+    await rm(missingMerged.path, { recursive: true, force: true });
+    fixture.registry.workspaces.setLifecycle(missingMerged.id, "missing");
+
+    const missingGone = await completedWorkIn(fixture.repo, "missing-gone", "gone.txt");
+    await git(fixture.repo, ["merge", "--ff-only", missingGone.branch ?? ""]);
+    await rm(missingGone.path, { recursive: true, force: true });
+    fixture.registry.workspaces.setLifecycle(missingGone.id, "missing");
+    await git(fixture.repo, ["worktree", "prune"]);
+    await git(fixture.repo, ["branch", "-D", missingGone.branch ?? ""]);
+
+    await startSession();
+    const outcome = await runCycle();
+
+    expect(outcome?.removed).toContain(missingMerged.displayName);
+    expect(fixture.registry.workspaces.get(missingMerged.id)?.closed).toBe(true);
+    expect(fixture.registry.workspaces.get(missingGone.id)?.closed).toBe(false);
+  });
+
+  it("F8: a same-name tag proves nothing for an absent worktree whose branch was deleted", async () => {
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const workspace = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await rm(workspace.path, { recursive: true, force: true });
+    await git(fixture.repo, ["worktree", "prune"]);
+    await git(fixture.repo, ["branch", "-D", workspace.branch ?? ""]);
+    await git(fixture.repo, ["tag", workspace.branch ?? "", "HEAD"]);
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed ?? []).not.toContain(workspace.displayName);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("F1: keeps a finished merged root open when its allowlisted copy was edited after provisioning, file still present", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", ".env\n");
+    await commitAll(fixture.repo, "ignore env");
+    await writeFileAt(fixture.repo, ".env", "DUMMY=primary\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    // Provisioning copied the primary's .env bytes into the worktree.
+    expect(await readText(workspace.path, ".env")).toBe("DUMMY=primary\n");
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    // Same length, different bytes: user content now.
+    await writeFileAt(workspace.path, ".env", "DUMMY=edited!\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(existsSync(`${workspace.path}/.env`)).toBe(true);
+    expect(await readText(workspace.path, ".env")).toBe("DUMMY=edited!\n");
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+  });
+
+  it("F4: retires an absent missing adopted root whose branch tip equals its base, but keeps an absent ODD-associated born-from-base root", async () => {
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const adopted = await createRootWorkspace(fixture.context({ name: "adopted-absent" }));
+    await workOn(adopted.path);
+    await git(fixture.repo, ["merge", "--ff-only", adopted.branch ?? ""]);
+    const adoptedTip = (
+      await git(fixture.repo, ["rev-parse", `refs/heads/${adopted.branch ?? ""}`])
+    ).trim();
+    fixture.registry.workspaces.markCreated(adopted.id, { baseRevision: adoptedTip });
+    await rm(adopted.path, { recursive: true, force: true });
+    fixture.registry.workspaces.setLifecycle(adopted.id, "missing");
+
+    const oddBorn = await createRootWorkspace(fixture.context({ name: "odd-born-absent" }));
+    await associateOdd(oddBorn, ["done", "done"]);
+    const oddHead = (await git(oddBorn.path, ["rev-parse", "HEAD"])).trim();
+    fixture.registry.workspaces.markCreated(oddBorn.id, { baseRevision: oddHead });
+    await git(fixture.repo, ["merge", "--ff-only", oddBorn.branch ?? ""]);
+    await rm(oddBorn.path, { recursive: true, force: true });
+    fixture.registry.workspaces.setLifecycle(oddBorn.id, "missing");
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed).toContain(adopted.displayName);
+    expect(fixture.registry.workspaces.get(adopted.id)?.closed).toBe(true);
+    expect(fixture.registry.workspaces.get(adopted.id)?.lifecycle).toBe("archived");
+    expect(outcome?.removed ?? []).not.toContain(oddBorn.displayName);
+    expect(fixture.registry.workspaces.get(oddBorn.id)?.closed).toBe(false);
+  });
+
+  it("F5: a same-name tag's finished ODD does not override the real branch's pending ODD for an absent worktree", async () => {
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Versioned odd layout so the workspace carries its own real odd/tasks dir whose
+    // contents actually land on the branch (in shared mode writes leak to the primary).
+    await writeFileAt(fixture.repo, "odd/tasks/other.md", "# Other\n");
+    await commitAll(fixture.repo, "versioned odd");
+    const workspace = await createRootWorkspace(fixture.context());
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: ODD_PATH, aliases: [] },
+      activeOdd: ODD_PATH,
+    });
+    await writeFileAt(workspace.path, ODD_PATH, oddMarkdown(["done", "todo"]));
+    await commitAll(workspace.path, "record pending ODD");
+    await workOn(workspace.path);
+    const pendingTip = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+    // A finished-ODD commit reachable only through a tag sharing the branch's name.
+    await writeFileAt(workspace.path, ODD_PATH, oddMarkdown(["done", "done"]));
+    const finishedSha = await commitAll(workspace.path, "finished ODD only on tag");
+    await git(workspace.path, ["tag", workspace.branch ?? "", finishedSha]);
+    await git(workspace.path, ["reset", "--hard", pendingTip]);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await rm(workspace.path, { recursive: true, force: true });
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed ?? []).not.toContain(workspace.displayName);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+  });
+
+  it("edited marker: keeps a finished merged root open when its platform marker was replaced by notes", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await writeFileAt(fixture.repo, "package.json", JSON.stringify({ name: "fixture" }));
+    await writeFileAt(fixture.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(fixture.repo, "ignore node_modules and manifests");
+    await writeFileAt(fixture.repo, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await writeFileAt(workspace.path, "node_modules/.pi-workspaces-platform.json", "my notes\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(await readText(workspace.path, "node_modules/.pi-workspaces-platform.json")).toBe(
+      "my notes\n",
+    );
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("legacy dependency link: without a manifest a vendor root symlink to a user toolchain stays open", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "vendor\n");
+    await commitAll(fixture.repo, "ignore vendor");
+    await writeFileAt(fixture.repo, "vendor/lib/code.go", "package lib\n");
+    await writeFileAt(fixture.root, "toolchain/lib/code.go", "package lib\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    // Simulate a pre-manifest worktree, then replace the real vendor dir with a root symlink.
+    if (workspace.gitAdminDir === null) throw new Error("no admin dir");
+    await rm(join(workspace.gitAdminDir, "pi-workspaces", "provision-manifest.json"));
+    await rm(join(workspace.path, "vendor"), { recursive: true, force: true });
+    await symlink(join(fixture.root, "toolchain"), join(workspace.path, "vendor"), "dir");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("replacement copy link: an allowlisted copy replaced by a symlink to identical bytes stays open", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", ".env\n");
+    await commitAll(fixture.repo, "ignore env");
+    await writeFileAt(fixture.repo, ".env", "DUMMY=primary\n");
+    await writeFileAt(fixture.repo, "elsewhere.env-target", "DUMMY=primary\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await rm(join(workspace.path, ".env"));
+    await symlink(join(fixture.repo, "elsewhere.env-target"), join(workspace.path, ".env"));
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("legacy excluded subtree: identical locals/node_modules content under an allowlist stays open without a manifest", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "locals/\n");
+    await commitAll(fixture.repo, "ignore locals");
+    await writeFileAt(fixture.repo, "locals/node_modules/user-notes.txt", "user notes\n");
+
+    const workspace = await createRootWorkspace(
+      fixture.context({
+        config: testConfig({ provisioning: { allowlist: ["locals/**"] } }),
+      }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    if (workspace.gitAdminDir === null) throw new Error("no admin dir");
+    await rm(join(workspace.gitAdminDir, "pi-workspaces", "provision-manifest.json"));
+    await writeFileAt(workspace.path, "locals/node_modules/user-notes.txt", "user notes\n");
+
+    // The session config carries the same allowlist, so the fallback in the cycle sees it.
+    const pi = createFakePi({
+      settings: { piWorkspaces: { provisioning: { allowlist: ["locals/**"] } } },
+    });
+    installed = install(pi, { stateDir: fixture.stateDir });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("private dangling link: a dangling symlink copied by private provisioning still retires", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await commitAll(fixture.repo, "ignore node_modules");
+    await writeFileAt(fixture.repo, "node_modules/dep/x.js", "x\n");
+    await symlink("missing-target", join(fixture.repo, "node_modules", "dangling"));
+
+    const workspace = await createRootWorkspace(
+      fixture.context({
+        config: testConfig({ provisioning: { nodeModules: "private" } }),
+      }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+  });
+
+  it("absent root whose versioned ODD symlink leads to pending tasks stays open", async () => {
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    await writeFileAt(fixture.repo, "odd/tasks/other.md", "# Other\n");
+    await commitAll(fixture.repo, "versioned odd");
+    const workspace = await createRootWorkspace(fixture.context());
+    const linkedOddPath = "odd/tasks/linked.md";
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: linkedOddPath, aliases: [] },
+      activeOdd: linkedOddPath,
+    });
+    await writeFileAt(workspace.path, "odd/tasks/pending.md", oddMarkdown(["done", "todo"]));
+    await symlink("pending.md", join(workspace.path, "odd/tasks/linked.md"));
+    await commitAll(workspace.path, "record pending ODD behind a link");
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await rm(workspace.path, { recursive: true, force: true });
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed ?? []).not.toContain(workspace.displayName);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("legacy marker with user field: keeps a finished merged root open when its legacy platform marker carries an extra field", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await writeFileAt(fixture.repo, "package.json", JSON.stringify({ name: "fixture" }));
+    await writeFileAt(fixture.repo, "package-lock.json", JSON.stringify({ lockfileVersion: 3 }));
+    await commitAll(fixture.repo, "ignore node_modules and manifests");
+    await writeFileAt(fixture.repo, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    if (workspace.gitAdminDir === null) throw new Error("no admin dir");
+    await rm(join(workspace.gitAdminDir, "pi-workspaces", "provision-manifest.json"));
+    const markerRel = "node_modules/.pi-workspaces-platform.json";
+    const marker = JSON.parse(await readText(workspace.path, markerRel)) as Record<string, unknown>;
+    const marked = `${JSON.stringify({ ...marker, note: "user field" }, null, 2)}\n`;
+    await writeFileAt(workspace.path, markerRel, marked);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(await readText(workspace.path, markerRel)).toBe(marked);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("legacy allowlist source directory symlink: keeps a finished merged root open", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "locals/\n");
+    await commitAll(fixture.repo, "ignore locals");
+    await writeFileAt(fixture.repo, "locals-real/notes.txt", "real notes\n");
+    await commitAll(fixture.repo, "real locals");
+
+    const workspace = await createRootWorkspace(
+      fixture.context({
+        config: testConfig({ provisioning: { allowlist: ["locals/**/*.txt"] } }),
+      }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    if (workspace.gitAdminDir === null) throw new Error("no admin dir");
+    await rm(join(workspace.gitAdminDir, "pi-workspaces", "provision-manifest.json"));
+    await symlink(join(fixture.repo, "locals-real"), join(workspace.path, "locals"), "dir");
+
+    const pi = createFakePi({
+      settings: { piWorkspaces: { provisioning: { allowlist: ["locals/**/*.txt"] } } },
+    });
+    installed = install(pi, { stateDir: fixture.stateDir });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("stable stock private copy: retires a finished merged root with an untouched private copy", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await commitAll(fixture.repo, "ignore node_modules");
+    await writeFileAt(fixture.repo, "node_modules/dep/index.js", "v1\n");
+
+    const workspace = await createRootWorkspace(
+      fixture.context({ config: testConfig({ provisioning: { nodeModules: "private" } }) }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+  });
+
+  it("stock private copy after source update: still retires when the primary source changed after provisioning", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await commitAll(fixture.repo, "ignore node_modules");
+    await writeFileAt(fixture.repo, "node_modules/dep/index.js", "v1\n");
+
+    const workspace = await createRootWorkspace(
+      fixture.context({ config: testConfig({ provisioning: { nodeModules: "private" } }) }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await writeFileAt(fixture.repo, "node_modules/dep/index.js", "v2\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
+  });
+
+  it("private copy edited to match updated source: stays open with bytes intact", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await commitAll(fixture.repo, "ignore node_modules");
+    await writeFileAt(fixture.repo, "node_modules/dep/index.js", "v1\n");
+
+    const workspace = await createRootWorkspace(
+      fixture.context({ config: testConfig({ provisioning: { nodeModules: "private" } }) }),
+    );
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await writeFileAt(fixture.repo, "node_modules/dep/index.js", "v2\n");
+    await writeFileAt(workspace.path, "node_modules/dep/index.js", "v2\n");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(await readText(workspace.path, "node_modules/dep/index.js")).toBe("v2\n");
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("dangling branch ODD with finished primary fallback: keeps an absent root open", async () => {
+    await startSession();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    await writeFileAt(fixture.repo, "odd/tasks/other.md", "# Other\n");
+    await commitAll(fixture.repo, "versioned odd");
+    const workspace = await createRootWorkspace(fixture.context());
+    const linkedOddPath = "odd/tasks/linked.md";
+    fixture.registry.workspaces.setOdd(workspace.id, {
+      primaryOdd: { path: linkedOddPath, aliases: [] },
+      activeOdd: linkedOddPath,
+    });
+    await symlink("missing-target.md", join(workspace.path, "odd/tasks/linked.md"));
+    await commitAll(workspace.path, "record dangling ODD link");
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    // The primary now carries a finished document at the same path; the branch still dangles.
+    await rm(join(fixture.repo, linkedOddPath));
+    await writeFileAt(fixture.repo, linkedOddPath, oddMarkdown(["done", "done"]));
+    await commitAll(fixture.repo, "finished ODD in primary");
+    await rm(workspace.path, { recursive: true, force: true });
+
+    const outcome = await runCycle();
+
+    expect(outcome?.removed ?? []).not.toContain(workspace.displayName);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+  });
+
+  it("unmerged work after an otherwise eligible merge: keeps the root open", async () => {
+    const workspace = await completedWork();
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    await workOn(workspace.path, "later.txt");
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
+  });
+
+  it("keeps a provisioned-only merged root open while a candidate integration is pending", async () => {
+    await writeFileAt(fixture.repo, ".gitignore", "node_modules\n");
+    await commitAll(fixture.repo, "ignore node_modules");
+    await writeFileAt(fixture.repo, "node_modules/dummy-dep/index.js", "module.exports = 1;\n");
+
+    const workspace = await createRootWorkspace(fixture.context());
+    await associateOdd(workspace, ["done", "done"]);
+    await workOn(workspace.path);
+    await git(fixture.repo, ["merge", "--ff-only", workspace.branch ?? ""]);
+    fixture.registry.integrations.create({ workspaceId: workspace.id, status: "pending" });
+
+    await startSession();
+    await runCycle();
+
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(false);
   });
 
   it("auto-closes a merged worktree whose readable ODD has zero tasks (0/0 finished)", async () => {

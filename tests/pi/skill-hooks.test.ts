@@ -500,6 +500,94 @@ describe("skill registry wiring", () => {
     expect(call).toBeUndefined();
   });
 
+  it("a project hooks override keeps the skill in context but turns prompt/pretool hooks off here only", async () => {
+    const skill = makeSkill("proj-hooks-off", {
+      prompt: ["proj hooks off phrase"],
+      bash: [{ when: "before", match: ["proj-hooks-off-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: true,
+          prompt: ["proj hooks off phrase"],
+          pretool: { bash: ["proj-hooks-off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, hooks: { enabled: false } },
+    });
+    const { pi, ctx } = await startSession();
+    const event = makeBeforeStartEvent([skill], "proj hooks off phrase");
+    await pi.fire("before_agent_start", event, ctx);
+    // Still visible/available in this project; only its hooks stop firing.
+    expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    const call = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolCallId: "pho-1",
+        toolName: "bash",
+        input: { command: "proj-hooks-off-tool" },
+      },
+      ctx,
+    );
+    expect(call).toBeUndefined();
+    // The global entry keeps hooks on; the minimal project override survives the refresh untouched.
+    expect(readRegistry()[skill.filePath]).toMatchObject({
+      enabled: true,
+      available: true,
+      hooks: { enabled: true },
+    });
+    expect(readProjectRegistry()[skill.filePath]).toEqual({
+      name: skill.name,
+      path: skill.filePath,
+      hooks: { enabled: false },
+    });
+  });
+
+  it("a project hooks override also turns pretool hooks off in a delegated child session", async () => {
+    const skill = makeSkill("child-hooks-off", {
+      bash: [{ when: "before", match: ["child-hooks-off-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["child-hooks-off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, hooks: { enabled: false } },
+    });
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      const event = makeBeforeStartEvent([skill], "hello");
+      await pi.fire("before_agent_start", event, ctx);
+      expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+      const call = await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolCallId: "cho-1",
+          toolName: "bash",
+          input: { command: "child-hooks-off-tool" },
+        },
+        ctx,
+      );
+      expect(call).toBeUndefined();
+      expect(skillHookMessages(pi)).toHaveLength(0);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
   it("keeps a deleted skill's entry with available:false and stops its hooks (S3, S5)", async () => {
     const skill = makeSkill("deleted-skill", {
       prompt: ["deleted phrase"],
@@ -1180,6 +1268,55 @@ describe("skill read whole-file stripping (S2, S4)", () => {
     expect(input).toEqual({ path: referencePath });
   });
 
+  it("keeps limits and allows bash for a JSON asset with a spaced filename (S2)", async () => {
+    const skill = makeSkill("json-asset-skill");
+    const path = join(skill.baseDir, "assets", "read me.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{}\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+
+    const alias = `@${path.replace("read me", "read\u00a0me")}`;
+    const input = { path: alias, offset: 2, limit: 1 };
+    expect(
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "read", toolCallId: "read-json-asset", input },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(input).toEqual({ path: alias, offset: 2, limit: 1 });
+    expect(
+      await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "bash",
+          toolCallId: "bash-json-asset",
+          input: { command: `cat "${path}"` },
+        },
+        ctx,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("read with offset and limit on a non-markdown file inside a skill folder preserves them (S2)", async () => {
+    const skill = makeSkill("asset-skill");
+    const scriptPath = join(skill.baseDir, "scripts", "docs-check.mjs");
+    mkdirSync(dirname(scriptPath), { recursive: true });
+    writeFileSync(scriptPath, "// docs-check\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const input = { path: scriptPath, offset: 2, limit: 8 };
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "read", toolCallId: "whole-asset", input },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ path: scriptPath, offset: 2, limit: 8 });
+  });
+
   it("read with offset and limit outside every skill preserves them and returns undefined (S2, S4)", async () => {
     const skill = makeSkill("outside-skill");
     const notesPath = join(fixture.repo, "notes.md");
@@ -1229,6 +1366,18 @@ describe("skill bash read guard (S1, S3)", () => {
         reason: guardReason(expectedPath),
       });
     }
+  });
+
+  it("lets a bash command run a non-markdown file inside the skill folder through (S2)", async () => {
+    const skill = makeSkill("script-skill");
+    const scriptPath = join(skill.baseDir, "scripts", "docs-check.mjs");
+    mkdirSync(dirname(scriptPath), { recursive: true });
+    writeFileSync(scriptPath, "// docs-check\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    expect(
+      await fireBash(pi, ctx, `node ${scriptPath} --docs docs`, "guard-script"),
+    ).toBeUndefined();
   });
 
   it("lets a bash command touching no skill file through (S1)", async () => {

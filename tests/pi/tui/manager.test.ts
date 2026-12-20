@@ -2,18 +2,28 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceManager, MANAGER_FALLBACK_REASON } from "../../../lib/manager.ts";
 import { openRegistry, type Registry } from "../../../lib/registry/index.ts";
 import {
   createManagerActions,
+  createManagerComponent,
+  type ManagerActions,
   type ManagerComponent,
   type ManagerComponentFactory,
+  type ManagerData,
   type ManagerKeybindings,
   type ManagerTui,
 } from "../../../lib/tui/index.ts";
 import { createFakeContext, createStubAdapter, runtimeState } from "../fake.ts";
-import { plainTheme } from "./helpers.ts";
+import {
+  fakeActions,
+  managerData,
+  plainTheme,
+  realKeys,
+  sessionRow,
+  workspaceRow,
+} from "./helpers.ts";
 
 let stateDir: string;
 let registry: Registry;
@@ -309,6 +319,261 @@ describe("/workspace manager wiring", () => {
     expect(outcome.kind).toBe("unavailable");
     if (outcome.kind === "unavailable") {
       expect(outcome.reason).toContain("terminal is not interactive");
+    }
+  });
+});
+
+describe("/workspace manager live refresh", () => {
+  function flushMicrotasks(): Promise<void> {
+    let chain: Promise<void> = Promise.resolve();
+    for (let index = 0; index < 20; index += 1) chain = chain.then(() => undefined);
+    return chain;
+  }
+
+  function refreshHarness(options: {
+    data: ManagerData;
+    reloadImpl: (call: number) => Promise<ManagerData>;
+    previewWorktreeRemoval?: ManagerActions["previewWorktreeRemoval"];
+    initial?: Parameters<typeof createManagerComponent>[0]["initial"];
+  }) {
+    const reloadCalls: Array<boolean | undefined> = [];
+    const base = fakeActions({ reloadData: options.data });
+    const actions: ManagerActions = {
+      ...base,
+      ...(options.previewWorktreeRemoval === undefined
+        ? {}
+        : { previewWorktreeRemoval: options.previewWorktreeRemoval }),
+      async reload(allProjects?: boolean) {
+        reloadCalls.push(allProjects);
+        return options.reloadImpl(reloadCalls.length);
+      },
+    };
+    let closed = false;
+    const component = createManagerComponent({
+      data: options.data,
+      actions,
+      theme: plainTheme(),
+      match: realKeys.matches,
+      now: () => 0,
+      viewport: 6,
+      refreshIntervalMs: 1000,
+      ...(options.initial === undefined ? {} : { initial: options.initial }),
+      requestRender: () => {},
+      done: () => {
+        closed = true;
+      },
+    });
+    const dispose = (): void => {
+      (component as { dispose?: () => void }).dispose?.();
+    };
+    return {
+      component,
+      reloadCalls,
+      dispose,
+      render: (): string => component.render(200).join("\n"),
+      closed: (): boolean => closed,
+    };
+  }
+
+  it("shows a new workspace row after a refresh tick without reopening", async () => {
+    vi.useFakeTimers();
+    const first = workspaceRow({ id: "ws-first", displayName: "first-work" });
+    const added = workspaceRow({ id: "ws-added", displayName: "added-work" });
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: async () => managerData({ workspaces: [first, added] }),
+    });
+    try {
+      expect(panel.render()).not.toContain("added-work");
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toEqual([false]);
+      expect(panel.render()).toContain("added-work");
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("updates a session name and the claim owner text once fresh data lands", async () => {
+    vi.useFakeTimers();
+    const unnamed = workspaceRow({
+      id: "primary:repo-1",
+      displayName: "primary checkout",
+      isPrimaryCheckout: true,
+      provenance: "primary",
+      primaryClaim: { sessionId: "owner-1", branch: "feat/primary-work" },
+      sessions: [sessionRow({ id: "owner-1", name: "(unnamed conversation)" })],
+      sessionCount: 1,
+    });
+    const named = workspaceRow({
+      ...unnamed,
+      sessions: [sessionRow({ id: "owner-1", name: "derived title now" })],
+    });
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [unnamed] }),
+      reloadImpl: async () => managerData({ workspaces: [named] }),
+    });
+    try {
+      expect(panel.render()).toContain("(unnamed conversation)");
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      const rendered = panel.render();
+      expect(rendered).not.toContain("(unnamed conversation)");
+      const claimLine = rendered.split("\n").find((line) => line.includes("claim")) ?? "";
+      expect(claimLine).toContain("derived title now");
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves selection, pane, tag filter and search across a refresh", async () => {
+    vi.useFakeTimers();
+    const alpha = workspaceRow({ id: "ws-alpha", displayName: "alpha-work" });
+    const beta = workspaceRow({ id: "ws-beta", displayName: "beta-work" });
+    const gamma = workspaceRow({ id: "ws-gamma", displayName: "gamma-work" });
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [alpha, beta] }),
+      reloadImpl: async () => managerData({ workspaces: [alpha, beta, gamma] }),
+      initial: { tagFilter: "all", search: "work" },
+    });
+    try {
+      panel.component.handleInput("\u001b[B");
+      panel.component.handleInput("\t");
+      const before = panel.component.state();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      const after = panel.component.state();
+      expect(after.pane).toBe(before.pane);
+      expect(after.pane).toBe("sessions");
+      expect(after.workspaceIndex).toBe(before.workspaceIndex);
+      expect(after.tagFilter).toBe("all");
+      expect(after.search).toBe("work");
+      expect(panel.render()).toContain("gamma-work");
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the previous data silently when a refresh fails, then retries on the next tick", async () => {
+    vi.useFakeTimers();
+    const first = workspaceRow({ id: "ws-first", displayName: "first-work" });
+    const added = workspaceRow({ id: "ws-added", displayName: "added-work" });
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: async (call) => {
+        if (call === 1) throw new Error("boom reload");
+        return managerData({ workspaces: [first, added] });
+      },
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(panel.render()).toContain("first-work");
+      expect(panel.render()).not.toContain("boom reload");
+      expect(panel.render()).not.toContain("added-work");
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toHaveLength(2);
+      expect(panel.render()).toContain("added-work");
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not overlap refreshes, and skips ticks while an action is in flight", async () => {
+    vi.useFakeTimers();
+    const first = workspaceRow({ id: "ws-first", displayName: "first-work" });
+    const reloadResolvers: Array<(data: ManagerData) => void> = [];
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: (call) =>
+        call === 1
+          ? new Promise<ManagerData>((resolve) => {
+              reloadResolvers.push(resolve);
+            })
+          : Promise.resolve(managerData({ workspaces: [first] })),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toHaveLength(1);
+      reloadResolvers[0]?.(managerData({ workspaces: [first] }));
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toHaveLength(2);
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+
+    const previewResolvers: Array<
+      (result: Awaited<ReturnType<NonNullable<ManagerActions["previewWorktreeRemoval"]>>>) => void
+    > = [];
+    vi.useFakeTimers();
+    const busyPanel = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: async () => managerData({ workspaces: [first] }),
+      previewWorktreeRemoval: () =>
+        new Promise((resolve) => {
+          previewResolvers.push(resolve);
+        }),
+    });
+    try {
+      busyPanel.component.handleInput("X");
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(2000);
+      await flushMicrotasks();
+      expect(busyPanel.reloadCalls).toHaveLength(0);
+      previewResolvers[0]?.({ ok: false, message: "preview refused", token: null });
+      await busyPanel.component.settled();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(busyPanel.reloadCalls).toHaveLength(1);
+    } finally {
+      busyPanel.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops refreshing after dispose() and after the panel closes", async () => {
+    vi.useFakeTimers();
+    const first = workspaceRow({ id: "ws-first", displayName: "first-work" });
+    const panel = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: async () => managerData({ workspaces: [first] }),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toHaveLength(1);
+      panel.dispose();
+      await vi.advanceTimersByTimeAsync(5000);
+      await flushMicrotasks();
+      expect(panel.reloadCalls).toHaveLength(1);
+    } finally {
+      panel.dispose();
+      vi.useRealTimers();
+    }
+
+    vi.useFakeTimers();
+    const closing = refreshHarness({
+      data: managerData({ workspaces: [first] }),
+      reloadImpl: async () => managerData({ workspaces: [first] }),
+    });
+    try {
+      closing.component.handleInput("\u001b");
+      expect(closing.closed()).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushMicrotasks();
+      expect(closing.reloadCalls).toHaveLength(0);
+    } finally {
+      closing.dispose();
+      vi.useRealTimers();
     }
   });
 });

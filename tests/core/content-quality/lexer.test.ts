@@ -17,6 +17,7 @@ describe("lexer: TypeScript/JavaScript", () => {
     "export function add(a: number, b: number): number {",
     '  // inner "quoted" comment',
     '  const s = "not // a comment";',
+    "  // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional template literal fixture",
     '  const t = `tpl ${fn("inner")} end`; // trailing words',
     "  return a + b; /* block words */",
     "}",
@@ -47,6 +48,7 @@ describe("lexer: TypeScript/JavaScript", () => {
     const { strings } = scan(mustProfile("math.ts"), source);
     expect(strings.map((s) => s.text)).toEqual([
       "not // a comment",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: expected template text
       'tpl ${fn("inner")} end',
       "inner",
     ]);

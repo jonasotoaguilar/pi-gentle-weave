@@ -29,6 +29,8 @@ beforeEach(() => {
   writeFileSync(join(skillsDir, "chained-pr", "references", "details.md"), "# details\n");
   mkdirSync(join(skillsDir, "chained-pr", "assets"), { recursive: true });
   writeFileSync(join(skillsDir, "chained-pr", "assets", "config.json"), "{}\n");
+  mkdirSync(join(skillsDir, "chained-pr", "scripts"), { recursive: true });
+  writeFileSync(join(skillsDir, "chained-pr", "scripts", "docs-check.mjs"), "// script\n");
   mkdirSync(join(skillsDir, "chained-pr-extra"), { recursive: true });
   writeFileSync(join(skillsDir, "chained-pr-extra", "SKILL.md"), "# other\n");
   writeFileSync(join(skillsDir, "standalone.md"), "# standalone\n");
@@ -41,14 +43,15 @@ const folderSkill = () => ({
   baseDir: join(skillsDir, "chained-pr"),
 });
 
-describe("skill file scopes: a skill owns its document and its folder's files (S4)", () => {
-  it("owns the SKILL.md, references and assets inside its folder, and nothing outside it", () => {
+describe("skill file scopes: a skill owns its markdown documents inside its folder (S2, S4)", () => {
+  it("owns the SKILL.md and markdown references inside its folder, never scripts, assets or the folder itself", () => {
     const scopes = skillFileScopes([folderSkill()]);
     const owner = (path: string) => skillFileOwner(path, skillsDir, scopes)?.name ?? null;
     expect(owner(join(skillsDir, "chained-pr", "SKILL.md"))).toBe("chained-pr");
     expect(owner(join(skillsDir, "chained-pr", "references", "details.md"))).toBe("chained-pr");
-    expect(owner(join(skillsDir, "chained-pr", "assets", "config.json"))).toBe("chained-pr");
-    expect(owner(join(skillsDir, "chained-pr"))).toBe("chained-pr");
+    expect(owner(join(skillsDir, "chained-pr", "scripts", "docs-check.mjs"))).toBeNull();
+    expect(owner(join(skillsDir, "chained-pr", "assets", "config.json"))).toBeNull();
+    expect(owner(join(skillsDir, "chained-pr"))).toBeNull();
     expect(owner(join(skillsDir, "chained-pr-extra", "SKILL.md"))).toBeNull();
     expect(owner(join(skillsDir, "chained-pr", "..", "another.md"))).toBeNull();
     expect(owner(join(root, "elsewhere.md"))).toBeNull();

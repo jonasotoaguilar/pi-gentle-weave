@@ -102,17 +102,12 @@ function blockOf(result: unknown): string {
 }
 
 /** Text of the replacement message a background completion produced. */
-/** The integration block an active-run completion delivers as its own custom message. */
-function integrationMessageSince(before: number, what: string): string {
-  const sent = pi.sentMessages
-    .slice(before)
-    .filter((message) => message.customType === "pi-workspaces.integration");
-  if (sent.length !== 1 || typeof sent[0]?.content !== "string") {
-    throw new Error(
-      `expected one integration message for ${what}, received ${JSON.stringify(sent)}`,
-    );
+function messageTextOf(result: unknown): string {
+  const content = (result as { message?: { content?: unknown } } | undefined)?.message?.content;
+  if (typeof content !== "string") {
+    throw new Error(`expected a replacement message, received ${JSON.stringify(result)}`);
   }
-  return sent[0].content;
+  return content;
 }
 
 /** The foreground result event of one delegation, as Pi delivers it. */
@@ -152,15 +147,15 @@ async function complete(
   return blockOf(await pi.fire("tool_result", resultEvent(toolCallId, taskId, status), ctx));
 }
 
-/** Deliver the background result message of a delegation and return its displayed integration block. */
+/** Deliver the background result message of a delegation and return its replacement content. */
 async function backgroundComplete(
   taskId: string,
   status: string,
   timestamp: number,
 ): Promise<string> {
-  const before = pi.sentMessages.length;
-  await pi.fire("message_end", backgroundEvent(timestamp, taskId, status), ctx);
-  return integrationMessageSince(before, `background ${taskId}`);
+  return messageTextOf(
+    await pi.fire("message_end", backgroundEvent(timestamp, taskId, status), ctx),
+  );
 }
 
 /** Everything about the parent worktree that a completion must never change. */
@@ -320,7 +315,7 @@ describe("completion retention", () => {
     expect(fixture.registry.delegations.get(child.delegationId)?.integrationStatus).toBe("pending");
   });
 
-  it("retains a background worker result and delivers the integration block as its own message", async () => {
+  it("retains a background worker result and leads the replacement message with the integration block", async () => {
     await start();
     const child = await launch("worker", "task-2");
     await writeFileAt(child.childPath, "docs.md", "worker docs\n");
@@ -332,9 +327,14 @@ describe("completion retention", () => {
     expect(integrations).toHaveLength(1);
     expect(integrations[0]?.status).toBe("pending");
     const id = integrations[0]?.id ?? "missing integration id";
-    expect(content).toContain(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`,
-    );
+    const block = `pi-workspaces: candidate changes ${id} in isolated worktree ${child.childPath}.`;
+    // Leading line: the collapsed Agent answer card previews only the first rows, and the model
+    // needs the id in the same turn as the result (a steered message lands after that turn).
+    expect(content.startsWith(`${block}\n`)).toBe(true);
+    expect(content).toContain("Subagent worker finished.");
+    expect(
+      pi.sentMessages.filter((message) => message.customType === "pi-workspaces.integration"),
+    ).toHaveLength(0);
     expect(content).not.toContain("execution status");
     expect(content).not.toContain("docs.md");
     expect(await parentFacts()).toEqual(before);
@@ -1589,15 +1589,11 @@ describe("continuing a retained worker", () => {
 describe("overlapping completions of one delegation", () => {
   /** The same attempt delivered on both channels at once: foreground and background, unawaited. */
   async function bothChannels(taskId: string, round: number) {
-    const before = pi.sentMessages.length;
-    const [foreground] = await Promise.all([
+    const [foreground, background] = await Promise.all([
       pi.fire("tool_result", resultEvent(`overlap-foreground-${round}`, taskId, "completed"), ctx),
       pi.fire("message_end", backgroundEvent(1_700_000_000_000 + round, taskId, "completed"), ctx),
     ]);
-    return {
-      foreground: blockOf(foreground),
-      background: integrationMessageSince(before, `overlap ${taskId}`),
-    };
+    return { foreground: blockOf(foreground), background: messageTextOf(background) };
   }
 
   it("leaves exactly one pending integration when two completions overlap", async () => {

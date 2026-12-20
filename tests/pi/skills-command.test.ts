@@ -356,9 +356,10 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     expect(text).toContain("g toggle global");
     expect(text).toContain("p toggle project");
     expect(text).toContain("h toggle hooks");
+    expect(text).toContain("o toggle project hooks");
     expect(text).not.toContain("space toggle skill");
     expect(text).toContain("esc back");
-    expect(mount.component.render(120)).toHaveLength(11);
+    expect(mount.component.render(120)).toHaveLength(12);
     // Enter opens the separate hooks view listing every configured rule.
     mount.component.handleInput("\r");
     const hooksText = textOf(mount.component);
@@ -422,6 +423,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput("g");
     mount.component.handleInput("p");
     mount.component.handleInput("h");
+    mount.component.handleInput("o");
     expect(readRegistry(projectFile)).toEqual(before);
     for (let step = 0; step < 40; step += 1) {
       mount.component.handleInput("j");
@@ -625,6 +627,85 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     await running;
   });
 
+  it("o on a global skill writes a minimal project hooks override and wins over global hooks", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    const globalBefore = readFileSync(globalFile, "utf8");
+    mount.component.handleInput("\r"); // alpha-skill (global, hooks on)
+    mount.component.handleInput("o");
+    const text = textOf(mount.component);
+    expect(text).toContain("project hooks: off");
+    expect(text).toContain("status: enabled · hooks off");
+    expect(text).toContain("hooks global: on");
+    expect(text).toContain("hooks project: off");
+    expect(text).toContain("hooks override: project");
+    // The skill itself stays enabled/available; only this project's hooks are off.
+    expect(readRegistry(projectFile)[alphaPath]).toEqual({
+      name: "alpha-skill",
+      path: alphaPath,
+      hooks: { enabled: false },
+    });
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    expect(readRegistry(globalFile)[alphaPath]?.available).toBe(true);
+    // Toggling back on flips the project hooks value; global hooks stay untouched.
+    mount.component.handleInput("o");
+    const onText = textOf(mount.component);
+    expect(onText).toContain("project hooks: on");
+    expect(onText).toContain("status: enabled · hooks on");
+    expect(onText).toContain("hooks project: on");
+    expect(readRegistry(projectFile)[alphaPath]).toEqual({
+      name: "alpha-skill",
+      path: alphaPath,
+      hooks: { enabled: true },
+    });
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    // Off again, back in the list the skill appears once with the effective hooks-off marker.
+    mount.component.handleInput("o");
+    mount.component.handleInput("\u001b");
+    const listText = textOf(mount.component);
+    expect(listText.match(/alpha-skill/g)).toHaveLength(1);
+    const alphaLine = listText.split("\n").find((line) => line.includes("alpha-skill")) ?? "";
+    expect(alphaLine).toContain("hooks off");
+    expect(alphaLine).not.toContain("disabled");
+    mount.component.handleInput("\u001b");
+    await running;
+  });
+
+  it("o with no project registry shows the error and changes nothing", async () => {
+    const panel = createSkillsPanel({
+      entries: [
+        {
+          entry: {
+            name: "alpha-skill",
+            path: alphaPath,
+            enabled: true,
+            available: true,
+            hooks: { enabled: true, prompt: ["alpha prompt rule"], pretool: {}, posttool: {} },
+          },
+          scope: "global",
+          file: globalFile,
+        },
+      ] as never,
+      theme,
+      helpers,
+      rowsAvailable: 16,
+    });
+    const globalBefore = readFileSync(globalFile, "utf8");
+    const projectBefore = readFileSync(projectFile, "utf8");
+    panel.handleInput("\r");
+    panel.handleInput("o");
+    const text = panel
+      .render(120)
+      .map((line) => stripAnsi(line))
+      .join("\n");
+    expect(text).toContain("no project registry; project hooks unchanged");
+    expect(text).toContain("status: enabled · hooks on");
+    expect(readFileSync(globalFile, "utf8")).toBe(globalBefore);
+    expect(readFileSync(projectFile, "utf8")).toBe(projectBefore);
+    panel.dispose();
+  });
+
   it("esc in detail returns to a reloaded list; ctrl+c in detail closes (S9)", async () => {
     const pi = installExtension();
     const mounts: Mount[] = [];
@@ -650,7 +731,9 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     mount.component.handleInput(" ");
     mount.component.handleInput("e");
     mount.component.handleInput("h");
+    mount.component.handleInput("o");
     expect(readRegistry(globalFile)).toEqual(before);
+    expect(readRegistry(projectFile)[alphaPath]).toBeUndefined();
     mount.component.handleInput("\r"); // alpha detail
     for (const key of ["a", "v", "u", " ", "e", "h", "t", "g", "p"]) {
       mount.component.handleInput(key);

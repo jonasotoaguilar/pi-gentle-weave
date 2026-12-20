@@ -21,7 +21,11 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PiToolCallResult } from "./api.ts";
-import { bashWriteTargets } from "./bash-writes.ts";
+import {
+  bashBranchSwitchTargets,
+  bashCheckoutRestoreTargets,
+  bashWriteTargets,
+} from "./bash-writes.ts";
 import type { SessionBinding } from "./runtime.ts";
 
 /**
@@ -50,6 +54,37 @@ export function primaryCheckoutReason(branch: string): string {
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
   "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree.";
+
+/**
+ * Refusal for a primary-checkout write or branch switch when another live session owns the
+ * primary-checkout claim: the worktree is the only way out, because moving the shared checkout
+ * would collide with its owner. Deliberately never offers a branch switch.
+ */
+export const PRIMARY_CLAIM_WORKTREE_ONLY_REASON =
+  "Blocked: another Pi session owns the primary checkout. Write an ODD at odd/tasks/<feature>.md for a worktree.";
+
+/**
+ * Who currently holds the primary-checkout claim, as the guard needs it: the holding session,
+ * or null when unclaimed, and whether the current session is that holder (its attempted claim
+ * was just granted).
+ */
+export interface PrimaryClaimGuard {
+  holderSessionId: string | null;
+  ownedByCurrentSession: boolean;
+}
+
+/**
+ * Resolve the primary-checkout claim for this call, returning the worktree-only block when a
+ * live other session holds it and null otherwise (no holder, this session holds it, or no claim
+ * context). Callers invoke it only for a primary write/branch action whose target scope and
+ * ignored-target exemption have already been resolved, so exempt calls never claim.
+ */
+function primaryClaimBlock(input: WriteGuardInput): PiToolCallResult | null {
+  if (input.resolvePrimaryClaim === undefined) return null;
+  const claim = input.resolvePrimaryClaim();
+  if (claim === null || claim.holderSessionId === null || claim.ownedByCurrentSession) return null;
+  return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+}
 
 /** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
 export function primaryBranchRefusal(
@@ -106,6 +141,19 @@ export interface WriteGuardInput {
    * never versioned, so writing it cannot commit to the principal branch.
    */
   ignoredTargets?: readonly string[];
+  /**
+   * Resolve (and, in the extension, atomically attempt) the primary-checkout claim for a
+   * primary-checkout write or branch action. Absent keeps the pre-claim behavior exactly: the
+   * principal branch refuses, every other branch allows. When supplied it is called at most
+   * once, only after target scope and the ignored-target exemption are resolved.
+   */
+  resolvePrimaryClaim?: () => PrimaryClaimGuard | null;
+  /**
+   * Read the existing primary-checkout claim without acquiring it. Used for blocked restore-only
+   * commands on the principal branch so a refused restore neither creates nor steals a claim,
+   * while a live other owner still yields the worktree-only refusal.
+   */
+  peekPrimaryClaim?: () => PrimaryClaimGuard | null;
 }
 
 /** Resolve an absolute path through the realpath of its existing parent (a new file has none). */
@@ -280,7 +328,16 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
     case "primary": {
       const current = input.primaryBranch ?? null;
       const principal = input.principalBranch ?? null;
-      if (current !== null && principal !== null && current !== principal) return null;
+      // With a claim resolver the fast path must not skip analysis: on a non-principal branch a
+      // write into the primary checkout still has to be refused to a non-owner. Commands with no
+      // primary write or branch switch return null below without ever resolving the claim.
+      if (
+        current !== null &&
+        principal !== null &&
+        current !== principal &&
+        input.resolvePrimaryClaim === undefined
+      )
+        return null;
       break;
     }
     case "managed":
@@ -300,7 +357,6 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
   const command = bashCommand(input.toolInput);
   if (command === null || command.trim() === "") return null;
   const targets = bashWriteTargets(command, input.cwd ?? process.cwd());
-  if (targets.length === 0) return null;
   const roots = (
     primaryGuardRoots(input) ??
     (input.protectedPaths !== undefined && input.protectedPaths.length > 0
@@ -318,7 +374,19 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
       roots.some((root) => targetInside(root, target)) &&
       !missingRoots.some((root) => targetInside(root, target)),
   );
-  if (!insideProtected) return null;
+  // A branch switch in the primary checkout is a primary action even when the analyzer records
+  // no file target for it (`git switch -c`, `git checkout -b`): with a claim resolver it is
+  // judged by the claim below instead of slipping past a write-only analysis.
+  const switchTargets =
+    input.binding.kind === "primary" && input.resolvePrimaryClaim !== undefined
+      ? bashBranchSwitchTargets(command, input.cwd ?? process.cwd()).map((target) =>
+          canonicalizeAbsolute(target),
+        )
+      : [];
+  const switchInPrimary = switchTargets.some((target) =>
+    roots.some((root) => targetInside(root, target)),
+  );
+  if (!insideProtected && !switchInPrimary) return null;
   const current = input.primaryBranch ?? null;
   const principal = input.principalBranch ?? null;
   if (
@@ -330,11 +398,70 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
     const ignored = input.ignoredTargets ?? [];
     if (ignored.length > 0) {
       const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
-      if (canonicalTargets.every((target) => ignoredSet.has(target))) return null;
+      // The exemption covers writes only: a command that also switches the primary branch is
+      // never exempted as a whole, and an exempt write never resolves (claims) anything.
+      if (
+        !switchInPrimary &&
+        canonicalTargets.length > 0 &&
+        canonicalTargets.every((target) => ignoredSet.has(target))
+      )
+        return null;
     }
   }
-  // Only primary, managed and (with a primary root) missing reach here: the fast path above
-  // already allowed missing without a primary root, unmanaged and unavailable bindings.
+  // A `git checkout <ref> -- <path>` restore is a path write, never a branch switch: on the
+  // principal branch it keeps the principal refusal without resolving the claim, so restoring
+  // paths neither claims the checkout nor slips through as the owner's switch out of main.
+  // The exemption is narrow: every write target of the command must be such a restore base.
+  if (
+    input.binding.kind === "primary" &&
+    current !== null &&
+    principal !== null &&
+    current === principal &&
+    !switchInPrimary &&
+    canonicalTargets.length > 0
+  ) {
+    const restoreSet = new Set(
+      bashCheckoutRestoreTargets(command, input.cwd ?? process.cwd()).map((target) =>
+        canonicalizeAbsolute(target),
+      ),
+    );
+    if (restoreSet.size > 0 && canonicalTargets.every((target) => restoreSet.has(target))) {
+      const peek = input.peekPrimaryClaim?.() ?? null;
+      if (peek !== null && peek.holderSessionId !== null && !peek.ownedByCurrentSession) {
+        return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+      }
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      if (refusal !== null) return { block: true, reason: refusal };
+    }
+  }
+  // The claim resolves once, only after scope and the ignored exemption above are settled. A
+  // live other holder refuses every primary write/switch worktree-only; without a resolver, or
+  // for the owner/no holder, the decisions below are exactly the pre-claim ones.
+  let claim: PrimaryClaimGuard | null = null;
+  if (input.binding.kind === "primary" && input.resolvePrimaryClaim !== undefined) {
+    claim = input.resolvePrimaryClaim();
+    if (claim !== null && claim.holderSessionId !== null && !claim.ownedByCurrentSession) {
+      return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+    }
+  }
+  if (switchInPrimary) {
+    // The owner's switch is the documented way out of the principal branch: targets the switch
+    // itself records (a forced switch names its checkout root) never block it. Any further
+    // writes in the same command keep the normal decisions below.
+    const switchSet = new Set(switchTargets);
+    const rest = canonicalTargets.filter((target) => !switchSet.has(target));
+    if (rest.length === 0) return null;
+    if (current !== null && principal !== null && current === principal) {
+      const ignored = input.ignoredTargets ?? [];
+      if (ignored.length > 0) {
+        const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
+        if (rest.every((target) => ignoredSet.has(target))) return null;
+      }
+    }
+  }
+  // Only primary, managed and (with a primary root) missing reach here with a blockable
+  // decision left: the fast path above already allowed missing without a primary root,
+  // unmanaged and unavailable bindings, and every exempt primary command.
   switch (input.binding.kind) {
     case "primary":
     case "missing": {
@@ -362,10 +489,9 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
 
   switch (input.binding.kind) {
     case "primary": {
-      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
-      if (refusal === null) return null;
       // The ignored-target exemption applies only when the branch is known to be the principal
-      // one; an unreadable branch keeps failing closed for every target.
+      // one; an unreadable branch keeps failing closed for every target. It resolves before the
+      // claim, so an exempt write neither claims the checkout nor is blocked by its owner.
       const current = input.primaryBranch ?? null;
       const principal = input.principalBranch ?? null;
       if (current !== null && principal !== null && current === principal) {
@@ -376,7 +502,12 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
           if (targets.every((target) => ignoredSet.has(target))) return null;
         }
       }
-      return { block: true, reason: refusal };
+      // A live other holder refuses with the worktree-only reason on every branch; the owner
+      // (and the no-claim-context cases) keep the refusal decisions below unchanged.
+      const claimBlock = primaryClaimBlock(input);
+      if (claimBlock !== null) return claimBlock;
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      return refusal === null ? null : { block: true, reason: refusal };
     }
     case "missing": {
       // No primary root supplied: a missing recorded workspace never blocks. With one, only a

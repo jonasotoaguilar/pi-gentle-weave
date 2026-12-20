@@ -1,4 +1,4 @@
-// biome-ignore lint/complexity: the pattern below is intentional
+// biome-ignore-all lint/correctness/noUnusedVariables: scope fixture identifiers are intentionally unused
 declare const userName: string;
 
 const route = "src/deep/file.ts";

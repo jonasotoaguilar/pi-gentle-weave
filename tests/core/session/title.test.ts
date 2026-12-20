@@ -165,4 +165,94 @@ describe("readSessionFacts", () => {
     expect(await readSessionFacts(join(dir, "gone.jsonl"))).toBeNull();
     expect(await readSessionFacts(null)).toBeNull();
   });
+
+  // A filler entry of roughly `bytes` so generated files pass the 64KB head/tail windows.
+  function filler(bytes: number, timestamp: string, role = "assistant"): string {
+    const entry = (content: string) =>
+      JSON.stringify({
+        type: "message",
+        timestamp,
+        message: { role, content },
+      });
+    const line = entry("x".repeat(1024));
+    const count = Math.max(1, Math.ceil(bytes / line.length));
+    return Array.from({ length: count }, () => line).join("\n");
+  }
+
+  const userAt = (timestamp: string, content: string) =>
+    JSON.stringify({
+      type: "message",
+      timestamp,
+      message: { role: "user", content },
+    });
+
+  it("finds the first user message, the mid-file rename and the latest timestamp outside the head and tail windows", async () => {
+    // >64KB of setup/tool entries, then the first user turn, then >64KB more, then a rename
+    // whose timestamp is the latest in the file, then >64KB of tail entries with older stamps.
+    const lines = [
+      headerAt("2024-12-03T14:00:00.000Z"),
+      filler(80 * 1024, "2024-12-03T14:05:00.000Z", "tool"),
+      userAt("2024-12-03T14:10:00.000Z", "the middle question"),
+      filler(80 * 1024, "2024-12-03T14:20:00.000Z"),
+      JSON.stringify({
+        type: "session_info",
+        name: "middle rename",
+        timestamp: "2025-06-01T10:00:00.000Z",
+      }),
+      filler(80 * 1024, "2024-12-03T15:00:00.000Z"),
+      userAt("2024-12-03T16:00:00.000Z", "a later question"),
+    ];
+    const file = await write(...lines);
+    const facts = await readSessionFacts(file);
+    expect(facts).toMatchObject({
+      started: true,
+      name: "middle rename",
+      title: "middle rename",
+      lastActivityAt: Date.parse("2025-06-01T10:00:00.000Z"),
+    });
+    expect(sessionTitle(file)).toBe("middle rename");
+  });
+
+  it("derives the title from a first user message sitting near byte 200KB", async () => {
+    const lines = [
+      headerAt("2024-12-03T14:00:00.000Z"),
+      filler(210 * 1024, "2024-12-03T14:05:00.000Z"),
+      userAt("2024-12-03T14:06:00.000Z", "prompt buried at two hundred kilobytes"),
+      filler(80 * 1024, "2024-12-03T14:07:00.000Z"),
+    ];
+    const file = await write(...lines);
+    const facts = await readSessionFacts(file);
+    expect(facts?.started).toBe(true);
+    expect(facts?.title).toBe("prompt buried at two hundred kilobytes");
+    expect(facts?.name).toBeNull();
+  });
+
+  it("stays not started for a large file with only setup and tool entries", async () => {
+    const lines = [
+      headerAt("2024-12-03T14:00:00.000Z"),
+      JSON.stringify({ type: "model_change", modelId: "m", timestamp: "2024-12-03T14:01:00.000Z" }),
+      filler(160 * 1024, "2024-12-03T14:05:00.000Z", "tool"),
+      JSON.stringify({
+        type: "custom",
+        customType: "setup",
+        timestamp: "2024-12-03T14:06:00.000Z",
+      }),
+    ];
+    const file = await write(...lines);
+    const facts = await readSessionFacts(file);
+    expect(facts?.started).toBe(false);
+    expect(facts?.title).toBeNull();
+    expect(facts?.name).toBeNull();
+  });
+
+  it("never titles a session from non-user tool or assistant entries", async () => {
+    const lines = [
+      headerAt("2024-12-03T14:00:00.000Z"),
+      filler(80 * 1024, "2024-12-03T14:05:00.000Z", "tool"),
+      userAt("2024-12-03T14:06:00.000Z", "the actual user ask"),
+      filler(80 * 1024, "2024-12-03T14:07:00.000Z"),
+    ];
+    const facts = await readSessionFacts(await write(...lines));
+    expect(facts?.title).toBe("the actual user ask");
+  });
 });

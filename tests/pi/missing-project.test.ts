@@ -113,7 +113,11 @@ describe("a project directory that disappears mid-session", () => {
     );
   });
 
-  it("keeps a workspace whose directory already disappeared out of the startup merge cycle", async () => {
+  it("retires a workspace whose directory already disappeared at the startup merge cycle when its branch tip equals its recorded base and it carries no ODD association", async () => {
+    // Absent-directory policy (verifier finding 4): the born-from-base tip==base skip is
+    // scoped to ODD-associated workspaces, exactly like the present-worktree skip. A root
+    // with no ODD association retires on the branch proof even though its kept branch tip
+    // still equals its recorded base — the present-directory analogue already retires.
     const workspace = await createRootWorkspace(fixture.context());
     await rm(workspace.path, { recursive: true, force: true });
 
@@ -121,8 +125,9 @@ describe("a project directory that disappears mid-session", () => {
 
     expect(
       ctx.notifications.some((notice) => notice.message.includes("cleaned 1 merged worktree")),
-    ).toBe(false);
-    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("missing");
+    ).toBe(true);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    expect(fixture.registry.workspaces.get(workspace.id)?.closed).toBe(true);
   });
 });
 

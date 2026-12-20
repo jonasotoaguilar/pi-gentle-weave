@@ -157,6 +157,96 @@ describe("extension ODD write interception (I3)", () => {
     expect(result?.reason).toContain("primary checkout");
     expect(fixture.registry.workspaces.list()).toHaveLength(0);
   });
+
+  it("rule 8 via the extension: a primary write stays blocked when the primary checkout is recorded as a delegation parent workspace (S1)", async () => {
+    const repo = await routeRepository();
+    const primaryId = `primary:${repo.id}`;
+    fixture.registry.workspaces.createIntent({
+      id: primaryId,
+      repositoryId: repo.id,
+      kind: "root",
+      provenance: "external",
+      displayName: "primary checkout",
+      namingSource: "manual",
+      path: fixture.repo,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    fixture.registry.workspaces.markCreated(primaryId, {
+      gitAdminDir: null,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    const pi: FakePi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const input = { path: "src/plain.ts", content: "x\n" };
+    const result = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "ext-call-primary-record", input },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("primary checkout");
+    // The call is refused untouched: the primary record is never adopted as a managed target.
+    expect(input.path).toBe("src/plain.ts");
+    expect(fixture.registry.workspaces.list().map((workspace) => workspace.id)).toEqual([
+      primaryId,
+    ]);
+  });
+
+  it("rule 8 via the extension: an ODD edit is never routed to a primary delegation parent with historical ODD ownership (S1)", async () => {
+    const repo = await routeRepository();
+    const id = `primary:${repo.id}`;
+    const path = "odd/tasks/existing.md";
+    await writeFileAt(fixture.repo, path, "# Existing\n");
+    await commitAll(fixture.repo, "track existing ODD");
+    fixture.registry.workspaces.createIntent({
+      id,
+      repositoryId: repo.id,
+      kind: "root",
+      provenance: "external",
+      displayName: "primary checkout",
+      namingSource: "manual",
+      path: fixture.repo,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    fixture.registry.workspaces.markCreated(id, {
+      gitAdminDir: null,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    fixture.registry.workspaces.setOdd(id, {
+      primaryOdd: { path, aliases: [] },
+      activeOdd: path,
+    });
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const input = { path, oldText: "Existing", newText: "Changed" };
+    const result = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "edit", toolCallId: "historical-parent", input },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    // Either the route leaves the edit alone (then the primary guard refuses it) or the
+    // edit never lands in the primary checkout at all; the primary record is never leased.
+    if (result?.block !== true) {
+      expect(input.path).not.toBe(path);
+      expect(input.path).not.toBe(join(fixture.repo, path));
+    }
+    expect(installed.state()?.leases.has(id)).toBe(false);
+  });
 });
 
 async function routeRepository() {

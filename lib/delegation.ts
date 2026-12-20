@@ -67,8 +67,10 @@ import {
   type ExecutionStatus,
   getLease,
   type IntegrationRecord,
+  isOwnerAlive,
   type LockHandle,
   LockTimeoutError,
+  listLeases,
   type Registry,
 } from "./registry/index.ts";
 import { type AdapterCapabilities, MANAGED_ROLES, resolvePolicy } from "./roles/index.ts";
@@ -1787,6 +1789,30 @@ export async function rollbackRejectedLaunch(input: {
 export function nativeTaskIdOfResult(result: unknown): string | null {
   if (!isRecord(result)) return null;
   return nativeDelegationTaskId(result);
+}
+
+/**
+ * Retire delegations that can no longer report a terminal status because the session that
+ * launched them is gone. Native agent tasks live inside their launching Pi session, so a row whose
+ * session holds no live workspace lease is stale; leaving it `queued`/`running` blocks safe
+ * points, decisions and cleanup for every later delegation of the same parent workspace.
+ */
+export function retireStaleDelegations(registry: Registry): DelegationRecord[] {
+  const liveSessionIds = new Set(
+    listLeases({ dbPath: registry.dbPath })
+      .filter((lease) => isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker }))
+      .map((lease) => lease.ownerSessionId),
+  );
+  const retired: DelegationRecord[] = [];
+  for (const delegation of registry.delegations.list()) {
+    if (delegation.executionStatus !== "queued" && delegation.executionStatus !== "running") {
+      continue;
+    }
+    const launching = delegation.launchingSessionId;
+    if (launching !== null && liveSessionIds.has(launching)) continue;
+    retired.push(registry.delegations.setExecutionStatus(delegation.id, "cancelled"));
+  }
+  return retired;
 }
 
 export interface CompletionInput {

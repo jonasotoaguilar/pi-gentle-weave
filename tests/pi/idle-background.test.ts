@@ -186,7 +186,7 @@ describe("idle background completion", () => {
     expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
   });
 
-  it("delivers an active-run completion as its own integration message and never duplicates it on before_agent_start", async () => {
+  it("leads an active-run result message with the integration block and never duplicates it on before_agent_start", async () => {
     await start();
     const started = await startBackgroundWorker("task-active-1");
     const timestamp = 1_700_000_000_700;
@@ -206,37 +206,33 @@ describe("idle background completion", () => {
       },
       ctx,
     );
-    expect(active).toMatchObject({
-      message: {
-        content: "Subagent worker finished.",
-        details: { "pi-workspaces.integrationDelivered": true },
-      },
-    });
-    const sent = pi.sentMessages
-      .slice(sentBefore)
-      .filter((message) => message.customType === "pi-workspaces.integration");
-    expect(sent).toHaveLength(1);
-    const activeContent = String(sent[0]?.content ?? "");
-    expect(activeContent.split(INTEGRATION_BLOCK).length - 1).toBe(1);
-    expect(activeContent).toContain(started.childPath);
+    // No steered custom message: Pi delivers one after the current turn, so the answer card and
+    // the model's next call would not carry the integration id.
+    expect(
+      pi.sentMessages
+        .slice(sentBefore)
+        .filter((message) => message.customType === "pi-workspaces.integration"),
+    ).toHaveLength(0);
+    const activeContent = String(
+      (active as { message?: { content?: unknown } })?.message?.content ?? "",
+    );
+    expect(activeContent).toContain("Subagent worker finished.");
     const integrations = h.registry.integrations.listForWorkspace(started.childId);
     expect(integrations).toHaveLength(1);
     const integration = integrations[0];
     if (integration === undefined) throw new Error("expected retained integration");
-    expect(activeContent).toContain(integration.id);
+    const block = `pi-workspaces: candidate changes ${integration.id} in isolated worktree ${started.childPath}.`;
+    expect(activeContent.startsWith(`${block}\n`)).toBe(true);
+    expect(activeContent.split(INTEGRATION_BLOCK).length - 1).toBe(1);
 
-    // Pi persists the result message unchanged (no embedded block); the separate integration
-    // message is the one visible delivery.
+    // Pi persists the replaced result message as-is; the idle scan must not correlate it again.
     ctx.sessionEntries.push({
       type: "custom_message",
       id: "active-result-1",
       customType: BACKGROUND_RESULT,
-      content: "Subagent worker finished.",
+      content: activeContent,
       display: true,
-      details: {
-        gentleAgents: { taskId: started.taskId, status: "completed" },
-        "pi-workspaces.integrationDelivered": true,
-      },
+      details: { gentleAgents: { taskId: started.taskId, status: "completed" } },
       // Pi stamps persisted custom messages with a fresh timestamp.
       timestamp: new Date(timestamp + 60_000).toISOString(),
     });
@@ -251,10 +247,35 @@ describe("idle background completion", () => {
       pi.sentMessages
         .slice(sentBefore)
         .filter((message) => message.customType === "pi-workspaces.integration"),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(h.registry.integrations.listForWorkspace(started.childId)).toHaveLength(1);
     expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
     expect(h.registry.delegations.get(started.delegationId)?.integrationStatus).toBe("pending");
     expect(existsSync(started.childPath)).toBe(true);
+  });
+
+  it("never re-correlates a result persisted with the older active-run delivery marker", async () => {
+    await start();
+    const started = await startBackgroundWorker("task-legacy-marker");
+    ctx.sessionEntries.push({
+      type: "custom_message",
+      id: "legacy-active-1",
+      customType: BACKGROUND_RESULT,
+      content: "Subagent worker finished.",
+      display: true,
+      details: {
+        gentleAgents: { taskId: started.taskId, status: "completed" },
+        "pi-workspaces.integrationDelivered": true,
+      },
+      timestamp: "2026-01-02T03:04:05.000Z",
+    });
+
+    const woke = (await pi.fire(
+      "before_agent_start",
+      { type: "before_agent_start", messageType: "user", prompt: "next", systemPrompt: "" },
+      ctx,
+    )) as { message?: unknown } | undefined;
+    expect(woke?.message).toBeUndefined();
+    expect(h.registry.integrations.listForWorkspace(started.childId)).toHaveLength(0);
   });
 });

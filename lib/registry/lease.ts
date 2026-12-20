@@ -256,3 +256,10 @@ export function assertFence(
 export function getLease(workspaceId: WorkspaceId, options: LeaseOptions = {}): LeaseRecord | null {
   return readLease(resolveDb(options), workspaceId);
 }
+
+/** Every recorded lease, regardless of whether its owner is still alive. */
+export function listLeases(options: LeaseOptions = {}): LeaseRecord[] {
+  const db = resolveDb(options);
+  const rows = db.prepare("SELECT * FROM leases ORDER BY workspace_id").all() as Row[];
+  return rows.map(mapLease);
+}

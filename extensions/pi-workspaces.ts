@@ -18,7 +18,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
@@ -36,7 +36,7 @@ import type {
   PiToolInfo,
   PiToolResultEvent,
 } from "../lib/api.ts";
-import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
+import { bashBranchSwitchTargets, bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
@@ -64,6 +64,7 @@ import {
   delegationToolDescriptors,
   interceptDelegation,
   nativeTaskIdOfResult,
+  retireStaleDelegations,
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
@@ -75,7 +76,13 @@ import {
   shouldRemindCommit,
 } from "../lib/git/commit-size.ts";
 import { isIgnoredPath } from "../lib/git/status.ts";
-import { evaluateWriteGuard, gitIgnoredTargets, isWriteCapableTool } from "../lib/guard.ts";
+import {
+  evaluateWriteGuard,
+  gitIgnoredTargets,
+  isWriteCapableTool,
+  PRIMARY_CLAIM_WORKTREE_ONLY_REASON,
+  type PrimaryClaimGuard,
+} from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import {
   type MergeCycleOutcome,
@@ -84,7 +91,18 @@ import {
   releaseMergeCycle,
 } from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
+import {
+  type PrimaryCheckoutSettlementInput,
+  reconcileStalePrimaryClaim,
+  releasePrimaryCheckout,
+} from "../lib/primary-checkout.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
+import {
+  acquirePrimaryClaim,
+  getPrimaryClaim,
+  isOwnerAlive,
+  processStartMarker,
+} from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
@@ -105,6 +123,7 @@ import {
   entryForPath,
   globalRegistryFile,
   isSkillEnabled,
+  isSkillHooksEnabled,
   listRegistryEntries,
   manifestsOfRegistry,
   parseRegistry,
@@ -655,7 +674,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         entry !== null &&
         (!isSkillEnabled(documents, filePath) ||
           entry.available !== true ||
-          entry.hooks.enabled === false);
+          !isSkillHooksEnabled(documents, filePath));
       const active: SkillEntry[] = [];
       const activeNames = new Set<string>();
       const inactiveNames = new Set<string>([...hiddenNames, ...hostHiddenNames]);
@@ -756,6 +775,42 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
+  /** Settlement input for the primary-checkout lifecycle, or null without a repository/registry. */
+  function primarySettlementInput(forState: RuntimeState): PrimaryCheckoutSettlementInput | null {
+    if (forState.registry === null || forState.repository === null) return null;
+    return {
+      repositoryId: forState.repository.id,
+      primaryPath: forState.repository.primaryPath,
+      sessionId: forState.sessionId,
+      dbPath: forState.registry.dbPath,
+      config: forState.config,
+    };
+  }
+
+  /** Surface a failed return-to-principal switch; success stays silent. */
+  function notifyPrimarySettlement(ctx: PiContext, outcome: { notice: string | null }): void {
+    if (outcome.notice !== null) ctx.ui.notify(outcome.notice, "warning");
+  }
+
+  /**
+   * Release this session's primary-checkout claim and return the checkout to the principal
+   * branch (S3). The helper owns the safety invariants: a non-owner releases nothing and
+   * switches nothing, and the switch is a normal `git switch`, never forced.
+   */
+  async function settlePrimaryCheckout(
+    forState: RuntimeState,
+    ctx: PiContext | undefined,
+  ): Promise<void> {
+    const input = primarySettlementInput(forState);
+    if (input === null) return;
+    try {
+      const outcome = await releasePrimaryCheckout(input);
+      if (ctx !== undefined) notifyPrimarySettlement(ctx, outcome);
+    } catch {
+      // Settlement is advisory at the lifecycle edges; never block shutdown or routing on it.
+    }
+  }
+
   function closeState(): void {
     const closing = state;
     if (closing === null) return;
@@ -814,7 +869,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
       });
       state = boot.state;
+      if (boot.state.registry !== null) {
+        retireStaleDelegations(boot.state.registry);
+      }
       emit(ctx, boot.notices);
+      // Stale primary-claim reconciliation (S4): a dead owner's claim is reclaimed (returning
+      // its leftover branch to the principal when possible), and this session's own claim is
+      // dropped when the human already returned the checkout to the principal branch. A live
+      // other session's claim is left untouched by the helper.
+      const settlementInput = primarySettlementInput(state);
+      if (settlementInput !== null) {
+        try {
+          const outcome = await reconcileStalePrimaryClaim(settlementInput);
+          notifyPrimarySettlement(ctx, outcome);
+        } catch {
+          // Reconciliation is advisory; a failure here never blocks the session start.
+        }
+      }
       // Bootstrap already probed (I9) and recorded the verdict on state; warn once here,
       // through the same once-per-session notice port as the before_agent_start re-probe.
       if (state.requirements?.degraded === true) {
@@ -866,7 +937,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   });
 
-  host.on("session_shutdown", async () => {
+  host.on("session_shutdown", async (_event, ctx) => {
+    // Return the primary checkout before closing anything (S3): the registry is still open
+    // for the claim release here, and closeState afterwards is unchanged.
+    if (state !== null) await settlePrimaryCheckout(state, ctx);
     closeState();
   });
 
@@ -935,9 +1009,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       current.processedIdleCompletions.add(entry.id);
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
-      // An active-run completion handled by `message_end` delivered the block as its own
-      // integration message and marked the persisted result details; never correlate that
-      // entry again (Pi restamps the persisted timestamp, so details is the durable marker).
+      // Older active-run deliveries persisted a marker instead of embedding the block; never
+      // correlate such an entry again (Pi restamps the persisted timestamp, so details is the
+      // durable marker).
       if (integrationDeliveredEntry(entry)) continue;
       const report = await correlateCompletion({
         state: current,
@@ -1071,7 +1145,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             entry !== null &&
             (!isSkillEnabled(documents, filePath) ||
               entry.available !== true ||
-              entry.hooks.enabled === false);
+              !isSkillHooksEnabled(documents, filePath));
           const activeNames = new Set<string>();
           const inactiveNames = new Set<string>();
           for (const skill of skills) {
@@ -1158,6 +1232,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // routing, write guards and delegation interception stay primary-only below (S2).
     if (isChildSession()) return skillPretoolBlock(event, ctx);
     if (state === null) return undefined;
+    if (event.toolName === "subagent_cancel") {
+      const taskId = inputString(event.input, "task_id") ?? inputString(event.input, "taskId");
+      if (taskId !== undefined && taskId.trim() !== "") {
+        state.pendingCancels ??= new Map<string, string>();
+        state.pendingCancels.set(event.toolCallId, taskId.trim());
+      }
+    }
     // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
     // call counts anywhere, because either could have run `git worktree add` this turn.
     state.toolTouched = true;
@@ -1169,6 +1250,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (skillBlock !== undefined) return skillBlock;
     // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
     // the tool runs, and the guard is skipped for that call.
+    const wasPrimaryBound = state.binding.kind === "primary";
     const routed = degraded()
       ? undefined
       : await routeOddWrite({
@@ -1184,6 +1266,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (routed !== undefined) {
       if (routed.block !== true) {
         await applyOddIdentity(state, host, ctx, routed.workspaceId);
+        // Leaving the primary checkout for a worktree releases this session's claim and
+        // returns the checkout to the principal branch (S2/S3); a non-primary binding or a
+        // non-owner claim is untouched by the settlement helper.
+        if (wasPrimaryBound) await settlePrimaryCheckout(state, ctx);
         if (routed.kind === "created") announceOddWorktree(host, state, routed);
       }
       return routed.block ? { block: true, reason: routed.reason } : undefined;
@@ -1222,6 +1308,70 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         protectedPaths.push(workspace.path);
       }
     }
+    // Primary-checkout claim (S1/S2): the first session to write or move branches in the primary
+    // checkout claims it atomically; a live other holder refuses worktree-only. The resolver is
+    // only built with the full context (primary binding, registry, repository, branch facts) —
+    // without it the guard keeps its pre-claim behavior and nothing is claimed. It runs only
+    // when the guard reaches a primary write/branch action, never for reads or outside writes;
+    // re-entering as the owner records the branch currently checked out, so the write after a
+    // branch switch updates the claimed branch.
+    let primaryClaimResolver: (() => PrimaryClaimGuard | null) | undefined;
+    let primaryClaimPeek: (() => PrimaryClaimGuard | null) | undefined;
+    if (
+      state.binding.kind === "primary" &&
+      state.registry !== null &&
+      state.repository !== null &&
+      branchFacts !== null
+    ) {
+      const registry = state.registry;
+      const repositoryId = state.repository.id;
+      const owner = {
+        sessionId: state.sessionId,
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      };
+      const branch = branchFacts.primaryBranch ?? undefined;
+      primaryClaimResolver = () => {
+        const { claim, acquired } = acquirePrimaryClaim(
+          { repositoryId, owner, ...(branch === undefined ? {} : { branch }) },
+          { dbPath: registry.dbPath },
+        );
+        return { holderSessionId: claim.sessionId, ownedByCurrentSession: acquired };
+      };
+      primaryClaimPeek = () => {
+        const claim = getPrimaryClaim(repositoryId, { dbPath: registry.dbPath });
+        if (claim === null) return null;
+        const ownedByCurrentSession = claim.sessionId === owner.sessionId;
+        if (
+          !ownedByCurrentSession &&
+          !isOwnerAlive({ pid: claim.ownerPid, startMarker: claim.ownerStartMarker })
+        ) {
+          return null;
+        }
+        return { holderSessionId: claim.sessionId, ownedByCurrentSession };
+      };
+    }
+    // A detected branch switch in the primary checkout claims before the write guard runs: a
+    // non-owner is refused worktree-only here, while the owner falls through to the guard,
+    // which re-resolves the same claim and lets its own switch on the principal branch through.
+    if (
+      event.toolName === "bash" &&
+      primaryClaimResolver !== undefined &&
+      state.repository !== null
+    ) {
+      const command = inputString(event.input, "command") ?? "";
+      const primaryRoot = resolve(state.repository.primaryPath);
+      const switchesPrimary = bashBranchSwitchTargets(command, ctx.cwd).some((target) => {
+        const base = resolve(target);
+        return base === primaryRoot || base.startsWith(`${primaryRoot}${sep}`);
+      });
+      if (switchesPrimary) {
+        const claim = primaryClaimResolver();
+        if (claim !== null && claim.holderSessionId !== null && !claim.ownedByCurrentSession) {
+          return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+        }
+      }
+    }
     // Only a primary checkout on its principal branch blocks versioned writes; a target that Git
     // ignores is never versioned, so it is proven ignored here before the guard decides. Bash
     // commands are analyzed once here for their resolved write targets, and only when this branch
@@ -1258,6 +1408,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       cwd: ctx.cwd,
       protectedPaths,
       ignoredTargets,
+      ...(primaryClaimResolver === undefined ? {} : { resolvePrimaryClaim: primaryClaimResolver }),
+      ...(primaryClaimPeek === undefined ? {} : { peekPrimaryClaim: primaryClaimPeek }),
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({
@@ -1289,6 +1441,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // child sessions (the main target) get it too; it never blocks or alters the result.
     await applyContentQualityFeedback(event, ctx);
     if (state === null) return undefined;
+    const cancelTaskId = state.pendingCancels?.get(event.toolCallId);
+    if (cancelTaskId !== undefined) {
+      state.pendingCancels?.delete(event.toolCallId);
+      if (event.isError !== true && state.registry !== null) {
+        state.adapter.cancel({ registry: state.registry, taskId: cancelTaskId });
+      }
+    }
     // Commit-size reminder (once per session): a big `git commit` steers a reminder after the
     // fact and never blocks or alters the result.
     try {
@@ -1321,6 +1480,51 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // does not have to register it by hand.
     if (event.toolName === "bash" && bashMayHaveAddedWorktree(event)) {
       await adoptWorktreesFromBash(state, host, event.toolCallId);
+    }
+    // A successful bash branch switch in the primary checkout refreshes this session's own
+    // claim branch from the live HEAD, right after the switch completes (S5). Only the claim
+    // this session already owns is refreshed; another owner's claim is never taken here.
+    if (
+      event.toolName === "bash" &&
+      event.isError !== true &&
+      state.binding.kind === "primary" &&
+      state.registry !== null &&
+      state.repository !== null
+    ) {
+      try {
+        const command = inputString(event.input, "command");
+        if (command !== undefined) {
+          const primaryRoot = resolve(state.repository.primaryPath);
+          const switchesPrimary = bashBranchSwitchTargets(command, ctx.cwd).some((target) => {
+            const base = resolve(target);
+            return base === primaryRoot || base.startsWith(`${primaryRoot}${sep}`);
+          });
+          if (switchesPrimary) {
+            const registry = state.registry;
+            const repositoryId = state.repository.id;
+            const existing = getPrimaryClaim(repositoryId, { dbPath: registry.dbPath });
+            if (existing !== null && existing.sessionId === state.sessionId) {
+              const facts = await primaryBranchFacts(state.repository.primaryPath, state.config);
+              if (facts.primaryBranch !== null) {
+                acquirePrimaryClaim(
+                  {
+                    repositoryId,
+                    owner: {
+                      sessionId: state.sessionId,
+                      pid: process.pid,
+                      startMarker: processStartMarker(process.pid),
+                    },
+                    branch: facts.primaryBranch,
+                  },
+                  { dbPath: registry.dbPath },
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // The refresh is advisory; never alter or break the tool result it observed.
+      }
     }
     // Only a command that can move a ref is worth asking the cycle about; anything else does
     // not even look at the project window. The scan covers wrapped/nested tool inputs too
@@ -1399,6 +1603,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (state === null) return undefined;
     const record = event as { toolCallId?: unknown; isError?: unknown };
     if (record.isError !== true || typeof record.toolCallId !== "string") return undefined;
+    state.pendingCancels?.delete(record.toolCallId);
     if (state.pendingLaunches?.has(record.toolCallId) !== true) return undefined;
     await rollbackRejectedLaunch({ state, toolCallId: record.toolCallId });
     return undefined;
@@ -1440,39 +1645,15 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       },
     });
     if (report === null) return undefined;
-    // Active-run completion: deliver the integration block as its own displayed custom message
-    // (the same customType the idle path uses) so the TUI paints it and the model receives it
-    // once; fall back to embedding it in the result message when the host cannot send messages.
-    if (typeof host.sendMessage === "function") {
-      try {
-        host.sendMessage(
-          {
-            customType: "pi-workspaces.integration",
-            content: report.block,
-            display: true,
-          },
-          { deliverAs: "steer" },
-        );
-        // Keep the result message content untouched, but persist a marker in its details so the
-        // idle `before_agent_start` scan never correlates the same completion a second time.
-        const baseDetails =
-          event.message.details !== null &&
-          typeof event.message.details === "object" &&
-          !Array.isArray(event.message.details)
-            ? (event.message.details as Record<string, unknown>)
-            : {};
-        return {
-          message: {
-            ...event.message,
-            details: { ...baseDetails, "pi-workspaces.integrationDelivered": true },
-          },
-        };
-      } catch {
-        // Fall through to embedding the block in the result message.
-      }
-    }
+    // Active-run completion: Pi replaces the finalized message in place before persisting and
+    // painting it. Leading the result content with the block reaches the model in the same turn
+    // as the Agent answer (a steered custom message waits for the current turn to finish) and
+    // keeps the block visible in the collapsed answer card, whose preview shows the first rows.
     return {
-      message: { ...event.message, content: messageContent(event.message.content, report.block) },
+      message: {
+        ...event.message,
+        content: leadingBlockContent(event.message.content, report.block),
+      },
     };
   });
 
@@ -1502,7 +1683,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
     },
   });
-  host.registerTool(candidateChangesToolDefinition({ state: () => state }));
+  // A delegated child works inside its own isolated worktree and its prompt makes the parent the
+  // owner of candidate disposition; the tool is never advertised in a child session. The env
+  // marker is set when the child process starts, before install runs.
+  if (!isChildSession()) {
+    host.registerTool(candidateChangesToolDefinition({ state: () => state }));
+  }
   host.registerTool(
     commentsAuditToolDefinition({
       // Package master switch only: `piWorkspaces.enabled=false` disables
@@ -1757,7 +1943,7 @@ function contentText(content: unknown): string {
     .join("\n");
 }
 
-/** Whether a persisted result entry was already handled by the active-run `message_end` path. */
+/** Whether a persisted result entry carries the older active-run delivery marker. */
 function integrationDeliveredEntry(entry: unknown): boolean {
   try {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
@@ -1846,6 +2032,18 @@ function messageContent(content: unknown, block: string): string | readonly unkn
     return content.trim() === "" ? block : `${content.trim()}\n${block}`;
   }
   return toolResultContent(content, block);
+}
+
+/**
+ * Put the completion block first in a result message: the card previews only the first rows and
+ * the model needs the integration id in the same turn the result arrives. Nothing is dropped.
+ */
+function leadingBlockContent(content: unknown, block: string): string | readonly unknown[] {
+  if (typeof content === "string") {
+    return content.trim() === "" ? block : `${block}\n${content}`;
+  }
+  const items = Array.isArray(content) ? content : [];
+  return [{ type: "text", text: block }, ...items];
 }
 
 /**

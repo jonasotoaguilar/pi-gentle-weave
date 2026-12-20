@@ -17,7 +17,7 @@ import { statusFacts } from "../git/status.ts";
 import { primaryTagState, tagState, workspaceTags } from "../odd/index.ts";
 import { associatedFromHistory } from "../odd-panel/odd-session.ts";
 import type { Registry } from "../registry/index.ts";
-import { getLease, isProcessAlive } from "../registry/index.ts";
+import { getLease, getPrimaryClaim, isProcessAlive } from "../registry/index.ts";
 import { readSessionFacts, type SessionFileFacts } from "../session/title.ts";
 import type { SessionRecord, WorkspaceRecord } from "../types.ts";
 import {
@@ -237,6 +237,15 @@ async function loadPrimaryCheckout(
     });
   }
   sortSessions(sessions);
+  // The primary-checkout write claim (S5): which session claimed this checkout for writing, if
+  // any. Read fail-open like every other load fact, so a missing claim never breaks the panel.
+  let primaryClaim: WorkspaceRow["primaryClaim"] = null;
+  try {
+    const claim = getPrimaryClaim(repository.id, { dbPath: registry.dbPath });
+    if (claim !== null) primaryClaim = { sessionId: claim.sessionId, branch: claim.branch };
+  } catch {
+    primaryClaim = null;
+  }
   const lastActivityAt = sessions[0]?.lastActivityAt ?? 0;
   const open =
     aliveEntriesAt(liveEntries, repository.primaryPath, input.sessionId).length > 0 ||
@@ -248,6 +257,7 @@ async function loadPrimaryCheckout(
     oddPath: null,
     displayName: "primary checkout",
     isPrimaryCheckout: true,
+    primaryClaim,
     repositoryId: repository.id,
     oddTitle: null,
     delegationCount: 0,
