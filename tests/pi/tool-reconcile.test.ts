@@ -524,4 +524,16 @@ describe("candidate_changes", () => {
     expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
     expect(existsSync(worker.childPath)).toBe(true);
   });
+
+  it("is not registered in a delegated child session", async () => {
+    const previous = process.env.GENTLE_PI_AGENTS_CHILD;
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      await start();
+      expect(pi.tools.has(TOOL)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.GENTLE_PI_AGENTS_CHILD;
+      else process.env.GENTLE_PI_AGENTS_CHILD = previous;
+    }
+  });
 });

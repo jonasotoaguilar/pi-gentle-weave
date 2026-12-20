@@ -119,12 +119,15 @@ and never prescribes or changes how verification runs. Do not add a separate rev
 changes with ordinary tools (`git diff`, `git status`), so a separate review action is redundant.
 
 Mode difference is delivery only: sync appends this as an extra text item after the worker content
-in the `subagent_run` tool result; background delivers it once as the separate displayed
-`pi-workspaces.integration` message, sent from `message_end` during an active run (`sendMessage` steer)
-or injected at `before_agent_start` when the completion arrived while idle. An active-run result
-message keeps its content unchanged and gets a `pi-workspaces.integrationDelivered` details marker so
-the idle scan never correlates it again; when `sendMessage` is unavailable or throws, the block is
-embedded in the result message instead (the legacy fallback).
+in the `subagent_run` tool result; background embeds it at the start of the `gentle-agents.result`
+Agent answer when the completion lands during an active run, so the model gets the id in the same
+turn and the collapsed answer card previews the block, or injects it once as the separate displayed
+`pi-workspaces.integration` message at `before_agent_start` when the completion arrived while idle.
+The idle scan skips a persisted result that already carries the block, plus entries from older
+sessions marked `pi-workspaces.integrationDelivered`.
+
+`candidate_changes` is registered only where it can be called: a delegated child session never sees
+it (its prompt makes the parent the owner of candidate disposition).
 
 Tool description (`candidate_changes`, codemode exposure):
 

@@ -180,14 +180,13 @@ function messageText(result: unknown): string {
   return content;
 }
 
-function integrationMessageSince(before: number): string {
+function noIntegrationMessageSent(before: number): void {
   const sent = pi.sentMessages
     .slice(before)
     .filter((message) => message.customType === "pi-workspaces.integration");
-  if (sent.length !== 1 || typeof sent[0]?.content !== "string") {
-    throw new Error(`expected one integration message, received ${JSON.stringify(sent)}`);
+  if (sent.length !== 0) {
+    throw new Error(`expected no integration message, received ${JSON.stringify(sent)}`);
   }
-  return sent[0].content;
 }
 
 describe("primary-checkout delegation", () => {
@@ -858,8 +857,6 @@ describe("native task id retention", () => {
       },
       ctx,
     );
-    const firstIntegration = integrationMessageSince(beforeFirst);
-    const beforeSecond = pi.sentMessages.length;
     const secondDone = await pi.fire(
       "message_end",
       {
@@ -875,19 +872,13 @@ describe("native task id retention", () => {
       },
       ctx,
     );
-    const secondIntegration = integrationMessageSince(beforeSecond);
-    expect(firstDone).toMatchObject({
-      message: {
-        content: "First finished.",
-        details: { "pi-workspaces.integrationDelivered": true },
-      },
-    });
-    expect(secondDone).toMatchObject({
-      message: {
-        content: "Second finished.",
-        details: { "pi-workspaces.integrationDelivered": true },
-      },
-    });
+    noIntegrationMessageSent(beforeFirst);
+    const firstIntegration = messageText(firstDone);
+    const secondIntegration = messageText(secondDone);
+    expect(firstIntegration).toContain("First finished.");
+    expect(secondIntegration).toContain("Second finished.");
+    expect(firstIntegration).toMatch(/^pi-workspaces: candidate changes /);
+    expect(secondIntegration).toMatch(/^pi-workspaces: candidate changes /);
 
     expect(firstIntegration).toContain(first.childPath);
     expect(firstIntegration).not.toContain(second.childPath);
@@ -1011,13 +1002,9 @@ describe("native task id retention", () => {
       ctx,
     );
 
-    expect(result).toMatchObject({
-      message: {
-        content: "Subagent worker finished.",
-        details: { "pi-workspaces.integrationDelivered": true },
-      },
-    });
-    const content = integrationMessageSince(beforeIntegration);
+    noIntegrationMessageSent(beforeIntegration);
+    expect(messageText(result)).toContain("Subagent worker finished.");
+    const content = messageText(result);
     expect(content).toContain(bgChild.path);
     expect(content).toContain(`isolated worktree ${bgChild.path}`);
     expect(content).not.toContain("candidate_changes(");
