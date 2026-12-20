@@ -9,6 +9,7 @@
 
 import { profileForPath } from "../extract/languages.ts";
 import { scan } from "../extract/lexer.ts";
+import { scanSymbols } from "../extract/symbols.ts";
 import type { ContentItem } from "../extract/types.ts";
 import { RULES_BY_ID } from "../policy/catalog.ts";
 import {
@@ -567,6 +568,91 @@ export const dst001Detector: Detector = {
             `docstring is unchanged while code identifiers changed (${parts.join("; ")})`,
           ),
         );
+      }
+    }
+    // Symbol-aware pass (T10): the hunk edits code identifiers inside a symbol whose
+    // attached docstring (from the post-edit file) lies outside the hunk and mentions
+    // none of the changed names. Post-edit text arrives via `fileTexts` (selection) or
+    // `readFile`; without a locatable fragment this pass abstains and the hunk-based
+    // pass above remains the only behavior.
+    for (const hunk of ctx.hunks) {
+      const oldText = hunk.oldText;
+      const newText = hunk.newText ?? hunk.added;
+      if (
+        oldText === undefined ||
+        newText === undefined ||
+        oldText === newText ||
+        newText.trim() === ""
+      ) {
+        continue;
+      }
+      let postText: string | null | undefined = ctx.fileTexts?.[hunk.file];
+      if (postText === undefined && ctx.readFile !== undefined) {
+        try {
+          postText = ctx.readFile(hunk.file);
+        } catch {
+          postText = null;
+        }
+      }
+      if (postText === null || postText === undefined || postText === "") continue;
+      const offset = postText.indexOf(newText);
+      if (offset < 0) continue;
+      const hunkStartLine = postText.slice(0, offset).split("\n").length;
+      const newlines = (newText.match(/\n/g) ?? []).length;
+      const hunkEndLine = newText.endsWith("\n")
+        ? hunkStartLine + Math.max(0, newlines - 1)
+        : hunkStartLine + newlines;
+      const oldIds = codeIdentifiers(maskCommentsAndDocstrings(oldText, hunk.file), keywords);
+      const newIds = codeIdentifiers(maskCommentsAndDocstrings(newText, hunk.file), keywords);
+      const oldSet = new Set(oldIds);
+      const newSet = new Set(newIds);
+      const added = newIds.filter((name) => !oldSet.has(name));
+      const removed = oldIds.filter((name) => !newSet.has(name));
+      if (added.length === 0 && removed.length === 0) continue;
+      const profile = profileForPath(hunk.file);
+      if (profile === null) continue;
+      const isDocSpan = (span: { form: string; isDocstring?: boolean }): boolean =>
+        span.isDocstring === true ||
+        span.form === "doc-block" ||
+        span.form === "doc-line" ||
+        (profile.attachedLineCommentsAreDoc === true && span.form === "line");
+      const index = scanSymbols(hunk.file, postText);
+      for (const symbol of index.symbols) {
+        if (symbol.startLine > hunkEndLine || hunkStartLine > symbol.endLine) continue;
+        const candidates = [
+          ...symbol.attachedComments.filter(isDocSpan),
+          ...symbol.bodyComments.filter((span) => span.isDocstring === true),
+        ].sort((a, b) => a.startLine - b.startLine);
+        // Group consecutive doc lines into one docstring unit, as the classifier does.
+        const units: { text: string; startLine: number; endLine: number }[] = [];
+        for (const span of candidates) {
+          const prev = units[units.length - 1];
+          if (prev !== undefined && span.startLine === prev.endLine + 1) {
+            prev.text = `${prev.text}\n${span.text}`;
+            prev.endLine = span.endLine;
+            continue;
+          }
+          units.push({ text: span.text, startLine: span.startLine, endLine: span.endLine });
+        }
+        for (const unit of units) {
+          // A docstring the hunk touched is the existing hunk-based pass's concern.
+          if (unit.startLine <= hunkEndLine && hunkStartLine <= unit.endLine) continue;
+          const changed = [...added, ...removed];
+          if (changed.some((name) => mentionsIdentifier(unit.text, name))) continue;
+          const parts: string[] = [];
+          if (added.length > 0) parts.push(`added: ${added.map((n) => `"${n}"`).join(", ")}`);
+          if (removed.length > 0) parts.push(`removed: ${removed.map((n) => `"${n}"`).join(", ")}`);
+          findings.push(
+            finding(
+              "CQ-DST-001",
+              "docstring",
+              hunk.file,
+              unit.startLine,
+              firstPhrase(unit.text),
+              `docstring is unchanged while code identifiers changed (${parts.join("; ")})`,
+            ),
+          );
+        }
       }
     }
     return findings;

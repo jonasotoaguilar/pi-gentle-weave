@@ -107,6 +107,8 @@ The same added-fact test applies in every comment form; forms differ only in syn
 
 ## Surface checklist
 
+Feedback covers the comments of the symbols whose code changed, comments edited directly, and file-level comments.
+
 - CQ-COM-001 — No commented-out code in comments.
 - CQ-COM-002 — No decorative banners or author attributions.
 - CQ-COM-003 — TODO/FIXME/XXX markers carry an issue or bug reference.

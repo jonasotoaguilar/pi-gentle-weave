@@ -86,6 +86,8 @@ export interface StringDef {
   escape?: StringEscapeRule;
 }
 
+export type SymbolEndStrategy = "braces" | "indent" | "end-keyword" | "line";
+
 export interface LanguageProfile {
   id: string;
   family: LanguageFamily;
@@ -100,6 +102,8 @@ export interface LanguageProfile {
   strings: readonly StringDef[];
   /** Keywords that start a declaration for doc-comment attachment (classifier). */
   declarationKeywords: readonly string[];
+  /** End-of-symbol strategy used by the symbol scanner to bound a declaration range. */
+  symbolEndStrategy?: SymbolEndStrategy;
   /** Doc convention name reported on docstring items (`jsdoc`, `pep257`, `rustdoc`, ...). */
   docConvention?: string;
   /** True when regex literals need the division heuristic (JavaScript family). */
@@ -149,6 +153,7 @@ const DOC_BLOCK_STAR: readonly DocCommentDef[] = [{ form: "block-leading", opene
 
 const TYPESCRIPT: LanguageProfile = {
   id: "typescript",
+  symbolEndStrategy: "braces",
   family: "typescript",
   extensions: ["ts", "tsx", "mts", "cts"],
   lineCommentPrefixes: ["//"],
@@ -180,6 +185,7 @@ const TYPESCRIPT: LanguageProfile = {
 
 const JAVASCRIPT: LanguageProfile = {
   id: "javascript",
+  symbolEndStrategy: "braces",
   family: "javascript",
   extensions: ["js", "jsx", "mjs", "cjs"],
   lineCommentPrefixes: ["//"],
@@ -197,6 +203,7 @@ const JAVASCRIPT: LanguageProfile = {
 
 const PYTHON: LanguageProfile = {
   id: "python",
+  symbolEndStrategy: "indent",
   family: "python",
   extensions: ["py", "pyi"],
   lineCommentPrefixes: ["#"],
@@ -215,6 +222,7 @@ const PYTHON: LanguageProfile = {
 
 const GO: LanguageProfile = {
   id: "go",
+  symbolEndStrategy: "braces",
   family: "go",
   extensions: ["go"],
   lineCommentPrefixes: ["//"],
@@ -229,6 +237,7 @@ const GO: LanguageProfile = {
 
 const RUST: LanguageProfile = {
   id: "rust",
+  symbolEndStrategy: "braces",
   family: "rust",
   extensions: ["rs"],
   lineCommentPrefixes: ["//"],
@@ -261,6 +270,7 @@ const RUST: LanguageProfile = {
 
 const JAVA: LanguageProfile = {
   id: "java",
+  symbolEndStrategy: "braces",
   family: "java",
   extensions: ["java"],
   lineCommentPrefixes: ["//"],
@@ -292,6 +302,7 @@ const JAVA: LanguageProfile = {
 
 const KOTLIN: LanguageProfile = {
   id: "kotlin",
+  symbolEndStrategy: "braces",
   family: "kotlin",
   extensions: ["kt", "kts"],
   lineCommentPrefixes: ["//"],
@@ -328,6 +339,7 @@ const KOTLIN: LanguageProfile = {
 
 const CSHARP: LanguageProfile = {
   id: "csharp",
+  symbolEndStrategy: "braces",
   family: "csharp",
   extensions: ["cs"],
   lineCommentPrefixes: ["//"],
@@ -390,6 +402,7 @@ const CSHARP: LanguageProfile = {
 
 const C: LanguageProfile = {
   id: "c",
+  symbolEndStrategy: "braces",
   family: "c",
   extensions: ["c", "h"],
   lineCommentPrefixes: ["//"],
@@ -417,6 +430,7 @@ const C: LanguageProfile = {
 
 const CPP: LanguageProfile = {
   id: "cpp",
+  symbolEndStrategy: "braces",
   family: "cpp",
   extensions: ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++"],
   lineCommentPrefixes: ["//"],
@@ -453,6 +467,7 @@ const CPP: LanguageProfile = {
 
 const SWIFT: LanguageProfile = {
   id: "swift",
+  symbolEndStrategy: "braces",
   family: "swift",
   extensions: ["swift"],
   lineCommentPrefixes: ["//"],
@@ -491,6 +506,7 @@ const SWIFT: LanguageProfile = {
 
 const PHP: LanguageProfile = {
   id: "php",
+  symbolEndStrategy: "braces",
   family: "php",
   extensions: ["php"],
   lineCommentPrefixes: ["//", "#"],
@@ -518,6 +534,7 @@ const PHP: LanguageProfile = {
 
 const RUBY: LanguageProfile = {
   id: "ruby",
+  symbolEndStrategy: "end-keyword",
   family: "ruby",
   extensions: ["rb", "rake", "gemspec", "ru"],
   basenames: ["Rakefile", "Gemfile", "Podfile"],
@@ -543,6 +560,7 @@ const RUBY: LanguageProfile = {
 
 const LUA: LanguageProfile = {
   id: "lua",
+  symbolEndStrategy: "end-keyword",
   family: "lua",
   extensions: ["lua"],
   lineCommentPrefixes: ["--"],
@@ -556,6 +574,7 @@ const LUA: LanguageProfile = {
 
 const SHELL: LanguageProfile = {
   id: "shell",
+  symbolEndStrategy: "braces",
   family: "shell",
   extensions: ["sh", "bash", "zsh"],
   lineCommentPrefixes: ["#"],
@@ -568,6 +587,7 @@ const SHELL: LanguageProfile = {
 
 const SQL: LanguageProfile = {
   id: "sql",
+  symbolEndStrategy: "line",
   family: "sql",
   extensions: ["sql"],
   lineCommentPrefixes: ["--"],
@@ -580,6 +600,7 @@ const SQL: LanguageProfile = {
 
 const YAML: LanguageProfile = {
   id: "yaml",
+  symbolEndStrategy: "line",
   family: "yaml",
   extensions: ["yaml", "yml"],
   lineCommentPrefixes: ["#"],
@@ -591,6 +612,7 @@ const YAML: LanguageProfile = {
 
 const TOML: LanguageProfile = {
   id: "toml",
+  symbolEndStrategy: "line",
   family: "toml",
   extensions: ["toml"],
   lineCommentPrefixes: ["#"],
@@ -607,6 +629,7 @@ const TOML: LanguageProfile = {
 
 const HTML: LanguageProfile = {
   id: "html",
+  symbolEndStrategy: "line",
   family: "html",
   extensions: ["html", "htm", "xml", "xsl", "svg"],
   lineCommentPrefixes: [],
@@ -618,6 +641,7 @@ const HTML: LanguageProfile = {
 
 const CSS: LanguageProfile = {
   id: "css",
+  symbolEndStrategy: "braces",
   family: "css",
   extensions: ["css", "scss", "sass", "less"],
   lineCommentPrefixes: ["//"],
@@ -629,6 +653,7 @@ const CSS: LanguageProfile = {
 
 const DART: LanguageProfile = {
   id: "dart",
+  symbolEndStrategy: "braces",
   family: "dart",
   extensions: ["dart"],
   lineCommentPrefixes: ["//"],
@@ -662,6 +687,7 @@ const DART: LanguageProfile = {
 
 const ELIXIR: LanguageProfile = {
   id: "elixir",
+  symbolEndStrategy: "end-keyword",
   family: "elixir",
   extensions: ["ex", "exs"],
   lineCommentPrefixes: ["#"],
@@ -690,6 +716,7 @@ const ELIXIR: LanguageProfile = {
 
 const SCALA: LanguageProfile = {
   id: "scala",
+  symbolEndStrategy: "braces",
   family: "scala",
   extensions: ["scala", "sc"],
   lineCommentPrefixes: ["//"],
@@ -723,6 +750,7 @@ const SCALA: LanguageProfile = {
 
 const PERL: LanguageProfile = {
   id: "perl",
+  symbolEndStrategy: "braces",
   family: "perl",
   extensions: ["pl", "pm", "t", "pod"],
   lineCommentPrefixes: ["#"],
@@ -741,6 +769,7 @@ const PERL: LanguageProfile = {
 
 const R: LanguageProfile = {
   id: "r",
+  symbolEndStrategy: "line",
   family: "r",
   extensions: ["r"],
   lineCommentPrefixes: ["#"],
@@ -753,6 +782,7 @@ const R: LanguageProfile = {
 
 const HASKELL: LanguageProfile = {
   id: "haskell",
+  symbolEndStrategy: "line",
   family: "haskell",
   extensions: ["hs", "lhs"],
   lineCommentPrefixes: ["--"],
@@ -768,6 +798,7 @@ const HASKELL: LanguageProfile = {
 
 const OCAML: LanguageProfile = {
   id: "ocaml",
+  symbolEndStrategy: "line",
   family: "ocaml",
   extensions: ["ml", "mli"],
   lineCommentPrefixes: [],
@@ -780,6 +811,7 @@ const OCAML: LanguageProfile = {
 
 const POWERSHELL: LanguageProfile = {
   id: "powershell",
+  symbolEndStrategy: "braces",
   family: "powershell",
   extensions: ["ps1", "psm1", "psd1"],
   lineCommentPrefixes: ["#"],
@@ -792,6 +824,7 @@ const POWERSHELL: LanguageProfile = {
 
 const CLOJURE: LanguageProfile = {
   id: "clojure",
+  symbolEndStrategy: "line",
   family: "clojure",
   extensions: ["clj", "cljs", "cljc", "edn"],
   lineCommentPrefixes: [";;", ";"],
@@ -813,6 +846,7 @@ const CLOJURE: LanguageProfile = {
 
 const ZIG: LanguageProfile = {
   id: "zig",
+  symbolEndStrategy: "braces",
   family: "zig",
   extensions: ["zig"],
   lineCommentPrefixes: ["//"],
@@ -830,6 +864,7 @@ const ZIG: LanguageProfile = {
 
 const JULIA: LanguageProfile = {
   id: "julia",
+  symbolEndStrategy: "end-keyword",
   family: "julia",
   extensions: ["jl"],
   lineCommentPrefixes: ["#"],
@@ -856,6 +891,7 @@ const JULIA: LanguageProfile = {
 
 const OBJC: LanguageProfile = {
   id: "objc",
+  symbolEndStrategy: "braces",
   family: "objc",
   extensions: ["m", "mm"],
   lineCommentPrefixes: ["//"],
@@ -881,6 +917,7 @@ const OBJC: LanguageProfile = {
 
 const HCL: LanguageProfile = {
   id: "hcl",
+  symbolEndStrategy: "braces",
   family: "hcl",
   extensions: ["tf", "tfvars", "hcl"],
   lineCommentPrefixes: ["#", "//"],
@@ -892,6 +929,7 @@ const HCL: LanguageProfile = {
 
 const NIX: LanguageProfile = {
   id: "nix",
+  symbolEndStrategy: "braces",
   family: "nix",
   extensions: ["nix"],
   lineCommentPrefixes: ["#"],
@@ -913,6 +951,7 @@ const NIX: LanguageProfile = {
 
 const INI: LanguageProfile = {
   id: "ini",
+  symbolEndStrategy: "line",
   family: "ini",
   extensions: ["ini", "properties", "cfg"],
   lineCommentPrefixes: [";", "#"],
@@ -924,6 +963,7 @@ const INI: LanguageProfile = {
 
 const DOCKERFILE: LanguageProfile = {
   id: "dockerfile",
+  symbolEndStrategy: "line",
   family: "dockerfile",
   extensions: ["dockerfile"],
   basenames: ["Dockerfile", "Containerfile"],
@@ -936,6 +976,7 @@ const DOCKERFILE: LanguageProfile = {
 
 const MAKEFILE: LanguageProfile = {
   id: "makefile",
+  symbolEndStrategy: "line",
   family: "makefile",
   extensions: ["mk"],
   basenames: ["Makefile", "makefile", "GNUmakefile"],

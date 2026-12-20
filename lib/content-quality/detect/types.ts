@@ -39,6 +39,8 @@ export interface DetectContext {
   profile: ContentQualityProfile;
   fileExists(path: string): boolean;
   readFile?(path: string): string | null;
+  /** Post-edit file texts keyed by path, when the caller read them for symbol selection. */
+  fileTexts?: Record<string, string>;
 }
 
 export interface Detector {

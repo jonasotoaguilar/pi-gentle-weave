@@ -44,6 +44,7 @@ function item(
 interface RunOptions {
   hunks?: DetectContext["hunks"];
   readFile?: DetectContext["readFile"];
+  fileTexts?: DetectContext["fileTexts"];
   profile?: ContentQualityProfile;
 }
 
@@ -58,6 +59,7 @@ function detect(
     profile: opts.profile ?? baseProfile,
     fileExists: () => false,
     ...(opts.readFile !== undefined ? { readFile: opts.readFile } : {}),
+    ...(opts.fileTexts !== undefined ? { fileTexts: opts.fileTexts } : {}),
   };
   return detector.detect(ctx);
 }
@@ -228,6 +230,40 @@ describe("CQ-DST-001 stale docstring", () => {
     expect(findings[0]?.evidence).toContain("count");
     expect(findings[0]?.match).toContain("Returns how many tries");
     expect(findings[0]?.startLine).toBe(1);
+  });
+
+  it("flags symbol-aware staleness when the hunk fragment excludes the docstring but fileTexts locate it unchanged", () => {
+    const postText = newText;
+    const findings = detect(dst001Detector, [], {
+      hunks: [
+        {
+          file: "a.ts",
+          added: "  const totalAttempts = readAttempts();",
+          oldText: "  const count = readAttempts();",
+          newText: "  const totalAttempts = readAttempts();",
+        },
+      ],
+      fileTexts: { "a.ts": postText },
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.evidence).toContain("totalAttempts");
+    expect(findings[0]?.evidence).toContain("count");
+    expect(findings[0]?.startLine).toBe(1);
+  });
+
+  it("abstains symbol-aware detection without post-edit text", () => {
+    expect(
+      detect(dst001Detector, [], {
+        hunks: [
+          {
+            file: "a.ts",
+            added: "  const totalAttempts = readAttempts();",
+            oldText: "  const count = readAttempts();",
+            newText: "  const totalAttempts = readAttempts();",
+          },
+        ],
+      }),
+    ).toEqual([]);
   });
 
   it("does not fire when the docstring mentions the changed name", () => {

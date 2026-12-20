@@ -370,3 +370,213 @@ describe("evaluateToolResult", () => {
     expect(state.reportedCount).toBe(0);
   });
 });
+
+describe("symbol-aware selection (T10)", () => {
+  const FILE = "src/trio.ts";
+  const header = "// const legacyHeaderValue = loadHeader();";
+  const fileWith = (edits: Partial<Record<"alpha" | "beta" | "gamma", string>> = {}) =>
+    [
+      header,
+      "",
+      "export function alpha(): number {",
+      edits.alpha ?? "  // const obsoleteAlpha = computeAlpha();",
+      "  return computeAlpha();",
+      "}",
+      "",
+      "export function beta(): number {",
+      edits.beta ?? "  // const obsoleteBeta = computeBeta();",
+      "  return computeBeta();",
+      "}",
+      "",
+      "export function gamma(): number {",
+      edits.gamma ?? "  // const obsoleteGamma = computeGamma();",
+      "  return computeGamma();",
+      "}",
+      "",
+    ].join("\n");
+  const depsFor = (text: string) => ({
+    fileExists: () => true,
+    readFile: (p: string) => (p === FILE ? text : null),
+  });
+  const editEvent = (oldText: string, newText: string, id: string) => ({
+    toolName: "edit",
+    input: { path: FILE, edits: [{ oldText, newText }] },
+    isError: false,
+    toolCallId: id,
+  });
+  const matches = (plan: FeedbackPlan) => plan.reported.map((f) => f.match).join(" ");
+
+  it("editing alpha code reports only alpha and file-level comments, never beta/gamma", () => {
+    const post = fileWith().replace("return computeAlpha();", "return computeAlphaValue();");
+    const plan = evaluateToolResult(
+      editEvent("  return computeAlpha();", "  return computeAlphaValue();", "sel-1"),
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(post),
+    );
+    expect(matches(plan)).toContain("obsoleteAlpha");
+    expect(matches(plan)).toContain("legacyHeaderValue");
+    expect(matches(plan)).not.toContain("obsoleteBeta");
+    expect(matches(plan)).not.toContain("obsoleteGamma");
+  });
+
+  it("editing only a comment line inside beta reports that comment (and file-level), not alpha/gamma", () => {
+    const post = fileWith({ beta: "  // const obsoleteBetaNew = computeBeta();" });
+    const plan = evaluateToolResult(
+      editEvent(
+        "  // const obsoleteBeta = computeBeta();",
+        "  // const obsoleteBetaNew = computeBeta();",
+        "sel-2",
+      ),
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(post),
+    );
+    expect(matches(plan)).toContain("obsoleteBetaNew");
+    expect(matches(plan)).not.toContain("obsoleteAlpha");
+    expect(matches(plan)).not.toContain("obsoleteGamma");
+  });
+
+  it("editing a clean symbol when only other symbols carry bad comments reports nothing", () => {
+    const clean = [
+      "export function alpha(): number {",
+      "  return computeAlpha();",
+      "}",
+      "",
+      "export function beta(): number {",
+      "  // const obsoleteBeta = computeBeta();",
+      "  return computeBeta();",
+      "}",
+      "",
+    ].join("\n");
+    const post = clean.replace("return computeAlpha();", "return computeAlphaValue();");
+    const plan = evaluateToolResult(
+      editEvent("  return computeAlpha();", "  return computeAlphaValue();", "sel-3"),
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(post),
+    );
+    expect(plan.message).toBeNull();
+    expect(plan.reported).toEqual([]);
+  });
+
+  it("write still reports comments from the whole file", () => {
+    const plan = evaluateToolResult(
+      writeEvent(fileWith({ alpha: "  // alpha" }), FILE, "sel-4"),
+      createContentQualityState(),
+      defaultProfile,
+      deps,
+    );
+    expect(matches(plan)).toContain("obsoleteBeta");
+    expect(matches(plan)).toContain("obsoleteGamma");
+  });
+
+  it("reports a file-level comment on the first edit, then suppresses it", () => {
+    const state = createContentQualityState();
+    const post1 = fileWith().replace("return computeAlpha();", "return computeAlphaValue();");
+    const first = evaluateToolResult(
+      editEvent("  return computeAlpha();", "  return computeAlphaValue();", "sel-5a"),
+      state,
+      defaultProfile,
+      depsFor(post1),
+    );
+    expect(matches(first)).toContain("legacyHeaderValue");
+    const post2 = post1.replace("return computeBeta();", "return computeBetaValue();");
+    const second = evaluateToolResult(
+      editEvent("  return computeBeta();", "  return computeBetaValue();", "sel-5b"),
+      state,
+      defaultProfile,
+      depsFor(post2),
+    );
+    expect(matches(second)).not.toContain("legacyHeaderValue");
+  });
+
+  it("falls back to hunk-only comments when the newText cannot be located in the post-edit file", () => {
+    const plan = evaluateToolResult(
+      editEvent(
+        "  return computeBeta();",
+        "  // const freshFragmentComment = computeBeta();\n  return computeBeta();",
+        "sel-6",
+      ),
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(fileWith()),
+    );
+    expect(matches(plan)).toContain("freshFragmentComment");
+    expect(matches(plan)).not.toContain("obsoleteBeta");
+    expect(matches(plan)).not.toContain("legacyHeaderValue");
+  });
+
+  it("apply_patch with a located fragment uses symbol-scoped selection", () => {
+    const post = fileWith({ beta: "  // const obsoleteBetaNew = computeBeta();" });
+    const patch = [
+      "diff --git a/src/trio.ts b/src/trio.ts",
+      "--- a/src/trio.ts",
+      "+++ b/src/trio.ts",
+      "@@ -8,2 +8,3 @@",
+      " export function beta(): number {",
+      "+  // const obsoleteBetaNew = computeBeta();",
+      "   return computeBeta();",
+      " }",
+      "",
+    ].join("\n");
+    const plan = evaluateToolResult(
+      { toolName: "apply_patch", input: { patch }, isError: false, toolCallId: "sel-7" },
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(post),
+    );
+    expect(matches(plan)).toContain("obsoleteBetaNew");
+    expect(matches(plan)).not.toContain("obsoleteAlpha");
+    expect(matches(plan)).not.toContain("obsoleteGamma");
+  });
+
+  it("apply_patch with an unlocated fragment falls back to fragment-only comments", () => {
+    const patch = [
+      "diff --git a/src/trio.ts b/src/trio.ts",
+      "--- a/src/trio.ts",
+      "+++ b/src/trio.ts",
+      "@@ -8,2 +8,3 @@",
+      " export function beta(): number {",
+      "+  // const nowhereInFile = computeBeta();",
+      "   return computeBeta();",
+      " }",
+      "",
+    ].join("\n");
+    const plan = evaluateToolResult(
+      { toolName: "apply_patch", input: { patch }, isError: false, toolCallId: "sel-8" },
+      createContentQualityState(),
+      defaultProfile,
+      depsFor(fileWith()),
+    );
+    expect(matches(plan)).toContain("nowhereInFile");
+    expect(matches(plan)).not.toContain("legacyHeaderValue");
+    expect(matches(plan)).not.toContain("obsoleteAlpha");
+  });
+
+  it("flags CQ-DST-001 when a hunk edits code identifiers inside a documented function without touching its docstring", () => {
+    const documented = [
+      "/**",
+      " * Returns how many tries were made before giving up.",
+      " */",
+      "export function attemptCount(): number {",
+      "  const totalAttempts = readAttempts();",
+      "  return totalAttempts;",
+      "}",
+      "",
+    ].join("\n");
+    const plan = evaluateToolResult(
+      editEvent(
+        "  const count = readAttempts();",
+        "  const totalAttempts = readAttempts();",
+        "sel-9",
+      ),
+      createContentQualityState(),
+      defaultProfile,
+      { fileExists: () => true, readFile: () => documented },
+    );
+    const dst = plan.reported.find((f) => f.ruleId === "CQ-DST-001");
+    expect(dst).toBeDefined();
+    expect(dst?.evidence).toContain("totalAttempts");
+  });
+});

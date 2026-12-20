@@ -18,6 +18,7 @@
  */
 
 import type { LanguageProfile } from "../extract/languages.ts";
+import { buildSymbolIndex, type DeclarationInfo, detectDeclaration } from "../extract/symbols.ts";
 import type {
   ContentItem,
   ContentItemContext,
@@ -51,87 +52,6 @@ export interface ClassifyInput {
 const GENERATED_MARKER = /@generated|code\s+generated|auto-?generated|do not edit/i;
 const ADJACENT_WINDOW_LINES = 20;
 
-/** Leading words that open a statement, never a declaration, for doc attachment. */
-const STATEMENT_KEYWORDS = new Set([
-  "if",
-  "else",
-  "return",
-  "while",
-  "for",
-  "foreach",
-  "switch",
-  "case",
-  "catch",
-  "throw",
-  "try",
-  "do",
-  "break",
-  "continue",
-  "yield",
-  "await",
-  "print",
-  "echo",
-  "puts",
-  "printf",
-  "guard",
-  "defer",
-  "go",
-  "with",
-]);
-
-const FUNCTION_KEYWORDS = new Set([
-  "def",
-  "defp",
-  "defmacro",
-  "defmacrop",
-  "defn",
-  "fn",
-  "func",
-  "function",
-  "fun",
-  "sub",
-  "proc",
-  "defn-",
-]);
-
-const MODIFIER_WORDS = new Set([
-  "public",
-  "private",
-  "protected",
-  "internal",
-  "static",
-  "final",
-  "abstract",
-  "synchronized",
-  "override",
-  "async",
-  "virtual",
-  "sealed",
-  "open",
-  "suspend",
-  "extern",
-  "explicit",
-  "friend",
-]);
-
-/** Words that are a return/field type, not the declared name, after a modifier. */
-const TYPE_WORDS = new Set([
-  "void",
-  "int",
-  "long",
-  "short",
-  "byte",
-  "boolean",
-  "bool",
-  "float",
-  "double",
-  "char",
-  "string",
-  "str",
-  "var",
-  "auto",
-]);
-
 const encoder = new TextEncoder();
 
 function byteLength(text: string): number {
@@ -140,191 +60,6 @@ function byteLength(text: string): number {
 
 function normalize(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-interface DeclarationInfo {
-  kind: string;
-  name: string;
-  isExported: boolean;
-}
-
-function kindForKeyword(keyword: string): string {
-  if (FUNCTION_KEYWORDS.has(keyword)) return "function";
-  if (
-    keyword === "const" ||
-    keyword === "let" ||
-    keyword === "var" ||
-    keyword === "val" ||
-    keyword === "my" ||
-    keyword === "our"
-  ) {
-    return "variable";
-  }
-  if (keyword === "test") return "test";
-  return keyword;
-}
-
-/**
- * Detect a declaration on one code line for doc attachment, driven by the profile's
- * declaration-keyword set. Returns null for statements and for languages without
- * declaration keywords (data/config formats), so their comments stay plain comments.
- */
-function detectDeclaration(line: string, profile: LanguageProfile): DeclarationInfo | null {
-  let trimmed = line.trim();
-  if (trimmed === "") return null;
-  if (trimmed.startsWith("(")) trimmed = trimmed.slice(1).trimStart();
-
-  const keywords = new Set(profile.declarationKeywords.map((k) => k.toLowerCase()));
-  if (keywords.size === 0) return null;
-
-  const words = trimmed.match(/@?[\w][\w-]*/g) ?? [];
-  const first = (words[0] ?? "").toLowerCase();
-  if (STATEMENT_KEYWORDS.has(first)) return null;
-
-  const isExportedWord = (w: string): boolean => w === "export" || w === "pub" || w === "public";
-
-  // Python: def/class (async def handled by the optional prefix).
-  if (profile.id === "python") {
-    const fn = trimmed.match(/^(?:async\s+def|def)\s+(\w+)\s*\(/);
-    if (fn?.[1] !== undefined) return { kind: "function", name: fn[1], isExported: false };
-    const cls = trimmed.match(/^class\s+(\w+)/);
-    if (cls?.[1] !== undefined) return { kind: "class", name: cls[1], isExported: false };
-    return null;
-  }
-
-  // Haskell type signature: `name :: Type`.
-  if (profile.id === "haskell") {
-    const sig = trimmed.match(/^(\w+)\s*::/);
-    if (sig?.[1] !== undefined) return { kind: "function", name: sig[1], isExported: false };
-  }
-
-  // R: `name <- function(...)`.
-  if (profile.id === "r") {
-    const assign = trimmed.match(/^([\w.]+)\s*(?:<-|=)\s*function\s*\(/);
-    if (assign?.[1] !== undefined) return { kind: "function", name: assign[1], isExported: false };
-  }
-
-  // Go method: `func (recv T) Name(`.
-  if (profile.id === "go") {
-    const method = trimmed.match(/^func\s*\([^)]*\)\s*(\w+)\s*\(/);
-    if (method?.[1] !== undefined) {
-      return { kind: "function", name: method[1], isExported: /^[A-Z]/.test(method[1]) };
-    }
-  }
-
-  // Shell `name() { ... }` without the `function` keyword.
-  if (profile.id === "shell") {
-    const fn = trimmed.match(/^(\w[\w-]*)\s*\(\)\s*\{?/);
-    if (fn?.[1] !== undefined) return { kind: "function", name: fn[1], isExported: false };
-  }
-
-  // Method shape: `(modifiers)* Type name(` — covers Java/C#/PHP/Swift/Kotlin/
-  // Dart-style declarations and keyword-led functions (`fun f(`, `def f(`).
-  const method = trimmed.match(
-    /^((?:(?:public|private|protected|internal|static|final|abstract|synchronized|override|async|virtual|sealed|open|suspend|fileprivate)\s+)*)(?:<[^>]*>\s*)?([\w<>[\].]+)\s+(\w+)\s*\(/,
-  );
-  if (method?.[3] !== undefined) {
-    const typeWord = (method[2] ?? "").toLowerCase();
-    const nameWord = method[3];
-    const modifiers = method[1] ?? "";
-    const typeIsKeyword = keywords.has(typeWord) || MODIFIER_WORDS.has(typeWord);
-    if (
-      !STATEMENT_KEYWORDS.has(typeWord) &&
-      !STATEMENT_KEYWORDS.has(nameWord.toLowerCase()) &&
-      (modifiers !== "" ||
-        typeIsKeyword ||
-        TYPE_WORDS.has(typeWord) ||
-        /[<[\].]/.test(method[2] ?? ""))
-    ) {
-      return {
-        kind: "function",
-        name: nameWord,
-        isExported:
-          /\bpublic\b/.test(modifiers) || (profile.id === "go" && /^[A-Z]/.test(nameWord)),
-      };
-    }
-  }
-
-  // Field shape: `(modifiers)* Type name (=|;|:)` for typed fields/constants.
-  const field = trimmed.match(
-    /^((?:(?:public|private|protected|internal|static|final|abstract|const|let|var|val|my|our|open)\s+)*)([\w<>[\].]+)\s+(\w+)\s*(?:=|;|:)/,
-  );
-  if (field?.[3] !== undefined) {
-    const typeWord = (field[2] ?? "").toLowerCase();
-    const starterWords = ["const", "let", "var", "val", "my", "our"];
-    const javaLike = [
-      "java",
-      "csharp",
-      "cpp",
-      "c",
-      "objc",
-      "php",
-      "swift",
-      "kotlin",
-      "scala",
-      "dart",
-    ];
-    const fieldApplies =
-      TYPE_WORDS.has(typeWord) ||
-      starterWords.includes(typeWord) ||
-      ((field[1] ?? "") !== "" && javaLike.includes(profile.id));
-    if (
-      fieldApplies &&
-      !STATEMENT_KEYWORDS.has(typeWord) &&
-      !keywords.has((field[3] ?? "").toLowerCase())
-    ) {
-      return {
-        kind: "variable",
-        name: field[3] ?? "",
-        isExported: /\bpublic\b/.test(field[1] ?? ""),
-      };
-    }
-  }
-
-  // Keyword-led declaration: name is the first non-keyword word after the last
-  // declaration keyword among the leading words (skipping a lone type word).
-  let kwIndex = -1;
-  let kwWord = "";
-  const scanLimit = Math.min(words.length, 6);
-  for (let idx = 0; idx < scanLimit; idx++) {
-    const w = (words[idx] ?? "").toLowerCase();
-    if (keywords.has(w)) {
-      kwIndex = idx;
-      kwWord = w;
-    }
-  }
-  if (kwIndex < 0) return null;
-  let nameIndex = kwIndex + 1;
-  const afterKw = (words[nameIndex] ?? "").toLowerCase();
-  if (TYPE_WORDS.has(afterKw) && keywords.has(afterKw) === false) nameIndex++;
-  // Go `func (r T) Name(`: receiver words sit between `func` and the name.
-  if (profile.id === "go" && kwWord === "func" && trimmed.includes("(")) {
-    const receiver = trimmed.match(/^func\s*\([^)]*\)\s*(\w+)/);
-    if (receiver?.[1] !== undefined) {
-      return { kind: "function", name: receiver[1], isExported: /^[A-Z]/.test(receiver[1]) };
-    }
-  }
-  const name = words[nameIndex];
-  if (name === undefined || STATEMENT_KEYWORDS.has(name.toLowerCase())) return null;
-  if (
-    keywords.has(name.toLowerCase()) &&
-    !["type", "data", "newtype"].includes(name.toLowerCase())
-  ) {
-    // `impl` with no following name word, or a bare keyword line: no symbol.
-    if (kwWord !== "impl") return null;
-    return {
-      kind: "impl",
-      name: "",
-      isExported: words.some((w) => isExportedWord(w.toLowerCase())),
-    };
-  }
-  return {
-    kind: kindForKeyword(kwWord),
-    name,
-    isExported:
-      words.slice(0, kwIndex + 1).some((w) => isExportedWord(w.toLowerCase())) ||
-      (profile.id === "go" && /^[A-Z]/.test(name)),
-  };
 }
 
 function docConventionFor(profile: LanguageProfile, form: string): string {
@@ -385,6 +120,40 @@ export function classify(input: ClassifyInput): ContentItem[] {
     if (text[idx] === "\n") lineStarts.push(idx + 1);
   }
 
+  // Symbol ownership (T10): reuse the symbol index instead of duplicating attachment
+  // detection here; every emitted item gains `context.owner` from it where known.
+  const symbolIndex = buildSymbolIndex(language, text, items);
+  const ownerByStartLine = new Map<number, ContentItemContext["owner"]>();
+  for (const symbol of symbolIndex.symbols) {
+    const owner = {
+      kind: "symbol" as const,
+      name: symbol.name,
+      declStartLine: symbol.declStartLine,
+    };
+    for (const span of [...symbol.attachedComments, ...symbol.bodyComments]) {
+      if (!ownerByStartLine.has(span.startLine)) ownerByStartLine.set(span.startLine, owner);
+    }
+  }
+  for (const span of symbolIndex.fileComments) {
+    if (!ownerByStartLine.has(span.startLine))
+      ownerByStartLine.set(span.startLine, { kind: "file" });
+  }
+  const ownerFor = (startLine: number, enclosingSymbol?: string) => {
+    const direct = ownerByStartLine.get(startLine);
+    if (direct !== undefined) return direct;
+    if (enclosingSymbol !== undefined && enclosingSymbol !== "") {
+      let best: (typeof symbolIndex.symbols)[number] | null = null;
+      for (const symbol of symbolIndex.symbols) {
+        if (symbol.name !== enclosingSymbol || symbol.declStartLine > startLine) continue;
+        if (best === null || symbol.declStartLine > best.declStartLine) best = symbol;
+      }
+      if (best !== null) {
+        return { kind: "symbol" as const, name: best.name, declStartLine: best.declStartLine };
+      }
+    }
+    return undefined;
+  };
+
   const change = {
     added: input.change.added,
     ...((input.change.hunkOldText ?? input.change.oldText) !== undefined
@@ -414,17 +183,23 @@ export function classify(input: ClassifyInput): ContentItem[] {
     endLine: number,
     context: ContentItemContext,
     confidence: ContentItem["confidence"],
-  ): ContentItem => ({
-    surface,
-    subtype,
-    text: textValue,
-    normalized: normalize(textValue),
-    location: { file, startLine, endLine },
-    context,
-    change,
-    origin: input.origin,
-    confidence,
-  });
+  ): ContentItem => {
+    if (context.owner === undefined) {
+      const owner = ownerFor(startLine, context.enclosingSymbol);
+      if (owner !== undefined) context.owner = owner;
+    }
+    return {
+      surface,
+      subtype,
+      text: textValue,
+      normalized: normalize(textValue),
+      location: { file, startLine, endLine },
+      context,
+      change,
+      origin: input.origin,
+      confidence,
+    };
+  };
 
   const commentLines = new Set<number>();
   for (const comment of items.comments) {

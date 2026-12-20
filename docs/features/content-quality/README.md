@@ -82,8 +82,40 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
   State is in memory only and resets on `session_compact`; the debug log stays payload-free.
 - **Fail-open:** any extraction, detection, deps or delivery error produces no message and leaves the
   tool result untouched.
-- **Incremental:** only the changed hunk is evaluated; `maxContentBytesPerCall` (64 KiB) skips
-  oversized calls whole, never truncating content.
+- **Incremental:** `maxContentBytesPerCall` (64 KiB) skips oversized calls whole, never
+  truncating content. What a call evaluates is symbol-aware (below), not just the hunk text.
+
+## Symbol ownership and change selection (T10)
+
+The unit of selection is the relation comment -> owner, computed by
+`lib/content-quality/extract/symbols.ts:scanSymbols` from the language profile (lexical,
+no parser): a `SymbolUnit` carries its declaration range plus `attachedComments` (leading/
+doc blocks immediately above the declaration, decorators skipped) and `bodyComments`
+(comments wholly inside the range, innermost symbol wins, multi-line spans owned whole);
+every other comment (headers, module docs such as Rust `//!`, standalone comments between
+top-level symbols) is a file-level comment. Each `ContentItem` records this as
+`context.owner` (`{kind: "symbol", name, declStartLine}` or `{kind: "file"}`), and the
+classifier reuses the same index (`detectDeclaration` now lives in `symbols.ts`).
+Declaration ranges end by the profile's `symbolEndStrategy`: brace matching on masked text
+(C-like/JS/TS/Java/C#/Kotlin/Swift/Go/Rust/PHP/Dart/Scala/Zig/HCL/Nix/ObjC/CSS), Python
+indent, `end`-keyword nesting (Ruby/Lua/Elixir/Julia), or a conservative declaration-line
+fallback (multi-line declaration until a blank/dedented line) when no end can be determined.
+
+`lib/content-quality/run.ts:evaluateToolResult` selects per tool:
+
+| Tool | Evaluated |
+|---|---|
+| `write` | The whole file (all comment items; no owner filter). |
+| `edit` / `multiedit` / `str_replace` | Comments intersecting the located hunk (direct comment edits always count), all comments owned by symbols whose declaration/body overlaps the hunk span in the post-edit file (`deps.readFile`, 256 KiB bound), and the file's file-level comments. Unaffected symbols' comments are not evaluated. |
+| `apply_patch` / `patch` | The same selection when an added-line fragment is located in the post-edit file; otherwise fragment-only comments (documented boundary). |
+
+Fallback: when the post-edit file cannot be read or the `newText`/added fragment is not
+found verbatim, only the comments extracted from the hunk fragment are evaluated — owners
+are never guessed. Feedback stays one message per tool call with budgets, dedupe and
+session suppression unchanged. CQ-DST-001 is symbol-aware: an edit that changes code
+identifiers inside a symbol whose attached docstring (post-edit file, passed via
+`DetectContext.fileTexts`) is unchanged and mentions none of the changed names is flagged
+even when the docstring lies outside the hunk.
 
 ## Preventive skill
 
@@ -122,7 +154,9 @@ scoring and medians/ranges only. See `benchmarks/content-quality/README.md`.
   docs are not implemented; see [deferred-scopes.md](deferred-scopes.md) for the preserved
   audit verdicts and citations. The semantic evaluator interface is not implemented.
 - **Patch tools:** `apply_patch`/`patch` are parsed from patch-text inputs (unified diff and
-  `*** Begin Patch`/`*** End Patch`); a truncated patch text fails open with no hunks.
+  `*** Begin Patch`/`*** End Patch`); a truncated patch text fails open with no hunks, and an
+  added fragment that cannot be located in the post-edit file falls back to fragment-only
+  evaluation (see Symbol ownership above).
 - **Lexer edges:** the scanner is profile-driven, not a parser; unsupported constructs are documented
   in `extract/lexer.ts` and unknown languages are skipped. Markdown files yield no items.
 - **D0–D3 agent runs** are a documented protocol plus aggregation, not automated model runs.
