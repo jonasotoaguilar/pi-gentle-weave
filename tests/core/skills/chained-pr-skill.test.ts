@@ -111,4 +111,100 @@ describe("chained-pr skill package", () => {
     const bytes = Buffer.byteLength(readFileSync(SKILL_FILE), "utf8");
     expect(bytes).toBeLessThanOrEqual(4000);
   });
+
+  it("ships the generic base template with exactly the four S1 sections", () => {
+    const templatePath = path.join(SKILL_DIR, "templates", "PULL_REQUEST_TEMPLATE.md");
+    expect(existsSync(templatePath)).toBe(true);
+    const text = readFileSync(templatePath, "utf8");
+    const headings = text
+      .split("\n")
+      .filter((line) => line.startsWith("## "))
+      .map((line) => line.trim());
+    expect(headings).toEqual([
+      "## Linked Issue",
+      "## What and why",
+      "## How it was tested",
+      "## Checklist",
+    ]);
+    expect(text).toContain("Closes #");
+    expect(text).not.toContain("Chain Context");
+    expect(text).not.toContain("Chain Overview");
+    expect(text).not.toContain("<!--");
+  });
+
+  it("ships the generic transversal checklist items from L9", () => {
+    const text = readFileSync(
+      path.join(SKILL_DIR, "templates", "PULL_REQUEST_TEMPLATE.md"),
+      "utf8",
+    );
+    for (const item of [
+      "- [ ] CI passes (tests, lint, typecheck)",
+      "- [ ] Formatting checked",
+      "- [ ] No secrets or credentials added",
+      "- [ ] Behavior changes covered by tests",
+      "- [ ] No unrelated changes outside the requested scope",
+    ]) {
+      expect(text).toContain(item);
+    }
+  });
+
+  it("states the S8 candidate rule and the direct single-PR cases without a question", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text).toContain("> 2 commits");
+    expect(text).toContain("> 400");
+    expect(text).toContain("git diff --numstat");
+    expect(text).toContain("lockfile");
+    expect(text).toContain("1 commit (any size)");
+    expect(text).toContain("<= 400");
+    expect(text).toContain("no question");
+  });
+
+  it("always offers single-pr to a chain candidate and never chooses the strategy itself", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text).toContain("`stacked-to-main`");
+    expect(text).toContain("`feature-branch-chain`");
+    expect(text).toContain("`single-pr`");
+    expect(text).toContain("single-pr always offered");
+    expect(text).toContain("Never choose the strategy yourself");
+  });
+
+  it("states the S9 single-pr path: project template only, skill fallback, plain gh pr create", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    for (const candidate of [
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      ".github/pull_request_template.md",
+      "docs/PULL_REQUEST_TEMPLATE.md",
+      "docs/pull_request_template.md",
+      "PULL_REQUEST_TEMPLATE.md",
+      "pull_request_template.md",
+    ]) {
+      expect(text).toContain(candidate);
+    }
+    expect(text).toContain("use only that template");
+    expect(text).toContain("templates/PULL_REQUEST_TEMPLATE.md");
+    expect(text).toContain("from the commit description");
+    expect(text).toContain("marks the checklist honestly from what actually ran");
+    expect(text).toContain("gh pr create --base <default>");
+    expect(text).toContain("no `chained_pr`");
+  });
+
+  it("documents passing checks only for repo checklist sections, only on the main PR", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text).toContain("checks");
+    expect(text).toContain("only when the repo PR template has checklist sections");
+    expect(text).toContain("pass only the items that passed");
+    expect(text).toContain("note");
+    expect(text).toContain("items ending in `:`");
+    expect(text).toContain("only on the main PR");
+    expect(text).toContain("last layer for `stacked-to-main`");
+    expect(text).toContain("tracker for `feature-branch-chain`");
+  });
+
+  it("documents commit-description sections, the bash guard and chained_pr refusal", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text).toContain("come from each commit description");
+    expect(text).toContain("always-active bash commit guard");
+    expect(text).toContain("refuses the chain listing the offending commits");
+    expect(text).toContain("amend the commit message");
+  });
 });
