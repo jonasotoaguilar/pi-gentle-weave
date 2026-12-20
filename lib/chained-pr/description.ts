@@ -21,6 +21,29 @@ const SECTION_NAMES = [
 type SectionKey = (typeof SECTION_NAMES)[number]["key"];
 
 const MARKDOWN_HEADING_RE = /^\s{0,3}#{1,6}(?:\s+.*)?$/;
+const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
+
+/**
+ * Index where the trailing trailer block starts (`git interpret-trailers`
+ * rules): the last paragraph, preceded by a blank line, made only of
+ * trailer lines and indented continuations with at least one trailer.
+ * Returns -1 when the message has no trailer block.
+ */
+function trailerBlockStart(lines: readonly string[]): number {
+  let end = lines.length - 1;
+  while (end >= 0 && (lines[end] ?? "").trim() === "") end -= 1;
+  if (end < 0) return -1;
+  let start = end;
+  while (start > 0 && (lines[start - 1] ?? "").trim() !== "") start -= 1;
+  if (start === 0) return -1;
+  let hasTrailer = false;
+  for (const raw of lines.slice(start, end + 1)) {
+    if (/^[ \t]/.test(raw)) continue;
+    if (!TRAILER_LINE_RE.test(raw)) return -1;
+    hasTrailer = true;
+  }
+  return hasTrailer ? start : -1;
+}
 
 /**
  * If `line` is a recognized section heading, return its key and any
@@ -60,7 +83,10 @@ function matchSectionHeading(line: string): { key: SectionKey; inline: string } 
 export function parseDescriptionSections(body: string): DescriptionSections {
   const collected: Record<SectionKey, string[]> = { whatAndWhy: [], howItWasTested: [] };
   let current: SectionKey | null = null;
-  for (const line of body.split("\n")) {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const trailerStart = trailerBlockStart(lines);
+  const contentLines = trailerStart === -1 ? lines : lines.slice(0, trailerStart);
+  for (const line of contentLines) {
     const heading = matchSectionHeading(line);
     if (heading) {
       current = heading.key;
@@ -93,8 +119,6 @@ export function missingDescriptionSections(body: string): string[] {
   return missing;
 }
 
-const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
-
 export interface MessageTrailer {
   key: string;
   value: string;
@@ -111,10 +135,8 @@ export function parseTrailerBlock(message: string): MessageTrailer[] {
   const lines = message.replace(/\r\n/g, "\n").split("\n");
   let end = lines.length - 1;
   while (end >= 0 && (lines[end] ?? "").trim() === "") end -= 1;
-  if (end < 0) return [];
-  let start = end;
-  while (start > 0 && (lines[start - 1] ?? "").trim() !== "") start -= 1;
-  if (start === 0) return []; // no blank line before the block: not trailers
+  const start = trailerBlockStart(lines);
+  if (start < 0) return [];
   const trailers: MessageTrailer[] = [];
   let current: MessageTrailer | null = null;
   for (const raw of lines.slice(start, end + 1)) {

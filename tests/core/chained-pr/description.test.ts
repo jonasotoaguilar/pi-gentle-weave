@@ -114,6 +114,12 @@ describe("missingDescriptionSections", () => {
     expect(missingDescriptionSections("How it was tested:\nTested.\n")).toEqual(["What and why"]);
   });
 
+  it("does not treat trailer lines as section content", () => {
+    const body = "What and why:\nNeeded.\n\nHow it was tested:\n\nRisk: medium\n";
+    expect(parseDescriptionSections(body).howItWasTested).toBeNull();
+    expect(missingDescriptionSections(body)).toEqual(["How it was tested"]);
+  });
+
   it("treats a section with empty content as missing", () => {
     const body = "What and why:\n\nHow it was tested:\nTested.\n";
     expect(parseDescriptionSections(body).whatAndWhy).toBeNull();

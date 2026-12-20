@@ -17,6 +17,7 @@
  * can never let a bad commit message through by crashing.
  */
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
@@ -456,6 +457,41 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
   return invocation;
 }
 
+function validateMessage(message: string, label: string): string[] {
+  const violations: string[] = [];
+  const subject = (message.split(/\r?\n/, 1)[0] ?? "").trim();
+  if (!CONVENTIONAL_COMMIT_RE.test(subject)) {
+    violations.push(
+      `${label}: commit subject ${JSON.stringify(subject)} is not a conventional commit (expected type[(scope)][!]: description with type ${COMMIT_TYPES.join("|")})`,
+    );
+  }
+  const missing = missingDescriptionSections(message);
+  if (missing.length > 0) {
+    violations.push(
+      `${label}: commit message is missing the ${quoteList(missing)} sections; every commit description must include both the "What and why" and "How it was tested" sections`,
+    );
+  }
+  if (!hasRiskTrailer(message)) {
+    violations.push(
+      `${label}: commit message is missing a Risk trailer; add a trailer line such as "Risk: none" or "Risk: medium" at the end of the commit message`,
+    );
+  }
+  return violations;
+}
+
+/** Read the HEAD commit message in `cwd` for `--amend --no-edit` validation. */
+function readHeadMessage(cwd: string): string | null {
+  try {
+    const out = execFileSync("git", ["-C", cwd, "log", "-1", "--format=%B"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 function validateInvocation(
   invocation: CommitInvocation,
   effectiveCwd: string,
@@ -501,7 +537,17 @@ function validateInvocation(
 
   if (!hasMessageSource) {
     if (invocation.amend && invocation.noEdit && !invocation.missingValues.length) {
-      return violations; // message unchanged; still checked by chain preflight
+      const head = readHeadMessage(effectiveCwd);
+      if (head === null) {
+        violations.push(
+          `${label}: cannot read the HEAD commit message to verify this --amend --no-edit commit; pass the message with -m (or -F <path>)`,
+        );
+        return violations;
+      }
+      const message = invocation.trailers.length
+        ? `${head}\n\n${invocation.trailers.join("\n")}`
+        : head;
+      return [...violations, ...validateMessage(message, label)];
     }
     violations.push(
       `${label}: no determinable commit message (the commit would open an editor or reuse an existing message); ` +
@@ -515,24 +561,7 @@ function validateInvocation(
   const message = invocation.trailers.length
     ? `${parts.join("\n\n")}\n\n${invocation.trailers.join("\n")}`
     : parts.join("\n\n");
-  const subject = (message.split(/\r?\n/, 1)[0] ?? "").trim();
-  if (!CONVENTIONAL_COMMIT_RE.test(subject)) {
-    violations.push(
-      `${label}: commit subject ${JSON.stringify(subject)} is not a conventional commit (expected type[(scope)][!]: description with type ${COMMIT_TYPES.join("|")})`,
-    );
-  }
-  const missing = missingDescriptionSections(message);
-  if (missing.length > 0) {
-    violations.push(
-      `${label}: commit message is missing the ${quoteList(missing)} sections; every commit description must include both the "What and why" and "How it was tested" sections`,
-    );
-  }
-  if (!hasRiskTrailer(message)) {
-    violations.push(
-      `${label}: commit message is missing a Risk trailer; add a trailer line such as "Risk: none" or "Risk: medium" at the end of the commit message`,
-    );
-  }
-  return violations;
+  return [...violations, ...validateMessage(message, label)];
 }
 
 const NESTED_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);

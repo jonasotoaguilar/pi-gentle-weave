@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -222,7 +223,24 @@ describe("commitGuardViolations editor / amend handling", () => {
     expect(violations).toHaveLength(1);
   });
 
-  it("allows --amend --no-edit (message unchanged; chain validation still checks it)", () => {
+  it("validates the reused HEAD message on --amend --no-edit", () => {
+    const gitIn = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    gitIn("init", "-q");
+    gitIn("config", "user.email", "test@example.com");
+    gitIn("config", "user.name", "Test");
+    gitIn("commit", "--allow-empty", "-q", "-m", "feat: legacy");
+    const rejected = commitGuardViolations("git commit --amend --no-edit", dir);
+    const joined = rejected.join("\n");
+    expect(joined).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(joined).toMatch(/missing a Risk trailer/);
+    gitIn(
+      "commit",
+      "--amend",
+      "--allow-empty",
+      "-q",
+      "-m",
+      "feat: valid\n\nWhat and why:\nWhy.\n\nHow it was tested:\nTests.\n\nRisk: medium",
+    );
     expect(commitGuardViolations("git commit --amend --no-edit", dir)).toEqual([]);
     expect(commitGuardViolations("git commit --no-edit --amend -q", dir)).toEqual([]);
   });
@@ -319,5 +337,15 @@ describe("commitGuardViolations Risk trailer", () => {
     expect(violations).toHaveLength(2);
     expect(violations.join("\n")).toMatch(/missing the "What and why" and "How it was tested"/);
     expect(violations.join("\n")).toMatch(/missing a Risk trailer/);
+  });
+});
+
+describe("commitGuardViolations trailer boundary S7/S12", () => {
+  it("does not let a Risk trailer fill an empty How it was tested section", () => {
+    const message =
+      "feat(api): correct response\n\nWhat and why:\nNeeded.\n\nHow it was tested:\n\nRisk: medium";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
+    expect(violations.join("\n")).toMatch(/missing the "How it was tested"/);
+    expect(violations.join("\n")).not.toMatch(/missing a Risk trailer/);
   });
 });
