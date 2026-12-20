@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { access, chmod, copyFile, lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, matchesGlob, normalize, relative, sep } from "node:path";
+import { copyFileWithDigest } from "./digest.ts";
 import { ProvisionError } from "./errors.ts";
 import type { ProvisionManifestEntry } from "./types.ts";
 
@@ -130,13 +131,14 @@ async function copyPath(
     const destination = join(state.workspaceRoot, relativePath);
     if (state.copied.has(relativePath) || (await pathExists(destination))) return;
     await mkdir(dirname(destination), { recursive: true });
-    await copyFile(resolved, destination, constants.COPYFILE_EXCL);
+    const digest = await copyFileWithDigest(resolved, destination);
     await chmod(destination, targetInfo.mode & 0o777);
     state.copied.add(relativePath);
     state.entries.push({
       strategy: "copy",
       path: toPosix(relativePath),
       bytes: targetInfo.size,
+      digest,
     });
     return;
   }
@@ -159,10 +161,15 @@ async function copyPath(
   const destination = join(state.workspaceRoot, relativePath);
   if (state.copied.has(relativePath) || (await pathExists(destination))) return;
   await mkdir(dirname(destination), { recursive: true });
-  await copyFile(absolute, destination, constants.COPYFILE_EXCL);
+  const digest = await copyFileWithDigest(absolute, destination);
   await chmod(destination, info.mode & 0o777);
   state.copied.add(relativePath);
-  state.entries.push({ strategy: "copy", path: toPosix(relativePath), bytes: info.size });
+  state.entries.push({
+    strategy: "copy",
+    path: toPosix(relativePath),
+    bytes: info.size,
+    digest,
+  });
 }
 
 async function pathExists(path: string): Promise<boolean> {

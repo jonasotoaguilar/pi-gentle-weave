@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   access,
@@ -15,7 +16,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
+import { computeTreeDigest, copyFileWithDigest, sha256OfFile } from "./digest.ts";
+import type {
+  NodeModulesStrategy,
+  ProvisionManifestEntry,
+  ProvisionMarkerRecord,
+} from "./types.ts";
 
 /** Marker written inside a provably installed dependency tree; reused to validate platform/ABI. */
 export const PLATFORM_MARKER_FILE = ".pi-workspaces-platform.json";
@@ -335,6 +341,8 @@ interface CopyTreeResult {
   strategy: "private" | "clone";
   bytes: number;
   materialized: boolean;
+  /** Per-file sha256 computed while each file was copied (POSIX paths from the tree root). */
+  fileDigests: Map<string, string>;
 }
 
 async function collectTree(root: string, prefix = ""): Promise<TreeEntry[]> {
@@ -388,26 +396,39 @@ async function copyTree(
   requested: "private" | "clone",
 ): Promise<CopyTreeResult> {
   const entries = await collectTree(sourceModules);
+  const fileDigests = new Map<string, string>();
   if (entries.length === 0) {
-    return { strategy: requested, bytes: 0, materialized: false };
+    return { strategy: requested, bytes: 0, materialized: false, fileDigests };
   }
   await mkdir(destinationModules, { recursive: true });
   const files = entries.filter((entry) => entry.kind === "file");
   let strategy: "private" | "clone" = "private";
 
-  const copyRegularFile = async (relativePath: string, flags: number): Promise<void> => {
+  const copyRegularFile = async (relativePath: string, flags: number): Promise<string> => {
     const destination = join(destinationModules, relativePath);
+    const source = join(sourceModules, relativePath);
     await mkdir(dirname(destination), { recursive: true });
-    await copyFile(join(sourceModules, relativePath), destination, flags);
-    const info = await lstat(join(sourceModules, relativePath));
+    let digest: string;
+    if (flags === constants.COPYFILE_EXCL) {
+      // Private copy: hash the bytes while they are copied.
+      digest = await copyFileWithDigest(source, destination);
+    } else {
+      await copyFile(source, destination, flags);
+      digest = await sha256OfFile(destination);
+    }
+    const info = await lstat(source);
     await chmod(destination, info.mode & 0o777);
+    return digest;
   };
 
   if (requested === "clone" && files.length > 0) {
     const probe = files[0];
     if (probe !== undefined) {
       try {
-        await copyRegularFile(probe.relativePath, constants.COPYFILE_FICLONE_FORCE);
+        fileDigests.set(
+          probe.relativePath,
+          await copyRegularFile(probe.relativePath, constants.COPYFILE_FICLONE_FORCE),
+        );
         strategy = "clone";
       } catch (error) {
         if (!cloneUnsupported(error)) throw error;
@@ -424,11 +445,11 @@ async function copyTree(
       continue;
     }
     const flags = strategy === "clone" ? constants.COPYFILE_FICLONE : constants.COPYFILE_EXCL;
-    await copyRegularFile(entry.relativePath, flags);
+    fileDigests.set(entry.relativePath, await copyRegularFile(entry.relativePath, flags));
   }
 
   const bytes = files.reduce((total, entry) => total + entry.size, 0);
-  return { strategy, bytes, materialized: true };
+  return { strategy, bytes, materialized: true, fileDigests };
 }
 
 export function symlinkType(info: Awaited<ReturnType<typeof lstat>>): "file" | "dir" | "junction" {
@@ -539,6 +560,26 @@ async function linkSourceEntry(
     return;
   }
   await symlink(sourcePath, destinationPath, symlinkType(info));
+}
+
+/**
+ * Record the platform marker provisioning just wrote into a dependency dir: its
+ * workspace-relative path and the sha256 of its exact bytes, so the artifact predicate can
+ * later prove the marker is still the generated one (the filename alone proves nothing).
+ */
+async function writtenMarkerRecord(
+  destinationModules: string,
+  manifestPath: string,
+): Promise<ProvisionMarkerRecord | undefined> {
+  try {
+    const bytes = await readFile(join(destinationModules, PLATFORM_MARKER_FILE));
+    return {
+      path: `${manifestPath}/${PLATFORM_MARKER_FILE}`,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Write the private platform/source marker in the new tree's own real node_modules directory. */
@@ -658,7 +699,14 @@ export async function provisionDependencyDir(
           sourceRootReal,
         );
         if (!materialized) return undefined;
-        return { strategy: "symlink", path: manifestPath };
+        const marker = await writtenMarkerRecord(destinationModules, manifestPath);
+        const digest = await computeTreeDigest(destinationModules, "symlink");
+        return {
+          strategy: "symlink",
+          path: manifestPath,
+          ...(digest !== null ? { digest } : {}),
+          ...(marker ? { marker } : {}),
+        };
       } catch {
         if (await pathExists(destinationModules)) {
           await rm(destinationModules, { recursive: true, force: true });
@@ -669,20 +717,38 @@ export async function provisionDependencyDir(
       strategy: applied,
       bytes,
       materialized,
+      fileDigests,
     } = await copyWithFallback(sourceModules, destinationModules);
     if (!materialized) return undefined;
     await writePlatformMarker(destinationModules, platform, sourceRootReal);
-    return { strategy: applied, path: manifestPath, bytes };
+    const marker = await writtenMarkerRecord(destinationModules, manifestPath);
+    const digest = await computeTreeDigest(destinationModules, applied, fileDigests);
+    return {
+      strategy: applied,
+      path: manifestPath,
+      bytes,
+      ...(digest !== null ? { digest } : {}),
+      ...(marker ? { marker } : {}),
+    };
   }
 
   const {
     strategy: applied,
     bytes,
     materialized,
+    fileDigests,
   } = await copyTree(sourceModules, destinationModules, strategy);
   if (!materialized) return undefined;
   await writePlatformMarker(destinationModules, platform, sourceRootReal);
-  return { strategy: applied, path: manifestPath, bytes };
+  const marker = await writtenMarkerRecord(destinationModules, manifestPath);
+  const digest = await computeTreeDigest(destinationModules, applied, fileDigests);
+  return {
+    strategy: applied,
+    path: manifestPath,
+    bytes,
+    ...(digest !== null ? { digest } : {}),
+    ...(marker ? { marker } : {}),
+  };
 }
 
 /** Make root `node_modules` available, preserving the dedicated public entry point. */

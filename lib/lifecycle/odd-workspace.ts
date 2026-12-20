@@ -2,7 +2,7 @@ import { defaultBranchRef } from "../git/default-branch.ts";
 import { newId, shortId } from "../ids.ts";
 import { identifiedPath, oddBranchName, resolveWorkspaceName } from "../naming/index.ts";
 import { canonicalOddPath } from "../odd/index.ts";
-import { provisionWorkspace } from "../provision/index.ts";
+import { provisionWorkspace, writeProvisionManifest } from "../provision/index.ts";
 import { findOddOwner } from "../session/bind.ts";
 import type { RepositoryRecord, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import {
@@ -229,13 +229,14 @@ async function createOrReuseLocked(
     }
     await env.git.writeIdentityMarker(adminDir, id);
     // ODD workspaces are provisioned from the primary checkout before they are reported created.
-    await provisionWorkspace({
+    const provisioned = await provisionWorkspace({
       sourcePath: repository.primaryPath,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
       dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
+    await writeProvisionManifest(adminDir, provisioned.manifest, repository.primaryPath);
     // Unversioned `odd/` is shared from the primary checkout (real `odd/` dir plus an
     // `odd/tasks` symlink, hidden via the local exclude); versioned `odd/` is untouched.
     await ensureSharedOdd({
