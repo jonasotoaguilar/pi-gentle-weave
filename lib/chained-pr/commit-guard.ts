@@ -356,6 +356,7 @@ function quoteList(values: readonly string[]): string {
 interface CommitInvocation {
   messages: string[];
   files: string[];
+  trailers: string[];
   amend: boolean;
   noEdit: boolean;
   hasReuseMessage: boolean;
@@ -366,6 +367,7 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
   const invocation: CommitInvocation = {
     messages: [],
     files: [],
+    trailers: [],
     amend: false,
     noEdit: false,
     hasReuseMessage: false,
@@ -400,6 +402,9 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
       } else if (name === "--file") {
         const value = inline ?? nextValue("--file");
         if (value !== null) invocation.files.push(value);
+      } else if (name === "--trailer") {
+        const value = inline ?? nextValue("--trailer");
+        if (value !== null) invocation.trailers.push(value);
       } else if (name === "--amend") {
         invocation.amend = true;
       } else if (name === "--no-edit") {
@@ -507,7 +512,9 @@ function validateInvocation(
 
   if (invocation.missingValues.length > 0) return violations;
 
-  const message = parts.join("\n\n");
+  const message = invocation.trailers.length
+    ? `${parts.join("\n\n")}\n\n${invocation.trailers.join("\n")}`
+    : parts.join("\n\n");
   const subject = (message.split(/\r?\n/, 1)[0] ?? "").trim();
   if (!CONVENTIONAL_COMMIT_RE.test(subject)) {
     violations.push(

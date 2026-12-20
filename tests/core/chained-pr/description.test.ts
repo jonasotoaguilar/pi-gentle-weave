@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasRiskTrailer,
   missingDescriptionSections,
   parseDescriptionSections,
+  parseTrailerBlock,
 } from "../../../lib/chained-pr/description.ts";
 
 describe("parseDescriptionSections", () => {
@@ -118,5 +120,39 @@ describe("missingDescriptionSections", () => {
     expect(missingDescriptionSections(body)).toEqual(["What and why"]);
     const both = "## What and why\n\n## How it was tested\n\n";
     expect(missingDescriptionSections(both)).toEqual(["What and why", "How it was tested"]);
+  });
+});
+
+describe("parseTrailerBlock and Risk trailer", () => {
+  it("parses a git trailer block preceded by a blank line", () => {
+    const message = "feat: x\n\nBody.\n\nRisk: medium\nCoin: right";
+    expect(parseTrailerBlock(message)).toEqual([
+      { key: "Risk", value: "medium" },
+      { key: "Coin", value: "right" },
+    ]);
+    expect(hasRiskTrailer(message)).toBe(true);
+    expect(hasRiskTrailer("feat: x\n\nrisk: none")).toBe(true);
+  });
+
+  it("rejects a trailer-like line without a blank line before the block (git semantics)", () => {
+    expect(parseTrailerBlock("feat: x\nRisk: medium")).toEqual([]);
+    expect(hasRiskTrailer("feat: x\nRisk: medium")).toBe(false);
+  });
+
+  it("rejects a last paragraph containing prose alongside Risk (git wants trailers only)", () => {
+    const proseThenRisk = "feat: x\n\nSome prose line\nRisk: medium";
+    const riskThenProse = "feat: x\n\nRisk: medium\nmore prose";
+    expect(parseTrailerBlock(proseThenRisk)).toEqual([]);
+    expect(parseTrailerBlock(riskThenProse)).toEqual([]);
+    expect(hasRiskTrailer(proseThenRisk)).toBe(false);
+    expect(hasRiskTrailer(riskThenProse)).toBe(false);
+  });
+
+  it("accepts an indented continuation and rejects an empty Risk value", () => {
+    const continued = "feat: x\n\nRisk: item 3 (reason\n  continued)";
+    expect(parseTrailerBlock(continued)).toEqual([
+      { key: "Risk", value: "item 3 (reason continued)" },
+    ]);
+    expect(hasRiskTrailer("feat: x\n\nRisk: ")).toBe(false);
   });
 });

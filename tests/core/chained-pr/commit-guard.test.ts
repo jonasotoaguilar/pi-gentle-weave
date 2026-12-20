@@ -294,3 +294,30 @@ describe("commitGuardViolations shell parsing", () => {
     expect(commitGuardBlockReason("git commit -m", dir)).toBeTruthy();
   });
 });
+
+describe("commitGuardViolations Risk trailer", () => {
+  it("accepts native git commit --trailer 'Risk: medium' without putting Risk in -m", () => {
+    const msg = "feat(core): add the core\n\nWhat and why:\nAdd.\n\nHow it was tested:\nTests.";
+    const command = `git commit -m ${shellQuote(msg)} --trailer ${shellQuote("Risk: medium")}`;
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+    expect(
+      commitGuardViolations(`git commit -m ${shellQuote(msg)} --trailer=Risk:none`, dir),
+    ).toEqual([]);
+  });
+
+  it("blocks a trailing prose paragraph with a Risk-like line (not a git trailer block)", () => {
+    const msg =
+      "feat(core): add the core\n\nWhat and why:\nAdd.\n\nHow it was tested:\nTests.\n\nNote about risk: none here";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(msg)}`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing a Risk trailer/);
+  });
+
+  it("reports missing description sections and missing Risk trailer together with --trailer absent", () => {
+    const msg = "feat(core): add the core\n\nOnly prose.";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(msg)}`, dir);
+    expect(violations).toHaveLength(2);
+    expect(violations.join("\n")).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(violations.join("\n")).toMatch(/missing a Risk trailer/);
+  });
+});

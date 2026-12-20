@@ -11,7 +11,7 @@ metadata:
 
 ## Activation Contract
 
-Load for a chained/stacked PR, or merge/refresh/fix/rebase of a chain. Do not follow `gentle-ai-chained-pr`; this supersedes it.
+Load for a possible chained/stacked PR, or merge/refresh/fix/rebase of a chain. Do not follow `gentle-ai-chained-pr`; this supersedes it.
 
 `chained_pr` is codemode-exposed: call `await tools.chained_pr({...})` in codemode (find via `ALL_TOOLS`/`searchTools`).
 
@@ -20,8 +20,8 @@ Load for a chained/stacked PR, or merge/refresh/fix/rebase of a chain. Do not fo
 - One conventional commit = one layer (`type/slug`); single-commit/non-conventional/merge commits refused.
 - Never choose the strategy yourself: ask a candidate among `stacked-to-main`, `feature-branch-chain`, `single-pr` (single-pr always offered).
 - Candidate only: **> 2 commits** AND authored changed lines **> 400** (additions+deletions via `git diff --numstat <base>...<branch>`, lockfile files excluded). Else direct single PR, no question: 1 commit (any size) or `<= 400` lines.
-- Never hand-edit per-layer PR bodies; call `action: "refresh"`.
-- Run `gh stack` from a stack member (tool leaves worktree on top layer); source branch exits 2.
+- Never hand-edit PR bodies; call `action: "refresh"`.
+- Run `gh stack` from a stack member (tool leaves top layer); source branch exits 2.
 - Exit 9 (stacks disabled): report, recommend single PR; never hand-build, auto-resolve conflicts, or force divergence.
 - Never run bare interactive `gh stack` forms (`submit`, `init`, `view`, `switch`, `modify`).
 
@@ -37,7 +37,7 @@ Load for a chained/stacked PR, or merge/refresh/fix/rebase of a chain. Do not fo
 
 ### Single-pr path
 
-Read project PR template: `.github/PULL_REQUEST_TEMPLATE.md`, `.github/pull_request_template.md`, `docs/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md`, `PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`; use only that template. If project has none, use `assets/PULL_REQUEST_TEMPLATE.md`. The agent fills `What and why` / `How it was tested` from the commit description and marks the checklist honestly from what actually ran. Then plain `gh pr create --base <default>` (no `chained_pr`).
+Read project PR template, in order: `.github/PULL_REQUEST_TEMPLATE.md`, `.github/pull_request_template.md`, `docs/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md`, `PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`; use only that template. If project has none, use `assets/PULL_REQUEST_TEMPLATE.md`. The agent fills `What and why` / `How it was tested` from the commit description and marks the checklist honestly from what actually ran. Then plain `gh pr create --base <default>` (no `chained_pr`).
 
 ### Chain build
 

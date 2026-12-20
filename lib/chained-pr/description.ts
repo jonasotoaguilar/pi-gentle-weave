@@ -101,8 +101,11 @@ export interface MessageTrailer {
 }
 
 /**
- * Parse the trailing paragraph of a commit message as git-style trailers
- * (`Key: value` lines). Empty or non-trailer lines in the block are skipped.
+ * Parse the trailing trailer block of a commit message the way
+ * `git interpret-trailers --parse` recognizes it: the final paragraph,
+ * preceded by a blank line, containing only `Key: value` trailer lines
+ * (and indented continuation lines). A paragraph with prose lines or no
+ * preceding blank line yields no trailers.
  */
 export function parseTrailerBlock(message: string): MessageTrailer[] {
   const lines = message.replace(/\r\n/g, "\n").split("\n");
@@ -111,14 +114,22 @@ export function parseTrailerBlock(message: string): MessageTrailer[] {
   if (end < 0) return [];
   let start = end;
   while (start > 0 && (lines[start - 1] ?? "").trim() !== "") start -= 1;
+  if (start === 0) return []; // no blank line before the block: not trailers
   const trailers: MessageTrailer[] = [];
+  let current: MessageTrailer | null = null;
   for (const raw of lines.slice(start, end + 1)) {
-    const match = TRAILER_LINE_RE.exec(raw.trim());
-    if (!match?.[1] || !match[2]) continue;
-    const value = match[2].trim();
-    if (value.length > 0) trailers.push({ key: match[1], value });
+    if (/^[ \t]/.test(raw)) {
+      // Continuation line belongs to the previous trailer.
+      if (current !== null) current.value = `${current.value} ${raw.trim()}`.trim();
+      continue;
+    }
+    const match = TRAILER_LINE_RE.exec(raw);
+    if (!match?.[1]) return []; // prose line invalidates the whole trailer block
+    const value = (match[2] ?? "").trim();
+    current = { key: match[1], value };
+    trailers.push(current);
   }
-  return trailers;
+  return trailers.filter((trailer) => trailer.value.length > 0);
 }
 
 /** Whether the commit message carries a non-empty `Risk:` trailer. */
