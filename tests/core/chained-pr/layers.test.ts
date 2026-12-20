@@ -35,6 +35,19 @@ describe("planLayers", () => {
     expect(layers[2]?.position).toBe(3);
   });
 
+  it("carries each commit body on the layer commit, defaulting to empty", () => {
+    const body = "What and why:\nWhy.\n\nHow it was tested:\nTested.";
+    const layers = planLayers(
+      [
+        { sha: "aaa1111", subject: "feat: add thing", body },
+        { sha: "bbb2222", subject: "fix: repair it" },
+      ],
+      "feature/big",
+    );
+    expect(layers[0]?.commit.body).toBe(body);
+    expect(layers[1]?.commit.body).toBe("");
+  });
+
   it("slugifies deterministically with an empty fallback", () => {
     expect(slugifyDescription("  Hello, World!  ")).toBe("hello-world");
     expect(slugifyDescription("a---b___c...d")).toBe("a-b___c...d");

@@ -9,16 +9,35 @@ import {
   git,
   makeRepo,
   makeSourceBranch,
+  writeRepoTemplate,
 } from "./helpers.ts";
 
 afterEach(() => {
   cleanupTempDirs();
 });
 
-const THREE_COMMITS: [string, string, string?][] = [
-  ["src/core.ts", "feat(core): add the core", "export const a = 1;\n"],
-  ["src/api.ts", "feat(api): add the api", "export const b = 2;\n"],
-  ["docs/guide.md", "docs: document the guide", "# guide\n"],
+const REPO_TEMPLATE = `## Checklist
+
+- [ ] cargo fmt
+- [ ] cargo test
+
+## Security
+
+- [ ] Adds dependencies: which and why:
+- [ ] None of the above
+`;
+
+const BODY_CORE =
+  "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
+const BODY_API =
+  "What and why:\nAdd the api module.\n\nHow it was tested:\nRan api tests.\n\nRisk: medium";
+const BODY_GUIDE =
+  "What and why:\nDocument the guide.\n\nHow it was tested:\nProofread the guide.\n\nRisk: low";
+
+const THREE_COMMITS: [string, string, string?, string?][] = [
+  ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", BODY_CORE],
+  ["src/api.ts", "feat(api): add the api", "export const b = 2;\n", BODY_API],
+  ["docs/guide.md", "docs: document the guide", "# guide\n", BODY_GUIDE],
 ];
 
 describe("publishChain preflight", () => {
@@ -213,6 +232,20 @@ describe("publishChain stacked-to-main", () => {
     expect(bodies[0]).toContain("src/core.ts");
     expect(bodies[0]).not.toContain("src/api.ts");
     expect(bodies[1]).toContain("src/api.ts");
+    // What and why / How it was tested come from each layer commit body.
+    expect(bodies[0]).toContain("## What and why");
+    expect(bodies[0]).toContain("Add the core module.");
+    expect(bodies[0]).toContain("Ran core tests.");
+    expect(bodies[0]).not.toContain("Add the api module.");
+    expect(bodies[1]).toContain("Add the api module.");
+    expect(bodies[1]).not.toContain("Add the core module.");
+    expect(bodies[2]).toContain("Document the guide.");
+    expect(bodies[2]).toContain("Proofread the guide.");
+    // No repo template: generic base Checklist only on the main PR, unchecked.
+    expect(bodies[0]).not.toContain("## Checklist");
+    expect(bodies[1]).not.toContain("## Checklist");
+    expect(bodies[2]).toContain("## Checklist");
+    expect(bodies[2]).toContain("- [ ] CI passes (tests, lint, typecheck)");
 
     // Compact summary without bodies.
     const summary = formatChainOutcome(outcome);
@@ -227,8 +260,8 @@ describe("publishChain stacked-to-main", () => {
     const big = `${Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")}\n`;
     makeSourceBranch(dir, {
       commits: [
-        ["big.ts", "feat: huge layer", big],
-        ["small.ts", "fix: tiny layer", "x\n"],
+        ["big.ts", "feat: huge layer", big, BODY_CORE],
+        ["small.ts", "fix: tiny layer", "x\n", BODY_API],
       ],
     });
     const fake = new FakeGhRunner();
@@ -312,11 +345,111 @@ describe("publishChain feature-branch-chain", () => {
     const trackerBody = fake.bodies.get(trackerNumber) ?? "";
     expect(trackerBody).toContain("feat/add-the-core");
     expect(trackerBody).toContain("Closes #7");
+    // Tracker aggregates every layer commit body; children show only their own.
+    expect(trackerBody).toContain("Add the core module.");
+    expect(trackerBody).toContain("Add the api module.");
+    expect(trackerBody).toContain("Document the guide.");
+    expect(trackerBody).toContain("Ran core tests.");
+    expect(trackerBody).toContain("Proofread the guide.");
     for (const pr of layerPrs) {
       const body = fake.bodies.get(pr.number) ?? "";
       expect(body).not.toContain("Closes #7");
       expect(body).toContain("## Chain Context");
     }
+  });
+});
+
+describe("publishChain commit description preflight", () => {
+  it("refuses a chain whose commit is missing a description section, naming the commit and creating nothing", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", BODY_CORE],
+        [
+          "src/api.ts",
+          "feat(api): add the api",
+          "export const b = 2;\n",
+          "What and why:\nAdd the api module.",
+        ],
+        ["docs/guide.md", "docs: document the guide", "# guide\n", BODY_GUIDE],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[1] as string);
+    expect(outcome.error).toContain('"feat(api): add the api"');
+    expect(outcome.error).toContain("How it was tested");
+    expect(outcome.error).toMatch(/amend/i);
+    // No mutation on failure: no layer/tracker branches, no stack, no PRs.
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(branchExists(dir, "feat/add-the-api")).toBe(false);
+    expect(branchExists(dir, "docs/document-the-guide")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(fake.calls.some((c) => c.tool === "git" && c.args[0] === "branch")).toBe(false);
+  });
+
+  it("lists every offending commit when several commits miss description sections", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["a.ts", "feat: first layer", "a\n"],
+        ["b.ts", "fix: second layer", "b\n", BODY_API],
+        ["c.ts", "docs: third layer", "c\n", "How it was tested:\nRan tests."],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[0] as string);
+    expect(outcome.error).toContain('"feat: first layer"');
+    expect(outcome.error).toContain("What and why");
+    expect(outcome.error).toContain("How it was tested");
+    expect(outcome.error).toContain(shas[2] as string);
+    expect(outcome.error).toContain('"docs: third layer"');
+    expect(outcome.error).not.toContain(shas[1] as string);
+    expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+  });
+
+  it("refuses a chain whose commit lacks a Risk trailer, naming the commit and creating nothing", async () => {
+    const { dir } = makeRepo();
+    const bodyWithoutRisk =
+      "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", bodyWithoutRisk],
+        ["src/api.ts", "feat(api): add the api", "export const b = 2;\n", BODY_API],
+        ["docs/guide.md", "docs: document the guide", "# guide\n", BODY_GUIDE],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[0] as string);
+    expect(outcome.error).toContain('"feat(core): add the core"');
+    expect(outcome.error).toContain("Risk trailer");
+    expect(outcome.error).not.toContain(shas[1] as string);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });
 });
 
@@ -396,5 +529,123 @@ describe("publishChain draft fallback and label failures", () => {
     });
     // The other layers still got their labels.
     expect(outcome.prs[1]?.label).toBe("type:feature");
+  });
+});
+
+describe("publishChain checks", () => {
+  it("marks only the supplied repo checklist items (with notes) on the main PR only", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [
+        { item: "cargo fmt" },
+        { item: "Adds dependencies: which and why:", note: "Added serde for serialization." },
+      ],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    const bodies = outcome.prs.map((p) => fake.bodies.get(p.number) ?? "");
+    const main = bodies[2] ?? "";
+    expect(main).toContain("- [x] cargo fmt");
+    expect(main).toContain(
+      "- [x] Adds dependencies: which and why: Added serde for serialization.",
+    );
+    expect(main).toContain("- [ ] cargo test");
+    expect(main).toContain("- [ ] None of the above");
+    // Repo sections replace the generic base Checklist.
+    expect(main).not.toContain("CI passes (tests, lint, typecheck)");
+    for (const body of bodies.slice(0, 2)) {
+      expect(body).not.toContain("## Checklist");
+      expect(body).not.toContain("## Security");
+      expect(body).not.toContain("- [x]");
+    }
+  });
+
+  it("marks checks on the tracker (main PR) only for feature-branch-chain", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      checks: [{ item: "cargo test" }],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    const trackerBody = fake.bodies.get(outcome.mainPr?.number as number) ?? "";
+    expect(trackerBody).toContain("- [x] cargo test");
+    expect(trackerBody).toContain("- [ ] cargo fmt");
+    for (const pr of outcome.prs) {
+      if (pr.branch === outcome.trackerPr?.branch) continue;
+      const body = fake.bodies.get(pr.number) ?? "";
+      expect(body).not.toContain("## Checklist");
+      expect(body).not.toContain("- [x]");
+    }
+  });
+
+  it("fails on an unknown checklist item before creating any branch or PR", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [{ item: "not a real item" }],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain("not a real item");
+    expect(outcome.error).toContain("cargo fmt");
+    expect(outcome.error).toContain("None of the above");
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(branchExists(dir, "docs/document-the-guide")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(fake.calls.some((c) => c.tool === "git" && c.args[0] === "branch")).toBe(false);
+  });
+
+  it("fails when checks are supplied but the repo template has no checklist sections", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, "## Notes\n\nNo checkboxes here.\n");
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [{ item: "cargo fmt" }],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/no checklist sections/i);
+    expect(outcome.error).toMatch(/checks.*omitted/i);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("fails when checks are supplied and there is no repo template at all", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      checks: [{ item: "cargo fmt" }],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/no checklist sections/i);
+    expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });
 });

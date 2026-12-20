@@ -5,29 +5,98 @@
 // publishes the `gh stack` chain and writes per-layer PR bodies; `refresh` regenerates the
 // PR bodies of the active chain after a layer fix or rebase. Merge and correction mechanics
 // stay in the `chained-pr` skill with ordinary `gh stack` commands.
-import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../lib/api.ts";
+import type {
+  PiContext,
+  PiSessionStartEvent,
+  PiToolCallEvent,
+  PiToolCallResult,
+  PiToolDefinition,
+  PiToolExecutionResult,
+} from "../lib/api.ts";
 import {
   type ChainOutcome,
   type ChainRunner,
   type ChainStrategy,
+  type CheckInput,
+  commitGuardBlockReason,
   formatChainOutcome,
+  isGhStackAvailable,
   publishChain,
   refreshChain,
 } from "../lib/chained-pr/index.ts";
+import { oddChildSession } from "../lib/extension-support/context.ts";
 
 export const CHAINED_PR_TOOL = "chained_pr";
 
 const ACTIONS = ["build", "refresh"] as const;
 const STRATEGIES = ["stacked-to-main", "feature-branch-chain"] as const;
 
+export const GH_STACK_MISSING_WARNING =
+  "gh stack was not detected: the chained_pr tool and the chained-pr skill were not loaded. Install it with: gh extension install github/gh-stack";
+
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface ChainedPrHost {
   registerTool?: (definition: PiToolDefinition) => void;
+  /** Optional event hooks: the commit description guard and the missing-gh-stack notice. */
+  on?: ChainedPrHostOn;
+}
+
+/** Event hooks consumed by this extension. */
+export interface ChainedPrHostOn {
+  (
+    event: "tool_call",
+    handler: (
+      event: PiToolCallEvent,
+      ctx: PiContext,
+    ) => Promise<PiToolCallResult | undefined> | PiToolCallResult | undefined,
+  ): unknown;
+  (
+    event: "session_start",
+    handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
+  ): unknown;
+}
+
+/**
+ * Always-active commit description guard for bash tool calls: every
+ * `git commit` must carry both the `What and why` and `How it was tested`
+ * sections (see `lib/chained-pr/commit-guard.ts`). Applies to every
+ * session; never throws.
+ */
+export function chainedPrCommitGuard(
+  event: PiToolCallEvent,
+  ctx: PiContext,
+): PiToolCallResult | undefined {
+  try {
+    if (event?.toolName !== "bash") return undefined;
+    const input =
+      event.input !== null && typeof event.input === "object" && !Array.isArray(event.input)
+        ? (event.input as Record<string, unknown>)
+        : {};
+    const command = input.command;
+    if (typeof command !== "string" || command.trim().length === 0) return undefined;
+    const cwd =
+      typeof ctx?.cwd === "string" && ctx.cwd.length > 0
+        ? ctx.cwd
+        : typeof input.cwd === "string" && input.cwd.length > 0
+          ? input.cwd
+          : process.cwd();
+    const reason = commitGuardBlockReason(command, cwd);
+    if (reason === null) return undefined;
+    return { block: true, reason };
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ChainedPrToolDeps {
   /** Injectable process runner for tests; defaults to the real git/gh runner. */
   runner?: ChainRunner | undefined;
+  /**
+   * Explicit `gh stack` availability override for tests. When omitted the
+   * extension consults {@link isGhStackAvailable}; when unavailable no
+   * `chained_pr` tool is registered at all (S11).
+   */
+  ghStackAvailable?: boolean | undefined;
 }
 
 function paramsObject(params: unknown): Record<string, unknown> {
@@ -53,6 +122,39 @@ function optionalString(value: unknown, field: string): string | undefined {
     invalid(`${field} must be a non-empty string when provided`);
   }
   return value.trim();
+}
+
+function optionalChecks(value: unknown): CheckInput[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    invalid("checks must be an array of { item, note? } objects when provided");
+  }
+  const checks: CheckInput[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const entry: unknown = value[i];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      invalid(`checks[${i}] must be an object with a non-empty item string`);
+    }
+    const rec = entry as Record<string, unknown>;
+    for (const key of Object.keys(rec)) {
+      if (key !== "item" && key !== "note") {
+        invalid(`checks[${i}] has unsupported field "${key}"; only item and note are allowed`);
+      }
+    }
+    if (typeof rec.item !== "string" || rec.item.trim().length === 0) {
+      invalid(`checks[${i}].item is required and must be a non-empty string`);
+    }
+    if (rec.note !== undefined && rec.note !== null && typeof rec.note !== "string") {
+      invalid(`checks[${i}].note must be a string when provided`);
+    }
+    checks.push({
+      item: rec.item.trim(),
+      ...(typeof rec.note === "string" && rec.note.trim().length > 0
+        ? { note: rec.note.trim() }
+        : {}),
+    });
+  }
+  return checks;
 }
 
 function optionalPositiveInteger(value: unknown, field: string): number | undefined {
@@ -125,6 +227,27 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           description:
             "Optional base branch override (e.g. gitflow dev); defaults to the verified default branch.",
         },
+        checks: {
+          type: "array",
+          description:
+            "Checklist items from the repository PR template to mark on the main PR only (build only). Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit when the repo template has no checklist sections.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["item"],
+            properties: {
+              item: {
+                type: "string",
+                description: "Exact text of the repo template checklist item to mark.",
+              },
+              note: {
+                type: "string",
+                description:
+                  "Optional note appended after the item (e.g. for items ending in ':').",
+              },
+            },
+          },
+        },
       },
     },
     async execute(
@@ -144,10 +267,11 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           if (
             input.strategy !== undefined ||
             input.issue !== undefined ||
-            input.base !== undefined
+            input.base !== undefined ||
+            input.checks !== undefined
           ) {
             invalid(
-              "refresh accepts only the optional branch field; strategy, issue and base are build-only",
+              "refresh accepts only the optional branch field; strategy, issue, base and checks are build-only",
             );
           }
           const branch = optionalString(input.branch, "branch");
@@ -167,6 +291,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         const strategy = rawStrategy as ChainStrategy;
         const issue = optionalPositiveInteger(input.issue, "issue");
         const base = optionalString(input.base, "base");
+        const checks = optionalChecks(input.checks);
         return outcomeResult(
           await publishChain({
             cwd: ctx.cwd,
@@ -174,6 +299,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
             strategy,
             ...(issue === undefined ? {} : { issue }),
             ...(base === undefined ? {} : { base }),
+            ...(checks === undefined ? {} : { checks }),
             ...(deps.runner === undefined ? {} : { runner: deps.runner }),
           }),
         );
@@ -185,11 +311,45 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
   };
 }
 
-export default function chainedPrExtension(host: ChainedPrHost | null | undefined): void {
+export default function chainedPrExtension(
+  host: ChainedPrHost | null | undefined,
+  deps: ChainedPrToolDeps = {},
+): void {
+  // The tool and the guard register independently: a host offering only one
+  // of them still gets that one, and a host rejecting a registration never
+  // breaks the extension load (the other registration still stands). Without
+  // `gh stack` the tool never registers (S11), but the always-active commit
+  // description guard below registers regardless of availability.
+  let ghStackAvailable = false;
   try {
-    if (typeof host?.registerTool !== "function") return;
-    host.registerTool(chainedPrToolDefinition());
+    ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
+  } catch {
+    ghStackAvailable = false;
+  }
+  try {
+    if (ghStackAvailable && typeof host?.registerTool === "function") {
+      host.registerTool(chainedPrToolDefinition(deps));
+    }
   } catch {
     // A host that rejects a tool registration never breaks the extension load.
+  }
+  let warnedMissingGhStack = false;
+  try {
+    if (typeof host?.on === "function") {
+      host.on("tool_call", chainedPrCommitGuard);
+      if (!ghStackAvailable) {
+        host.on("session_start", (_event, ctx) => {
+          try {
+            if (oddChildSession() || warnedMissingGhStack) return;
+            warnedMissingGhStack = true;
+            ctx?.ui?.notify?.(GH_STACK_MISSING_WARNING, "warning");
+          } catch {
+            // A warning that cannot be shown never breaks the session start.
+          }
+        });
+      }
+    }
+  } catch {
+    // A host that rejects an event hook never breaks the extension load.
   }
 }

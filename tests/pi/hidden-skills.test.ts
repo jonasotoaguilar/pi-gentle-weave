@@ -3,6 +3,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import {
+  resetGhStackProbeForTests,
+  setGhStackProbeForTests,
+} from "../../lib/chained-pr/gh-stack.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -44,6 +48,9 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
+  // Deterministic availability: unit tests never spawn a real `gh`. Available by
+  // default so the existing S12 expectations hold; S11 tests flip the seam.
+  setGhStackProbeForTests(() => true);
   fixture = await setupLifecycle();
   rmSync(registryFile, { force: true });
   rmSync(join(scratch, "skills"), { recursive: true, force: true });
@@ -52,6 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  resetGhStackProbeForTests();
   delete process.env.GENTLE_PI_AGENTS_CHILD;
   if (installed !== null) {
     await installed.close();
@@ -233,6 +241,119 @@ describe("hidden superseded skill (S12)", () => {
         disableModelInvocation: true,
       });
       expect(contextSkills[1]).toBe(ours);
+      expect(contextSkills[2]).toBe(branchPr);
+      expect(existsSync(registryFile)).toBe(false);
+      expect(skillHookMessages(pi)).toHaveLength(0);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("hides chained-pr and restores gentle-ai-chained-pr when gh stack is unavailable (S11)", async () => {
+    const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "somewhere-else/entirely");
+    const ours = makeSkill("chained-pr", {
+      prompt: ["our chained phrase"],
+      bash: [{ when: "before", match: ["ours-special-command"] }],
+    });
+    const branchPr = makeSkill("branch-pr");
+    const { pi, ctx } = await startSession();
+
+    // Phase 1 (gh stack available): ours hides gentle and disables its registry entry.
+    await pi.fire(
+      "before_agent_start",
+      makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+      ctx,
+    );
+    expect(readRegistry()[gentle.filePath]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      enabled: false,
+    });
+
+    // Phase 2 (gh stack unavailable): ours is hidden instead, gentle is restored.
+    setGhStackProbeForTests(() => false);
+    const event = makeBeforeStartEvent([gentle, ours, branchPr], "our chained phrase please");
+    await pi.fire("before_agent_start", event, ctx);
+
+    const contextSkills = event.systemPromptOptions.skills as Array<
+      SkillFixture & { disableModelInvocation?: boolean }
+    >;
+    expect(contextSkills.map((skill) => skill.name)).toEqual([
+      "gentle-ai-chained-pr",
+      "chained-pr",
+      "branch-pr",
+    ]);
+    // Ours stays in the host list marked disableModelInvocation; gentle is untouched.
+    expect(contextSkills[1]).toMatchObject({ name: "chained-pr", disableModelInvocation: true });
+    expect(contextSkills[1]).not.toBe(ours);
+    expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+    expect(contextSkills[0]).toBe(gentle);
+    expect(contextSkills[2]).toBe(branchPr);
+    // Gentle's registry entry is restored to enabled:true; ours triggers are pruned.
+    expect(readRegistry()[gentle.filePath]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      enabled: true,
+    });
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    expect(await fireBash(pi, ctx, "ours-special-command --go", "s11-ours")).toBeUndefined();
+    expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "s11-gentle")).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`gentle-ai-chained-pr\`: \`${gentle.filePath}\``,
+    });
+  });
+
+  it("hides chained-pr when gh stack is unavailable even with piWorkspaces disabled (S11)", async () => {
+    setGhStackProbeForTests(() => false);
+    for (const child of [undefined, "1"] as const) {
+      if (child === "1") process.env.GENTLE_PI_AGENTS_CHILD = "1";
+      else delete process.env.GENTLE_PI_AGENTS_CHILD;
+      const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
+      const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+      const runtime = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+      try {
+        const ours = makeSkill("chained-pr", { prompt: ["x"] }, `disabled-${child ?? "primary"}`);
+        const event = makeBeforeStartEvent([ours], "hello");
+        await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+        await pi.fire("before_agent_start", event, ctx);
+        expect(runtime.state()).toBeNull();
+        const skills = event.systemPromptOptions.skills as Array<
+          SkillFixture & { disableModelInvocation?: boolean }
+        >;
+        expect(skills[0]).toMatchObject({ name: "chained-pr", disableModelInvocation: true });
+        expect(skills[0]).not.toBe(ours);
+        expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+      } finally {
+        await runtime.close();
+        delete process.env.GENTLE_PI_AGENTS_CHILD;
+      }
+    }
+  });
+
+  it("hides chained-pr and keeps gentle-ai-chained-pr visible in a child session when gh stack is unavailable (S11)", async () => {
+    const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
+    const ours = makeSkill("chained-pr", { prompt: ["our chained phrase"] });
+    const branchPr = makeSkill("branch-pr");
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    setGhStackProbeForTests(() => false);
+    try {
+      const { pi, ctx } = await startSession();
+      const event = makeBeforeStartEvent([gentle, ours, branchPr], "our chained phrase");
+      await pi.fire("before_agent_start", event, ctx);
+
+      const contextSkills = event.systemPromptOptions.skills as Array<
+        SkillFixture & { disableModelInvocation?: boolean }
+      >;
+      expect(contextSkills.map((skill) => skill.name)).toEqual([
+        "gentle-ai-chained-pr",
+        "chained-pr",
+        "branch-pr",
+      ]);
+      expect(contextSkills[1]).toMatchObject({
+        name: "chained-pr",
+        disableModelInvocation: true,
+      });
+      expect(contextSkills[1]).not.toBe(ours);
+      expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+      expect(contextSkills[0]).toBe(gentle);
       expect(contextSkills[2]).toBe(branchPr);
       expect(existsSync(registryFile)).toBe(false);
       expect(skillHookMessages(pi)).toHaveLength(0);

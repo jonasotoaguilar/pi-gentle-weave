@@ -273,13 +273,31 @@ export interface TestRepo {
   baseSha: string;
 }
 
-export function commitFile(dir: string, path: string, content: string, message: string): string {
+export function commitFile(
+  dir: string,
+  path: string,
+  content: string,
+  message: string,
+  body?: string,
+): string {
   const full = join(dir, path);
   mkdirSync(join(dir, path.split("/").slice(0, -1).join("/")), { recursive: true });
   writeFileSync(full, content, "utf8");
   git(dir, "add", path);
-  git(dir, "commit", "-m", message, "--quiet");
+  if (body !== undefined) {
+    git(dir, "commit", "-m", message, "-m", body, "--quiet");
+  } else {
+    git(dir, "commit", "-m", message, "--quiet");
+  }
   return git(dir, "rev-parse", "HEAD").trim();
+}
+
+/** Write and commit the repo PR template on the current branch (call before branching). */
+export function writeRepoTemplate(dir: string, content: string): void {
+  mkdirSync(join(dir, ".github"), { recursive: true });
+  writeFileSync(join(dir, ".github", "PULL_REQUEST_TEMPLATE.md"), content, "utf8");
+  git(dir, "add", ".github/PULL_REQUEST_TEMPLATE.md");
+  git(dir, "commit", "-m", "docs: add PR template", "--quiet");
 }
 
 export interface MakeRepoOptions {
@@ -315,8 +333,8 @@ export function makeRepo(options: MakeRepoOptions = {}): TestRepo {
 
 export interface SourceBranchSpec {
   branch?: string;
-  /** [filename, message, content?] per commit. */
-  commits: [string, string, string?][];
+  /** [filename, message, content?, body?] per commit. */
+  commits: [string, string, (string | undefined)?, string?][];
 }
 
 /** Create the source branch with the given commits; returns commit SHAs. */
@@ -324,8 +342,8 @@ export function makeSourceBranch(dir: string, spec: SourceBranchSpec): string[] 
   const branch = spec.branch ?? "feature/big-chain";
   git(dir, "checkout", "-b", branch, "--quiet");
   const shas: string[] = [];
-  for (const [path, message, content] of spec.commits) {
-    shas.push(commitFile(dir, path, content ?? `${message}\n`, message));
+  for (const [path, message, content, body] of spec.commits) {
+    shas.push(commitFile(dir, path, content ?? `${message}\n`, message, body));
   }
   return shas;
 }
