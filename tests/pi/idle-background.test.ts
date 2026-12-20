@@ -206,7 +206,12 @@ describe("idle background completion", () => {
       },
       ctx,
     );
-    expect(active).toBeUndefined();
+    expect(active).toMatchObject({
+      message: {
+        content: "Subagent worker finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
     const sent = pi.sentMessages
       .slice(sentBefore)
       .filter((message) => message.customType === "pi-workspaces.integration");
@@ -228,8 +233,12 @@ describe("idle background completion", () => {
       customType: BACKGROUND_RESULT,
       content: "Subagent worker finished.",
       display: true,
-      details: { gentleAgents: { taskId: started.taskId, status: "completed" } },
-      timestamp: new Date(timestamp).toISOString(),
+      details: {
+        gentleAgents: { taskId: started.taskId, status: "completed" },
+        "pi-workspaces.integrationDelivered": true,
+      },
+      // Pi stamps persisted custom messages with a fresh timestamp.
+      timestamp: new Date(timestamp + 60_000).toISOString(),
     });
 
     const woke = (await pi.fire(

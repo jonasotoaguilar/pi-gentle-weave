@@ -411,17 +411,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
       // An active-run completion handled by `message_end` delivered the block as its own
-      // integration message; never correlate that persisted result entry again.
-      const entryTimestamp = (entry as { timestamp?: unknown }).timestamp;
-      const entryMs =
-        typeof entryTimestamp === "number"
-          ? entryTimestamp
-          : typeof entryTimestamp === "string"
-            ? Date.parse(entryTimestamp)
-            : Number.NaN;
-      if (Number.isFinite(entryMs) && current.handledEvents?.has(`message:${entryMs}`) === true) {
-        continue;
-      }
+      // integration message and marked the persisted result details; never correlate that
+      // entry again (Pi restamps the persisted timestamp, so details is the durable marker).
+      if (integrationDeliveredEntry(entry)) continue;
       const report = await correlateCompletion({
         state: current,
         toolName: "subagent_run",
@@ -993,7 +985,20 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           },
           { deliverAs: "steer" },
         );
-        return undefined;
+        // Keep the result message content untouched, but persist a marker in its details so the
+        // idle `before_agent_start` scan never correlates the same completion a second time.
+        const baseDetails =
+          event.message.details !== null &&
+          typeof event.message.details === "object" &&
+          !Array.isArray(event.message.details)
+            ? (event.message.details as Record<string, unknown>)
+            : {};
+        return {
+          message: {
+            ...event.message,
+            details: { ...baseDetails, "pi-workspaces.integrationDelivered": true },
+          },
+        };
       } catch {
         // Fall through to embedding the block in the result message.
       }
@@ -1238,6 +1243,18 @@ function contentText(content: unknown): string {
         : "",
     )
     .join("\n");
+}
+
+/** Whether a persisted result entry was already handled by the active-run `message_end` path. */
+function integrationDeliveredEntry(entry: unknown): boolean {
+  try {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+    const details = (entry as { details?: unknown }).details;
+    if (typeof details !== "object" || details === null || Array.isArray(details)) return false;
+    return (details as Record<string, unknown>)["pi-workspaces.integrationDelivered"] === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a persisted result entry already carries a completion block (active-run path). */

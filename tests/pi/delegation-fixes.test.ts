@@ -876,8 +876,18 @@ describe("native task id retention", () => {
       ctx,
     );
     const secondIntegration = integrationMessageSince(beforeSecond);
-    expect(firstDone).toBeUndefined();
-    expect(secondDone).toBeUndefined();
+    expect(firstDone).toMatchObject({
+      message: {
+        content: "First finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
+    expect(secondDone).toMatchObject({
+      message: {
+        content: "Second finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
 
     expect(firstIntegration).toContain(first.childPath);
     expect(firstIntegration).not.toContain(second.childPath);
@@ -1001,7 +1011,12 @@ describe("native task id retention", () => {
       ctx,
     );
 
-    expect(result).toBeUndefined();
+    expect(result).toMatchObject({
+      message: {
+        content: "Subagent worker finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
     const content = integrationMessageSince(beforeIntegration);
     expect(content).toContain(bgChild.path);
     expect(content).toContain(`isolated worktree ${bgChild.path}`);

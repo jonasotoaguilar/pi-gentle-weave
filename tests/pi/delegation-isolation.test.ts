@@ -392,7 +392,12 @@ describe("mode-aware completion text", () => {
       },
       ctx,
     );
-    expect(result).toBeUndefined();
+    expect(result).toMatchObject({
+      message: {
+        content: "Subagent worker finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
     const sent = pi.sentMessages
       .slice(sentBefore)
       .find((message) => message.customType === "pi-workspaces.integration");

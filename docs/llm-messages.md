@@ -108,8 +108,9 @@ pi-workspaces: candidate changes <id> in isolated worktree <childPath>.
 The block carries only the variable facts: the integration id and the child worktree path (plus
 `Retained for diagnosis: ...` when there are protected paths). The `candidate_changes` tool metadata
 (description + guideline) carries only its own contract: what `integrate` and `discard` do, that
-neither commits nor stages, that both remove the isolated worktree once settled, and never to remove
-it by hand. Reviewing and verifying the candidate stays Gentle Shell's orchestrator workflow
+neither commits nor stages, that both remove the isolated worktree once settled, to apply corrections
+in the candidate's own worktree and never discard useful work, and never to remove it by hand.
+Reviewing and verifying the candidate stays Gentle Shell's orchestrator workflow
 (`orchestrator-verification`): this plugin only keeps worker changes isolated so the parent or an
 independent verifier can inspect or probe them; `integrate` only moves them into the parent worktree
 and never prescribes or changes how verification runs. Do not add a separate review action.
@@ -120,8 +121,10 @@ changes with ordinary tools (`git diff`, `git status`), so a separate review act
 Mode difference is delivery only: sync appends this as an extra text item after the worker content
 in the `subagent_run` tool result; background delivers it once as the separate displayed
 `pi-workspaces.integration` message, sent from `message_end` during an active run (`sendMessage` steer)
-or injected at `before_agent_start` when the completion arrived while idle; the
-`gentle-agents.result` message itself stays unmodified.
+or injected at `before_agent_start` when the completion arrived while idle. An active-run result
+message keeps its content unchanged and gets a `pi-workspaces.integrationDelivered` details marker so
+the idle scan never correlates it again; when `sendMessage` is unavailable or throws, the block is
+embedded in the result message instead (the legacy fallback).
 
 Tool description (`candidate_changes`, codemode exposure):
 
