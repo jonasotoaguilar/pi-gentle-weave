@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { createRootWorkspace, removeWorkspace } from "../../lib/lifecycle/index.
 import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import { restoreArchivedWorkspace } from "../../lib/session/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
-import { git } from "../core/git/helpers.ts";
+import { commitAll, git } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -297,6 +297,10 @@ describe("session_start classification", () => {
   });
 
   it("under a missing binding still refuses writes into the primary checkout on its principal branch", async () => {
+    // A tracked primary source file: the refusal below must leave its content unchanged.
+    writeFileSync(join(fixture.repo, "src.ts"), "export const tracked = true;\n");
+    await commitAll(fixture.repo, "Track primary source");
+    const trackedBefore = readFileSync(join(fixture.repo, "src.ts"), "utf8");
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });
 
@@ -317,6 +321,7 @@ describe("session_start classification", () => {
     expect(blocked?.block === true || input.path !== join(fixture.repo, "src.ts")).toBe(true);
     expect(blocked?.block).toBe(true);
     expect(blocked?.reason).toContain("the primary checkout has 'main' checked out");
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
 
     const bashBlocked = (await pi.fire(
       "tool_call",
@@ -330,6 +335,7 @@ describe("session_start classification", () => {
     )) as { block?: boolean; reason?: string } | undefined;
     expect(bashBlocked?.block).toBe(true);
     expect(existsSync(record.path)).toBe(false);
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
 
     // A bash command spanning the missing workspace and the primary checkout is refused
     // by the guard as a whole; the restore route must not wave it through.
@@ -347,6 +353,39 @@ describe("session_start classification", () => {
     )) as { block?: boolean } | undefined;
     expect(mixedBlocked?.block).toBe(true);
     expect(existsSync(record.path)).toBe(false);
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
+    // The principal-branch refusal is whole-command: binding, leases and registry unchanged.
+    expect(extension.state()?.binding.kind).toBe("missing");
+    expect(extension.state()?.leases.size).toBe(0);
+    expect(getLease(record.id, { dbPath: join(fixture.stateDir, "registry.db") })).toBeNull();
+    expect(fixture.registry.workspaces.list().map((workspace) => workspace.id)).toEqual([
+      record.id,
+    ]);
+  });
+
+  it("restores addressed workspaces when bash also writes to a writable primary topic branch", async () => {
+    const recorded = await managedWorkspace();
+    const live = await createRootWorkspace(fixture.context({ name: "topic-sibling" }));
+    await rm(recorded.path, { recursive: true, force: true });
+    await git(fixture.repo, ["checkout", "-q", "-b", "fix/topic"]);
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: recorded.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+    const command = `touch "./topic.txt" "${join(live.path, "notes.txt")}" "${join(recorded.path, "notes.txt")}"`;
+    expect(
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "bash", toolCallId: "topic-mixed", input: { command } },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(existsSync(recorded.path)).toBe(true);
+    expect(existsSync(live.path)).toBe(true);
+    expect(extension.state()?.binding.kind).toBe("managed");
+    expect(extension.state()?.leases.has(recorded.id)).toBe(true);
+    expect(extension.state()?.leases.has(live.id)).toBe(true);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(recorded.id);
   });
 
   it("under a missing binding restores the recorded workspace on a bash write into it", async () => {

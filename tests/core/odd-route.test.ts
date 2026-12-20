@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveRepository } from "../../lib/git/index.ts";
 import { createOrReuseOddWorkspace, createRootWorkspace } from "../../lib/lifecycle/index.ts";
@@ -780,6 +781,7 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
     await rm(gone.workspace.path, { recursive: true, force: true });
     const state = await missingState(gone.workspace);
+    const before = h.registry.workspaces.list();
 
     const result = await routeOddWrite({
       state,
@@ -795,6 +797,9 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     expect(result).toBeUndefined();
     expect(existsSync(gone.workspace.path)).toBe(false);
     expect(state.binding.kind).toBe("missing");
+    expect(state.leases.size).toBe(0);
+    expect(getLease(gone.workspace.id, { dbPath: h.registry.dbPath })).toBeNull();
+    expect(h.registry.workspaces.list()).toEqual(before);
   });
 
   it("missing binding + bash write spanning a longer-named live worktree and the recorded missing workspace restores both and prefers the recorded one", async () => {
@@ -883,6 +888,96 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
       expect(getLease(live.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("other-writer");
       expect(getLease(gone.workspace.id, { dbPath: h.registry.dbPath })).toBeNull();
     }
+  });
+
+  it("missing binding + bash write spanning three addressed workspaces restores all of them", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    const liveA = await createRootWorkspace({ ...h.context(), name: "first-live-sibling" });
+    const liveB = await createRootWorkspace({
+      ...h.context(),
+      name: "a-second-and-longer-live-sibling",
+    });
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const state = await missingState(gone.workspace);
+    const command =
+      `touch "${join(liveA.path, "a.txt")}" && ` +
+      `touch "${join(gone.workspace.path, "notes.txt")}" && ` +
+      `touch "${join(liveB.path, "b.txt")}"`;
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "bash",
+      toolInput: { command },
+      toolCallId: "call-missing-bash-multi3",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "block" in result ? result.block : undefined).not.toBe(true);
+    expect(result && "workspaceId" in result ? result.workspaceId : undefined).toBe(
+      gone.workspace.id,
+    );
+    for (const workspace of [gone.workspace, liveA, liveB]) {
+      expect(existsSync(workspace.path)).toBe(true);
+      expect(h.registry.workspaces.get(workspace.id)?.lifecycle).toBe("active");
+      expect(state.leases.has(workspace.id)).toBe(true);
+    }
+    expect(state.binding.kind).toBe("managed");
+    expect(state.binding.kind === "managed" ? state.binding.workspace.id : undefined).toBe(
+      gone.workspace.id,
+    );
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      gone.workspace.id,
+    );
+  });
+
+  it("missing binding + bash write does not consume the missing workspace when another writer acquires a lease during routing", async () => {
+    const missing = await createRootWorkspace(h.context({ name: "recorded" }));
+    const live = await createRootWorkspace(h.context({ name: "concurrent-sibling" }));
+    await rm(missing.path, { recursive: true, force: true });
+    const state = await missingState(missing);
+    const command = `touch "${join(missing.path, "a.txt")}" && touch "${join(live.path, "b.txt")}"`;
+    const route = (toolCallId: string) =>
+      routeOddWrite({
+        state,
+        toolName: "bash",
+        toolInput: { command },
+        toolCallId,
+        cwd: h.repo,
+        host: host(),
+      });
+    // Deterministic interleaving: a DB trigger queues the concurrent writer's lease on the
+    // live workspace inside the very transaction that takes this session's lease on the
+    // recorded missing workspace — after the pre-check, before the second target is leased.
+    const before = h.registry.workspaces.list();
+    const db = new DatabaseSync(h.registry.dbPath);
+    try {
+      db.exec(
+        `CREATE TRIGGER concurrent_writer_on_first_lease AFTER INSERT ON leases ` +
+          `WHEN NEW.workspace_id = '${missing.id}' BEGIN ` +
+          `INSERT INTO leases (workspace_id, owner_session_id, owner_pid, owner_start_marker, generation, acquired_at, heartbeat_at) ` +
+          `VALUES ('${live.id}', 'concurrent-writer', ${process.pid}, '${processStartMarker(process.pid)}', 1, 0, 0); ` +
+          `END`,
+      );
+    } finally {
+      db.close();
+    }
+
+    const refusal = await route("first");
+    const otherLease = getLease(live.id, { dbPath: h.registry.dbPath });
+    expect(refusal).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("concurrent-writer"),
+    });
+    expect(await route("retry")).toEqual(refusal);
+    expect(state.binding.kind).toBe("missing");
+    expect(state.leases.size).toBe(0);
+    expect(existsSync(missing.path)).toBe(false);
+    expect(h.registry.workspaces.list()).toEqual(before);
+    expect(getLease(missing.id, { dbPath: h.registry.dbPath })).toBeNull();
+    expect(getLease(live.id, { dbPath: h.registry.dbPath })).toEqual(otherLease);
+    expect(otherLease?.ownerSessionId).toBe("concurrent-writer");
   });
 
   it("missing binding + owned ODD of a missing-lifecycle workspace restores the owner and redirects", async () => {

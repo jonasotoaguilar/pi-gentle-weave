@@ -16,7 +16,9 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bashWriteTargets } from "./bash-writes.ts";
-import { acquireExtraLease } from "./lease-set.ts";
+import { primaryBranchFacts } from "./git/index.ts";
+import { primaryBranchRefusal } from "./guard.ts";
+import { acquireExtraLease, releaseExtraLease } from "./lease-set.ts";
 import { leaseBlocker } from "./lifecycle/blockers.ts";
 import { directoryExistsSync, lifecycleEnv, livenessReasons } from "./lifecycle/env.ts";
 import { createOrReuseOddWorkspace } from "./lifecycle/odd-workspace.ts";
@@ -267,6 +269,7 @@ function bashAddressedBlockReason(
 async function restoreIfNeeded(
   state: RuntimeState,
   workspace: WorkspaceRecord,
+  options: { flipBinding?: boolean } = {},
 ): Promise<WorkspaceRecord | null> {
   const registry = state.registry;
   if (registry === null || state.repository === null) return null;
@@ -283,7 +286,11 @@ async function restoreIfNeeded(
     });
     if (!result.restored) return null;
     const restored = registry.workspaces.get(result.workspace.id) ?? result.workspace;
-    if (state.binding.kind === "missing" && state.binding.workspace?.id === restored.id) {
+    if (
+      (options.flipBinding ?? true) &&
+      state.binding.kind === "missing" &&
+      state.binding.workspace?.id === restored.id
+    ) {
       state.binding = { kind: "managed", workspace: restored };
     }
     return restored;
@@ -291,6 +298,19 @@ async function restoreIfNeeded(
     // A failed on-demand restore blocks below with the recorded cause; the handler never throws.
     return null;
   }
+}
+
+/** The block reason for a workspace that could not be restored on demand. */
+function unrestorableReason(
+  state: RuntimeState,
+  workspace: WorkspaceRecord,
+  subject: string,
+): string {
+  const fresh = (state.registry?.workspaces.get(workspace.id) ?? workspace) as WorkspaceRecord;
+  return (
+    unavailableReason(fresh, subject) ??
+    `pi-workspaces: ${subject} belongs to workspace ${fresh.displayName} (${fresh.path}), which could not be restored automatically, so this write is blocked. Nothing was written; read-only tools keep working.`
+  );
 }
 
 /**
@@ -303,13 +323,7 @@ async function writableBlockReason(
   subject: string,
 ): Promise<string | null> {
   const live = await restoreIfNeeded(state, workspace);
-  if (live === null) {
-    const fresh = (state.registry?.workspaces.get(workspace.id) ?? workspace) as WorkspaceRecord;
-    return (
-      unavailableReason(fresh, subject) ??
-      `pi-workspaces: ${subject} belongs to workspace ${fresh.displayName} (${fresh.path}), which could not be restored automatically, so this write is blocked. Nothing was written; read-only tools keep working.`
-    );
-  }
+  if (live === null) return unrestorableReason(state, workspace, subject);
   workspace = live;
   const holder = leaseBlockReason(state, workspace, subject);
   if (holder !== null) return holder;
@@ -609,8 +623,11 @@ async function routeBashFromMissing(
   }
   if (addressed.length === 0) return undefined;
   // A handled route skips the guard, so a command that also writes into the primary
-  // checkout must stay with the guard (which refuses it on the principal branch);
-  // restoring here would silently wave the primary write through.
+  // checkout stays with the guard while the primary branch refuses it (principal branch,
+  // or unknown — unknown fails closed): restoring here would silently wave the primary
+  // write through. When the primary checkout is on a non-principal branch the primary
+  // write is allowed by policy, so this route handles the command instead: it restores
+  // the addressed managed workspaces and the allowed primary write runs with them.
   if (state.repository !== null) {
     const primaryRoot = canonicalizeAbsolute(state.repository.primaryPath);
     const primaryHit = targets.some(
@@ -618,7 +635,12 @@ async function routeBashFromMissing(
         relativeInside(primaryRoot, target) !== null &&
         !addressed.some((entry) => relativeInside(entry.root, target) !== null),
     );
-    if (primaryHit) return undefined;
+    if (primaryHit) {
+      const facts = await primaryBranchFacts(state.repository.primaryPath, state.config);
+      if (primaryBranchRefusal(facts.primaryBranch, facts.principalBranch) !== null) {
+        return undefined;
+      }
+    }
   }
   // Pre-assess EVERY addressed workspace before restoring, leasing or flipping the binding:
   // a blocked multi-workspace write must leave registry, leases and binding untouched, or a
@@ -629,14 +651,75 @@ async function routeBashFromMissing(
     if (precheck !== null) return blocked(precheck);
   }
   const recordedId = state.binding.kind === "missing" ? state.binding.workspace?.id : undefined;
+  // Acquire this session's writer lease on EVERY addressed workspace before any restore or
+  // binding flip. The registry lease is the atomic step: a concurrent writer who takes a
+  // lease during the first target's restore is then refused here, before anything is
+  // consumed, and the leases this attempt took are released again — so a refused command
+  // leaves the binding `missing`, holds no lease from the attempt, and retries identically.
+  const acquired: Array<{ workspaceId: string; generation: number }> = [];
+  const releaseAcquired = (): void => {
+    for (const lease of acquired) {
+      releaseExtraLease(state, lease.workspaceId, lease.generation);
+    }
+  };
+  for (const entry of addressed) {
+    const priorGeneration = state.leases.get(entry.workspace.id);
+    const result = acquireExtraLease(state, entry.workspace.id);
+    if (!result.ok) {
+      const reason =
+        leaseBlockReason(state, entry.workspace, entry.target) ??
+        `pi-workspaces: ${entry.target} could not be leased for this session (${result.reason}), so this write is blocked. Nothing was written; read-only tools keep working.`;
+      releaseAcquired();
+      return blocked(reason);
+    }
+    if (priorGeneration !== result.lease.generation) acquired.push(result.lease);
+  }
+  // Every lease passed the gate above, so no other session held an addressed workspace when
+  // this attempt was decided. Restore the non-live ones without flipping the binding yet.
+  // The restore flow refuses any workspace carrying a live lease — including this session's
+  // own gate lease — so each such lease is released for its own restore only and re-acquired
+  // immediately after: a concurrent writer who grabs it in that window is caught by the
+  // re-acquisition and the whole attempt rolls back. A failed restore likewise releases this
+  // attempt's leases again and keeps the binding `missing`.
   const restored: WorkspaceRecord[] = [];
   for (const entry of addressed) {
-    const writable = await writableBlockReason(state, entry.workspace, entry.target);
-    if (writable !== null) return blocked(writable);
-    restored.push(
-      (state.registry?.workspaces.get(entry.workspace.id) as WorkspaceRecord | null) ??
-        entry.workspace,
-    );
+    const fresh = (state.registry?.workspaces.get(entry.workspace.id) ??
+      entry.workspace) as WorkspaceRecord;
+    const reasons = livenessReasons(fresh, () => directoryExistsSync(fresh.path));
+    if (reasons.length === 0 && !fresh.closed) {
+      restored.push(fresh);
+      continue;
+    }
+    const heldGeneration = state.leases.get(entry.workspace.id);
+    if (heldGeneration !== undefined) {
+      releaseExtraLease(state, entry.workspace.id, heldGeneration);
+      const at = acquired.findIndex((lease) => lease.workspaceId === entry.workspace.id);
+      if (at !== -1) acquired.splice(at, 1);
+    }
+    const live = await restoreIfNeeded(state, entry.workspace, { flipBinding: false });
+    if (live === null) {
+      const reason =
+        leaseBlockReason(state, entry.workspace, entry.target) ??
+        unrestorableReason(state, entry.workspace, entry.target);
+      releaseAcquired();
+      return blocked(reason);
+    }
+    const reacquired = acquireExtraLease(state, entry.workspace.id);
+    if (!reacquired.ok) {
+      const reason =
+        leaseBlockReason(state, entry.workspace, entry.target) ??
+        `pi-workspaces: ${entry.target} could not be leased for this session (${reacquired.reason}), so this write is blocked. Nothing was written; read-only tools keep working.`;
+      releaseAcquired();
+      return blocked(reason);
+    }
+    if (heldGeneration !== reacquired.lease.generation) acquired.push(reacquired.lease);
+    restored.push(live);
+  }
+  // All addressed workspaces are live and leased here: the recorded missing workspace, when
+  // addressed, becomes this session's bound workspace again.
+  const recordedRestored = restored.find((workspace) => workspace.id === recordedId);
+  if (recordedRestored !== undefined && state.binding.kind === "missing") {
+    state.binding = { kind: "managed", workspace: recordedRestored };
   }
   const roots = new Map(addressed.map((entry) => [entry.workspace.id, entry.root]));
   const registrationErrors = restored.flatMap((workspace) =>
