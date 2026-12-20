@@ -212,6 +212,39 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("Type` auto-marked");
   });
 
+  it("states each rule once and never names the hidden superseded skill", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text).not.toContain("gentle-ai-chained-pr");
+    expect(text).not.toMatch(/Do not follow/i);
+    const occurrences = (needle: string) => text.split(needle).length - 1;
+    expect(occurrences("Never choose strategy yourself")).toBe(1);
+    expect(occurrences("Never hand-edit per-layer PR bodies")).toBe(1);
+    expect(occurrences("1 commit (any size)")).toBe(1);
+    expect(occurrences("> 2 commits")).toBe(1);
+    expect(occurrences("gh pr create --base <default>")).toBe(1);
+  });
+
+  it("covers the single-PR delivery rules: target, authorization, issue link, honest evidence and labels", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    for (const phrase of [
+      "resolve the repository from `origin`",
+      "never assume `main`",
+      "`--repo` and `--base` explicitly",
+      "only within the user's authorization",
+      "`Closes`/`Fixes`/`Resolves #N`",
+      "`Refs #N` when not closing",
+      "record only commands actually run",
+      "never attest an unverified check",
+      "never create labels",
+      "merge only once required CI passes",
+      "`feat`/`perf` → `enhancement`",
+      "`fix` → `bug`",
+      "`docs` → `documentation`",
+    ]) {
+      expect(text, phrase).toContain(phrase);
+    }
+  });
+
   it("does not teach commit format, but states the single-PR conventional title path", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
     // Skill is read at delivery time: no commit-format teaching (S2).
