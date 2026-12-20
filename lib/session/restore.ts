@@ -81,6 +81,13 @@ export interface RestoreArchivedWorkspaceInput {
   clock?: Clock;
   /** Per-operation Git overrides (adapters, tests). */
   git?: Partial<GitOps>;
+  /**
+   * Session id of a live writer lease the CALLER itself already holds on this
+   * workspace. Such a lease does not block the caller's own restore (it is the
+   * gate that excludes every other writer); another session's live lease, and
+   * any unverifiable lease, still refuse exactly as without this field.
+   */
+  ownSessionId?: string;
 }
 
 /** Journal scope of an operation bound to one workspace (the lifecycle scope convention). */
@@ -212,7 +219,7 @@ export async function restoreArchivedWorkspace(
       true,
     );
   }
-  const lease = leaseRefusal(input.registry, workspace.id);
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownSessionId);
   if (lease !== null) return refuse("blocked", lease, true);
   const unfinished = input.registry.journal
     .listIncomplete(workspaceScope(workspace.id))
@@ -265,6 +272,21 @@ async function restoreLocked(
       restored: false,
       code: "not-archived",
       reason: `workspace ${workspace.id} is ${current.lifecycle}, not archived any more`,
+      recoverable: true,
+      continueElsewhere: null,
+    };
+  }
+
+  // Re-check the lease under the lock, before any journal entry or materialization:
+  // a writer who took the lease between the pre-lock check and lock acquisition
+  // must still refuse the restore instead of racing it. The caller's own live
+  // lease (when `ownSessionId` names it) remains the one permitted holder.
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownSessionId);
+  if (lease !== null) {
+    return {
+      restored: false,
+      code: "blocked",
+      reason: lease,
       recoverable: true,
       continueElsewhere: null,
     };
@@ -565,8 +587,16 @@ async function acquireRestoreLocks(
   }
 }
 
-/** A live or unverifiable lease owner means the workspace is still in use. */
-function leaseRefusal(registry: Registry, workspaceId: WorkspaceId): string | null {
+/**
+ * A live or unverifiable lease owner means the workspace is still in use —
+ * except a live lease owned by `ownSessionId` itself, which proves no other
+ * writer can take the workspace while the caller restores it.
+ */
+function leaseRefusal(
+  registry: Registry,
+  workspaceId: WorkspaceId,
+  ownSessionId?: string,
+): string | null {
   let lease: ReturnType<typeof getLease>;
   try {
     lease = getLease(workspaceId, { dbPath: registry.dbPath });
@@ -576,6 +606,7 @@ function leaseRefusal(registry: Registry, workspaceId: WorkspaceId): string | nu
   if (lease === null) return null;
   const alive = isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker });
   if (alive) {
+    if (ownSessionId !== undefined && lease.ownerSessionId === ownSessionId) return null;
     return `workspace ${workspaceId} is leased by session ${lease.ownerSessionId} (pid ${lease.ownerPid})`;
   }
   if (lease.ownerPid > 0 && isProcessAlive(lease.ownerPid)) {

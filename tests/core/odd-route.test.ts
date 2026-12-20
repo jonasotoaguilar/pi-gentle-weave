@@ -980,6 +980,107 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     expect(otherLease?.ownerSessionId).toBe("concurrent-writer");
   });
 
+  it("missing binding + bash write spanning two missing workspaces holds its own lease during the second restore so a concurrent writer cannot take it", async () => {
+    const first = await createRootWorkspace(h.context({ name: "first-missing" }));
+    const second = await createRootWorkspace(h.context({ name: "second-missing-workspace" }));
+    await rm(first.path, { recursive: true, force: true });
+    await rm(second.path, { recursive: true, force: true });
+    const state = await missingState(first);
+    const command = `touch "${join(first.path, "a.txt")}" && touch "${join(second.path, "b.txt")}"`;
+    // Deterministic interleaving: a journal trigger fires when the restore of the SECOND
+    // workspace starts (its workspace_restore journal row) and attempts the concurrent
+    // writer's lease on that workspace at that moment. INSERT OR IGNORE records the attempt
+    // without aborting the journal insert when the lease slot is already taken.
+    const marker = processStartMarker(process.pid);
+    const db = new DatabaseSync(h.registry.dbPath);
+    try {
+      db.exec(
+        `CREATE TABLE concurrent_attempts (workspace_id TEXT NOT NULL); ` +
+          `CREATE TRIGGER concurrent_writer_during_second_restore AFTER INSERT ON journal ` +
+          `WHEN NEW.operation = 'workspace_restore' AND NEW.scope = 'workspace:${second.id}' BEGIN ` +
+          `INSERT INTO concurrent_attempts VALUES ('${second.id}'); ` +
+          `INSERT OR IGNORE INTO leases (workspace_id, owner_session_id, owner_pid, owner_start_marker, generation, acquired_at, heartbeat_at) ` +
+          `VALUES ('${second.id}', 'concurrent-writer', ${process.pid}, '${marker}', 1, 0, 0); ` +
+          `END`,
+      );
+    } finally {
+      db.close();
+    }
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "bash",
+      toolInput: { command },
+      toolCallId: "call-missing-bash-two-missing-race",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "block" in result ? result.block : undefined).not.toBe(true);
+    // The concurrent attempt really happened during the second restore...
+    const attempts = new DatabaseSync(h.registry.dbPath, { readOnly: true });
+    try {
+      const rows = attempts.prepare("SELECT workspace_id FROM concurrent_attempts").all() as Array<{
+        workspace_id: string;
+      }>;
+      expect(rows.map((row) => row.workspace_id)).toEqual([second.id]);
+    } finally {
+      attempts.close();
+    }
+    // ...but it could not take the lease: this session's gate lease stayed held throughout.
+    expect(getLease(first.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("session-1");
+    expect(getLease(second.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("session-1");
+    expect(() =>
+      acquireLease(
+        second.id,
+        { sessionId: "concurrent-writer", pid: process.pid, startMarker: marker },
+        { dbPath: h.registry.dbPath },
+      ),
+    ).toThrow();
+    // Both workspaces restored successfully; no refusal-with-persistent-restore state.
+    expect(existsSync(first.path)).toBe(true);
+    expect(existsSync(second.path)).toBe(true);
+    expect(h.registry.workspaces.get(first.id)?.lifecycle).toBe("active");
+    expect(h.registry.workspaces.get(second.id)?.lifecycle).toBe("active");
+    expect(state.binding.kind).toBe("managed");
+    expect(state.binding.kind === "managed" ? state.binding.workspace.id : undefined).toBe(
+      first.id,
+    );
+    expect(state.leases.has(first.id)).toBe(true);
+    expect(state.leases.has(second.id)).toBe(true);
+  });
+
+  it("missing binding + bash write spanning two missing workspaces releases the attempt leases and stays missing when the second restore genuinely fails", async () => {
+    const first = await createRootWorkspace(h.context({ name: "first-missing" }));
+    const second = await createRootWorkspace(h.context({ name: "second-missing-workspace" }));
+    await rm(first.path, { recursive: true, force: true });
+    await rm(second.path, { recursive: true, force: true });
+    h.registry.workspaces.setRecoveryRevision(second.id, "0".repeat(40));
+    const state = await missingState(first);
+    const command = `touch "${join(first.path, "a.txt")}" && touch "${join(second.path, "b.txt")}"`;
+    const route = (toolCallId: string) =>
+      routeOddWrite({
+        state,
+        toolName: "bash",
+        toolInput: { command },
+        toolCallId,
+        cwd: h.repo,
+        host: host(),
+      });
+
+    const refusal = await route("first");
+    expect(refusal).toMatchObject({ handled: true, block: true });
+    for (const attempt of [refusal, await route("retry")]) {
+      expect(attempt).toMatchObject({ handled: true, block: true });
+      expect(state.binding.kind).toBe("missing");
+      expect(state.leases.has(first.id)).toBe(false);
+      expect(state.leases.has(second.id)).toBe(false);
+      expect(getLease(first.id, { dbPath: h.registry.dbPath })).toBeNull();
+      expect(getLease(second.id, { dbPath: h.registry.dbPath })).toBeNull();
+    }
+  });
+
   it("missing binding + owned ODD of a missing-lifecycle workspace restores the owner and redirects", async () => {
     const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
     await rm(gone.workspace.path, { recursive: true, force: true });

@@ -283,6 +283,9 @@ async function restoreIfNeeded(
       registry,
       config: state.config,
       lockDir: state.stateDir,
+      // This session restoring its own workspace: a live lease it already holds
+      // on the workspace is its gate against other writers, not a blocker.
+      ownSessionId: state.sessionId,
     });
     if (!result.restored) return null;
     const restored = registry.workspaces.get(result.workspace.id) ?? result.workspace;
@@ -675,12 +678,14 @@ async function routeBashFromMissing(
     if (priorGeneration !== result.lease.generation) acquired.push(result.lease);
   }
   // Every lease passed the gate above, so no other session held an addressed workspace when
-  // this attempt was decided. Restore the non-live ones without flipping the binding yet.
-  // The restore flow refuses any workspace carrying a live lease — including this session's
-  // own gate lease — so each such lease is released for its own restore only and re-acquired
-  // immediately after: a concurrent writer who grabs it in that window is caught by the
-  // re-acquisition and the whole attempt rolls back. A failed restore likewise releases this
-  // attempt's leases again and keeps the binding `missing`.
+  // this attempt was decided. Restore the non-live ones without flipping the binding yet,
+  // KEEPING each gate lease held throughout its restore: `restoreIfNeeded` passes this
+  // session's own id through, so the restore flow treats our live lease as the gate it is
+  // (excluding every other writer for the whole restore) rather than a blocker. No
+  // release/re-acquire window exists for a concurrent writer to slip into — with two
+  // missing targets it cannot take the second target's lease while that restore runs.
+  // A failed restore (or a lease that is somehow no longer ours afterwards) releases this
+  // attempt's leases again and keeps the binding `missing`, so a retry blocks identically.
   const restored: WorkspaceRecord[] = [];
   for (const entry of addressed) {
     const fresh = (state.registry?.workspaces.get(entry.workspace.id) ??
@@ -690,12 +695,6 @@ async function routeBashFromMissing(
       restored.push(fresh);
       continue;
     }
-    const heldGeneration = state.leases.get(entry.workspace.id);
-    if (heldGeneration !== undefined) {
-      releaseExtraLease(state, entry.workspace.id, heldGeneration);
-      const at = acquired.findIndex((lease) => lease.workspaceId === entry.workspace.id);
-      if (at !== -1) acquired.splice(at, 1);
-    }
     const live = await restoreIfNeeded(state, entry.workspace, { flipBinding: false });
     if (live === null) {
       const reason =
@@ -704,15 +703,25 @@ async function routeBashFromMissing(
       releaseAcquired();
       return blocked(reason);
     }
-    const reacquired = acquireExtraLease(state, entry.workspace.id);
-    if (!reacquired.ok) {
+    // The gate lease was held for the whole restore; verify it is still ours before
+    // consuming the attempt (a lost lease must not flip the binding or finish handled).
+    const heldGeneration = state.leases.get(entry.workspace.id);
+    const registryLease =
+      state.registry === null
+        ? null
+        : getLease(entry.workspace.id, { dbPath: state.registry.dbPath });
+    if (
+      heldGeneration === undefined ||
+      registryLease === null ||
+      registryLease.ownerSessionId !== state.sessionId ||
+      registryLease.generation !== heldGeneration
+    ) {
       const reason =
         leaseBlockReason(state, entry.workspace, entry.target) ??
-        `pi-workspaces: ${entry.target} could not be leased for this session (${reacquired.reason}), so this write is blocked. Nothing was written; read-only tools keep working.`;
+        `pi-workspaces: ${entry.target} could not be leased for this session, so this write is blocked. Nothing was written; read-only tools keep working.`;
       releaseAcquired();
       return blocked(reason);
     }
-    if (heldGeneration !== reacquired.lease.generation) acquired.push(reacquired.lease);
     restored.push(live);
   }
   // All addressed workspaces are live and leased here: the recorded missing workspace, when
