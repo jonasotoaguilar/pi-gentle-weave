@@ -198,6 +198,55 @@ describe("extension ODD write interception (I3)", () => {
       primaryId,
     ]);
   });
+
+  it("rule 8 via the extension: an ODD edit is never routed to a primary delegation parent with historical ODD ownership (S1)", async () => {
+    const repo = await routeRepository();
+    const id = `primary:${repo.id}`;
+    const path = "odd/tasks/existing.md";
+    await writeFileAt(fixture.repo, path, "# Existing\n");
+    await commitAll(fixture.repo, "track existing ODD");
+    fixture.registry.workspaces.createIntent({
+      id,
+      repositoryId: repo.id,
+      kind: "root",
+      provenance: "external",
+      displayName: "primary checkout",
+      namingSource: "manual",
+      path: fixture.repo,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    fixture.registry.workspaces.markCreated(id, {
+      gitAdminDir: null,
+      branch: "main",
+      baseRevision: null,
+      lifecycle: "provisional",
+    });
+    fixture.registry.workspaces.setOdd(id, {
+      primaryOdd: { path, aliases: [] },
+      activeOdd: path,
+    });
+
+    const pi = createFakePi({ settings: {} });
+    installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo, host: pi });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+
+    const input = { path, oldText: "Existing", newText: "Changed" };
+    const result = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "edit", toolCallId: "historical-parent", input },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    // Either the route leaves the edit alone (then the primary guard refuses it) or the
+    // edit never lands in the primary checkout at all; the primary record is never leased.
+    if (result?.block !== true) {
+      expect(input.path).not.toBe(path);
+      expect(input.path).not.toBe(join(fixture.repo, path));
+    }
+    expect(installed.state()?.leases.has(id)).toBe(false);
+  });
 });
 
 async function routeRepository() {
