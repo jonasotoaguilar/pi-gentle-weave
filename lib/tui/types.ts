@@ -72,6 +72,11 @@ export interface WorkspaceRow {
    * managed worktree: nothing is renamed, suspended, archived or cleaned from it.
    */
   isPrimaryCheckout?: boolean;
+  /**
+   * Primary-checkout write claim (S5): the session that claimed the checkout for writing and the
+   * branch it moved to, if any. Null when unclaimed; absent on rows that never carried one.
+   */
+  primaryClaim?: { sessionId: string; branch: string | null } | null;
   /** Repository (project) the workspace belongs to; grouped by the panel (S11). */
   repositoryId?: string;
   /** ODD title the row is labelled with, or null when the workspace owns no ODD. */
