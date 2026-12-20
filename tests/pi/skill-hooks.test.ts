@@ -718,6 +718,29 @@ describe("skill registry wiring", () => {
     expect(skillHookMessages(pi)).toHaveLength(1);
   });
 
+  it("pretool names every skill matching the same path in one block instead of blocking sequentially", async () => {
+    const one = makeSkill("doc-one", { read: [{ when: "before", match: ["docs/**"] }] });
+    const two = makeSkill("doc-two", { read: [{ when: "before", match: ["docs/**"] }] });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [one, two], "hello");
+    const call = (id: string) =>
+      pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "read",
+          toolCallId: id,
+          input: { path: "docs/a.md" },
+        },
+        ctx,
+      );
+    expect(await call("doc-1")).toEqual({
+      block: true,
+      reason: `Read and follow the skills \`doc-one\`, \`doc-two\`: \`${one.filePath}\`, \`${two.filePath}\``,
+    });
+    expect(await call("doc-2")).toBeUndefined();
+  });
+
   it("skips the registry and triggers in a delegated child session (S11)", async () => {
     const skill = makeSkill("child-skill", { prompt: ["child phrase"] });
     process.env.GENTLE_PI_AGENTS_CHILD = "1";

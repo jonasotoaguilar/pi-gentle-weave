@@ -540,8 +540,8 @@ function bashMatches(entry: IndexedSkill, foldedCommand: string, when: TriggerWh
 }
 
 /**
- * Before-phase bash check. Settles at most ONE pending skill (the first match in pending order)
- * so a blocking reminder names a single skill. Returns the settled entries. Never throws.
+ * Before-phase bash check. Settles every matching pending skill so one blocking
+ * reminder names all of them together. Returns the settled entries. Never throws.
  */
 export function noteBashCall(session: TriggerSession, command: string): IndexedSkill[] {
   const settledEntries: IndexedSkill[] = [];
@@ -549,10 +549,9 @@ export function noteBashCall(session: TriggerSession, command: string): IndexedS
     if (!session?.pending || typeof command !== "string") return settledEntries;
     const folded = foldText(command);
     if (folded.length === 0) return settledEntries;
-    for (const entry of session.pending.values()) {
+    for (const entry of [...session.pending.values()]) {
       if (bashMatches(entry, folded, WHEN_BEFORE)) {
         settle(session, entry, settledEntries);
-        break;
       }
     }
   } catch {
@@ -682,9 +681,10 @@ function toolMatches(
 }
 
 /**
- * Before-phase path check for `read`/`write`/`edit`. Settles at most ONE pending skill. The
- * input path is matched (as a glob) against its absolute form, its cwd-relative form, and every
- * suffix of the absolute path starting at `/`. Never throws.
+ * Before-phase path check for `read`/`write`/`edit`. Settles every matching pending skill so one
+ * blocking reminder names all of them together. The input path is matched (as a glob) against
+ * its absolute form, its cwd-relative form, and every suffix of the absolute path starting at
+ * `/`. Never throws.
  */
 export function noteToolCall(
   session: TriggerSession,
@@ -697,10 +697,9 @@ export function noteToolCall(
     if (!session?.pending || !isNonEmptyString(inputPath)) return settledEntries;
     if (!PATH_KINDS.includes(tool as PathKind)) return settledEntries;
     const candidates = pathCandidates(inputPath, cwd ?? process.cwd());
-    for (const entry of session.pending.values()) {
+    for (const entry of [...session.pending.values()]) {
       if (toolMatches(entry, tool, candidates, WHEN_BEFORE)) {
         settle(session, entry, settledEntries);
-        break;
       }
     }
   } catch {
