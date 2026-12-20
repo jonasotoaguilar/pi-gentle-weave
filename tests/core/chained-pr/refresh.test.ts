@@ -26,8 +26,10 @@ const REPO_TEMPLATE = `## Checklist
 - [ ] None of the above
 `;
 
-const BODY_CORE = "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
-const BODY_API = "What and why:\nAdd the api module.\n\nHow it was tested:\nRan api tests.";
+const BODY_CORE =
+  "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
+const BODY_API =
+  "What and why:\nAdd the api module.\n\nHow it was tested:\nRan api tests.\n\nRisk: medium";
 
 function presetPr(number: number, branch: string, body: string, base = "main"): FakePr {
   return { number, branch, base, title: branch, draft: false, body, labels: [] };

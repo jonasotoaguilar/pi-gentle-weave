@@ -12,10 +12,12 @@ function shellQuote(value: string): string {
 }
 
 const VALID_MESSAGE =
-  "feat(core): add the core\n\nWhat and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
-const MISSING_HOW = "feat(core): add the core\n\nWhat and why:\nAdd the core module.";
-const MISSING_WHAT = "feat(core): add the core\n\nHow it was tested:\nRan core tests.";
-const SUBJECT_ONLY = "feat(core): add the core";
+  "feat(core): add the core\n\nWhat and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
+const MISSING_HOW =
+  "feat(core): add the core\n\nWhat and why:\nAdd the core module.\n\nRisk: medium";
+const MISSING_WHAT =
+  "feat(core): add the core\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
+const SUBJECT_ONLY = "feat(core): add the core\n\nRisk: medium";
 
 let dir: string;
 
@@ -59,17 +61,33 @@ describe("commitGuardViolations message validation", () => {
     expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested" sections/);
   });
 
-  it("blocks an empty -m message for its subject and missing sections", () => {
+  it("blocks an empty -m message for its subject, missing sections and missing Risk trailer", () => {
     const violations = commitGuardViolations(`git commit -m ''`, dir);
-    expect(violations).toHaveLength(2);
+    expect(violations).toHaveLength(3);
     const joined = violations.join("\n");
     expect(joined).toMatch(/not a conventional commit/);
     expect(joined).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(joined).toMatch(/missing a Risk trailer/);
+  });
+
+  it("reports missing sections and missing Risk trailer together, not sequentially", () => {
+    const message = "feat(core): add the core\n\nWhat and why:\nOnly the why.";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
+    expect(violations).toHaveLength(2);
+    const joined = violations.join("\n");
+    expect(joined).toMatch(/missing the "How it was tested" sections/);
+    expect(joined).toMatch(/missing a Risk trailer/);
+  });
+
+  it("allows a message carrying the Risk trailer alongside both sections", () => {
+    const message =
+      "feat(core): add the core\n\nWhat and why:\nAdd it.\n\nHow it was tested:\nTests.\n\nRisk: none";
+    expect(commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir)).toEqual([]);
   });
 
   it("blocks a non-conventional subject even when both sections are present", () => {
     const message =
-      "update things\n\nWhat and why:\nAdd the core.\n\nHow it was tested:\nRan core tests.";
+      "update things\n\nWhat and why:\nAdd the core.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium.";
     const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatch(/not a conventional commit/);
@@ -83,12 +101,13 @@ describe("commitGuardViolations message validation", () => {
       `-m ${shellQuote("feat(core): add the core")}`,
       `-m ${shellQuote("What and why:\nAdd the core module.")}`,
       `-m ${shellQuote("How it was tested:\nRan core tests.")}`,
+      `-m ${shellQuote("Risk: medium")}`,
     ].join(" ");
     expect(commitGuardViolations(command, dir)).toEqual([]);
   });
 
   it("joins repeated -m parts so a section split across parts still validates", () => {
-    const command = `git commit -m ${shellQuote("feat(core): x")} -m ${shellQuote("What and why:\nWhy.")} -m ${shellQuote("How it was tested:\nTests.")}`;
+    const command = `git commit -m ${shellQuote("feat(core): x")} -m ${shellQuote("What and why:\nWhy.")} -m ${shellQuote("How it was tested:\nTests.")} -m ${shellQuote("Risk: medium")}`;
     expect(commitGuardBlockReason(command, dir)).toBeNull();
   });
 

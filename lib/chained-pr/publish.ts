@@ -29,7 +29,7 @@ import {
   renderTrackerBody,
 } from "./body.ts";
 import { COMMIT_TYPES, type CommitType, InvalidCommitsError, parseCommits } from "./commits.ts";
-import { missingDescriptionSections } from "./description.ts";
+import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
 import { pickLabel } from "./labels.ts";
 import { type Layer, planLayers } from "./layers.ts";
 import { type ChainRunner, defaultChainRunner, type RunResult } from "./runner.ts";
@@ -529,19 +529,25 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     return fail(message, /single PR/.test(message) ? { recommendation: "single-pr" } : {});
   }
   // Description preflight (S7): every commit in the chain must carry both
-  // sections in its body, checked after parsing into layers and before any
-  // branch creation or push, so a commit that slipped past the bash guard
-  // (or was made by a human) fails here with nothing mutated.
+  // sections in its body and a Risk trailer, checked after parsing into layers
+  // and before any branch creation or push, so a commit that slipped past the
+  // bash guard (or was made by a human) fails here with nothing mutated.
   const undescribed = layers
-    .map((layer) => ({ layer, missing: missingDescriptionSections(layer.commit.body) }))
+    .map((layer) => ({
+      layer,
+      missing: [
+        ...missingDescriptionSections(layer.commit.body),
+        ...(hasRiskTrailer(layer.commit.body) ? [] : ["Risk trailer"]),
+      ],
+    }))
     .filter((entry) => entry.missing.length > 0);
   if (undescribed.length > 0) {
     const lines = undescribed.map(
       ({ layer, missing }) =>
-        `${layer.sha} "${layer.title}": missing ${missing.map((name) => `"${name}"`).join(" and ")} sections`,
+        `${layer.sha} "${layer.title}": missing ${missing.map((name) => `"${name}"`).join(", ")}`,
     );
     return fail(
-      `every commit in the chain must have a complete description with both the "What and why" and "How it was tested" sections; amend the offending commit(s) to add the missing description section(s), then retry:\n${lines.join("\n")}`,
+      `every commit in the chain must have a complete description with both the "What and why" and "How it was tested" sections and a Risk trailer (e.g. "Risk: none" or "Risk: medium"); amend the offending commit(s), then retry:\n${lines.join("\n")}`,
     );
   }
 

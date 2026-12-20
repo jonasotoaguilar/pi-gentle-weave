@@ -91,7 +91,7 @@ describe("chained-pr verifier regressions", () => {
         `f${i}.ts`,
         `feat: layer ${i}`,
         undefined,
-        "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+        "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.\n\nRisk: medium",
       ],
     );
     makeSourceBranch(dir, { commits });
@@ -116,13 +116,13 @@ describe("chained-pr verifier regressions", () => {
           "a.ts",
           "feat: a",
           undefined,
-          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.\n\nRisk: medium",
         ],
         [
           "b.ts",
           "fix: b",
           undefined,
-          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.\n\nRisk: medium",
         ],
       ],
     });

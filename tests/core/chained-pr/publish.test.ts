@@ -27,9 +27,12 @@ const REPO_TEMPLATE = `## Checklist
 - [ ] None of the above
 `;
 
-const BODY_CORE = "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
-const BODY_API = "What and why:\nAdd the api module.\n\nHow it was tested:\nRan api tests.";
-const BODY_GUIDE = "What and why:\nDocument the guide.\n\nHow it was tested:\nProofread the guide.";
+const BODY_CORE =
+  "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
+const BODY_API =
+  "What and why:\nAdd the api module.\n\nHow it was tested:\nRan api tests.\n\nRisk: medium";
+const BODY_GUIDE =
+  "What and why:\nDocument the guide.\n\nHow it was tested:\nProofread the guide.\n\nRisk: low";
 
 const THREE_COMMITS: [string, string, string?, string?][] = [
   ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", BODY_CORE],
@@ -417,6 +420,34 @@ describe("publishChain commit description preflight", () => {
     expect(outcome.error).toContain('"docs: third layer"');
     expect(outcome.error).not.toContain(shas[1] as string);
     expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+  });
+
+  it("refuses a chain whose commit lacks a Risk trailer, naming the commit and creating nothing", async () => {
+    const { dir } = makeRepo();
+    const bodyWithoutRisk =
+      "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", bodyWithoutRisk],
+        ["src/api.ts", "feat(api): add the api", "export const b = 2;\n", BODY_API],
+        ["docs/guide.md", "docs: document the guide", "# guide\n", BODY_GUIDE],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[0] as string);
+    expect(outcome.error).toContain('"feat(core): add the core"');
+    expect(outcome.error).toContain("Risk trailer");
+    expect(outcome.error).not.toContain(shas[1] as string);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
     expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
     expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });

@@ -205,6 +205,7 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("come from each commit description");
     expect(text).toContain("always-active bash commit guard");
     expect(text).toContain("refuses the chain listing the offending commits");
+    expect(text).toContain("`Risk:` trailer");
     expect(text).toContain("amend the commit message");
   });
 });

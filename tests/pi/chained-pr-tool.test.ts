@@ -69,7 +69,8 @@ describe("chained_pr commit description guard", () => {
     return { handlers, registered };
   }
 
-  const VALID = "git commit -m 'feat: x\n\nWhat and why:\nWhy.\n\nHow it was tested:\nTests.'";
+  const VALID =
+    "git commit -m 'feat: x\n\nWhat and why:\nWhy.\n\nHow it was tested:\nTests.\n\nRisk: medium'";
 
   it("registers an always-active tool_call guard that blocks an invalid commit command", async () => {
     const repo = makeRepo();
@@ -312,13 +313,13 @@ describe("chained_pr tool extension", () => {
           "a.txt",
           "feat: add a",
           undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
         ],
         [
           "b.txt",
           "fix: fix b",
           undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
         ],
       ],
     });
@@ -350,13 +351,13 @@ describe("chained_pr tool extension", () => {
           "a.txt",
           "feat: add a",
           undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
         ],
         [
           "b.txt",
           "fix: fix b",
           undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
         ],
       ],
     });
@@ -463,13 +464,13 @@ describe("chained_pr tool extension", () => {
           "a.txt",
           "feat: add a",
           undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
         ],
         [
           "b.txt",
           "fix: fix b",
           undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
         ],
       ],
     });

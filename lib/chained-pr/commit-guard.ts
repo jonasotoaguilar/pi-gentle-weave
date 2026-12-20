@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { COMMIT_TYPES, CONVENTIONAL_COMMIT_RE } from "./commits.ts";
-import { missingDescriptionSections } from "./description.ts";
+import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
 
 interface Heredoc {
   delimiter: string;
@@ -518,6 +518,11 @@ function validateInvocation(
   if (missing.length > 0) {
     violations.push(
       `${label}: commit message is missing the ${quoteList(missing)} sections; every commit description must include both the "What and why" and "How it was tested" sections`,
+    );
+  }
+  if (!hasRiskTrailer(message)) {
+    violations.push(
+      `${label}: commit message is missing a Risk trailer; add a trailer line such as "Risk: none" or "Risk: medium" at the end of the commit message`,
     );
   }
   return violations;

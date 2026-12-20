@@ -92,3 +92,38 @@ export function missingDescriptionSections(body: string): string[] {
   if (parsed.howItWasTested === null) missing.push("How it was tested");
   return missing;
 }
+
+const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
+
+export interface MessageTrailer {
+  key: string;
+  value: string;
+}
+
+/**
+ * Parse the trailing paragraph of a commit message as git-style trailers
+ * (`Key: value` lines). Empty or non-trailer lines in the block are skipped.
+ */
+export function parseTrailerBlock(message: string): MessageTrailer[] {
+  const lines = message.replace(/\r\n/g, "\n").split("\n");
+  let end = lines.length - 1;
+  while (end >= 0 && (lines[end] ?? "").trim() === "") end -= 1;
+  if (end < 0) return [];
+  let start = end;
+  while (start > 0 && (lines[start - 1] ?? "").trim() !== "") start -= 1;
+  const trailers: MessageTrailer[] = [];
+  for (const raw of lines.slice(start, end + 1)) {
+    const match = TRAILER_LINE_RE.exec(raw.trim());
+    if (!match?.[1] || !match[2]) continue;
+    const value = match[2].trim();
+    if (value.length > 0) trailers.push({ key: match[1], value });
+  }
+  return trailers;
+}
+
+/** Whether the commit message carries a non-empty `Risk:` trailer. */
+export function hasRiskTrailer(message: string): boolean {
+  return parseTrailerBlock(message).some(
+    (trailer) => trailer.key.toLowerCase() === "risk" && trailer.value.length > 0,
+  );
+}
