@@ -19,13 +19,13 @@ Feature: `single-pr-skill-and-commit-guard`. Branch `feat/workspace-autorecover-
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Update chained-pr SKILL.md (+ asset template if needed) for self-sufficient single PR, remove commit-format teaching, add conventional single PR title | S1, S2, S6 | worker | |
-| T2 | Add gh pr create bash title guard and rework commit-guard messages to orient the full final commit format with aggregated violations | S3, S4, S5, S6 | worker | |
+| T1 | Update chained-pr SKILL.md (+ asset template if needed) for self-sufficient single PR, remove commit-format teaching, add conventional single PR title | S1, S2, S6 | worker | ee7f951 |
+| T2 | Add gh pr create bash title guard and rework commit-guard messages to orient the full final commit format with aggregated violations | S3, S4, S5, S6 | worker | ee7f951 |
 | T3 | Tests for skill, guard messages, title guard and template | S6 | worker | ee7f951 |
 | T4 | Keep chained-pr skill visible without gh stack; guard shell keywords/eval/help/whitespace title; regression tests | S7, S8 | worker | 737c0ef |
 | T5 | SKILL.md single-PR command passes body; fix multi-arg eval join, --help=false and gh-stack warning text; regression tests | S9, S10 | worker | 2685b11 |
 | T6 | time -p prefix skipping in title guard; hide superseded chained skill when piWorkspaces disabled; regression tests | S3, S7, S8 | worker | 62dd6f2 |
-| T7 | Skip eval option terminator `--` so eval -- "gh pr create --fill" and eval -- "git commit -m bad" are validated; regression tests | S3, S4, S8, S10 | worker | |
+| T7 | Skip eval option terminator `--` so eval -- "gh pr create --fill" and eval -- "git commit -m bad" are validated; regression tests | S3, S4, S8, S10 | worker | 4b13294 |
 
 ## Log
 
@@ -33,3 +33,4 @@ Feature: `single-pr-skill-and-commit-guard`. Branch `feat/workspace-autorecover-
 - **L2** (user): "ten en cuenta que la skill la lee al momento de la entrega, no cuando esta comiteando, sino recien cuando termina y creala la pr o cadena, no tiene sentido poner ahi conventional commits u otras asi. A lo mas que la pr tenga el titulo conventional si es single (la cadena igual pero eso lo hace autmatico con los commits)"
 - **L3** (user): "el guard cubre que el commit sea conventiona lcierto? y si no lo hez el error orrienta el formato? Format: type(scope): description or type: description - type — required, one of: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test - (scope) — optional, lowercase with a-z0-9._- - ! — optional, indicates breaking change - description — required, starts after :"
 - **L4** (user): "fijate bien, recuerda que tambien tenemos el bloqueo de nuestra description y target para el commits, no puedes poner ahi descirption with type y luego poner que description tenga why y eso, debe condederar los casos que salten mas de un guard a la vez y tambie conetar bien el formato real final que armamos para un commit"
+- **L5** (evidence, T1-T7, verifier-driven): commits ee7f951, 2685b11, 737c0ef, 62dd6f2, 4b13294. SKILL.md (3973 bytes) triggers/activates for single PR, passes `--body-file`, teaches only the conventional PR title, and drops commit-format teaching; the chained-pr skill stays visible without `gh stack` while `gentle-ai-chained-pr` is hidden in primary, disabled, and child sessions; commit-guard errors aggregate subject + body sections + Risk with the final commit format and distinct subject/body wording; gh pr create title guard validates direct, compound, keyword, `time -p`, single/multi-arg `eval` and `eval --` forms, accepts `--help`/`-h`, rejects `--help=false` and whitespace-only descriptions, and the missing-stack warning names only the unavailable tool. Independent verifiers: guard/skill probes pass (26/26, 13/13 core), S1-S6 and S8-S10 met; full suite 168 files / 1976 tests, typecheck and biome clean.
