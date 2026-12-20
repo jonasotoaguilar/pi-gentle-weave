@@ -30,6 +30,8 @@ export const CONVENTIONAL_COMMIT_RE =
 export interface RawCommitInput {
   sha: string;
   subject: string;
+  /** Commit message body (everything after the subject); defaults to `""`. */
+  body?: string;
   /** Parent SHAs when known; more than one parent means a merge commit. */
   parents?: readonly string[];
 }
@@ -41,6 +43,8 @@ export interface ParsedCommit {
   scope: string | null;
   breaking: boolean;
   description: string;
+  /** Commit message body; `""` when the commit has none. */
+  body: string;
 }
 
 export interface CommitOffender {
@@ -99,6 +103,7 @@ function parseOne(input: RawCommitInput): ParsedCommit | CommitOffender {
     scope: scopeGroup ? scopeGroup.slice(1, -1) : null,
     breaking: input.subject.slice(0, separatorIndex).endsWith("!"),
     description: input.subject.slice(separatorIndex + 2),
+    body: input.body ?? "",
   };
 }
 

@@ -10,6 +10,7 @@ describe("conventional commit parsing", () => {
       scope: "api",
       breaking: false,
       description: "add thing",
+      body: "",
     });
     expect(parseCommit({ sha: "def5678", subject: "fix!: crash on start" })).toEqual({
       sha: "def5678",
@@ -18,6 +19,7 @@ describe("conventional commit parsing", () => {
       scope: null,
       breaking: true,
       description: "crash on start",
+      body: "",
     });
     expect(parseCommit({ sha: "9999999", subject: "chore(deps.v2): bump lib" }).scope).toBe(
       "deps.v2",
@@ -73,6 +75,13 @@ describe("conventional commit parsing", () => {
       expect(message).toContain("bad0005");
       expect(message).not.toContain("ok00001");
     }
+  });
+
+  it("carries the commit body through parsing and defaults it to empty", () => {
+    const body = "What and why:\nWhy.\n\nHow it was tested:\nTested.";
+    expect(parseCommit({ sha: "abc1234", subject: "feat: add thing", body }).body).toBe(body);
+    expect(parseCommits([{ sha: "a", subject: "feat: one", body: "b1" }])[0]?.body).toBe("b1");
+    expect(parseCommits([{ sha: "a", subject: "feat: one" }])[0]?.body).toBe("");
   });
 
   it("parseCommit throws a concrete message for a single bad commit", () => {

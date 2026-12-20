@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import {
+  missingDescriptionSections,
+  parseDescriptionSections,
+} from "../../../lib/chained-pr/description.ts";
+
+describe("parseDescriptionSections", () => {
+  it("parses plain `What and why:` / `How it was tested:` sections from a commit body", () => {
+    const body = [
+      "What and why:",
+      "Add automatic session expiration to prevent users from",
+      "keeping invalid sessions active indefinitely.",
+      "",
+      "- Implement refresh token rotation.",
+      "- Handle expired sessions gracefully.",
+      "",
+      "How it was tested:",
+      "Tested on Linux (CachyOS), Node.js 24.",
+      "",
+      "- npm test — passed (42 tests).",
+    ].join("\n");
+    expect(parseDescriptionSections(body)).toEqual({
+      whatAndWhy:
+        "Add automatic session expiration to prevent users from\nkeeping invalid sessions active indefinitely.\n\n- Implement refresh token rotation.\n- Handle expired sessions gracefully.",
+      howItWasTested: "Tested on Linux (CachyOS), Node.js 24.\n\n- npm test — passed (42 tests).",
+    });
+    expect(missingDescriptionSections(body)).toEqual([]);
+  });
+
+  it("accepts markdown headings, bold markers, and case-insensitive names", () => {
+    const body = [
+      "## WHAT AND WHY",
+      "Because reasons.",
+      "",
+      "**How it was tested:**",
+      "Ran the tests.",
+      "",
+      "**what and why**: duplicate reset wins for the first section",
+    ].join("\n");
+    const parsed = parseDescriptionSections(body);
+    expect(parsed.howItWasTested).toBe("Ran the tests.");
+    expect(parsed.whatAndWhy).toBe("duplicate reset wins for the first section");
+  });
+
+  it("supports `**Name**` headings and heading levels 1-6", () => {
+    const body = "# **What and why**\nWhy.\n\n###### **How it was tested**\nHow.";
+    expect(parseDescriptionSections(body)).toEqual({
+      whatAndWhy: "Why.",
+      howItWasTested: "How.",
+    });
+  });
+
+  it("accepts content on the same line after the colon", () => {
+    const body = "What and why: Because inline.\n\nHow it was tested: By running tests.";
+    expect(parseDescriptionSections(body)).toEqual({
+      whatAndWhy: "Because inline.",
+      howItWasTested: "By running tests.",
+    });
+  });
+
+  it("ends a section at the next markdown heading", () => {
+    const body = [
+      "## What and why",
+      "Why this.",
+      "",
+      "## Notes",
+      "Not part of the section.",
+      "",
+      "## How it was tested",
+      "Tested.",
+    ].join("\n");
+    expect(parseDescriptionSections(body)).toEqual({
+      whatAndWhy: "Why this.",
+      howItWasTested: "Tested.",
+    });
+  });
+
+  it("ignores prose before the first recognized heading", () => {
+    const body = "Some preamble.\nMore preamble.\n\nWhat and why:\nWhy.";
+    expect(parseDescriptionSections(body).whatAndWhy).toBe("Why.");
+    expect(parseDescriptionSections(body).howItWasTested).toBeNull();
+  });
+
+  it("does not recognize mentions that are not section lines", () => {
+    expect(
+      parseDescriptionSections("The What and why section is required.\n").whatAndWhy,
+    ).toBeNull();
+    expect(parseDescriptionSections("What and why is important here\n").whatAndWhy).toBeNull();
+    expect(
+      parseDescriptionSections("What and why does this do?\nBecause.\n").whatAndWhy,
+    ).toBeNull();
+  });
+
+  it("trims surrounding blank lines but preserves internal formatting", () => {
+    const body = "\n\nWhat and why:\n\n\nFirst.\n\nSecond.\n\n\n";
+    expect(parseDescriptionSections(body).whatAndWhy).toBe("First.\n\nSecond.");
+  });
+});
+
+describe("missingDescriptionSections", () => {
+  it("returns both names in order for an empty body", () => {
+    expect(parseDescriptionSections("")).toEqual({ whatAndWhy: null, howItWasTested: null });
+    expect(missingDescriptionSections("")).toEqual(["What and why", "How it was tested"]);
+    expect(missingDescriptionSections("just a subject-ish line\n")).toEqual([
+      "What and why",
+      "How it was tested",
+    ]);
+  });
+
+  it("names only the missing section", () => {
+    expect(missingDescriptionSections("What and why:\nWhy.\n")).toEqual(["How it was tested"]);
+    expect(missingDescriptionSections("How it was tested:\nTested.\n")).toEqual(["What and why"]);
+  });
+
+  it("treats a section with empty content as missing", () => {
+    const body = "What and why:\n\nHow it was tested:\nTested.\n";
+    expect(parseDescriptionSections(body).whatAndWhy).toBeNull();
+    expect(missingDescriptionSections(body)).toEqual(["What and why"]);
+    const both = "## What and why\n\n## How it was tested\n\n";
+    expect(missingDescriptionSections(both)).toEqual(["What and why", "How it was tested"]);
+  });
+});

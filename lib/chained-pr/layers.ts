@@ -98,9 +98,11 @@ export function planLayers(commits: readonly LayerCommitInput[], sourceBranch: s
   // Raw commits go through the collecting parser so every offender is
   // named; already-parsed commits are trusted (they passed it once).
   const queue = [...parseCommits(raw)];
-  const ordered: ParsedCommit[] = commits.map((commit) =>
-    isParsedCommit(commit) ? commit : (queue.shift() as ParsedCommit),
-  );
+  const ordered: ParsedCommit[] = commits.map((commit) => {
+    const parsed = isParsedCommit(commit) ? commit : (queue.shift() as ParsedCommit);
+    // Normalize the carried body so every layer commit has one.
+    return parsed.body ? parsed : { ...parsed, body: parsed.body ?? "" };
+  });
 
   const used = new Set<string>();
   return ordered.map((commit, index) => {
