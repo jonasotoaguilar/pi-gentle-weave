@@ -435,6 +435,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       current.processedIdleCompletions.add(entry.id);
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
+      // An active-run completion handled by `message_end` delivered the block as its own
+      // integration message and marked the persisted result details; never correlate that
+      // entry again (Pi restamps the persisted timestamp, so details is the durable marker).
+      if (integrationDeliveredEntry(entry)) continue;
       const report = await correlateCompletion({
         state: current,
         toolName: "subagent_run",
@@ -1003,6 +1007,37 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       },
     });
     if (report === null) return undefined;
+    // Active-run completion: deliver the integration block as its own displayed custom message
+    // (the same customType the idle path uses) so the TUI paints it and the model receives it
+    // once; fall back to embedding it in the result message when the host cannot send messages.
+    if (typeof host.sendMessage === "function") {
+      try {
+        host.sendMessage(
+          {
+            customType: "pi-workspaces.integration",
+            content: report.block,
+            display: true,
+          },
+          { deliverAs: "steer" },
+        );
+        // Keep the result message content untouched, but persist a marker in its details so the
+        // idle `before_agent_start` scan never correlates the same completion a second time.
+        const baseDetails =
+          event.message.details !== null &&
+          typeof event.message.details === "object" &&
+          !Array.isArray(event.message.details)
+            ? (event.message.details as Record<string, unknown>)
+            : {};
+        return {
+          message: {
+            ...event.message,
+            details: { ...baseDetails, "pi-workspaces.integrationDelivered": true },
+          },
+        };
+      } catch {
+        // Fall through to embedding the block in the result message.
+      }
+    }
     return {
       message: { ...event.message, content: messageContent(event.message.content, report.block) },
     };
@@ -1243,6 +1278,18 @@ function contentText(content: unknown): string {
         : "",
     )
     .join("\n");
+}
+
+/** Whether a persisted result entry was already handled by the active-run `message_end` path. */
+function integrationDeliveredEntry(entry: unknown): boolean {
+  try {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+    const details = (entry as { details?: unknown }).details;
+    if (typeof details !== "object" || details === null || Array.isArray(details)) return false;
+    return (details as Record<string, unknown>)["pi-workspaces.integrationDelivered"] === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a persisted result entry already carries a completion block (active-run path). */

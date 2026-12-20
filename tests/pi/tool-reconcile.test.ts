@@ -294,6 +294,22 @@ describe("candidate_changes", () => {
     expect(await refExists(`refs/pi-workspaces/changesets/${worker.integrationId}`)).toBe(true);
   });
 
+  it("names the safe-point blocker and retry guidance when integrate stays pending", async () => {
+    await start();
+    const worker = await retainedWorker();
+    const other = fixture.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+      executionStatus: "running",
+    });
+    const text = await call({ action: "integrate", id: worker.integrationId });
+    expect(text).toContain("status pending");
+    expect(text).toContain(`Waiting at a safe point: writer still running (${other.id})`);
+    expect(text).toContain("retry candidate_changes once that writer settles");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+  });
+
   it("refuses a continuation while candidate_changes holds the parent decision", async () => {
     await start();
     const worker = await retainedWorker();

@@ -376,6 +376,7 @@ describe("mode-aware completion text", () => {
     expect(blockText(ack)).not.toContain("candidate changes");
 
     await writeFileAt(child.path, "src.ts", "background change\n");
+    const sentBefore = pi.sentMessages.length;
     const result = await pi.fire(
       "message_end",
       {
@@ -391,11 +392,19 @@ describe("mode-aware completion text", () => {
       },
       ctx,
     );
-    const content = messageText(result);
+    expect(result).toMatchObject({
+      message: {
+        content: "Subagent worker finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
+    const sent = pi.sentMessages
+      .slice(sentBefore)
+      .find((message) => message.customType === "pi-workspaces.integration");
+    const content = String(sent?.content ?? "");
     const integration = h.registry.integrations.listForWorkspace(child.id)[0];
     const id = integration?.id ?? "missing integration id";
 
-    expect(content).toContain("Subagent worker finished.");
     expect(content).toContain(
       `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}.`,
     );

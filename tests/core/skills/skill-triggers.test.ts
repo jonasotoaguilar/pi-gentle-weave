@@ -306,11 +306,11 @@ describe("bash matching", () => {
   };
   const skills = [skill(), skill({ name: "other" })];
 
-  it("before-phase settles at most one skill", () => {
+  it("before-phase settles every matching skill together", () => {
     const session = sessionWith(skills, manifests);
     const hit = noteBashCall(session, "GIT   PUSH origin main");
-    expect(names(hit)).toEqual(["chained-gh"]);
-    expect(session.pending.has("other")).toBe(true);
+    expect(names(hit)).toEqual(["chained-gh", "other"]);
+    expect(session.pending.size).toBe(0);
   });
 
   it("after-phase does not fire for before rules and settles all matches", () => {
@@ -325,7 +325,7 @@ describe("bash matching", () => {
   it("bash is a literal substring of the folded whole command", () => {
     const session = sessionWith(skills, manifests);
     expect(noteBashCall(session, "git p")).toEqual([]);
-    expect(names(noteBashCall(session, "echo git push"))).toEqual(["chained-gh"]);
+    expect(names(noteBashCall(session, "echo git push"))).toEqual(["chained-gh", "other"]);
   });
 });
 
@@ -358,9 +358,13 @@ describe("path tool matching", () => {
   };
   const skills = [skill(), skill({ name: "other" })];
 
-  it("matches the cwd-relative path before and settles at most one", () => {
+  it("matches the cwd-relative path before and settles every matching skill", () => {
     const session = sessionWith(skills, manifests);
-    expect(names(noteToolCall(session, "read", "src/secret-1.ts", cwd))).toEqual(["chained-gh"]);
+    expect(names(noteToolCall(session, "read", "src/secret-1.ts", cwd))).toEqual([
+      "chained-gh",
+      "other",
+    ]);
+    expect(session.pending.size).toBe(0);
   });
 
   it("matches absolute-path suffixes at / boundaries", () => {

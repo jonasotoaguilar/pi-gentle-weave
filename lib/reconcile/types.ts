@@ -177,6 +177,19 @@ export interface ProtectedChange {
   reason: string;
 }
 
+/** Why a safe integration point is unavailable right now. */
+export type SafePointBlockerKind =
+  | "parent_missing"
+  | "parent_mid_turn"
+  | "in_flight_writer"
+  | "live_writer_lease";
+
+export interface SafePointBlocker {
+  kind: SafePointBlockerKind;
+  /** Delegation or workspace the blocker refers to. */
+  id: string | null;
+}
+
 export interface IntegrationOutcome {
   integrationId: IntegrationId;
   parentWorkspaceId: WorkspaceId;
@@ -192,6 +205,8 @@ export interface IntegrationOutcome {
   recoveryActions: RecoveryAction[];
   /** True when the completed worker was left `integration_pending` until a safe point. */
   queued: boolean;
+  /** Safe-point blockers observed when the integration stayed `pending`. */
+  safePointBlockers?: SafePointBlocker[];
   failure: IntegrationFailure | null;
   journalId: number | null;
   parentRevision: string | null;

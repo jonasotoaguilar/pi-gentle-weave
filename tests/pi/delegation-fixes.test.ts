@@ -180,6 +180,16 @@ function messageText(result: unknown): string {
   return content;
 }
 
+function integrationMessageSince(before: number): string {
+  const sent = pi.sentMessages
+    .slice(before)
+    .filter((message) => message.customType === "pi-workspaces.integration");
+  if (sent.length !== 1 || typeof sent[0]?.content !== "string") {
+    throw new Error(`expected one integration message, received ${JSON.stringify(sent)}`);
+  }
+  return sent[0].content;
+}
+
 describe("primary-checkout delegation", () => {
   it("isolates a worker launched from primary on a non-default branch without workspace_root", async () => {
     await git(h.repo, ["checkout", "-q", "-b", "feature/delegate"]);
@@ -832,6 +842,7 @@ describe("native task id retention", () => {
     expect(h.registry.delegations.get(second.delegationId)?.taskId).toBe("task-two");
     expect(h.registry.delegations.get(first.delegationId)?.taskId).toBe("task-one");
 
+    const beforeFirst = pi.sentMessages.length;
     const firstDone = await pi.fire(
       "message_end",
       {
@@ -847,6 +858,8 @@ describe("native task id retention", () => {
       },
       ctx,
     );
+    const firstIntegration = integrationMessageSince(beforeFirst);
+    const beforeSecond = pi.sentMessages.length;
     const secondDone = await pi.fire(
       "message_end",
       {
@@ -862,21 +875,32 @@ describe("native task id retention", () => {
       },
       ctx,
     );
+    const secondIntegration = integrationMessageSince(beforeSecond);
+    expect(firstDone).toMatchObject({
+      message: {
+        content: "First finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
+    expect(secondDone).toMatchObject({
+      message: {
+        content: "Second finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
 
-    expect(messageText(firstDone)).toContain(first.childPath);
-    expect(messageText(firstDone)).not.toContain(second.childPath);
-    expect(messageText(secondDone)).toContain(second.childPath);
-    expect(messageText(secondDone)).not.toContain(first.childPath);
+    expect(firstIntegration).toContain(first.childPath);
+    expect(firstIntegration).not.toContain(second.childPath);
+    expect(secondIntegration).toContain(second.childPath);
+    expect(secondIntegration).not.toContain(first.childPath);
     const firstIntegrations = h.registry.integrations.listForWorkspace(first.childId);
     const secondIntegrations = h.registry.integrations.listForWorkspace(second.childId);
     expect(firstIntegrations).toHaveLength(1);
     expect(secondIntegrations).toHaveLength(1);
     expect(firstIntegrations[0]?.delegationId).toBe(first.delegationId);
     expect(secondIntegrations[0]?.delegationId).toBe(second.delegationId);
-    expect(messageText(firstDone)).toContain(firstIntegrations[0]?.id ?? "missing integration id");
-    expect(messageText(secondDone)).toContain(
-      secondIntegrations[0]?.id ?? "missing integration id",
-    );
+    expect(firstIntegration).toContain(firstIntegrations[0]?.id ?? "missing integration id");
+    expect(secondIntegration).toContain(secondIntegrations[0]?.id ?? "missing integration id");
   });
 
   it("reports the worktree when the native ack resolves omitted mode to background", async () => {
@@ -970,6 +994,7 @@ describe("native task id retention", () => {
     expect(h.registry.integrations.listForWorkspace(bgChild.id)).toHaveLength(0);
 
     await writeFileAt(bgChild.path, "src.ts", "background worker edit\n");
+    const beforeIntegration = pi.sentMessages.length;
     const result = await pi.fire(
       "message_end",
       {
@@ -986,8 +1011,13 @@ describe("native task id retention", () => {
       ctx,
     );
 
-    const content = messageText(result);
-    expect(content).toContain("Subagent worker finished.");
+    expect(result).toMatchObject({
+      message: {
+        content: "Subagent worker finished.",
+        details: { "pi-workspaces.integrationDelivered": true },
+      },
+    });
+    const content = integrationMessageSince(beforeIntegration);
     expect(content).toContain(bgChild.path);
     expect(content).toContain(`isolated worktree ${bgChild.path}`);
     expect(content).not.toContain("candidate_changes(");
