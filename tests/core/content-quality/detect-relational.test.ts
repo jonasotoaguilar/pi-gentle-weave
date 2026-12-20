@@ -21,7 +21,7 @@ import {
   resolveProfile,
 } from "../../../lib/content-quality/policy/profile.ts";
 
-const baseProfile = resolveProfile(defaultContentQualityConfig);
+const baseProfile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 
 function item(
   surface: ContentItem["surface"],
@@ -77,7 +77,7 @@ function fullCtx(items: ContentItem[], opts: RunOptions = {}): DetectContext {
 }
 
 const withConfig = (patch: Partial<ContentQualityConfig>): ContentQualityProfile =>
-  resolveProfile({ ...defaultContentQualityConfig, ...patch });
+  resolveProfile({ ...defaultContentQualityConfig, enabled: true, ...patch });
 
 describe("CQ-COM-004 restating comment", () => {
   const adjacent = { adjacentCode: "const retryCountValue = lookupRetryCountValue();" };

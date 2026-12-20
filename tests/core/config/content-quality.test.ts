@@ -64,7 +64,7 @@ describe("contentQuality configuration layer", () => {
         },
       }),
     );
-    expect(config.contentQuality.enabled).toBe(true);
+    expect(config.contentQuality.enabled).toBe(false);
     expect(config.contentQuality.surfaces).toEqual(defaultContentQualityConfig.surfaces);
     expect(config.contentQuality.rules).toEqual({});
     expect(config.contentQuality.terminology).toEqual({ Keep: ["Stay"] });

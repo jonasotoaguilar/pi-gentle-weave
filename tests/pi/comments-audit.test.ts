@@ -95,7 +95,7 @@ describe("comments_audit tool", () => {
     expect(details.totals).toBeDefined();
   });
 
-  it("returns a short disabled text and writes nothing when contentQuality is disabled", async () => {
+  it("runs and writes its report with the default-off config (audit is not gated by enabled)", async () => {
     const { pi, ctx } = await startSession({
       piWorkspaces: { contentQuality: { enabled: false } },
     });
@@ -103,9 +103,19 @@ describe("comments_audit tool", () => {
     if (tool === undefined) throw new Error("comments_audit is not registered");
     const result = await tool.execute("call-1", {}, undefined, undefined, ctx);
     const text = textOf(result);
-    expect(text).toMatch(/disabled/i);
+    expect(text).not.toMatch(/disabled/i);
     expect(text.split("\n").length).toBeLessThanOrEqual(15);
-    expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(false);
+    expect(text).toContain(".pi/comments/audit.md");
+    expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(true);
+  });
+
+  it("also runs with completely default settings", async () => {
+    const { pi, ctx } = await startSession({});
+    const tool = pi.tools.get("comments_audit");
+    if (tool === undefined) throw new Error("comments_audit is not registered");
+    const result = await tool.execute("call-1", {}, undefined, undefined, ctx);
+    expect(textOf(result)).toContain(".pi/comments/audit.md");
+    expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(true);
   });
 
   it("returns an error summary for an escaping out path without writing or throwing", async () => {

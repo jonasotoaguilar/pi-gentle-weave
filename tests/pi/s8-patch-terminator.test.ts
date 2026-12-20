@@ -44,7 +44,9 @@ for (const toolName of ["patch", "apply_patch"]) {
         writeFileSync(target, `${expected === 0 ? before : after}\n`);
         const hash = () => createHash("sha256").update(readFileSync(target)).digest("hex");
         const initial = hash();
-        const pi = createFakePi({ settings: {} });
+        const pi = createFakePi({
+          settings: { piWorkspaces: { contentQuality: { enabled: true } } },
+        });
         installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
         const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
         await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);

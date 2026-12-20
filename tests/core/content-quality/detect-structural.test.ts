@@ -7,7 +7,7 @@ import {
   resolveProfile,
 } from "../../../lib/content-quality/policy/profile.ts";
 
-const profile = resolveProfile(defaultContentQualityConfig);
+const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 
 function item(
   surface: ContentItem["surface"],

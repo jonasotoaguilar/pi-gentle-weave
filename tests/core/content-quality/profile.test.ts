@@ -9,13 +9,15 @@ import {
 } from "../../../lib/content-quality/policy/profile.ts";
 
 function config(overrides: Partial<ContentQualityConfig> = {}): ContentQualityConfig {
-  return { ...structuredClone(defaultContentQualityConfig), ...overrides };
+  // Active profile by default: the shipped config default is off (T13), so
+  // evaluation tests opt in explicitly.
+  return { ...structuredClone(defaultContentQualityConfig), enabled: true, ...overrides };
 }
 
 describe("content quality profile defaults", () => {
   it("ships the documented defaults", () => {
     expect(defaultContentQualityConfig).toEqual({
-      enabled: true,
+      enabled: false,
       surfaces: {
         comment: "on",
         docstring: "on",

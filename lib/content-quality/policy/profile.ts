@@ -45,7 +45,10 @@ export interface ContentQualityProfile {
 }
 
 export const defaultContentQualityConfig: ContentQualityConfig = {
-  enabled: true,
+  // Automatic edit/write hooks are opt-in (T13): off by default, turned on by
+  // global/project config or the per-repo `/content-quality` marker. The skill
+  // and the `comments_audit` tool are never gated by this flag.
+  enabled: false,
   surfaces: {
     comment: "on",
     docstring: "on",

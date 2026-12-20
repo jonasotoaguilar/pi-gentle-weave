@@ -10,7 +10,7 @@ import {
   resolveProfile,
 } from "../../../lib/content-quality/policy/profile.ts";
 
-const profile = resolveProfile(defaultContentQualityConfig);
+const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 const metadata = {
   now: "2026-12-20T12:34:56.000Z",
   commit: "unknown",

@@ -31,14 +31,17 @@ function item(
 
 function ctx(
   items: ContentItem[],
-  profile: ContentQualityProfile = resolveProfile(defaultContentQualityConfig),
+  profile: ContentQualityProfile = resolveProfile({
+    ...defaultContentQualityConfig,
+    enabled: true,
+  }),
   hunks: DetectContext["hunks"] = [],
 ): DetectContext {
   return { items, hunks, profile, fileExists: () => false };
 }
 
 const withConfig = (patch: Partial<ContentQualityConfig>): ContentQualityProfile =>
-  resolveProfile({ ...defaultContentQualityConfig, ...patch });
+  resolveProfile({ ...defaultContentQualityConfig, enabled: true, ...patch });
 
 describe("detector registry", () => {
   it("registers exactly the 10 detectors", () => {

@@ -15,10 +15,10 @@ const deps: ContentQualityDeps = {
 };
 
 function profileWith(patch: Partial<ContentQualityConfig>): ContentQualityProfile {
-  return resolveProfile({ ...defaultContentQualityConfig, ...patch });
+  return resolveProfile({ ...defaultContentQualityConfig, enabled: true, ...patch });
 }
 
-const defaultProfile = resolveProfile(defaultContentQualityConfig);
+const defaultProfile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 
 function writeEvent(content: string, file = "src/retry.ts", toolCallId = "call-1") {
   return {

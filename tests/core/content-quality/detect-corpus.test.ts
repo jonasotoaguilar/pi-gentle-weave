@@ -31,7 +31,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const corpusRoot = join(root, "tests/fixtures/content-quality");
 
 function corpusProfile() {
-  const profile = resolveProfile(defaultContentQualityConfig);
+  const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
   return {
     ...profile,
     exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),

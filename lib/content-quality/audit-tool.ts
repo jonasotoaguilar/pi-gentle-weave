@@ -2,18 +2,24 @@
  * `comments_audit` tool definition (T12): a codemode-only, advisory repo-wide comment
  * audit that writes `.pi/comments/audit.md` and returns only a short summary (totals,
  * top files, report path) so the agent reads the report selectively instead of flooding
- * its context. It never edits code, never blocks, and never throws: a disabled module,
- * an escaping path/out and any internal failure all come back as short text.
+ * its context. It never edits code, never blocks, and never throws: an escaping
+ * path/out and any internal failure come back as short text. The audit is NOT
+ * gated by `contentQuality.enabled` (T13): the hooks toggle only silences
+ * automatic edit/write feedback, so the audit always runs with an active profile.
  */
 
 import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../api.ts";
 import { runFilesystemCommentAudit } from "./audit-fs.ts";
-import type { ContentQualityProfile } from "./policy/profile.ts";
+import {
+  type ContentQualityProfile,
+  defaultContentQualityConfig,
+  resolveProfile,
+} from "./policy/profile.ts";
 
 export const COMMENTS_AUDIT_TOOL = "comments_audit";
 
 export interface CommentsAuditToolDeps {
-  /** The currently resolved profile, or `null` when the package/module is disabled. */
+  /** The currently resolved profile, or `null` when none is available (audit falls back to active defaults). */
   profile(): ContentQualityProfile | null;
 }
 
@@ -83,16 +89,17 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
         } catch {
           profile = null;
         }
-        if (profile === null || profile.enabled !== true) {
-          return textResult(
-            `${COMMENTS_AUDIT_TOOL}: content quality is disabled; no audit was run and no report was written.`,
-            { ok: false, disabled: true },
-          );
-        }
+        // Not gated by `enabled` (T13): audit with the configured rules/surfaces
+        // on an active profile; fall back to the active defaults when no profile
+        // is available (package disabled or a throwing provider).
+        const auditProfile: ContentQualityProfile =
+          profile !== null
+            ? { ...profile, enabled: true }
+            : resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 
         const run = runFilesystemCommentAudit({
           root: ctx.cwd,
-          profile,
+          profile: auditProfile,
           ...(path.value !== undefined ? { path: path.value } : {}),
           ...(out.value !== undefined ? { out: out.value } : {}),
         });

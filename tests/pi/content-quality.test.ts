@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { setContentQualityToggle } from "../../lib/content-quality/toggle.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -47,7 +48,9 @@ afterEach(async () => {
   await fixture.cleanup();
 });
 
-async function startSession(settings: unknown = {}): Promise<{ pi: FakePi; ctx: FakeContext }> {
+async function startSession(
+  settings: unknown = { piWorkspaces: { contentQuality: { enabled: true } } },
+): Promise<{ pi: FakePi; ctx: FakeContext }> {
   const pi = createFakePi({ settings });
   installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
   const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
@@ -196,6 +199,72 @@ describe("content quality tool_result feedback", () => {
       expect(messages).toHaveLength(1);
       expect(messages[0]?.content).toContain("- error src/retry.ts:L1 ");
       expect(messages[0]?.content).not.toContain("CQ-COM-001");
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("produces no feedback with default settings (hooks off by default)", async () => {
+    const { pi, ctx } = await startSession({});
+    const result = await fireWrite(pi, ctx, "cq-default-off");
+    expect(result).toBeUndefined();
+    expect(contentQualityMessages(pi)).toHaveLength(0);
+  });
+
+  it("a per-repo marker on overrides the default-off config", async () => {
+    expect((await setContentQualityToggle(fixture.repo, "on")).ok).toBe(true);
+    const { pi, ctx } = await startSession({});
+    await fireWrite(pi, ctx, "cq-marker-on");
+    expect(contentQualityMessages(pi)).toHaveLength(1);
+  });
+
+  it("a per-repo marker off overrides enabled:true config", async () => {
+    expect((await setContentQualityToggle(fixture.repo, "off")).ok).toBe(true);
+    const { pi, ctx } = await startSession();
+    await fireWrite(pi, ctx, "cq-marker-off");
+    expect(contentQualityMessages(pi)).toHaveLength(0);
+  });
+
+  it("running /content-quality on mid-session enables the next write and off silences it again", async () => {
+    const { pi, ctx } = await startSession({});
+    await fireWrite(pi, ctx, "cq-mid-before");
+    expect(contentQualityMessages(pi)).toHaveLength(0);
+
+    const command = pi.commands.get("content-quality");
+    if (command === undefined) throw new Error("content-quality not registered");
+    await command.handler("on", ctx);
+    await fireWrite(pi, ctx, "cq-mid-on");
+    expect(contentQualityMessages(pi)).toHaveLength(1);
+
+    await command.handler("off", ctx);
+    await fireWrite(pi, ctx, "cq-mid-off", { path: "src/other.ts", content: BAD_CONTENT });
+    expect(contentQualityMessages(pi)).toHaveLength(1);
+
+    // Reset falls back to the (default-off) config: still silent.
+    await command.handler("reset", ctx);
+    await fireWrite(pi, ctx, "cq-mid-reset", { path: "src/third.ts", content: BAD_CONTENT });
+    expect(contentQualityMessages(pi)).toHaveLength(1);
+  });
+
+  it("a child session respects the per-repo marker on over default-off config", async () => {
+    expect((await setContentQualityToggle(fixture.repo, "on")).ok).toBe(true);
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession({});
+      await fireWrite(pi, ctx, "cq-child-marker-on");
+      expect(contentQualityMessages(pi)).toHaveLength(1);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("a child session respects the per-repo marker off over enabled:true config", async () => {
+    expect((await setContentQualityToggle(fixture.repo, "off")).ok).toBe(true);
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      await fireWrite(pi, ctx, "cq-child-marker-off");
+      expect(contentQualityMessages(pi)).toHaveLength(0);
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }

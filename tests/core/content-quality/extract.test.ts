@@ -17,7 +17,7 @@ function run(file: string, source: string) {
     items: scan(language, source),
     change: { added: source, wholeFile: true },
     origin: { toolCallId: "call-9", toolName: "write" },
-    profile: resolveProfile(defaultContentQualityConfig),
+    profile: resolveProfile({ ...defaultContentQualityConfig, enabled: true }),
   });
 }
 

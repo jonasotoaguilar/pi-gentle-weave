@@ -184,7 +184,7 @@ async function main() {
   ]);
 
   function corpusProfile() {
-    const profile = resolveProfile(defaultContentQualityConfig);
+    const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
     return {
       ...profile,
       exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),

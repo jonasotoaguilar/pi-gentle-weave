@@ -13,7 +13,10 @@ const ORIGIN = { toolCallId: "call-1", toolName: "write" };
 function classifySource(
   file: string,
   source: string,
-  profile: ContentQualityProfile = resolveProfile(defaultContentQualityConfig),
+  profile: ContentQualityProfile = resolveProfile({
+    ...defaultContentQualityConfig,
+    enabled: true,
+  }),
 ) {
   const language = profileForPath(file);
   const items = language === null ? { comments: [], strings: [] } : scan(language, source);

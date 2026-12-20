@@ -22,7 +22,7 @@ import {
 } from "../../../lib/content-quality/policy/profile.ts";
 import { commitAll, git, makeRepo } from "../git/helpers.ts";
 
-const profile = resolveProfile(defaultContentQualityConfig);
+const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
 let roots: string[] = [];
 
 beforeEach(() => {
