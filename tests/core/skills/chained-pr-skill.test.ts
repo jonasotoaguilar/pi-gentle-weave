@@ -136,10 +136,7 @@ describe("chained-pr skill package", () => {
   });
 
   it("ships the generic transversal checklist items from L9", () => {
-    const text = readFileSync(
-      path.join(SKILL_DIR, "assets", "PULL_REQUEST_TEMPLATE.md"),
-      "utf8",
-    );
+    const text = readFileSync(path.join(SKILL_DIR, "assets", "PULL_REQUEST_TEMPLATE.md"), "utf8");
     for (const item of [
       "- [ ] CI passes (tests, lint, typecheck)",
       "- [ ] Formatting checked",

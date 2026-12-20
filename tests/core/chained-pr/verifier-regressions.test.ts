@@ -112,8 +112,18 @@ describe("chained-pr verifier regressions", () => {
     makeSourceBranch(dir, {
       branch: "feat/lbl",
       commits: [
-        ["a.ts", "feat: a", undefined, "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test."],
-        ["b.ts", "fix: b", undefined, "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test."],
+        [
+          "a.ts",
+          "feat: a",
+          undefined,
+          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+        ],
+        [
+          "b.ts",
+          "fix: b",
+          undefined,
+          "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+        ],
       ],
     });
     const fake = new FakeGhRunner({
