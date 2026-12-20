@@ -257,8 +257,8 @@ describe("publishChain stacked-to-main", () => {
     const big = `${Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")}\n`;
     makeSourceBranch(dir, {
       commits: [
-        ["big.ts", "feat: huge layer", big],
-        ["small.ts", "fix: tiny layer", "x\n"],
+        ["big.ts", "feat: huge layer", big, BODY_CORE],
+        ["small.ts", "fix: tiny layer", "x\n", BODY_API],
       ],
     });
     const fake = new FakeGhRunner();
@@ -353,6 +353,72 @@ describe("publishChain feature-branch-chain", () => {
       expect(body).not.toContain("Closes #7");
       expect(body).toContain("## Chain Context");
     }
+  });
+});
+
+describe("publishChain commit description preflight", () => {
+  it("refuses a chain whose commit is missing a description section, naming the commit and creating nothing", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", BODY_CORE],
+        [
+          "src/api.ts",
+          "feat(api): add the api",
+          "export const b = 2;\n",
+          "What and why:\nAdd the api module.",
+        ],
+        ["docs/guide.md", "docs: document the guide", "# guide\n", BODY_GUIDE],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[1] as string);
+    expect(outcome.error).toContain('"feat(api): add the api"');
+    expect(outcome.error).toContain("How it was tested");
+    expect(outcome.error).toMatch(/amend/i);
+    // No mutation on failure: no layer/tracker branches, no stack, no PRs.
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(branchExists(dir, "feat/add-the-api")).toBe(false);
+    expect(branchExists(dir, "docs/document-the-guide")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(fake.calls.some((c) => c.tool === "git" && c.args[0] === "branch")).toBe(false);
+  });
+
+  it("lists every offending commit when several commits miss description sections", async () => {
+    const { dir } = makeRepo();
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["a.ts", "feat: first layer", "a\n"],
+        ["b.ts", "fix: second layer", "b\n", BODY_API],
+        ["c.ts", "docs: third layer", "c\n", "How it was tested:\nRan tests."],
+      ],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain(shas[0] as string);
+    expect(outcome.error).toContain('"feat: first layer"');
+    expect(outcome.error).toContain("What and why");
+    expect(outcome.error).toContain("How it was tested");
+    expect(outcome.error).toContain(shas[2] as string);
+    expect(outcome.error).toContain('"docs: third layer"');
+    expect(outcome.error).not.toContain(shas[1] as string);
+    expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });
 });
 

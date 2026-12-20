@@ -36,6 +36,113 @@ function textOf(result: PiToolExecutionResult): string {
     .join("");
 }
 
+describe("chained_pr commit description guard", () => {
+  type ToolCallHandler = (
+    event: unknown,
+    ctx: unknown,
+  ) =>
+    | { block?: boolean; reason?: string }
+    | undefined
+    | Promise<{ block?: boolean; reason?: string } | undefined>;
+
+  function hostWithGuard() {
+    const handlers: ToolCallHandler[] = [];
+    const registered: PiToolDefinition[] = [];
+    chainedPrExtension({
+      registerTool: (definition: PiToolDefinition) => registered.push(definition),
+      on: (event: string, handler: ToolCallHandler) => {
+        if (event === "tool_call") handlers.push(handler);
+      },
+    } as never);
+    return { handlers, registered };
+  }
+
+  const VALID = "git commit -m 'feat: x\n\nWhat and why:\nWhy.\n\nHow it was tested:\nTests.'";
+
+  it("registers an always-active tool_call guard that blocks an invalid commit command", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    expect(handlers).toHaveLength(1);
+    const handler = handlers[0] as ToolCallHandler;
+    const blocked = await handler(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "git commit -m 'feat: x'" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toMatch(/What and why/);
+    expect(blocked?.reason).toMatch(/How it was tested/);
+  });
+
+  it("allows a valid commit command and ignores non-bash and non-commit calls", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    expect(
+      await handler(
+        { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command: VALID } },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    expect(
+      await handler(
+        {
+          type: "tool_call",
+          toolName: "bash",
+          toolCallId: "1",
+          input: { command: "git status --short" },
+        },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    expect(
+      await handler(
+        {
+          type: "tool_call",
+          toolName: "read",
+          toolCallId: "1",
+          input: { command: "git commit -m x" },
+        },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+  });
+
+  it("stays silent and never throws for malformed events or hosts without on", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    expect(
+      await handler(
+        { type: "tool_call", toolName: "bash", toolCallId: "1", input: {} },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    expect(
+      await handler(
+        { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command: 42 } },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    expect(() => chainedPrExtension({ registerTool: () => {} })).not.toThrow();
+    expect(() => chainedPrExtension({} as never)).not.toThrow();
+  });
+
+  it("registers the guard even when the host provides on without registerTool", () => {
+    const handlers: ToolCallHandler[] = [];
+    chainedPrExtension({
+      on: (event: string, handler: ToolCallHandler) => {
+        if (event === "tool_call") handlers.push(handler);
+      },
+    } as never);
+    expect(handlers).toHaveLength(1);
+  });
+});
+
 describe("chained_pr tool extension", () => {
   it("registers chained_pr with the documented JSON Schema", () => {
     const registered: PiToolDefinition[] = [];
@@ -95,8 +202,18 @@ describe("chained_pr tool extension", () => {
     makeSourceBranch(repo.dir, {
       branch: "feat/tool-demo",
       commits: [
-        ["a.txt", "feat: add a"],
-        ["b.txt", "fix: fix b"],
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+        ],
       ],
     });
     const gh = new FakeGhRunner({
@@ -123,8 +240,18 @@ describe("chained_pr tool extension", () => {
     makeSourceBranch(repo.dir, {
       branch: "feat/disabled",
       commits: [
-        ["a.txt", "feat: add a"],
-        ["b.txt", "fix: fix b"],
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+        ],
       ],
     });
     const gh = new FakeGhRunner({ submitCode: 9 });

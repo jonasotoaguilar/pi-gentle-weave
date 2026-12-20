@@ -85,10 +85,15 @@ describe("chained-pr verifier regressions", () => {
 
   it("keeps every PR line for long chains in the compact summary", async () => {
     const { dir } = makeRepo();
-    const commits: [string, string][] = Array.from({ length: 13 }, (_, i) => [
-      `f${i}.ts`,
-      `feat: layer ${i}`,
-    ]);
+    const commits: [string, string, string | undefined, string][] = Array.from(
+      { length: 13 },
+      (_, i) => [
+        `f${i}.ts`,
+        `feat: layer ${i}`,
+        undefined,
+        "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test.",
+      ],
+    );
     makeSourceBranch(dir, { commits });
     const outcome = await publishChain({
       cwd: dir,
@@ -107,8 +112,8 @@ describe("chained-pr verifier regressions", () => {
     makeSourceBranch(dir, {
       branch: "feat/lbl",
       commits: [
-        ["a.ts", "feat: a"],
-        ["b.ts", "fix: b"],
+        ["a.ts", "feat: a", undefined, "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test."],
+        ["b.ts", "fix: b", undefined, "## What and why\n\nFixture layer.\n\n## How it was tested\n\nFixture test."],
       ],
     });
     const fake = new FakeGhRunner({

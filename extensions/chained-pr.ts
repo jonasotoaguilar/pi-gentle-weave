@@ -5,12 +5,19 @@
 // publishes the `gh stack` chain and writes per-layer PR bodies; `refresh` regenerates the
 // PR bodies of the active chain after a layer fix or rebase. Merge and correction mechanics
 // stay in the `chained-pr` skill with ordinary `gh stack` commands.
-import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../lib/api.ts";
+import type {
+  PiContext,
+  PiToolCallEvent,
+  PiToolCallResult,
+  PiToolDefinition,
+  PiToolExecutionResult,
+} from "../lib/api.ts";
 import {
   type ChainOutcome,
   type ChainRunner,
   type ChainStrategy,
   type CheckInput,
+  commitGuardBlockReason,
   formatChainOutcome,
   publishChain,
   refreshChain,
@@ -24,6 +31,46 @@ const STRATEGIES = ["stacked-to-main", "feature-branch-chain"] as const;
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface ChainedPrHost {
   registerTool?: (definition: PiToolDefinition) => void;
+  /** Optional event hook; only `"tool_call"` is used (the commit description guard). */
+  on?: (
+    event: "tool_call",
+    handler: (
+      event: PiToolCallEvent,
+      ctx: PiContext,
+    ) => Promise<PiToolCallResult | undefined> | PiToolCallResult | undefined,
+  ) => unknown;
+}
+
+/**
+ * Always-active commit description guard for bash tool calls: every
+ * `git commit` must carry both the `What and why` and `How it was tested`
+ * sections (see `lib/chained-pr/commit-guard.ts`). Applies to every
+ * session; never throws.
+ */
+export function chainedPrCommitGuard(
+  event: PiToolCallEvent,
+  ctx: PiContext,
+): PiToolCallResult | undefined {
+  try {
+    if (event?.toolName !== "bash") return undefined;
+    const input =
+      event.input !== null && typeof event.input === "object" && !Array.isArray(event.input)
+        ? (event.input as Record<string, unknown>)
+        : {};
+    const command = input.command;
+    if (typeof command !== "string" || command.trim().length === 0) return undefined;
+    const cwd =
+      typeof ctx?.cwd === "string" && ctx.cwd.length > 0
+        ? ctx.cwd
+        : typeof input.cwd === "string" && input.cwd.length > 0
+          ? input.cwd
+          : process.cwd();
+    const reason = commitGuardBlockReason(command, cwd);
+    if (reason === null) return undefined;
+    return { block: true, reason };
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ChainedPrToolDeps {
@@ -244,10 +291,21 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
 }
 
 export default function chainedPrExtension(host: ChainedPrHost | null | undefined): void {
+  // The tool and the guard register independently: a host offering only one
+  // of them still gets that one, and a host rejecting a registration never
+  // breaks the extension load (the other registration still stands).
   try {
-    if (typeof host?.registerTool !== "function") return;
-    host.registerTool(chainedPrToolDefinition());
+    if (typeof host?.registerTool === "function") {
+      host.registerTool(chainedPrToolDefinition());
+    }
   } catch {
     // A host that rejects a tool registration never breaks the extension load.
+  }
+  try {
+    if (typeof host?.on === "function") {
+      host.on("tool_call", chainedPrCommitGuard);
+    }
+  } catch {
+    // A host that rejects an event hook never breaks the extension load.
   }
 }

@@ -1,0 +1,265 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  commitGuardBlockReason,
+  commitGuardViolations,
+} from "../../../lib/chained-pr/commit-guard.ts";
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+const VALID_MESSAGE =
+  "feat(core): add the core\n\nWhat and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.";
+const MISSING_HOW = "feat(core): add the core\n\nWhat and why:\nAdd the core module.";
+const MISSING_WHAT = "feat(core): add the core\n\nHow it was tested:\nRan core tests.";
+const SUBJECT_ONLY = "feat(core): add the core";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "commit-guard-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function writeMessageFile(relativePath: string, content: string): string {
+  const full = join(dir, relativePath);
+  mkdirSync(join(full, ".."), { recursive: true });
+  writeFileSync(full, content, "utf8");
+  return relativePath;
+}
+
+describe("commitGuardViolations message validation", () => {
+  it("allows a commit whose -m message has both required sections", () => {
+    expect(commitGuardViolations(`git commit -m ${shellQuote(VALID_MESSAGE)}`, dir)).toEqual([]);
+  });
+
+  it("blocks a message missing How it was tested and names the missing section", () => {
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(MISSING_HOW)}`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "How it was tested" sections/);
+    expect(violations[0]).toMatch(/every commit description must include both/);
+  });
+
+  it("blocks a message missing What and why", () => {
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(MISSING_WHAT)}`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "What and why" sections/);
+    expect(violations[0]).not.toMatch(/missing[^;]*"How it was tested" and/);
+  });
+
+  it("blocks a subject-only message naming both missing sections", () => {
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested" sections/);
+  });
+
+  it("blocks an empty -m message as missing both sections", () => {
+    const violations = commitGuardViolations(`git commit -m ''`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested"/);
+  });
+
+  it("joins repeated -m parts with blank lines like git does", () => {
+    const command = [
+      "git commit",
+      `-m ${shellQuote("feat(core): add the core")}`,
+      `-m ${shellQuote("What and why:\nAdd the core module.")}`,
+      `-m ${shellQuote("How it was tested:\nRan core tests.")}`,
+    ].join(" ");
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("joins repeated -m parts so a section split across parts still validates", () => {
+    const command = `git commit -m ${shellQuote("feat(core): x")} -m ${shellQuote("What and why:\nWhy.")} -m ${shellQuote("How it was tested:\nTests.")}`;
+    expect(commitGuardBlockReason(command, dir)).toBeNull();
+  });
+
+  it("returns a single block reason joining every violation", () => {
+    const reason = commitGuardBlockReason(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
+    expect(reason).toContain("What and why");
+    expect(reason).toContain("How it was tested");
+    expect(commitGuardBlockReason(`git commit -m ${shellQuote(VALID_MESSAGE)}`, dir)).toBeNull();
+  });
+});
+
+describe("commitGuardViolations -m/-F flag forms", () => {
+  it("supports -m<msg> attached", () => {
+    expect(commitGuardViolations(`git commit -m${shellQuote(VALID_MESSAGE)}`, dir)).toEqual([]);
+  });
+
+  it("supports -m=<msg>", () => {
+    expect(commitGuardViolations(`git commit -m=${shellQuote(VALID_MESSAGE)}`, dir)).toEqual([]);
+  });
+
+  it("supports --message <msg> and --message=<msg>", () => {
+    expect(commitGuardViolations(`git commit --message ${shellQuote(VALID_MESSAGE)}`, dir)).toEqual(
+      [],
+    );
+    expect(commitGuardViolations(`git commit --message=${shellQuote(VALID_MESSAGE)}`, dir)).toEqual(
+      [],
+    );
+  });
+
+  it("supports combined short flags -am <msg> and -am<msg>", () => {
+    expect(
+      commitGuardViolations(`git add -A && git commit -am ${shellQuote(VALID_MESSAGE)}`, dir),
+    ).toEqual([]);
+    expect(commitGuardViolations(`git commit -am${shellQuote(VALID_MESSAGE)}`, dir)).toEqual([]);
+  });
+
+  it("supports -F <path> with a valid message file", () => {
+    writeMessageFile("msg.txt", VALID_MESSAGE);
+    expect(commitGuardViolations("git commit -F msg.txt", dir)).toEqual([]);
+  });
+
+  it("supports --file=<path> and validates the file content", () => {
+    writeMessageFile("msg.txt", MISSING_HOW);
+    const violations = commitGuardViolations("git commit --file=msg.txt", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "How it was tested"/);
+  });
+
+  it("blocks an unreadable -F file naming the path as given", () => {
+    const violations = commitGuardViolations("git commit -F missing-message.txt", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing-message\.txt/);
+    expect(violations[0]).toMatch(/cannot read|could not read|unreadable/i);
+  });
+
+  it("blocks -F - (stdin) because the message cannot be verified", () => {
+    const violations = commitGuardViolations("git commit -F -", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/stdin|-F -/);
+  });
+
+  it("blocks -F with no value instead of crashing", () => {
+    const violations = commitGuardViolations("git commit -F", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/-F/);
+  });
+});
+
+describe("commitGuardViolations git global options and cwd", () => {
+  it("resolves a relative -F against the git -C directory", () => {
+    writeMessageFile("sub/msg.txt", VALID_MESSAGE);
+    expect(commitGuardViolations("git -C sub commit -F msg.txt", dir)).toEqual([]);
+  });
+
+  it("does not fall back to the session cwd for a relative -F under git -C", () => {
+    // A valid file in the session cwd must not mask an invalid one under -C.
+    writeMessageFile("msg.txt", VALID_MESSAGE);
+    writeMessageFile("sub/msg.txt", SUBJECT_ONLY);
+    const violations = commitGuardViolations("git -C sub commit -F msg.txt", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested"/);
+  });
+
+  it("honours git -c key=val before the commit subcommand", () => {
+    const command = `git -c user.name=Test -c commit.gpgsign=false commit -m ${shellQuote(VALID_MESSAGE)}`;
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("supports the attached -C<dir> form", () => {
+    writeMessageFile("sub/msg.txt", VALID_MESSAGE);
+    expect(commitGuardViolations("git -Csub commit -F msg.txt", dir)).toEqual([]);
+  });
+});
+
+describe("commitGuardViolations editor / amend handling", () => {
+  it("blocks a bare git commit (editor with no determinable message)", () => {
+    const violations = commitGuardViolations("git commit", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/-m/);
+    expect(violations[0]).toMatch(/What and why/);
+    expect(violations[0]).toMatch(/How it was tested/);
+  });
+
+  it("blocks --no-edit without --amend and without a message", () => {
+    const violations = commitGuardViolations("git commit --no-edit", dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/-m/);
+  });
+
+  it("blocks --amend without --no-edit (editor)", () => {
+    const violations = commitGuardViolations("git commit --amend", dir);
+    expect(violations).toHaveLength(1);
+  });
+
+  it("allows --amend --no-edit (message unchanged; chain validation still checks it)", () => {
+    expect(commitGuardViolations("git commit --amend --no-edit", dir)).toEqual([]);
+    expect(commitGuardViolations("git commit --no-edit --amend -q", dir)).toEqual([]);
+  });
+
+  it("validates a new message supplied together with --amend --no-edit", () => {
+    const violations = commitGuardViolations(
+      `git commit --amend --no-edit -m ${shellQuote(SUBJECT_ONLY)}`,
+      dir,
+    );
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/missing/);
+  });
+});
+
+describe("commitGuardViolations shell parsing", () => {
+  it("ignores non-commit git subcommands", () => {
+    expect(commitGuardViolations("git status --short", dir)).toEqual([]);
+    expect(commitGuardViolations("git log -1 --format=%s", dir)).toEqual([]);
+    expect(commitGuardViolations("git push origin main", dir)).toEqual([]);
+  });
+
+  it("ignores git commit text inside quotes and other commands' arguments", () => {
+    expect(commitGuardViolations(`echo ${shellQuote("git commit -m bad")}`, dir)).toEqual([]);
+    expect(commitGuardViolations(`echo "git commit -m bad"`, dir)).toEqual([]);
+    expect(commitGuardViolations(`printf '%s' ${shellQuote("git commit")}`, dir)).toEqual([]);
+  });
+
+  it("does not split on separators inside quoted strings", () => {
+    const command = `echo ${shellQuote("a; git commit -m bad && git commit")}`;
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("finds commits after &&, ||, ;, | and newlines", () => {
+    const bad = `git commit -m ${shellQuote(SUBJECT_ONLY)}`;
+    expect(commitGuardViolations(`git add -A && ${bad}`, dir)).toHaveLength(1);
+    expect(commitGuardViolations(`false || ${bad}`, dir)).toHaveLength(1);
+    expect(commitGuardViolations(`echo start; ${bad}`, dir)).toHaveLength(1);
+    expect(commitGuardViolations(`${bad} | cat`, dir)).toHaveLength(1);
+    expect(commitGuardViolations(`echo start\n${bad}`, dir)).toHaveLength(1);
+  });
+
+  it("mentions every commit invocation when several commits share one command", () => {
+    const good = `git commit -m ${shellQuote(VALID_MESSAGE)}`;
+    const bad = `git commit -m ${shellQuote(SUBJECT_ONLY)}`;
+    const oneBad = commitGuardViolations(`${good} && ${bad} && ${good}`, dir);
+    expect(oneBad).toHaveLength(1);
+    expect(oneBad[0]).toMatch(/#2|invocation 2|second/i);
+
+    const twoBad = commitGuardViolations(`${bad}; ${bad}`, dir);
+    expect(twoBad).toHaveLength(2);
+    expect(twoBad[0]).toMatch(/#1|invocation 1|first/i);
+    expect(twoBad[1]).toMatch(/#2|invocation 2|second/i);
+  });
+
+  it("guards commits inside nested bash -c and eval invocations", () => {
+    const bad = `git commit -m ${shellQuote(SUBJECT_ONLY)}`;
+    const nested = commitGuardViolations(`bash -c ${shellQuote(bad)}`, dir);
+    expect(nested).toHaveLength(1);
+    expect(nested[0]).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(commitGuardViolations(`bash -c ${shellQuote("echo hi")}`, dir)).toEqual([]);
+    expect(commitGuardViolations(`eval ${shellQuote(bad)}`, dir)).toHaveLength(1);
+  });
+
+  it("never throws on malformed input", () => {
+    expect(commitGuardViolations("", dir)).toEqual([]);
+    expect(commitGuardViolations("git commit -m 'unterminated", dir).length).toBeGreaterThan(0);
+    expect(commitGuardViolations(";;; && ||", dir)).toEqual([]);
+    expect(commitGuardViolations(undefined as never, dir)).toEqual([]);
+    expect(commitGuardBlockReason("git commit -m", dir)).toBeTruthy();
+  });
+});

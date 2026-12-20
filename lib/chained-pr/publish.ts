@@ -29,6 +29,7 @@ import {
   renderTrackerBody,
 } from "./body.ts";
 import { COMMIT_TYPES, type CommitType, InvalidCommitsError, parseCommits } from "./commits.ts";
+import { missingDescriptionSections } from "./description.ts";
 import { pickLabel } from "./labels.ts";
 import { type Layer, planLayers } from "./layers.ts";
 import { type ChainRunner, defaultChainRunner, type RunResult } from "./runner.ts";
@@ -527,6 +528,23 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
         : String(error);
     return fail(message, /single PR/.test(message) ? { recommendation: "single-pr" } : {});
   }
+  // Description preflight (S7): every commit in the chain must carry both
+  // sections in its body, checked after parsing into layers and before any
+  // branch creation or push, so a commit that slipped past the bash guard
+  // (or was made by a human) fails here with nothing mutated.
+  const undescribed = layers
+    .map((layer) => ({ layer, missing: missingDescriptionSections(layer.commit.body) }))
+    .filter((entry) => entry.missing.length > 0);
+  if (undescribed.length > 0) {
+    const lines = undescribed.map(
+      ({ layer, missing }) =>
+        `${layer.sha} "${layer.title}": missing ${missing.map((name) => `"${name}"`).join(" and ")} sections`,
+    );
+    return fail(
+      `every commit in the chain must have a complete description with both the "What and why" and "How it was tested" sections; amend the offending commit(s) to add the missing description section(s), then retry:\n${lines.join("\n")}`,
+    );
+  }
+
   const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
   const plannedNames = [...layers.map((l) => l.branch), ...(trackerBranch ? [trackerBranch] : [])];
   const existing: string[] = [];
