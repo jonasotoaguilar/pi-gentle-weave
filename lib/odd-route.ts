@@ -174,6 +174,9 @@ function locatePath(state: RuntimeState, cwd: string, rawPath: string): LocatedP
   for (const workspace of workspaces) {
     if (!isManagedRoot(workspace)) continue;
     const root = canonicalizeAbsolute(workspace.path);
+    // The delegation/integration parent record (`primary:<repoId>`) points at the primary
+    // checkout itself; a write there is the primary guard's business, never a managed target.
+    if (root === primary) continue;
     const rel = relativeInside(root, absolute);
     if (rel !== null && rel !== "" && root.length > containingRoot.length) {
       containing = workspace;
@@ -618,7 +621,13 @@ async function routeBashFromMissing(
   ) ?? []) as WorkspaceRecord[];
   const managed = workspaces
     .filter(isManagedRoot)
-    .map((workspace) => ({ workspace, root: canonicalizeAbsolute(workspace.path) }));
+    .map((workspace) => ({ workspace, root: canonicalizeAbsolute(workspace.path) }))
+    // The primary checkout's own delegation-parent record is never an addressed workspace.
+    .filter(
+      (entry) =>
+        state.repository === null ||
+        entry.root !== canonicalizeAbsolute(state.repository.primaryPath),
+    );
   // Every addressed workspace must be restored, not just the longest-rooted one: a command
   // writing into several workspaces would otherwise run with the others still absent.
   // Each target belongs to its longest matching root, as in `locatePath`.
