@@ -81,6 +81,7 @@ describe("registry migrations", () => {
       raw.exec("ALTER TABLE workspaces DROP COLUMN closed");
     }
     raw.exec("DROP TABLE IF EXISTS session_odds");
+    raw.exec("DROP TABLE IF EXISTS primary_claims");
     raw.exec("PRAGMA user_version = 1");
     raw.close();
 
@@ -122,6 +123,7 @@ describe("registry migrations", () => {
 
     const raw = new DatabaseSync(dbPath);
     raw.exec("DROP TABLE IF EXISTS session_odds");
+    raw.exec("DROP TABLE IF EXISTS primary_claims");
     raw.exec("PRAGMA user_version = 4");
     raw.close();
 
@@ -140,6 +142,61 @@ describe("registry migrations", () => {
     const reopened = openRegistry(dbPath);
     expect(reopened.sessionOdds.listForSession("s-v4")).toHaveLength(1);
     reopened.close();
+  });
+
+  it("migrates a version-5 database by adding primary_claims and keeping its rows", () => {
+    const dbPath = join(dir, "registry.db");
+    const first = openRegistry(dbPath);
+    const repository = first.repositories.upsert({
+      commonDir: join(dir, "repo.git"),
+      primaryPath: join(dir, "repo"),
+    });
+    first.workspaces.createIntent({
+      id: "ws-v5",
+      repositoryId: repository.id,
+      kind: "root",
+      provenance: "automatic",
+      displayName: "v5",
+      path: join(dir, "v5"),
+    });
+    first.close();
+
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("DROP TABLE IF EXISTS primary_claims");
+    raw.exec("PRAGMA user_version = 5");
+    raw.close();
+
+    const migrated = openRegistry(dbPath);
+    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(SCHEMA_VERSION).toBe(6);
+    expect(migrated.workspaces.get("ws-v5")?.displayName).toBe("v5");
+    expect(migrated.repositories.list()).toHaveLength(1);
+    migrated.close();
+
+    const check = new DatabaseSync(dbPath);
+    const columns = check.prepare("PRAGMA table_info(primary_claims)").all() as Array<{
+      name: string;
+      pk: number;
+    }>;
+    expect(columns.map((column) => column.name)).toEqual([
+      "repository_id",
+      "session_id",
+      "owner_pid",
+      "owner_start_marker",
+      "branch",
+      "generation",
+      "acquired_at",
+      "updated_at",
+    ]);
+    expect(columns.find((column) => column.name === "repository_id")?.pk).toBeGreaterThan(0);
+    const fks = check.prepare("PRAGMA foreign_key_list(primary_claims)").all() as Array<{
+      table: string;
+      on_delete: string;
+    }>;
+    expect(fks).toHaveLength(1);
+    expect(fks[0]?.table).toBe("repositories");
+    expect(fks[0]?.on_delete).toBe("CASCADE");
+    check.close();
   });
 
   it("creates the parent directory of a nested database path", () => {

@@ -14,6 +14,16 @@ export {
   StaleFenceError,
   takeLease,
 } from "./lease.ts";
+export type {
+  PrimaryClaimOptions,
+  PrimaryClaimOwner,
+  PrimaryClaimRecord,
+} from "./primary-claim.ts";
+export {
+  acquirePrimaryClaim,
+  getPrimaryClaim,
+  releasePrimaryClaim,
+} from "./primary-claim.ts";
 export type { LockHandle, LockInfo, LockOptions } from "./lock.ts";
 export {
   acquireParentLock,
