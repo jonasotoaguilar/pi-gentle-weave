@@ -111,6 +111,40 @@ describe("primary-checkout claim across two sessions (T2)", () => {
     }
   });
 
+  it("S1: tree-ish `git checkout <ref> <path>` without `--` on fresh main is a principal-refused restore and creates no claim", async () => {
+    const a = await startSession("session-a");
+
+    for (const command of [
+      "git checkout main README.md",
+      "git checkout HEAD README.md",
+      "git checkout HEAD~1 README.md",
+    ]) {
+      const restore = await toolCall(a, "bash", { command });
+      expect(restore?.block, command).toBe(true);
+      expect(restore?.reason, command).toBe(
+        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.",
+      );
+      expect(claimOf(a), command).toBeNull();
+    }
+  });
+
+  it("S1: after A claims on main, B's restore gets the exact worktree-only refusal", async () => {
+    const a = await startSession("session-a");
+    const b = await startSession("session-b");
+
+    const first = await toolCall(a, "write", { path: "src/a.ts", content: "x" });
+    expect(first?.block).toBe(true);
+    expect(claimOf(a)?.sessionId).toBe("session-a");
+
+    const restore = await toolCall(b, "bash", { command: "git checkout HEAD -- README.md" });
+    expect(restore?.block).toBe(true);
+    expect(restore?.reason).toBe(
+      "Blocked: another Pi session owns the primary checkout. Write an ODD at odd/tasks/<feature>.md for a worktree.",
+    );
+    expect(restore?.reason).not.toContain("switch branches");
+    expect(claimOf(a)?.sessionId).toBe("session-a");
+  });
+
   it("S1: after A claims on main, its `git checkout <ref> -- <path>` restores stay principal-refused", async () => {
     const a = await startSession("session-a");
 
@@ -119,10 +153,18 @@ describe("primary-checkout claim across two sessions (T2)", () => {
     expect(claimOf(a)?.sessionId).toBe("session-a");
     expect(claimOf(a)?.branch).toBe("main");
 
-    for (const command of ["git checkout main -- README.md", "git checkout HEAD -- README.md"]) {
+    for (const command of [
+      "git checkout main -- README.md",
+      "git checkout HEAD -- README.md",
+      "git checkout main README.md",
+      "git checkout HEAD README.md",
+      "git checkout HEAD~1 README.md",
+    ]) {
       const restore = await toolCall(a, "bash", { command });
       expect(restore?.block, command).toBe(true);
-      expect(restore?.reason, command).toContain("the primary checkout has 'main' checked out");
+      expect(restore?.reason, command).toBe(
+        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.",
+      );
       expect(claimOf(a)?.sessionId, command).toBe("session-a");
     }
   });

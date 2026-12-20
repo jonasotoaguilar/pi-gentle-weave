@@ -77,7 +77,12 @@ import {
   releasePrimaryCheckout,
 } from "../lib/primary-checkout.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
-import { acquirePrimaryClaim, getPrimaryClaim, processStartMarker } from "../lib/registry/index.ts";
+import {
+  acquirePrimaryClaim,
+  getPrimaryClaim,
+  isOwnerAlive,
+  processStartMarker,
+} from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
@@ -1121,6 +1126,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // re-entering as the owner records the branch currently checked out, so the write after a
     // branch switch updates the claimed branch.
     let primaryClaimResolver: (() => PrimaryClaimGuard | null) | undefined;
+    let primaryClaimPeek: (() => PrimaryClaimGuard | null) | undefined;
     if (
       state.binding.kind === "primary" &&
       state.registry !== null &&
@@ -1141,6 +1147,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           { dbPath: registry.dbPath },
         );
         return { holderSessionId: claim.sessionId, ownedByCurrentSession: acquired };
+      };
+      primaryClaimPeek = () => {
+        const claim = getPrimaryClaim(repositoryId, { dbPath: registry.dbPath });
+        if (claim === null) return null;
+        const ownedByCurrentSession = claim.sessionId === owner.sessionId;
+        if (
+          !ownedByCurrentSession &&
+          !isOwnerAlive({ pid: claim.ownerPid, startMarker: claim.ownerStartMarker })
+        ) {
+          return null;
+        }
+        return { holderSessionId: claim.sessionId, ownedByCurrentSession };
       };
     }
     // A detected branch switch in the primary checkout claims before the write guard runs: a
@@ -1201,6 +1219,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       protectedPaths,
       ignoredTargets,
       ...(primaryClaimResolver === undefined ? {} : { resolvePrimaryClaim: primaryClaimResolver }),
+      ...(primaryClaimPeek === undefined ? {} : { peekPrimaryClaim: primaryClaimPeek }),
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({

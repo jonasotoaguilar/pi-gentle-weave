@@ -915,6 +915,67 @@ describe("primary-checkout claim in the write guard (T2)", () => {
     ).toBeNull();
     expect(resolvePrimaryClaim).not.toHaveBeenCalled();
   });
+
+  it("peeks (without claiming) for a restore on the principal branch owned by another session", () => {
+    const peekPrimaryClaim = vi.fn(otherHolder);
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    const result = evaluateWriteGuard({
+      ...primaryBash,
+      primaryBranch: "main",
+      principalBranch: "main",
+      toolInput: { command: "git checkout HEAD -- README.md" },
+      resolvePrimaryClaim,
+      peekPrimaryClaim,
+    });
+    expect(result).toEqual({ block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON });
+    expect(result?.reason).not.toContain("switch branches");
+    expect(peekPrimaryClaim).toHaveBeenCalledTimes(1);
+    expect(resolvePrimaryClaim).not.toHaveBeenCalled();
+  });
+
+  it("keeps the principal refusal for a restore on the principal branch when the peek shows no other live owner", () => {
+    for (const peekPrimaryClaim of [ownerHolder, noHolder, () => null]) {
+      const resolvePrimaryClaim = vi.fn(otherHolder);
+      const result = evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "git checkout HEAD -- README.md" },
+        resolvePrimaryClaim,
+        peekPrimaryClaim,
+      });
+      expect(result).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+      expect(resolvePrimaryClaim).not.toHaveBeenCalled();
+    }
+    // Without a peek the pre-existing principal refusal stands and nothing is claimed.
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "git checkout HEAD -- README.md" },
+        resolvePrimaryClaim,
+      }),
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+    expect(resolvePrimaryClaim).not.toHaveBeenCalled();
+  });
+
+  it("restores off the principal branch follow normal claiming instead of peeking", () => {
+    const peekPrimaryClaim = vi.fn(otherHolder);
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    const result = evaluateWriteGuard({
+      ...primaryBash,
+      primaryBranch: "fix/typo",
+      principalBranch: "main",
+      toolInput: { command: "git checkout HEAD -- README.md" },
+      resolvePrimaryClaim,
+      peekPrimaryClaim,
+    });
+    expect(result).toEqual({ block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON });
+    expect(peekPrimaryClaim).not.toHaveBeenCalled();
+    expect(resolvePrimaryClaim).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("bash branch-switch detection", () => {

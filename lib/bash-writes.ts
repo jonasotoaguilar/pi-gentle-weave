@@ -1374,13 +1374,14 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       }
       if (sub === "checkout") {
         let creates = false;
-        let branchOperand = false;
+        const operands: string[] = [];
+        let dashDash = false;
         for (let j = 0; j < rest.length; j += 1) {
           const arg = rest[j] as string;
           if (arg === "--") {
             // `git checkout <ref> -- <path>...` restores paths from `<ref>`; HEAD does not move,
             // so any earlier operand is a tree-ish, never a branch switch.
-            branchOperand = false;
+            dashDash = true;
             break;
           }
           if (arg.startsWith("-") && arg !== "-") {
@@ -1396,24 +1397,28 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
             }
             continue;
           }
-          if (arg === "-") {
-            branchOperand = true;
-            continue;
-          }
-          // Path restores (`git checkout -- f`, `git checkout .`, an existing path) never switch.
-          if (
-            arg === "." ||
-            arg === ".." ||
-            arg.startsWith("./") ||
-            arg.startsWith("../") ||
-            /[*?[]/.test(arg) ||
-            (gitBase !== null && existsSync(resolve(gitBase, arg)))
-          ) {
-            continue;
-          }
-          branchOperand = true;
+          operands.push(arg);
         }
-        return creates || branchOperand;
+        if (creates) return true;
+        if (dashDash) return false;
+        if (operands.includes("-")) return true;
+        // `git checkout <tree-ish> <path>...` restores paths without `--`: two or more operands
+        // never move the branch (the first is the tree-ish, the rest are pathspecs).
+        if (operands.length >= 2) return false;
+        if (operands.length === 0) return false;
+        const arg = operands[0] as string;
+        // Path restores (`git checkout .`, an existing path) never switch.
+        if (
+          arg === "." ||
+          arg === ".." ||
+          arg.startsWith("./") ||
+          arg.startsWith("../") ||
+          /[*?[]/.test(arg) ||
+          (gitBase !== null && existsSync(resolve(gitBase, arg)))
+        ) {
+          return false;
+        }
+        return true;
       }
       return false;
     };
@@ -1442,7 +1447,7 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
     if (sub === "checkout") {
       if (rest.includes("-b") || rest.includes("-B") || rest.includes("--orphan")) return;
       const operandsList = rest.filter((arg) => !arg.startsWith("-"));
-      if (rest.includes("--")) {
+      if (rest.includes("--") || operandsList.length >= 2) {
         record();
         ctx.checkoutRestoreTargets?.add(canonicalizeAbsolute(gitBase as string));
         return;

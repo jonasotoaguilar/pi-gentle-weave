@@ -148,6 +148,12 @@ export interface WriteGuardInput {
    * once, only after target scope and the ignored-target exemption are resolved.
    */
   resolvePrimaryClaim?: () => PrimaryClaimGuard | null;
+  /**
+   * Read the existing primary-checkout claim without acquiring it. Used for blocked restore-only
+   * commands on the principal branch so a refused restore neither creates nor steals a claim,
+   * while a live other owner still yields the worktree-only refusal.
+   */
+  peekPrimaryClaim?: () => PrimaryClaimGuard | null;
 }
 
 /** Resolve an absolute path through the realpath of its existing parent (a new file has none). */
@@ -420,6 +426,10 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
       ),
     );
     if (restoreSet.size > 0 && canonicalTargets.every((target) => restoreSet.has(target))) {
+      const peek = input.peekPrimaryClaim?.() ?? null;
+      if (peek !== null && peek.holderSessionId !== null && !peek.ownedByCurrentSession) {
+        return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+      }
       const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
       if (refusal !== null) return { block: true, reason: refusal };
     }
