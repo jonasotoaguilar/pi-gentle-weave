@@ -14,11 +14,11 @@ import type {
   PiToolExecutionResult,
 } from "../lib/api.ts";
 import {
+  bashGuardBlockReason,
   type ChainOutcome,
   type ChainRunner,
   type ChainStrategy,
   type CheckInput,
-  commitGuardBlockReason,
   formatChainOutcome,
   isGhStackAvailable,
   publishChain,
@@ -37,7 +37,7 @@ export const GH_STACK_MISSING_WARNING =
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface ChainedPrHost {
   registerTool?: (definition: PiToolDefinition) => void;
-  /** Optional event hooks: the commit description guard and the missing-gh-stack notice. */
+  /** Optional event hooks: the bash commit/title guards and the missing-gh-stack notice. */
   on?: ChainedPrHostOn;
 }
 
@@ -57,10 +57,11 @@ export interface ChainedPrHostOn {
 }
 
 /**
- * Always-active commit description guard for bash tool calls: every
- * `git commit` must carry both the `What and why` and `How it was tested`
- * sections (see `lib/chained-pr/commit-guard.ts`). Applies to every
- * session; never throws.
+ * Always-active bash guards for tool calls: every `git commit` must
+ * conform (conventional subject, both body sections, `Risk:` trailer)
+ * and every `gh pr create` must carry a conventional `--title`/`-t`
+ * (see `lib/chained-pr/commit-guard.ts`). Applies to every session;
+ * never throws, and never affects `chained_pr` tool publishing.
  */
 export function chainedPrCommitGuard(
   event: PiToolCallEvent,
@@ -80,7 +81,7 @@ export function chainedPrCommitGuard(
         : typeof input.cwd === "string" && input.cwd.length > 0
           ? input.cwd
           : process.cwd();
-    const reason = commitGuardBlockReason(command, cwd);
+    const reason = bashGuardBlockReason(command, cwd);
     if (reason === null) return undefined;
     return { block: true, reason };
   } catch {

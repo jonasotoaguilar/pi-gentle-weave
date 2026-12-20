@@ -145,6 +145,147 @@ describe("chained_pr commit description guard", () => {
     expect(() => chainedPrExtension({} as never)).not.toThrow();
   });
 
+  it("allows gh pr create with a conventional title via --title/-t (S3)", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    for (const command of [
+      "gh pr create --base main --title 'feat(core): add core'",
+      'gh pr create --title="fix: correct bug"',
+      "gh pr create -t 'docs(readme): update readme'",
+      "gh pr create -t'feat!: breaking change'",
+      "echo start && gh pr create --base main --title 'feat: add thing'",
+      "echo 'gh pr create --title bad'",
+    ]) {
+      expect(
+        await handler(
+          { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command } },
+          { cwd: repo.dir },
+        ),
+        command,
+      ).toBeUndefined();
+    }
+  });
+
+  it("blocks gh pr create with missing, --fill, or non-conventional title, orienting the format (S3)", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    for (const command of [
+      "gh pr create --base main",
+      "gh pr create --fill",
+      "gh pr create --fill-first",
+      "gh pr create --title 'add some thing'",
+      "gh pr create --title 'Feat(Core): wrong case'",
+      "gh pr create --title 'feat(core) missing colon'",
+      "gh pr create --title",
+    ]) {
+      const blocked = await handler(
+        { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command } },
+        { cwd: repo.dir },
+      );
+      expect(blocked?.block, command).toBe(true);
+      expect(blocked?.reason ?? "", command).toMatch(
+        /type\(scope\): description or type: description/,
+      );
+      expect(blocked?.reason ?? "", command).toContain("build");
+      expect(blocked?.reason ?? "", command).toContain("a-z0-9._-");
+      expect(blocked?.reason ?? "", command).toContain("feat(core): add export");
+    }
+    const missing = await handler(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "gh pr create --fill" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(missing?.reason).toMatch(/--fill/);
+  });
+
+  it("blocks every bad gh pr create in compound and nested commands, alongside commit violations", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    const compound = await handler(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "gh pr create --title 'bad title' ; gh pr create --fill" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(compound?.block).toBe(true);
+    expect(compound?.reason).toMatch(/invocation 1/);
+    expect(compound?.reason).toMatch(/invocation 2/);
+    const nested = await handler(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "bash -c 'gh pr create --title bad'" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(nested?.block).toBe(true);
+    const both = await handler(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "git commit -m 'x' && gh pr create --title 'bad'" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(both?.block).toBe(true);
+    expect(both?.reason).toMatch(/commit guard/);
+    expect(both?.reason).toMatch(/gh pr create/);
+  });
+
+  it("does not affect chained_pr tool publishing (S3)", async () => {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch: "feat/guard-unaffected",
+      commits: [
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
+        ],
+      ],
+    });
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    // Non-bash tool calls (the chained_pr tool itself) are never title-guarded.
+    expect(
+      await handler(
+        {
+          type: "tool_call",
+          toolName: "chained_pr",
+          toolCallId: "1",
+          input: { branch: "feat/guard-unaffected" },
+        },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(
+      definition,
+      { branch: "feat/guard-unaffected", strategy: "stacked-to-main" },
+      repo.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(true);
+  });
+
   it("registers no chained_pr tool when gh stack is unavailable but keeps the bash guard (S11)", async () => {
     const repo = makeRepo();
     const handlers: ToolCallHandler[] = [];

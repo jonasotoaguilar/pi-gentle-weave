@@ -42,32 +42,36 @@ describe("commitGuardViolations message validation", () => {
     expect(commitGuardViolations(`git commit -m ${shellQuote(VALID_MESSAGE)}`, dir)).toEqual([]);
   });
 
-  it("blocks a message missing How it was tested and names the missing section", () => {
+  it("blocks a message missing How it was tested and names the missing body section", () => {
     const violations = commitGuardViolations(`git commit -m ${shellQuote(MISSING_HOW)}`, dir);
     expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatch(/missing the "How it was tested" sections/);
-    expect(violations[0]).toMatch(/every commit description must include both/);
+    expect(violations[0]).toMatch(/body is missing the "How it was tested" body section/);
+    expect(violations[0]).toMatch(/"What and why:" and "How it was tested:" body sections/);
+    expect(violations[0]).not.toMatch(/every commit description must include/);
+    expect(violations[0]).not.toMatch(/not a conventional subject/);
   });
 
-  it("blocks a message missing What and why", () => {
+  it("blocks a message missing What and why (sections-only case)", () => {
     const violations = commitGuardViolations(`git commit -m ${shellQuote(MISSING_WHAT)}`, dir);
     expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatch(/missing the "What and why" sections/);
+    expect(violations[0]).toMatch(/body is missing the "What and why" body section/);
     expect(violations[0]).not.toMatch(/missing[^;]*"How it was tested" and/);
   });
 
-  it("blocks a subject-only message naming both missing sections", () => {
+  it("blocks a subject-only message naming both missing body sections", () => {
     const violations = commitGuardViolations(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
     expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested" sections/);
+    expect(violations[0]).toMatch(
+      /body is missing the "What and why" and "How it was tested" body sections/,
+    );
   });
 
   it("blocks an empty -m message for its subject, missing sections and missing Risk trailer", () => {
     const violations = commitGuardViolations(`git commit -m ''`, dir);
     expect(violations).toHaveLength(3);
     const joined = violations.join("\n");
-    expect(joined).toMatch(/not a conventional commit/);
-    expect(joined).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(joined).toMatch(/not a conventional subject/);
+    expect(joined).toMatch(/body is missing the "What and why" and "How it was tested"/);
     expect(joined).toMatch(/missing a Risk trailer/);
   });
 
@@ -76,7 +80,7 @@ describe("commitGuardViolations message validation", () => {
     const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
     expect(violations).toHaveLength(2);
     const joined = violations.join("\n");
-    expect(joined).toMatch(/missing the "How it was tested" sections/);
+    expect(joined).toMatch(/body is missing the "How it was tested" body section/);
     expect(joined).toMatch(/missing a Risk trailer/);
   });
 
@@ -86,14 +90,44 @@ describe("commitGuardViolations message validation", () => {
     expect(commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir)).toEqual([]);
   });
 
-  it("blocks a non-conventional subject even when both sections are present", () => {
+  it("blocks a non-conventional subject (subject-only case) and orients the full subject format", () => {
     const message =
       "update things\n\nWhat and why:\nAdd the core.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium.";
     const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
     expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatch(/not a conventional commit/);
-    expect(violations[0]).toMatch(/expected type\[\(scope\)\]\[!\]: description/);
-    expect(violations[0]).not.toMatch(/missing the/);
+    expect(violations[0]).toMatch(/not a conventional subject/);
+    expect(violations[0]).toMatch(/type\(scope\): description or type: description/);
+    expect(violations[0]).toMatch(/build, chore, ci, docs, feat, fix, perf, refactor, revert/);
+    expect(violations[0]).toMatch(/a-z0-9\._-/);
+    expect(violations[0]).toMatch(/! optional/);
+    expect(violations[0]).toMatch(/subject description required after/);
+    expect(violations[0]).toContain("feat(core): add export");
+    expect(violations[0]).not.toMatch(/body is missing/);
+  });
+
+  it("aggregates subject, body sections and Risk violations in one block reason with the final format", () => {
+    const message = "update things\n\nOnly prose.";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
+    expect(violations).toHaveLength(3);
+    const reason = commitGuardBlockReason(`git commit -m ${shellQuote(message)}`, dir);
+    expect(reason).not.toBeNull();
+    const text = reason ?? "";
+    expect(text.startsWith("Blocked by the commit guard:")).toBe(true);
+    expect(text).toMatch(/not a conventional subject/);
+    expect(text).toMatch(
+      /body is missing the "What and why" and "How it was tested" body sections/,
+    );
+    expect(text).toMatch(/missing a Risk trailer/);
+    // Format reference after the bullets, distinguishing subject description from body sections.
+    const lines = text.split("\n");
+    expect(lines[0]).toContain("Blocked by the commit guard");
+    expect(lines.at(-1)).toMatch(/Final commit format:/);
+    expect(lines.at(-1)).toMatch(/type\(scope\): description or type: description/);
+    expect(lines.at(-1)).toMatch(/subject description required after/);
+    expect(lines.at(-1)).toMatch(/body sections "What and why:" and "How it was tested:"/);
+    expect(lines.at(-1)).toMatch(/trailing "Risk:" line/);
+    expect(lines.at(-1)).toContain('"Risk: none"');
+    expect(text.indexOf("body is missing")).toBeLessThan(text.indexOf("Final commit format:"));
   });
 
   it("joins repeated -m parts with blank lines like git does", () => {
@@ -114,8 +148,10 @@ describe("commitGuardViolations message validation", () => {
 
   it("returns a single block reason joining every violation", () => {
     const reason = commitGuardBlockReason(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
+    expect(reason).toContain("Blocked by the commit guard:");
     expect(reason).toContain("What and why");
     expect(reason).toContain("How it was tested");
+    expect(reason).toContain("Final commit format:");
     expect(commitGuardBlockReason(`git commit -m ${shellQuote(VALID_MESSAGE)}`, dir)).toBeNull();
   });
 });

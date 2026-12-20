@@ -50,6 +50,13 @@ describe("chained-pr skill package", () => {
     expect(SUPERSEDED_CHAINED_PR_SKILL_NAME).toBe("gentle-ai-chained-pr");
   });
 
+  it("triggers for single PRs too, so branch-pr can be removed", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+    expect(frontMatter).toMatch(/Trigger: single PR, create\/open a PR/);
+    expect(text).toContain("Load for creating or opening a single PR");
+  });
+
   it("follows the skill style-guide section order", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
     let last = -1;
@@ -183,7 +190,7 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("use only that template");
     expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
-    expect(text).toContain("mark the checklist honestly from what ran");
+    expect(text).toContain("mark only checklist items that actually passed");
     expect(text).toContain("gh pr create --base <default>");
     expect(text).toContain("no `chained_pr`");
   });
@@ -202,12 +209,23 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("Type` auto-marked");
   });
 
-  it("documents commit-description sections, the bash guard and chained_pr refusal", () => {
+  it("does not teach commit format, but states the single-PR conventional title path", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    expect(text).toContain("come from each commit description");
-    expect(text).toContain("bash commit guard blocks otherwise");
-    expect(text).toContain("refuses the chain listing offenders");
-    expect(text).toContain("`Risk:` trailer");
-    expect(text).toContain("amend the commit message");
+    // Skill is read at delivery time: no commit-format teaching (S2).
+    expect(text).not.toMatch(/Risk trailer/);
+    expect(text).not.toMatch(/`Risk:`/);
+    expect(text).not.toMatch(/bash commit guard/);
+    expect(text).not.toMatch(/Commits need a conventional/);
+    expect(text).not.toMatch(/amend the commit message/);
+    expect(text).not.toMatch(/refuses the chain listing offenders/);
+    expect(text).not.toMatch(/conventional commit/);
+    // Single PR needs a conventional title, template and plain gh pr create (S1).
+    expect(text).toMatch(/single PR title[\s\S]*conventional/i);
+    expect(text).toContain("type(scope): description");
+    expect(text).toContain("type: description");
+    expect(text).toContain("build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test");
+    expect(text).toContain("a-z0-9._-");
+    expect(text).toContain("gh pr create --base <default> --title");
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
   });
 });
