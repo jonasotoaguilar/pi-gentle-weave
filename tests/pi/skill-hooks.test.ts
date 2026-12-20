@@ -1180,6 +1180,55 @@ describe("skill read whole-file stripping (S2, S4)", () => {
     expect(input).toEqual({ path: referencePath });
   });
 
+  it("keeps limits and allows bash for a JSON asset with a spaced filename (S2)", async () => {
+    const skill = makeSkill("json-asset-skill");
+    const path = join(skill.baseDir, "assets", "read me.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{}\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+
+    const alias = `@${path.replace("read me", "read\u00a0me")}`;
+    const input = { path: alias, offset: 2, limit: 1 };
+    expect(
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "read", toolCallId: "read-json-asset", input },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(input).toEqual({ path: alias, offset: 2, limit: 1 });
+    expect(
+      await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "bash",
+          toolCallId: "bash-json-asset",
+          input: { command: `cat "${path}"` },
+        },
+        ctx,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("read with offset and limit on a non-markdown file inside a skill folder preserves them (S2)", async () => {
+    const skill = makeSkill("asset-skill");
+    const scriptPath = join(skill.baseDir, "scripts", "docs-check.mjs");
+    mkdirSync(dirname(scriptPath), { recursive: true });
+    writeFileSync(scriptPath, "// docs-check\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const input = { path: scriptPath, offset: 2, limit: 8 };
+    const result = await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "read", toolCallId: "whole-asset", input },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    expect(input).toEqual({ path: scriptPath, offset: 2, limit: 8 });
+  });
+
   it("read with offset and limit outside every skill preserves them and returns undefined (S2, S4)", async () => {
     const skill = makeSkill("outside-skill");
     const notesPath = join(fixture.repo, "notes.md");
@@ -1229,6 +1278,18 @@ describe("skill bash read guard (S1, S3)", () => {
         reason: guardReason(expectedPath),
       });
     }
+  });
+
+  it("lets a bash command run a non-markdown file inside the skill folder through (S2)", async () => {
+    const skill = makeSkill("script-skill");
+    const scriptPath = join(skill.baseDir, "scripts", "docs-check.mjs");
+    mkdirSync(dirname(scriptPath), { recursive: true });
+    writeFileSync(scriptPath, "// docs-check\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    expect(
+      await fireBash(pi, ctx, `node ${scriptPath} --docs docs`, "guard-script"),
+    ).toBeUndefined();
   });
 
   it("lets a bash command touching no skill file through (S1)", async () => {

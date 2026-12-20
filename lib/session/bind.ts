@@ -7,6 +7,8 @@
  * never migrated, duplicated or silently routed.
  */
 
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { WorkspaceNotFoundError } from "../lifecycle/index.ts";
 import { canonicalOddPath, classifyOddEvent, type OddEvent } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
@@ -113,10 +115,24 @@ function bindPrimary(
   };
 }
 
+/** Canonical form of a checkout path: realpath when it exists, resolved absolute path otherwise. */
+function canonicalPath(path: string): string {
+  const absolute = resolve(path);
+  try {
+    return realpathSync(absolute);
+  } catch {
+    return absolute;
+  }
+}
+
 /**
  * The root workspace that owns an ODD (primary path, alias, active or associated ODD), or null.
  * Ownership is never inferred from a path alone, and a delegation child never owns an ODD. The
  * owner may be archived or missing: that is a reason to offer a restore, not to create a duplicate.
+ * A record whose path is the repository's primary checkout (the `primary:<repositoryId>`
+ * delegation parent, even one carrying historical ODD ownership) is never an owner: a write
+ * there belongs to the primary checkout, so the primary write guard must see it, not a redirect
+ * into the primary record.
  */
 export function findOddOwner(
   registry: Registry,
@@ -124,8 +140,11 @@ export function findOddOwner(
   oddPath: string,
   excludeWorkspaceId?: WorkspaceId,
 ): WorkspaceRecord | null {
+  const repository = registry.repositories.get(repositoryId);
+  const primaryPath = repository === null ? null : canonicalPath(repository.primaryPath);
   for (const candidate of registry.workspaces.list({ repositoryId, kind: "root" })) {
     if (candidate.id === excludeWorkspaceId) continue;
+    if (primaryPath !== null && canonicalPath(candidate.path) === primaryPath) continue;
     if (ownsOdd(candidate, oddPath)) return candidate;
   }
   return null;

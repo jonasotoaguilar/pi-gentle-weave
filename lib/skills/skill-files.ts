@@ -1,10 +1,11 @@
 /**
  * Which files belong to a skill.
  *
- * A folder skill owns its `SKILL.md` and every file under that folder (references, assets,
- * other documents); a standalone `.md` skill owns only its own file, because its folder also
- * hosts sibling skills. Paths are canonicalized through realpath first so a symlink, `..` or a
- * prefix-similar sibling folder cannot smuggle a read in or out. The panel uses this to keep
+ * A folder skill owns its `SKILL.md` and the markdown documents under that folder (references,
+ * other docs); scripts and other assets in the folder are not skill-read files, so running them
+ * through bash stays allowed. A standalone `.md` skill owns only its own file, because its folder
+ * also hosts sibling skills. Paths are canonicalized through realpath first so a symlink, `..` or
+ * a prefix-similar sibling folder cannot smuggle a read in or out. The panel uses this to keep
  * every skill read whole through the `read` tool: bash reads are refused and `read` calls on
  * these paths lose their `offset`/`limit`.
  */
@@ -125,6 +126,7 @@ function ownerOfCanonical(
   }
   for (const scope of scopes) {
     if (scope.dir === null) continue;
+    if (!canonical.toLowerCase().endsWith(".md")) continue;
     if (targetInside(scope.dir, canonical)) {
       return { name: scope.name, path: canonical, filePath: scope.filePath };
     }
