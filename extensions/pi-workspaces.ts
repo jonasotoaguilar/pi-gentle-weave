@@ -36,7 +36,6 @@ import type {
 } from "../lib/api.ts";
 import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
-import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
@@ -71,7 +70,6 @@ import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
-  CHAINED_PR_SKILL_NAME,
   hiddenSkillForPrompt,
   hiddenSkillNames,
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
@@ -385,29 +383,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("before_agent_start", async (event, ctx) => {
-    // S11: without gh stack our chained-pr skill must stay out of the agent view even when
-    // piWorkspaces is disabled (runtime state null) and in child sessions; the enabled path below
-    // applies the same clone along with registry and trigger updates.
-    try {
-      let ghStackAvailable = true;
-      try {
-        ghStackAvailable = isGhStackAvailable();
-      } catch {
-        ghStackAvailable = false;
-      }
-      if (!ghStackAvailable) {
-        const rawSkills = event.systemPromptOptions?.skills;
-        if (Array.isArray(rawSkills) && event.systemPromptOptions !== undefined) {
-          event.systemPromptOptions.skills = rawSkills.map((skill) =>
-            typeof skill?.name === "string" && skill.name === CHAINED_PR_SKILL_NAME
-              ? hiddenSkillForPrompt(skill)
-              : skill,
-          );
-        }
-      }
-    } catch {
-      // Hiding our gated skill never breaks the turn.
-    }
+    // S7: our chained-pr skill also covers single PRs, so it stays visible regardless of
+    // `gh stack` availability — even when piWorkspaces is disabled (nothing to hide here)
+    // and in child sessions (the name filter below hides only the superseded skill).
     if (state === null) return undefined;
     const current = state;
     // The first real user turn is what makes this a conversation: record the session row, its
@@ -491,17 +469,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // from the raw list captured here, before any mutation, so `lastLoadedSkills` still
       // replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
-      // (S11) Without `gh stack` our `chained-pr` skill never exposes: it is the hidden
-      // one instead, and `gentle-ai-chained-pr` is not hidden (its registry entry is
-      // restored to enabled below). With `gh stack` available the S12 hiding stands.
-      let ghStackAvailable = false;
-      try {
-        ghStackAvailable = isGhStackAvailable();
-      } catch {
-        ghStackAvailable = false;
-      }
+      // (S7) Our `chained-pr` skill stays visible regardless of `gh stack` availability;
+      // the superseded `gentle-ai-chained-pr` is hidden whenever ours is present.
       const hiddenNames = Array.isArray(rawSkills)
-        ? hiddenSkillNames(rawSkills, { ghStackAvailable })
+        ? hiddenSkillNames(rawSkills)
         : new Set<string>();
       if (isChildSession()) {
         if (
@@ -524,12 +495,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
           const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
           const documents = [updated.global, updated.project];
-          // (S12, S11) Keep the superseded skill's registry entries in sync with our own skill:
+          // (S12, S7) Keep the superseded skill's registry entries in sync with our own skill:
           // matched by name regardless of path, the entry is persisted `enabled: false` while
-          // our `chained-pr` skill is loaded and `gh stack` is available, and restored to
-          // `enabled: true` once it is gone — or whenever `gh stack` is unavailable, so the
-          // fallback skill stays enabled and its triggers fire again. Other entries are
-          // never touched.
+          // our `chained-pr` skill is loaded (regardless of `gh stack`), and restored to
+          // `enabled: true` once it is gone. Other entries are never touched.
           const wantedEnabled = !hiddenNames.has(SUPERSEDED_CHAINED_PR_SKILL_NAME);
           const registries: Array<{
             file: string;

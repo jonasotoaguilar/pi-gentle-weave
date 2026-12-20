@@ -244,6 +244,30 @@ describe("chained_pr commit description guard", () => {
     expect(both?.reason).toMatch(/gh pr create/);
   });
 
+  it("guards gh pr create inside shell keywords and eval, rejects whitespace-only descriptions, and allows --help (S8)", async () => {
+    const repo = makeRepo();
+    const { handlers } = hostWithGuard();
+    const handler = handlers[0] as ToolCallHandler;
+    const blockedCases: Array<[string, boolean]> = [
+      ["if true; then gh pr create --fill; fi", true],
+      ["eval gh pr create --fill", true],
+      ["gh pr create --title 'fix:  '", true],
+      ["gh pr create --help", false],
+    ];
+    for (const [command, blocked] of blockedCases) {
+      const result = await handler(
+        { type: "tool_call", toolName: "bash", toolCallId: "1", input: { command } },
+        { cwd: repo.dir },
+      );
+      if (blocked) {
+        expect(result?.block, command).toBe(true);
+        expect(result?.reason ?? "", command).toContain("Title format:");
+      } else {
+        expect(result, command).toBeUndefined();
+      }
+    }
+  });
+
   it("does not affect chained_pr tool publishing (S3)", async () => {
     const repo = makeRepo();
     makeSourceBranch(repo.dir, {

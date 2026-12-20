@@ -58,7 +58,8 @@ workspace lifecycle.
   `git commit` to carry a conventional subject, `What and why:` / `How it was tested:` body
   sections and a `Risk:` trailer, and every `gh pr create` to carry a conventional `--title`/`-t`;
   their errors list every violation together with the final format. While this skill is
-  loaded, the superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
+  loaded — regardless of `gh stack` availability, since it also covers single PRs — the
+  superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
   entry is marked `disableModelInvocation` (so Pi omits it from `<available_skills>` and Gentle
   Shell's effective-skills block drops its on-disk duplicate), its registry entry is set to
   `enabled: false` regardless of its path (and restored to `enabled: true` once our skill is

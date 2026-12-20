@@ -249,7 +249,7 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("hides chained-pr and restores gentle-ai-chained-pr when gh stack is unavailable (S11)", async () => {
+  it("keeps chained-pr visible and hides gentle-ai-chained-pr when gh stack is unavailable (S7)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "somewhere-else/entirely");
     const ours = makeSkill("chained-pr", {
       prompt: ["our chained phrase"],
@@ -269,9 +269,10 @@ describe("hidden superseded skill (S12)", () => {
       enabled: false,
     });
 
-    // Phase 2 (gh stack unavailable): ours is hidden instead, gentle is restored.
+    // Phase 2 (gh stack unavailable): ours stays visible (it also covers single PRs, S7)
+    // and gentle stays hidden, with its registry entry still disabled.
     setGhStackProbeForTests(() => false);
-    const event = makeBeforeStartEvent([gentle, ours, branchPr], "our chained phrase please");
+    const event = makeBeforeStartEvent([gentle, ours, branchPr], "hello");
     await pi.fire("before_agent_start", event, ctx);
 
     const contextSkills = event.systemPromptOptions.skills as Array<
@@ -282,26 +283,29 @@ describe("hidden superseded skill (S12)", () => {
       "chained-pr",
       "branch-pr",
     ]);
-    // Ours stays in the host list marked disableModelInvocation; gentle is untouched.
-    expect(contextSkills[1]).toMatchObject({ name: "chained-pr", disableModelInvocation: true });
-    expect(contextSkills[1]).not.toBe(ours);
+    // Ours is untouched; gentle stays in the host list marked disableModelInvocation.
+    expect(contextSkills[1]).toBe(ours);
     expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
-    expect(contextSkills[0]).toBe(gentle);
+    expect(contextSkills[0]).toMatchObject({
+      name: "gentle-ai-chained-pr",
+      disableModelInvocation: true,
+    });
+    expect(contextSkills[0]).not.toBe(gentle);
     expect(contextSkills[2]).toBe(branchPr);
-    // Gentle's registry entry is restored to enabled:true; ours triggers are pruned.
+    // Gentle's registry entry stays enabled:false; ours triggers fire, gentle's are muted.
     expect(readRegistry()[gentle.filePath]).toMatchObject({
       name: "gentle-ai-chained-pr",
-      enabled: true,
+      enabled: false,
     });
     expect(skillHookMessages(pi)).toHaveLength(0);
-    expect(await fireBash(pi, ctx, "ours-special-command --go", "s11-ours")).toBeUndefined();
-    expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "s11-gentle")).toEqual({
+    expect(await fireBash(pi, ctx, "ours-special-command --go", "s7-ours")).toEqual({
       block: true,
-      reason: `Read and follow the skill \`gentle-ai-chained-pr\`: \`${gentle.filePath}\``,
+      reason: `Read and follow the skill \`chained-pr\`: \`${ours.filePath}\``,
     });
+    expect(await fireBash(pi, ctx, "gh stack submit --auto --open", "s7-gentle")).toBeUndefined();
   });
 
-  it("hides chained-pr when gh stack is unavailable even with piWorkspaces disabled (S11)", async () => {
+  it("keeps chained-pr visible when gh stack is unavailable even with piWorkspaces disabled (S7)", async () => {
     setGhStackProbeForTests(() => false);
     for (const child of [undefined, "1"] as const) {
       if (child === "1") process.env.GENTLE_PI_AGENTS_CHILD = "1";
@@ -318,8 +322,8 @@ describe("hidden superseded skill (S12)", () => {
         const skills = event.systemPromptOptions.skills as Array<
           SkillFixture & { disableModelInvocation?: boolean }
         >;
-        expect(skills[0]).toMatchObject({ name: "chained-pr", disableModelInvocation: true });
-        expect(skills[0]).not.toBe(ours);
+        // S7: gh stack absence never hides our skill, even when piWorkspaces is disabled.
+        expect(skills[0]).toBe(ours);
         expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
       } finally {
         await runtime.close();
@@ -328,7 +332,7 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("hides chained-pr and keeps gentle-ai-chained-pr visible in a child session when gh stack is unavailable (S11)", async () => {
+  it("keeps chained-pr visible and hides gentle-ai-chained-pr in a child session when gh stack is unavailable (S7)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const ours = makeSkill("chained-pr", { prompt: ["our chained phrase"] });
     const branchPr = makeSkill("branch-pr");
@@ -347,13 +351,14 @@ describe("hidden superseded skill (S12)", () => {
         "chained-pr",
         "branch-pr",
       ]);
-      expect(contextSkills[1]).toMatchObject({
-        name: "chained-pr",
+      // S7: ours stays visible in the child too; only the superseded skill is hidden.
+      expect(contextSkills[1]).toBe(ours);
+      expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+      expect(contextSkills[0]).toMatchObject({
+        name: "gentle-ai-chained-pr",
         disableModelInvocation: true,
       });
-      expect(contextSkills[1]).not.toBe(ours);
-      expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
-      expect(contextSkills[0]).toBe(gentle);
+      expect(contextSkills[0]).not.toBe(gentle);
       expect(contextSkills[2]).toBe(branchPr);
       expect(existsSync(registryFile)).toBe(false);
       expect(skillHookMessages(pi)).toHaveLength(0);

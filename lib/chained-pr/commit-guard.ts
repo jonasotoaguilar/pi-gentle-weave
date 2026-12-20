@@ -251,6 +251,21 @@ const COMMAND_PREFIXES = new Set([
   "xargs",
 ]);
 
+/** Shell keywords that may precede a command inside a construct (S8). */
+const SHELL_KEYWORDS = new Set([
+  "if",
+  "then",
+  "elif",
+  "else",
+  "fi",
+  "do",
+  "done",
+  "while",
+  "until",
+  "{",
+  "}",
+]);
+
 /**
  * Index of the actual command word in a segment, skipping leading env
  * assignments, `command`/`exec`/`env`-style prefixes, `!`, and leading
@@ -260,7 +275,7 @@ function commandIndex(tokens: readonly string[]): number {
   let idx = 0;
   while (idx < tokens.length) {
     const tok = tokens[idx] as string;
-    if (ENV_ASSIGNMENT_RE.test(tok) || tok === "!") {
+    if (ENV_ASSIGNMENT_RE.test(tok) || tok === "!" || SHELL_KEYWORDS.has(tok)) {
       idx += 1;
       continue;
     }
@@ -582,6 +597,11 @@ function validateInvocation(
 
 const NESTED_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
+/** Single-quote one already-tokenized word so re-tokenizing keeps it whole. */
+function shellQuoteToken(token: string): string {
+  return `'${token.replace(/'/g, `'\\''`)}'`;
+}
+
 function isGhToken(token: string): boolean {
   return token === "gh" || token.endsWith("/gh");
 }
@@ -609,11 +629,17 @@ const PR_CREATE_VALUE_SHORTS = new Set(["a", "B", "b", "F", "H", "l", "m", "p", 
 interface PrCreateInvocation {
   titles: string[];
   hasFill: boolean;
+  hasHelp: boolean;
   missingTitleValue: boolean;
 }
 
 function parsePrCreateArgs(args: readonly string[]): PrCreateInvocation {
-  const invocation: PrCreateInvocation = { titles: [], hasFill: false, missingTitleValue: false };
+  const invocation: PrCreateInvocation = {
+    titles: [],
+    hasFill: false,
+    hasHelp: false,
+    missingTitleValue: false,
+  };
   let i = 0;
   const nextValue = (): string | null => {
     const value = i + 1 < args.length ? (args[i + 1] as string) : undefined;
@@ -636,6 +662,8 @@ function parsePrCreateArgs(args: readonly string[]): PrCreateInvocation {
         const value = inline ?? nextValue();
         if (value === null) invocation.missingTitleValue = true;
         else invocation.titles.push(value);
+      } else if (name === "--help") {
+        invocation.hasHelp = true;
       } else if (name === "--fill" || name === "--fill-first" || name === "--fill-verbose") {
         invocation.hasFill = true;
       } else if (PR_CREATE_VALUE_OPTIONS.has(name)) {
@@ -648,6 +676,10 @@ function parsePrCreateArgs(args: readonly string[]): PrCreateInvocation {
       const cluster = tok.slice(1);
       for (let j = 0; j < cluster.length; j += 1) {
         const flag = cluster[j] as string;
+        if (flag === "h") {
+          invocation.hasHelp = true;
+          continue;
+        }
         if (flag === "t") {
           let rest = cluster.slice(j + 1);
           if (rest.startsWith("=")) rest = rest.slice(1);
@@ -690,6 +722,8 @@ function prCreateArgsIndex(args: readonly string[]): number {
 }
 
 function validatePrCreate(invocation: PrCreateInvocation, label: string): string[] {
+  // Help/info invocations create nothing, so they need no title (S8).
+  if (invocation.hasHelp) return [];
   const violations: string[] = [];
   if (invocation.missingTitleValue) {
     violations.push(
@@ -704,7 +738,8 @@ function validatePrCreate(invocation: PrCreateInvocation, label: string): string
     }
   } else {
     for (const title of invocation.titles) {
-      if (!CONVENTIONAL_COMMIT_RE.test(title)) {
+      // Trim first so a whitespace-only description (`fix:  `) is rejected (S8).
+      if (!CONVENTIONAL_COMMIT_RE.test(title.trim())) {
         violations.push(
           `${label}: title ${JSON.stringify(title)} is not a conventional title (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
         );
@@ -745,7 +780,12 @@ function collectViolations(
     if (head === "eval" || NESTED_SHELLS.has(headBase)) {
       let nestedCommand: string | undefined;
       if (head === "eval") {
-        nestedCommand = tokens[start + 1];
+        // `eval` executes the join of all its arguments (S8). A single argument is
+        // already a whole command string to re-tokenize; with several arguments,
+        // quote each word so titles/messages containing spaces survive intact.
+        const rest = tokens.slice(start + 1);
+        nestedCommand =
+          rest.length === 1 ? rest[0] : rest.map(shellQuoteToken).join(" ") || undefined;
       } else {
         for (let k = start + 1; k < tokens.length; k += 1) {
           const tok = tokens[k] as string;

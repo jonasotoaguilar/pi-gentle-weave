@@ -46,14 +46,14 @@ describe("hidden skill names (S12)", () => {
     );
   });
 
-  it("hides our chained-pr skill instead of gentle-ai-chained-pr when gh stack is unavailable (S11)", () => {
+  it("keeps our chained-pr skill visible and hides the superseded one when gh stack is unavailable (S7)", () => {
     expect(
       hiddenSkillNames([{ name: "chained-pr" }, { name: "gentle-ai-chained-pr" }], {
         ghStackAvailable: false,
       }),
-    ).toEqual(new Set(["chained-pr"]));
+    ).toEqual(new Set(["gentle-ai-chained-pr"]));
     expect(hiddenSkillNames([{ name: "chained-pr" }], { ghStackAvailable: false })).toEqual(
-      new Set(["chained-pr"]),
+      new Set(["gentle-ai-chained-pr"]),
     );
     expect(
       hiddenSkillNames([{ name: "gentle-ai-chained-pr" }, { name: "branch-pr" }], {
