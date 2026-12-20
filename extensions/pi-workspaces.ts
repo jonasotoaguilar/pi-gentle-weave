@@ -71,6 +71,11 @@ import {
   releaseMergeCycle,
 } from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
+import {
+  type PrimaryCheckoutSettlementInput,
+  reconcileStalePrimaryClaim,
+  releasePrimaryCheckout,
+} from "../lib/primary-checkout.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
 import { acquirePrimaryClaim, processStartMarker } from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
@@ -603,6 +608,42 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
+  /** Settlement input for the primary-checkout lifecycle, or null without a repository/registry. */
+  function primarySettlementInput(forState: RuntimeState): PrimaryCheckoutSettlementInput | null {
+    if (forState.registry === null || forState.repository === null) return null;
+    return {
+      repositoryId: forState.repository.id,
+      primaryPath: forState.repository.primaryPath,
+      sessionId: forState.sessionId,
+      dbPath: forState.registry.dbPath,
+      config: forState.config,
+    };
+  }
+
+  /** Surface a failed return-to-principal switch; success stays silent. */
+  function notifyPrimarySettlement(ctx: PiContext, outcome: { notice: string | null }): void {
+    if (outcome.notice !== null) ctx.ui.notify(outcome.notice, "warning");
+  }
+
+  /**
+   * Release this session's primary-checkout claim and return the checkout to the principal
+   * branch (S3). The helper owns the safety invariants: a non-owner releases nothing and
+   * switches nothing, and the switch is a normal `git switch`, never forced.
+   */
+  async function settlePrimaryCheckout(
+    forState: RuntimeState,
+    ctx: PiContext | undefined,
+  ): Promise<void> {
+    const input = primarySettlementInput(forState);
+    if (input === null) return;
+    try {
+      const outcome = await releasePrimaryCheckout(input);
+      if (ctx !== undefined) notifyPrimarySettlement(ctx, outcome);
+    } catch {
+      // Settlement is advisory at the lifecycle edges; never block shutdown or routing on it.
+    }
+  }
+
   function closeState(): void {
     const closing = state;
     if (closing === null) return;
@@ -644,6 +685,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       });
       state = boot.state;
       emit(ctx, boot.notices);
+      // Stale primary-claim reconciliation (S4): a dead owner's claim is reclaimed (returning
+      // its leftover branch to the principal when possible), and this session's own claim is
+      // dropped when the human already returned the checkout to the principal branch. A live
+      // other session's claim is left untouched by the helper.
+      const settlementInput = primarySettlementInput(state);
+      if (settlementInput !== null) {
+        try {
+          const outcome = await reconcileStalePrimaryClaim(settlementInput);
+          notifyPrimarySettlement(ctx, outcome);
+        } catch {
+          // Reconciliation is advisory; a failure here never blocks the session start.
+        }
+      }
       // Bootstrap already probed (I9) and recorded the verdict on state; warn once here,
       // through the same once-per-session notice port as the before_agent_start re-probe.
       if (state.requirements?.degraded === true) {
@@ -695,7 +749,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   });
 
-  host.on("session_shutdown", async () => {
+  host.on("session_shutdown", async (_event, ctx) => {
+    // Return the primary checkout before closing anything (S3): the registry is still open
+    // for the claim release here, and closeState afterwards is unchanged.
+    if (state !== null) await settlePrimaryCheckout(state, ctx);
     closeState();
   });
 
@@ -998,6 +1055,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (skillBlock !== undefined) return skillBlock;
     // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
     // the tool runs, and the guard is skipped for that call.
+    const wasPrimaryBound = state.binding.kind === "primary";
     const routed = degraded()
       ? undefined
       : await routeOddWrite({
@@ -1013,6 +1071,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (routed !== undefined) {
       if (routed.block !== true) {
         await applyOddIdentity(state, host, ctx, routed.workspaceId);
+        // Leaving the primary checkout for a worktree releases this session's claim and
+        // returns the checkout to the principal branch (S2/S3); a non-primary binding or a
+        // non-owner claim is untouched by the settlement helper.
+        if (wasPrimaryBound) await settlePrimaryCheckout(state, ctx);
         if (routed.kind === "created") announceOddWorktree(host, state, routed);
       }
       return routed.block ? { block: true, reason: routed.reason } : undefined;
