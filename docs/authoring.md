@@ -171,13 +171,16 @@ stores in its entry's `hooks`:
   never delete entries; `available` follows host loading.
 - The legacy flat manifest shape (`prompt` plus `bash`/`read`/`write`/`edit` rule arrays with
   `{when, match}`) stays readable for older skills; new skills use the canonical object.
-- Compatibility: when this package's `chained-pr` skill is loaded, `lib/skills/hidden-skills.ts`
-  marks `gentle-ai-chained-pr` as `disableModelInvocation` in the host skill list (never dropping
-  the entry, so Gentle Shell's effective-skills block suppresses its on-disk duplicate instead of
-  re-advertising it), persists `enabled: false` on the registry entry that owns it (matched by
-  name, any path) and restores `enabled: true` when our skill is gone, and mutes its triggers in
-  primary and child sessions; `/skill:` still works and Gentle Shell is never modified. Do not
-  edit the foreign skill or its own files to hide it.
+- Compatibility: when this package's `chained-pr` skill is loaded and `gh stack` is available,
+  `lib/skills/hidden-skills.ts` marks both superseded skills (`gentle-ai-chained-pr` and
+  `gentle-ai-branch-pr`) as `disableModelInvocation` in the host skill list (never dropping
+  the entries, so Gentle Shell's effective-skills block suppresses its on-disk duplicates
+  instead of re-advertising them), persists `enabled: false` on the registry entries that own
+  them (matched by name, any path) and restores `enabled: true` when our skill is gone, and
+  mutes their triggers in primary and child sessions. When `gh stack` is missing the toggle
+  flips: our `chained-pr` skill is hidden instead (the `chained_pr` tools cannot run without
+  it) and the superseded skills stay visible and enabled. `/skill:` still works and Gentle
+  Shell is never modified. Do not edit the foreign skills or their own files to hide them.
 
 ### Skill verification
 

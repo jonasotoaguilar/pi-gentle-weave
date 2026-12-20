@@ -36,6 +36,7 @@ import type {
 } from "../lib/api.ts";
 import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
+import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
@@ -72,7 +73,7 @@ import { registerActiveSession } from "../lib/session/register.ts";
 import {
   hiddenSkillForPrompt,
   hiddenSkillNames,
-  SUPERSEDED_CHAINED_PR_SKILL_NAME,
+  SUPERSEDED_SKILL_NAMES,
 } from "../lib/skills/hidden-skills.ts";
 import {
   type SkillFileScope,
@@ -186,18 +187,20 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
-   * Name-only superseded-skill hiding for sessions without the enabled primary path
-   * (S7): when our `chained-pr` skill is present, clone the superseded
-   * `gentle-ai-chained-pr` with `disableModelInvocation` so it leaves the agent
-   * context. Runs without a trigger session and never touches the registries.
+   * Name-only skill hiding for sessions without the enabled primary path: when our
+   * `chained-pr` skill is present, clone the toggled skill(s) with
+   * `disableModelInvocation` so they leave the agent context — both superseded skills
+   * when `gh stack` is available, ours instead when it is not. Runs without a trigger
+   * session and never touches the registries.
    */
   function hideSupersededSkills(
     rawSkills: unknown,
     systemPromptOptions: { skills?: unknown } | undefined,
+    ghStackAvailable: boolean,
   ): void {
     try {
       if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
-      const hiddenNames = hiddenSkillNames(rawSkills);
+      const hiddenNames = hiddenSkillNames(rawSkills, { ghStackAvailable });
       if (hiddenNames.size === 0) return;
       systemPromptOptions.skills = rawSkills.map((skill) =>
         typeof skill?.name === "string" && hiddenNames.has(skill.name)
@@ -407,13 +410,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("before_agent_start", async (event, ctx) => {
-    // S7: our chained-pr skill also covers single PRs, so it stays visible regardless of
-    // `gh stack` availability — even when piWorkspaces is disabled. With no state there is
-    // no trigger session or registry to run, but the name-only hiding still applies: the
-    // superseded skill stays hidden whenever ours is present (disabled primary sessions
-    // and child sessions alike).
+    // The gh-stack probe decides the skill-hiding toggle for this turn (cached per
+    // process): with `gh stack` the superseded skills hide behind ours; without it the
+    // chained_pr tools cannot run, so ours hides instead and the superseded skills stay
+    // as the fallback. With no state there is no trigger session or registry to run,
+    // but the name-only hiding still applies (disabled primary sessions alike).
+    const ghStackAvailable = isGhStackAvailable();
     if (state === null) {
-      hideSupersededSkills(event.systemPromptOptions?.skills, event.systemPromptOptions);
+      hideSupersededSkills(
+        event.systemPromptOptions?.skills,
+        event.systemPromptOptions,
+        ghStackAvailable,
+      );
       return undefined;
     }
     const current = state;
@@ -488,23 +496,22 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
     // no registry or hook failure may break the turn or its system prompt.
     try {
-      // (S12) Name-based hiding: when our chained-PR skill is loaded, the superseded
-      // `gentle-ai-chained-pr` leaves the agent context and its hooks stop firing, matched
-      // by name regardless of path. The host entry stays in the list marked
-      // `disableModelInvocation` instead of being dropped: dropping it made Gentle Shell's
-      // effective-skills block re-advertise the on-disk copy as a skill Pi did not load.
-      // Child sessions skip the registry block below, so they get this separate filter (no
-      // registry refresh ever runs in a child); the primary path derives the same hidden set
-      // from the raw list captured here, before any mutation, so `lastLoadedSkills` still
-      // replays the unfiltered host list.
+      // (S12) Name-based hiding: when our chained-PR skill is loaded, the toggled skill(s)
+      // leave the agent context and their hooks stop firing, matched by name regardless of
+      // path. The host entry stays in the list marked `disableModelInvocation` instead of
+      // being dropped: dropping it made Gentle Shell's effective-skills block re-advertise
+      // the on-disk copy as a skill Pi did not load. Child sessions skip the registry block
+      // below, so they get this separate filter (no registry refresh ever runs in a child);
+      // the primary path derives the same hidden set from the raw list captured here,
+      // before any mutation, so `lastLoadedSkills` still replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
-      // (S7) Our `chained-pr` skill stays visible regardless of `gh stack` availability;
-      // the superseded `gentle-ai-chained-pr` is hidden whenever ours is present.
+      // The gh-stack toggle: ours hides both superseded skills when `gh stack` is
+      // available; without it, ours is hidden instead and the superseded stay enabled.
       const hiddenNames = Array.isArray(rawSkills)
-        ? hiddenSkillNames(rawSkills)
+        ? hiddenSkillNames(rawSkills, { ghStackAvailable })
         : new Set<string>();
       if (isChildSession()) {
-        hideSupersededSkills(rawSkills, event.systemPromptOptions);
+        hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
@@ -514,11 +521,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
           const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
           const documents = [updated.global, updated.project];
-          // (S12, S7) Keep the superseded skill's registry entries in sync with our own skill:
-          // matched by name regardless of path, the entry is persisted `enabled: false` while
-          // our `chained-pr` skill is loaded (regardless of `gh stack`), and restored to
-          // `enabled: true` once it is gone. Other entries are never touched.
-          const wantedEnabled = !hiddenNames.has(SUPERSEDED_CHAINED_PR_SKILL_NAME);
+          // (S12) Keep the superseded skills' registry entries in sync with the toggle:
+          // matched by name regardless of path, each entry is persisted `enabled: false`
+          // while it is the hidden one (our `chained-pr` skill loaded with `gh stack`
+          // available), and restored to `enabled: true` when ours disappears or `gh stack`
+          // is unavailable. Our own entry is never toggled here, so a manual disable of
+          // our skill survives. Other entries are never touched.
+          const supersededNames = new Set<string>(SUPERSEDED_SKILL_NAMES);
           const registries: Array<{
             file: string;
             doc: typeof updated.global;
@@ -530,7 +539,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             for (const raw of Object.values(doc ?? {})) {
               if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
               const entry = raw as Record<string, unknown>;
-              if (entry.name !== SUPERSEDED_CHAINED_PR_SKILL_NAME) continue;
+              if (typeof entry.name !== "string" || !supersededNames.has(entry.name)) continue;
+              const wantedEnabled = !hiddenNames.has(entry.name);
               if (typeof entry.enabled !== "boolean" || entry.enabled === wantedEnabled) continue;
               if (typeof entry.path !== "string" || entry.path.length === 0) continue;
               if (setSkillFlag(file, entry.path, "enabled", wantedEnabled)) {
