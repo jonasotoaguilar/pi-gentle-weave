@@ -60,6 +60,35 @@ describe("directive comments", () => {
     }
   });
 
+  it("recognizes per-language machine directives across ecosystems", () => {
+    for (const text of [
+      "nolint: explanation given",
+      "eslint-disable-next-line reason",
+      "biome-ignore lint/suspicious: reason",
+      "@ts-expect-error wrong types here",
+      "@ts-ignore legacy code path",
+      "@ts-nocheck generated file",
+      "type: ignore[arg-type]",
+      "noqa: F401 unused import",
+      "pylint: disable=too-many-lines",
+      "rubocop:disable Metrics/MethodLength",
+      "phpcs:ignoreFile reason given",
+      "swiftlint:disable:this force_cast",
+      "ktlint-disable standard:no-wildcard-imports",
+      "shellcheck disable=SC2086",
+      "prettier-ignore the aligned table",
+      "cspell:words arglebargle",
+      "go:build linux && amd64",
+      "#!/usr/bin/env python3",
+      "v8 ignore next",
+      "istanbul ignore next",
+      "fmt: off",
+      "noinspection SqlResolve",
+    ]) {
+      expect(isDirectiveComment(text, DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES), text).toBe(true);
+    }
+  });
+
   it("does not flag ordinary comments", () => {
     expect(isDirectiveComment("this explains the code", DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES)).toBe(
       false,

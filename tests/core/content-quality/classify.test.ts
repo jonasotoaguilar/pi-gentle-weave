@@ -150,6 +150,80 @@ describe("python docstrings", () => {
   });
 });
 
+describe("docstring attachment per language", () => {
+  const attached: Array<[string, string, string]> = [
+    ["A.java", "/** Adds one to the value. */\npublic class A {\n}", "A"],
+    ["A.cs", "/// Adds one to the value.\npublic class A {\n}", "A"],
+    [
+      "A.swift",
+      "/// Adds one to the value.\npublic func addOne(_ x: Int) -> Int { x + 1 }",
+      "addOne",
+    ],
+    [
+      "A.php",
+      "<?php\n/** Adds one to the value. */\nfunction addOne($x) { return $x + 1; }",
+      "addOne",
+    ],
+    ["A.kt", "/** Adds one to the value. */\nfun addOne(x: Int): Int = x + 1", "addOne"],
+    ["lib.rs", "/// Adds one to the value.\npub fn add_one(x: i32) -> i32 { x + 1 }", "add_one"],
+    ["a.lua", "--- Adds one to the value.\nfunction addOne(x) return x + 1 end", "addOne"],
+    ["a.hs", "-- | Adds one to the value.\naddOne :: Int -> Int", "addOne"],
+    ["a.ml", "(** Adds one to the value. *)\nlet add_one x = x + 1", "add_one"],
+    ["main.go", "// Adds one to the value.\nfunc AddOne(x int) int { return x + 1 }", "AddOne"],
+  ];
+  for (const [file, source, symbol] of attached) {
+    it(`attaches the doc comment to the declaration in ${file}`, () => {
+      const items = classifySource(file, source);
+      const doc = items.find((i) => i.surface === "docstring");
+      expect(doc?.text).toContain("Adds one");
+      expect(doc?.context.enclosingSymbol).toBe(symbol);
+    });
+  }
+
+  it("does not attach a doc comment before return/if statements", () => {
+    const ts = classifySource("a.ts", "/** Should not attach here. */\nreturn computeValue(x);\n");
+    expect(ts.some((i) => i.surface === "docstring")).toBe(false);
+    expect(ts[0]?.surface).toBe("comment");
+    const java = classifySource(
+      "A.java",
+      "/** Should not attach here. */\nif (ready) { run(); }\n",
+    );
+    expect(java.some((i) => i.surface === "docstring")).toBe(false);
+    const rust = classifySource("lib.rs", "/// Should not attach here.\nif ready { run() }\n");
+    expect(rust.some((i) => i.surface === "docstring")).toBe(false);
+  });
+
+  it("classifies Rust //! inner docs at the top as module docstrings", () => {
+    const items = classifySource(
+      "lib.rs",
+      "//! Crate purpose explained here.\n//! More crate detail follows.\n\npub fn run() {}\n",
+    );
+    const docs = items.filter((i) => i.surface === "docstring");
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.subtype).toBe("doc-line");
+    expect(docs[0]?.text).toContain("Crate purpose");
+  });
+
+  it("classifies an Elixir @doc string as a docstring item", () => {
+    const items = classifySource("a.ex", '@doc """Does a thing well."""\ndef f, do: :ok\n');
+    const doc = items.find((i) => i.surface === "docstring");
+    expect(doc?.text).toBe("Does a thing well.");
+  });
+
+  it("excludes machine directives of many languages while keeping ordinary comments", () => {
+    const dropped = classifySource(
+      "a.ts",
+      "// @ts-nocheck not authored prose here\nconst x = 1;\n",
+    );
+    expect(dropped).toEqual([]);
+    const kept = classifySource(
+      "a.ts",
+      "// explains the chosen retry bound clearly\nconst x = 1;\n",
+    );
+    expect(kept.map((i) => i.surface)).toEqual(["comment"]);
+  });
+});
+
 describe("exclusions and size bounds", () => {
   it("skips excluded paths from the profile", () => {
     expect(

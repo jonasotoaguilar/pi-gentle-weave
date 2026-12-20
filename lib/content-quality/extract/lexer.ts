@@ -15,8 +15,17 @@
  *   ambiguous lexically); regexes are also not recognized after `)` or identifiers.
  * - C++ raw strings (`R"(...)"`), shell heredocs, and Rust byte-string prefixes beyond
  *   the plain quote are not specially handled; their inner quotes may tokenize plainly.
- * - Python docstring detection is lexical: a triple-quoted string at statement start
- *   whose previous meaningful line opens a block (`:`-terminated) or starts the file.
+ * - Heredocs (shell, PHP nowdoc/heredoc, Perl, Ruby) and delimited literals
+ *   (Ruby `%q{}`, Perl `q()`, Elixir sigils, Zig line strings) are not specially
+ *   handled; their inner quotes may tokenize plainly, so comment tokens there can
+ *   mislead. Interpolation forms other than `${}`, Python f-string `{}`, C# `{}`
+ *   and `#{}` (Ruby/Elixir) are masked as plain string text without recursion.
+ * - PHP files are only scanned inside `<?php` / `<?=` regions: inline HTML between
+ *   tags is skipped wholesale, so HTML comments there are never extracted, and a
+ *   `?>` inside a PHP string would end the region early (accepted boundary).
+ * - Docstring detection is lexical: Python triple-quoted strings at statement start
+ *   (previous meaningful line `:`-terminated or start of file), Julia bare
+ *   triple-quoted strings, and Elixir strings after `@doc`/`@moduledoc`/`@typedoc`.
  *   A bare string statement elsewhere is extracted as a string, not a docstring.
  * - Unterminated strings/comments (common in edit fragments) run to end of input.
  */
@@ -38,6 +47,8 @@ interface ScannerState {
   strings: ExtractedString[];
   lastSignificantChar: string;
   lastWord: string;
+  /** PHP only: whether the scanner is inside a `<?php` region. */
+  inPhp: boolean;
 }
 
 const REGEX_ALLOWED_AFTER = new Set(" (,=:[!&|?;+-*%<>^~".split(""));
@@ -126,12 +137,35 @@ class Scanner {
       if (stopBrace && ch === "{") braceDepth++;
       else if (stopBrace && ch === "}") braceDepth--;
 
-      if (this.tryComment()) continue;
-      if (profile.family === "python" && this.tryPythonPrefixedString()) continue;
-      if (profile.family === "rust" && this.tryRustRawString()) continue;
-      if ((profile.family === "rust" || profile.family === "go") && this.tryCharLiteral()) {
-        continue;
+      if (profile.phpContext === true) {
+        if (!this.state.inPhp) {
+          if (text.startsWith("<?php", i)) {
+            this.state.i += 5;
+            this.state.inPhp = true;
+            this.noteSignificant("?");
+            continue;
+          }
+          if (text.startsWith("<?=", i)) {
+            this.state.i += 3;
+            this.state.inPhp = true;
+            this.noteSignificant("?");
+            continue;
+          }
+          this.state.i++;
+          continue;
+        }
+        if (text.startsWith("?>", i)) {
+          this.state.i += 2;
+          this.state.inPhp = false;
+          continue;
+        }
       }
+      if (this.tryComment()) continue;
+      if (profile.id === "python" && this.tryPythonPrefixedString()) continue;
+      if (profile.id === "rust" && this.tryRustRawString()) continue;
+      if (profile.cppRawStrings === true && this.tryCppRawString()) continue;
+      if (profile.longBrackets === true && this.tryLongBracketString()) continue;
+      if (profile.charLiterals === true && this.tryCharLiteral()) continue;
       const def = this.sortedStrings.find((candidate) => text.startsWith(candidate.quote, i));
       if (def !== undefined) {
         this.parseString(def, {});
@@ -185,6 +219,17 @@ class Scanner {
       }
     }
 
+    if (this.tryLineBlockComment()) return true;
+    if (profile.longBrackets === true && this.tryLongBracketComment()) return true;
+
+    const blockDefs = [...profile.blockComments].sort((a, b) => b.open.length - a.open.length);
+    for (const def of blockDefs) {
+      if (text.startsWith(def.open, i)) {
+        this.parseBlockComment(def, def.open, "block");
+        return true;
+      }
+    }
+
     const linePrefixes = [...profile.lineCommentPrefixes].sort((a, b) => b.length - a.length);
     for (const prefix of linePrefixes) {
       if (text.startsWith(prefix, i)) {
@@ -192,14 +237,111 @@ class Scanner {
         return true;
       }
     }
+    return false;
+  }
 
-    for (const def of profile.blockComments) {
-      if (text.startsWith(def.open, i)) {
-        this.parseBlockComment(def, def.open, "block");
-        return true;
+  /** Ruby `=begin`/`=end` and Perl POD: delimited by whole lines at column zero. */
+  private tryLineBlockComment(): boolean {
+    const { text, profile } = this.state;
+    const i = this.state.i;
+    if (i > 0 && text[i - 1] !== "\n") return false;
+    for (const def of profile.lineBlockComments ?? []) {
+      if (!text.startsWith(def.open, i)) continue;
+      const start = i;
+      const innerStart = i + def.open.length;
+      const closeAt = text.indexOf(`\n${def.close}`, innerStart);
+      let innerEnd = text.length;
+      if (closeAt >= 0) {
+        innerEnd = closeAt + 1;
+        const lineEnd = text.indexOf("\n", closeAt + 1);
+        this.state.i = lineEnd < 0 ? text.length : lineEnd;
+      } else {
+        this.state.i = text.length;
       }
+      this.state.comments.push({
+        form: "block",
+        attachment: "standalone",
+        text: stripBlockDecoration(text.slice(innerStart, innerEnd)),
+        delimiter: def.open,
+        startLine: this.lineAt(start),
+        endLine: this.lineAt(Math.max(start, this.state.i - 1)),
+        startOffset: start,
+        endOffset: this.state.i,
+      });
+      return true;
     }
     return false;
+  }
+
+  /** Lua long-bracket comments `--[[ ]]` / `--[==[ ]==]` at any bracket level. */
+  private tryLongBracketComment(): boolean {
+    const { text } = this.state;
+    const i = this.state.i;
+    const match = /^--\[(=*)\[/.exec(text.slice(i, i + 16));
+    if (match === null) return false;
+    const opener = match[0];
+    const close = `]${match[1] ?? ""}]`;
+    const innerStart = i + opener.length;
+    const closeAt = text.indexOf(close, innerStart);
+    const innerEnd = closeAt < 0 ? text.length : closeAt;
+    this.state.i = closeAt < 0 ? text.length : closeAt + close.length;
+    this.state.comments.push({
+      form: "block",
+      attachment: "standalone",
+      text: stripBlockDecoration(text.slice(innerStart, innerEnd)),
+      delimiter: opener,
+      startLine: this.lineAt(i),
+      endLine: this.lineAt(Math.max(i, this.state.i - 1)),
+      startOffset: i,
+      endOffset: this.state.i,
+    });
+    return true;
+  }
+
+  /** Lua long-bracket strings `[[ ]]` / `[==[ ]==]` at any bracket level. */
+  private tryLongBracketString(): boolean {
+    const { text } = this.state;
+    const i = this.state.i;
+    const match = /^\[(=*)\[/.exec(text.slice(i, i + 16));
+    if (match === null) return false;
+    const opener = match[0];
+    const close = `]${match[1] ?? ""}]`;
+    const innerStart = i + opener.length;
+    const closeAt = text.indexOf(close, innerStart);
+    const innerEnd = closeAt < 0 ? text.length : closeAt;
+    this.state.i = closeAt < 0 ? text.length : closeAt + close.length;
+    this.pushString({
+      text: text.slice(innerStart, innerEnd),
+      quoteKind: "raw",
+      start: i,
+      end: this.state.i,
+      hasInterpolation: false,
+      isDocstring: false,
+    });
+    return true;
+  }
+
+  /** C++ raw strings `(u8|u|U|L)?R"delim( ... )delim"`. */
+  private tryCppRawString(): boolean {
+    const { text } = this.state;
+    const i = this.state.i;
+    if (i > 0 && isIdentChar(text[i - 1] ?? "")) return false;
+    const match = /^(?:u8|u|U|L)?R"([^()\s]{0,16})\(/.exec(text.slice(i, i + 40));
+    if (match === null) return false;
+    const close = `)${match[1] ?? ""}"`;
+    const contentStart = i + match[0].length;
+    const closeAt = text.indexOf(close, contentStart);
+    const contentEnd = closeAt < 0 ? text.length : closeAt;
+    this.state.i = closeAt < 0 ? text.length : closeAt + close.length;
+    this.pushString({
+      text: text.slice(contentStart, contentEnd),
+      quoteKind: "raw",
+      start: i,
+      end: this.state.i,
+      hasInterpolation: false,
+      isDocstring: false,
+    });
+    return true;
   }
 
   private parseLineComment(prefix: string, form: CommentForm): void {
@@ -299,7 +441,7 @@ class Scanner {
       start,
       end: this.state.i,
       hasInterpolation: false,
-      pythonDocstring: false,
+      isDocstring: false,
     });
     return true;
   }
@@ -349,12 +491,15 @@ class Scanner {
     def: StringDef,
     options: { raw?: boolean; fstring?: boolean; quoteKindOverride?: StringQuoteKind },
   ): void {
-    const { text, profile } = this.state;
+    const { text } = this.state;
     const start = this.state.i;
     this.state.i += def.quote.length;
     const contentStart = this.state.i;
     const raw = options.raw ?? def.raw;
+    const close = def.close ?? def.quote;
+    const escapeKind = def.escape ?? (raw ? "none" : "backslash");
     const templateInterp = def.interpolation === "${}";
+    const hashInterp = def.interpolation === "#{}";
     const fstring = options.fstring === true && def.interpolation === "{}";
     let hasInterpolation = false;
     let closed = false;
@@ -362,8 +507,23 @@ class Scanner {
     while (this.state.i < text.length) {
       const i = this.state.i;
       const ch = text[i] ?? "";
-      if (!raw && ch === "\\") {
+      if (escapeKind === "backslash" && ch === "\\") {
         this.state.i += 2;
+        continue;
+      }
+      if (escapeKind === "double-single" && text.startsWith("''", i)) {
+        this.state.i += 2;
+        continue;
+      }
+      if (escapeKind === "double-double" && text.startsWith('""', i)) {
+        this.state.i += 2;
+        continue;
+      }
+      if (hashInterp && text.startsWith("#{", i)) {
+        hasInterpolation = true;
+        this.state.i += 2;
+        this.scanCode(true);
+        if (text[this.state.i] === "}") this.state.i++;
         continue;
       }
       if (templateInterp && text.startsWith("${", i)) {
@@ -384,7 +544,7 @@ class Scanner {
         if (text[this.state.i] === "}") this.state.i++;
         continue;
       }
-      if (text.startsWith(def.quote, i)) {
+      if (text.startsWith(close, i)) {
         closed = true;
         break;
       }
@@ -393,7 +553,7 @@ class Scanner {
     }
 
     const contentEnd = this.state.i;
-    if (closed) this.state.i += def.quote.length;
+    if (closed) this.state.i += close.length;
     this.pushString({
       text: text.slice(contentStart, contentEnd),
       quoteKind: options.quoteKindOverride ?? def.kind,
@@ -401,10 +561,7 @@ class Scanner {
       end: this.state.i,
       hasInterpolation,
       multiline: def.multiline,
-      pythonDocstring:
-        profile.family === "python" &&
-        (def.kind === "triple-single" || def.kind === "triple-double") &&
-        this.isPythonDocstringPosition(start),
+      isDocstring: this.isDocstringString(def, start),
     });
   }
 
@@ -415,20 +572,46 @@ class Scanner {
     end: number;
     hasInterpolation: boolean;
     multiline?: boolean;
-    pythonDocstring: boolean;
+    isDocstring: boolean;
   }): void {
     this.state.strings.push({
       text: fields.text,
       quoteKind: fields.quoteKind,
       multiline: fields.multiline ?? fields.text.includes("\n"),
       hasInterpolation: fields.hasInterpolation,
-      isDocstring: fields.pythonDocstring,
+      isDocstring: fields.isDocstring,
       startLine: this.lineAt(fields.start),
       endLine: this.lineAt(Math.max(fields.start, fields.end - 1)),
       startOffset: fields.start,
       endOffset: fields.end,
     });
     this.noteSignificant('"');
+  }
+
+  /**
+   * Whether a triple-quoted string is a docstring for this profile: Python statement
+   * position, Julia bare string, or a string after a doc marker (Elixir `@doc`...).
+   */
+  private isDocstringString(def: StringDef, start: number): boolean {
+    if (def.kind !== "triple-single" && def.kind !== "triple-double") return false;
+    const { text, profile } = this.state;
+    if (profile.statementDocstringStrings === true && this.isPythonDocstringPosition(start)) {
+      return true;
+    }
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const beforeOnLine = text.slice(lineStart, start).trim();
+    if (profile.bareTripleDocstrings === true && beforeOnLine === "") return true;
+    for (const marker of profile.docstringMarkers ?? []) {
+      if (beforeOnLine.startsWith(marker)) return true;
+      const lines = text.slice(0, lineStart).split("\n");
+      for (let idx = lines.length - 1; idx >= 0; idx--) {
+        const trimmed = (lines[idx] ?? "").trim();
+        if (trimmed === "") continue;
+        if (trimmed.startsWith(marker)) return true;
+        break;
+      }
+    }
+    return false;
   }
 
   private isPythonDocstringPosition(start: number): boolean {
@@ -500,6 +683,7 @@ export function scan(profile: LanguageProfile, text: string): LexerResult {
     strings: [],
     lastSignificantChar: "",
     lastWord: "",
+    inPhp: false,
   };
   new Scanner(state).run();
   state.comments.sort((a, b) => a.startOffset - b.startOffset);

@@ -67,11 +67,13 @@ The same added-fact test applies in every comment form; forms differ only in syn
 
 | Modality | Forms | Note (editorial) |
 | --- | --- | --- |
-| Line | `//`, `#`, `--`, `%` | One fact per line group; attach to the line or block below |
-| Block | `/* … */`, `<!-- … -->` shaped blocks | Multi-line rationale spanning a region |
-| Nested block | Rust `/* /* … */ */` | Nesting is allowed; keep the outermost close honest |
-| Long bracket | Lua `--[[ … ]]`, Haskell `{- … -}` | Region rationale, not decoration |
-| Ruby `=begin` / `=end` | Whole-line block markers | Follow the file's RDoc convention |
+| Line | `//`, `#`, `--`, `%`, `;`, `;;` | One fact per line group; attach to the line or block below |
+| Block | `/* … */`, `<!-- … -->`, `<# … #>`, `{- … -}`, `(* … *)`, `#= … =#` | Multi-line rationale spanning a region |
+| Nested block | Rust/Swift/Kotlin/Scala/Dart/Nix `/* /* … */ */`, Haskell `{- {- … -} -}`, OCaml `(* (* … *) *)`, Julia `#= #= … =# =#`, PowerShell `<# <# … #> #>` | Nesting is allowed in these languages; keep the outermost close honest |
+| Long bracket | Lua `--[[ … ]]`, `--[==[ … ]==]` | Region rationale, not decoration |
+| Whole-line block | Ruby `=begin` / `=end`, Perl POD (`=pod`, `=head…`) closed by `=cut` | Follow the file's RDoc/POD convention |
+| PHP context | `//`, `#`, `/* … */` only inside `<?php … ?>` | Inline HTML outside the tags is not code commentary |
+| Escaped-quote strings | SQL `'it''s …'`, C# verbatim `@"say ""hi"" …"` | A doubled quote inside such a string is text, not a terminator or a comment |
 
 ## Doc conventions by language (editorial)
 
@@ -90,6 +92,18 @@ The same added-fact test applies in every comment form; forms differ only in syn
 | Lua | `---` doc comments above the definition |
 | Haskell | Haddock (`\|` line prefix, `{- \| … -}`) |
 | C / C++ | Doxygen (`/** … */`, `///`, `//!`) |
+| Objective-C | Doxygen (`/** … */`, `///`) |
+| Dart | Dartdoc (`///`, `/** … */`) |
+| Elixir | ExDoc (`@doc` / `@moduledoc` strings above the definition) |
+| Scala | Scaladoc (`/** … */`) |
+| Perl | POD (`=begin`/`=pod` … `=cut` blocks, `#` comments) |
+| R | Roxygen2 (`#'` above the object) |
+| OCaml | OCamldoc (`(** … *)` above the declaration, `(* … *)` blocks that nest) |
+| PowerShell | Comment-based help (`<# … #>` blocks, `#` comments) |
+| Julia | Docstrings (`"""…"""` immediately above the documented object) |
+| Zig | `///` above the declaration, `//!` for module documentation |
+| Clojure | `;;` / `;` comments; docstring argument in `defn`/`def` forms |
+| Shell, SQL, YAML, TOML, INI, HCL, Nix, CSS/SCSS, HTML/XML, Dockerfile, Makefile | Plain comments only (`#`, `--`, `;`, `//`, `/* … */`, `<!-- … -->` per language); no declaration doc convention |
 
 ## Surface checklist
 

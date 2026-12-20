@@ -164,9 +164,11 @@ describe("lexer: shell", () => {
 });
 
 describe("language registry", () => {
-  it("returns null for unknown extensions", () => {
+  it("returns null for unknown extensions and basenames", () => {
     expect(profileForPath("data.xyz")).toBeNull();
-    expect(profileForPath("Makefile")).toBeNull();
+    expect(profileForPath("no-such-buildfile")).toBeNull();
+    // Makefile is now an explicit basename profile (T9), not an unknown.
+    expect(profileForPath("Makefile")).not.toBeNull();
   });
 
   it("covers the required extensions", () => {

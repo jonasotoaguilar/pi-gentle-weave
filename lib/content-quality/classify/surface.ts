@@ -1,19 +1,23 @@
 /**
- * Surface classifier (proposal section 4.3): turns lexer spans plus lexical context
+ * Surface classifier (proposal section 4.3, T9): turns lexer spans plus lexical context
  * into `ContentItem`s, or abstains. Bounds from the profile apply here: excluded
  * paths, directive comments, generated-file markers, non-linguistic strings, items
  * over `MAX_ITEM_BYTES`, and totals over `maxContentBytesPerCall` are skipped
  * (never truncated into invalid content).
  *
- * Attachment is lexical: a document-form comment immediately before a declaration
- * (no blank line between) is a docstring candidate; Python docstrings arrive as
- * triple-quoted strings at declaration-body start. Strings are classified only via
- * Only Python docstring strings become content items; every other string is
- * lexical context (masked so comment tokens inside strings never count) and
- * is never emitted as an item.
+ * Attachment is lexical and profile-driven: a document-form comment immediately
+ * before a declaration of that language (no blank line between; intervening
+ * decorator/annotation lines are skipped) is a docstring. Statement keywords
+ * (`if`, `return`, ...) never count as declarations, so a doc comment before a
+ * statement stays a plain comment. Inner doc comments (Rust `//!`/`/*!`) and
+ * file-head doc blocks attach to the file/module as docstrings. Python docstrings
+ * arrive as triple-quoted strings at declaration-body start (likewise Julia bare
+ * triple strings and Elixir `@doc` strings). Strings are classified only via
+ * those forms; every other string is lexical context (masked so comment tokens
+ * inside strings never count) and is never emitted as an item.
  */
 
-import type { LanguageFamily, LanguageProfile } from "../extract/languages.ts";
+import type { LanguageProfile } from "../extract/languages.ts";
 import type {
   ContentItem,
   ContentItemContext,
@@ -47,6 +51,87 @@ export interface ClassifyInput {
 const GENERATED_MARKER = /@generated|code\s+generated|auto-?generated|do not edit/i;
 const ADJACENT_WINDOW_LINES = 20;
 
+/** Leading words that open a statement, never a declaration, for doc attachment. */
+const STATEMENT_KEYWORDS = new Set([
+  "if",
+  "else",
+  "return",
+  "while",
+  "for",
+  "foreach",
+  "switch",
+  "case",
+  "catch",
+  "throw",
+  "try",
+  "do",
+  "break",
+  "continue",
+  "yield",
+  "await",
+  "print",
+  "echo",
+  "puts",
+  "printf",
+  "guard",
+  "defer",
+  "go",
+  "with",
+]);
+
+const FUNCTION_KEYWORDS = new Set([
+  "def",
+  "defp",
+  "defmacro",
+  "defmacrop",
+  "defn",
+  "fn",
+  "func",
+  "function",
+  "fun",
+  "sub",
+  "proc",
+  "defn-",
+]);
+
+const MODIFIER_WORDS = new Set([
+  "public",
+  "private",
+  "protected",
+  "internal",
+  "static",
+  "final",
+  "abstract",
+  "synchronized",
+  "override",
+  "async",
+  "virtual",
+  "sealed",
+  "open",
+  "suspend",
+  "extern",
+  "explicit",
+  "friend",
+]);
+
+/** Words that are a return/field type, not the declared name, after a modifier. */
+const TYPE_WORDS = new Set([
+  "void",
+  "int",
+  "long",
+  "short",
+  "byte",
+  "boolean",
+  "bool",
+  "float",
+  "double",
+  "char",
+  "string",
+  "str",
+  "var",
+  "auto",
+]);
+
 const encoder = new TextEncoder();
 
 function byteLength(text: string): number {
@@ -63,11 +148,43 @@ interface DeclarationInfo {
   isExported: boolean;
 }
 
-function detectDeclaration(line: string, family: LanguageFamily): DeclarationInfo | null {
-  const trimmed = line.trim();
-  if (trimmed === "") return null;
+function kindForKeyword(keyword: string): string {
+  if (FUNCTION_KEYWORDS.has(keyword)) return "function";
+  if (
+    keyword === "const" ||
+    keyword === "let" ||
+    keyword === "var" ||
+    keyword === "val" ||
+    keyword === "my" ||
+    keyword === "our"
+  ) {
+    return "variable";
+  }
+  if (keyword === "test") return "test";
+  return keyword;
+}
 
-  if (family === "python") {
+/**
+ * Detect a declaration on one code line for doc attachment, driven by the profile's
+ * declaration-keyword set. Returns null for statements and for languages without
+ * declaration keywords (data/config formats), so their comments stay plain comments.
+ */
+function detectDeclaration(line: string, profile: LanguageProfile): DeclarationInfo | null {
+  let trimmed = line.trim();
+  if (trimmed === "") return null;
+  if (trimmed.startsWith("(")) trimmed = trimmed.slice(1).trimStart();
+
+  const keywords = new Set(profile.declarationKeywords.map((k) => k.toLowerCase()));
+  if (keywords.size === 0) return null;
+
+  const words = trimmed.match(/@?[\w][\w-]*/g) ?? [];
+  const first = (words[0] ?? "").toLowerCase();
+  if (STATEMENT_KEYWORDS.has(first)) return null;
+
+  const isExportedWord = (w: string): boolean => w === "export" || w === "pub" || w === "public";
+
+  // Python: def/class (async def handled by the optional prefix).
+  if (profile.id === "python") {
     const fn = trimmed.match(/^(?:async\s+def|def)\s+(\w+)\s*\(/);
     if (fn?.[1] !== undefined) return { kind: "function", name: fn[1], isExported: false };
     const cls = trimmed.match(/^class\s+(\w+)/);
@@ -75,81 +192,146 @@ function detectDeclaration(line: string, family: LanguageFamily): DeclarationInf
     return null;
   }
 
-  if (family === "go") {
-    const fn = trimmed.match(/^func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(/);
-    if (fn?.[1] !== undefined) {
-      return { kind: "function", name: fn[1], isExported: /^[A-Z]/.test(fn[1]) };
-    }
-    const type = trimmed.match(/^type\s+(\w+)\s+(\w+)/);
-    if (type?.[1] !== undefined) {
-      return { kind: "type", name: type[1], isExported: /^[A-Z]/.test(type[1]) };
-    }
-    const variable = trimmed.match(/^(?:var|const)\s+(\w+)/);
-    if (variable?.[1] !== undefined) {
-      return { kind: "variable", name: variable[1], isExported: /^[A-Z]/.test(variable[1]) };
-    }
-    return null;
+  // Haskell type signature: `name :: Type`.
+  if (profile.id === "haskell") {
+    const sig = trimmed.match(/^(\w+)\s*::/);
+    if (sig?.[1] !== undefined) return { kind: "function", name: sig[1], isExported: false };
   }
 
-  if (family === "rust") {
-    const fn = trimmed.match(/^(pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)/);
-    if (fn?.[2] !== undefined) {
-      return { kind: "function", name: fn[2], isExported: fn[1] !== undefined };
-    }
-    const item = trimmed.match(/^(pub(?:\([^)]*\))?\s+)?(struct|enum|trait|type)\s+(\w+)/);
-    if (item?.[3] !== undefined) {
-      return { kind: item[2] ?? "type", name: item[3], isExported: item[1] !== undefined };
-    }
-    if (/^impl\b/.test(trimmed)) return { kind: "impl", name: "", isExported: false };
-    return null;
+  // R: `name <- function(...)`.
+  if (profile.id === "r") {
+    const assign = trimmed.match(/^([\w.]+)\s*(?:<-|=)\s*function\s*\(/);
+    if (assign?.[1] !== undefined) return { kind: "function", name: assign[1], isExported: false };
   }
 
-  if (family === "shell") {
-    const fn = trimmed.match(/^function\s+(\w+)/) ?? trimmed.match(/^(\w+)\s*\(\)\s*\{?/);
+  // Go method: `func (recv T) Name(`.
+  if (profile.id === "go") {
+    const method = trimmed.match(/^func\s*\([^)]*\)\s*(\w+)\s*\(/);
+    if (method?.[1] !== undefined) {
+      return { kind: "function", name: method[1], isExported: /^[A-Z]/.test(method[1]) };
+    }
+  }
+
+  // Shell `name() { ... }` without the `function` keyword.
+  if (profile.id === "shell") {
+    const fn = trimmed.match(/^(\w[\w-]*)\s*\(\)\s*\{?/);
     if (fn?.[1] !== undefined) return { kind: "function", name: fn[1], isExported: false };
-    return null;
   }
 
-  // TypeScript/JavaScript and the generic C-like family share declaration keywords.
-  const fn = trimmed.match(/^(export\s+(?:default\s+)?)?(?:async\s+)?function\*?\s+(\w+)\s*[(<]/);
-  if (fn?.[2] !== undefined) {
-    return { kind: "function", name: fn[2], isExported: fn[1] !== undefined };
-  }
-  const cls = trimmed.match(/^(export\s+)?(?:abstract\s+)?(?:class|interface|enum|record)\s+(\w+)/);
-  if (cls?.[2] !== undefined) {
-    return {
-      kind: cls[0].includes("interface") ? "interface" : cls[0].includes("enum") ? "enum" : "class",
-      name: cls[2],
-      isExported: cls[1] !== undefined,
-    };
-  }
-  const type = trimmed.match(/^(export\s+)?(type)\s+(\w+)\s*(?:=|<)/);
-  if (type?.[3] !== undefined) {
-    return { kind: "type", name: type[3], isExported: type[1] !== undefined };
-  }
-  const variable = trimmed.match(/^(export\s+)?(?:const|let|var|val)\s+(\w+)\s*(?::[^=]+)?=/);
-  if (variable?.[2] !== undefined) {
-    return { kind: "variable", name: variable[2], isExported: variable[1] !== undefined };
-  }
+  // Method shape: `(modifiers)* Type name(` — covers Java/C#/PHP/Swift/Kotlin/
+  // Dart-style declarations and keyword-led functions (`fun f(`, `def f(`).
   const method = trimmed.match(
-    /^((?:(?:public|private|protected|static|final|abstract|synchronized|override|async|virtual)\s+)*)(?:<[^>]*>\s*)?([\w<>[\].]+)\s+(\w+)\s*\(/,
+    /^((?:(?:public|private|protected|internal|static|final|abstract|synchronized|override|async|virtual|sealed|open|suspend|fileprivate)\s+)*)(?:<[^>]*>\s*)?([\w<>[\].]+)\s+(\w+)\s*\(/,
   );
   if (method?.[3] !== undefined) {
+    const typeWord = (method[2] ?? "").toLowerCase();
+    const nameWord = method[3];
     const modifiers = method[1] ?? "";
+    const typeIsKeyword = keywords.has(typeWord) || MODIFIER_WORDS.has(typeWord);
+    if (
+      !STATEMENT_KEYWORDS.has(typeWord) &&
+      !STATEMENT_KEYWORDS.has(nameWord.toLowerCase()) &&
+      (modifiers !== "" ||
+        typeIsKeyword ||
+        TYPE_WORDS.has(typeWord) ||
+        /[<[\].]/.test(method[2] ?? ""))
+    ) {
+      return {
+        kind: "function",
+        name: nameWord,
+        isExported:
+          /\bpublic\b/.test(modifiers) || (profile.id === "go" && /^[A-Z]/.test(nameWord)),
+      };
+    }
+  }
+
+  // Field shape: `(modifiers)* Type name (=|;|:)` for typed fields/constants.
+  const field = trimmed.match(
+    /^((?:(?:public|private|protected|internal|static|final|abstract|const|let|var|val|my|our|open)\s+)*)([\w<>[\].]+)\s+(\w+)\s*(?:=|;|:)/,
+  );
+  if (field?.[3] !== undefined) {
+    const typeWord = (field[2] ?? "").toLowerCase();
+    const starterWords = ["const", "let", "var", "val", "my", "our"];
+    const javaLike = [
+      "java",
+      "csharp",
+      "cpp",
+      "c",
+      "objc",
+      "php",
+      "swift",
+      "kotlin",
+      "scala",
+      "dart",
+    ];
+    const fieldApplies =
+      TYPE_WORDS.has(typeWord) ||
+      starterWords.includes(typeWord) ||
+      ((field[1] ?? "") !== "" && javaLike.includes(profile.id));
+    if (
+      fieldApplies &&
+      !STATEMENT_KEYWORDS.has(typeWord) &&
+      !keywords.has((field[3] ?? "").toLowerCase())
+    ) {
+      return {
+        kind: "variable",
+        name: field[3] ?? "",
+        isExported: /\bpublic\b/.test(field[1] ?? ""),
+      };
+    }
+  }
+
+  // Keyword-led declaration: name is the first non-keyword word after the last
+  // declaration keyword among the leading words (skipping a lone type word).
+  let kwIndex = -1;
+  let kwWord = "";
+  const scanLimit = Math.min(words.length, 6);
+  for (let idx = 0; idx < scanLimit; idx++) {
+    const w = (words[idx] ?? "").toLowerCase();
+    if (keywords.has(w)) {
+      kwIndex = idx;
+      kwWord = w;
+    }
+  }
+  if (kwIndex < 0) return null;
+  let nameIndex = kwIndex + 1;
+  const afterKw = (words[nameIndex] ?? "").toLowerCase();
+  if (TYPE_WORDS.has(afterKw) && keywords.has(afterKw) === false) nameIndex++;
+  // Go `func (r T) Name(`: receiver words sit between `func` and the name.
+  if (profile.id === "go" && kwWord === "func" && trimmed.includes("(")) {
+    const receiver = trimmed.match(/^func\s*\([^)]*\)\s*(\w+)/);
+    if (receiver?.[1] !== undefined) {
+      return { kind: "function", name: receiver[1], isExported: /^[A-Z]/.test(receiver[1]) };
+    }
+  }
+  const name = words[nameIndex];
+  if (name === undefined || STATEMENT_KEYWORDS.has(name.toLowerCase())) return null;
+  if (
+    keywords.has(name.toLowerCase()) &&
+    !["type", "data", "newtype"].includes(name.toLowerCase())
+  ) {
+    // `impl` with no following name word, or a bare keyword line: no symbol.
+    if (kwWord !== "impl") return null;
     return {
-      kind: "function",
-      name: method[3],
-      isExported: /\bpublic\b/.test(modifiers),
+      kind: "impl",
+      name: "",
+      isExported: words.some((w) => isExportedWord(w.toLowerCase())),
     };
   }
-  return null;
+  return {
+    kind: kindForKeyword(kwWord),
+    name,
+    isExported:
+      words.slice(0, kwIndex + 1).some((w) => isExportedWord(w.toLowerCase())) ||
+      (profile.id === "go" && /^[A-Z]/.test(name)),
+  };
 }
 
 function docConventionFor(profile: LanguageProfile, form: string): string {
-  if (profile.family === "python") return "pep257";
-  if (profile.family === "go") return "godoc";
-  if (profile.family === "rust") return "rustdoc";
-  if (profile.family === "typescript") return form === "doc-block" ? "jsdoc" : "tsdoc";
+  if ((profile.id === "typescript" || profile.id === "javascript") && form === "doc-block") {
+    return "jsdoc";
+  }
+  if (profile.docConvention !== undefined) return profile.docConvention;
   return "doc-comment";
 }
 
@@ -170,7 +352,8 @@ function groupComments(comments: ExtractedComment[]): CommentUnit[] {
       prev !== undefined &&
       prev.form === "doc-line" &&
       comment.form === "doc-line" &&
-      comment.startLine === prev.endLine + 1
+      comment.startLine === prev.endLine + 1 &&
+      prev.delimiter === comment.delimiter
     ) {
       prev.text = `${prev.text}\n${comment.text}`;
       prev.endLine = comment.endLine;
@@ -265,7 +448,7 @@ export function classify(input: ClassifyInput): ContentItem[] {
 
   const declarationAbove = (beforeLine: number): DeclarationInfo | null => {
     for (let line = beforeLine - 1; line >= 1; line--) {
-      const info = detectDeclaration(codeLineText(line), language.family);
+      const info = detectDeclaration(codeLineText(line), language);
       if (info?.name) return info;
     }
     return null;
@@ -287,6 +470,7 @@ export function classify(input: ClassifyInput): ContentItem[] {
 
   const nextCodeLine = (afterLine: number): number | null => {
     for (let line = afterLine + 1; line <= lines.length; line++) {
+      if (commentLines.has(line)) continue;
       if (codeLineText(line).trim() !== "") return line;
     }
     return null;
@@ -297,6 +481,26 @@ export function classify(input: ClassifyInput): ContentItem[] {
       if (codeLineText(candidate).trim() !== "") return true;
     }
     return codeLineText(line).trim() !== "";
+  };
+
+  /** Decorator/annotation lines between a doc comment and its declaration. */
+  const isDecoratorLine = (code: string): boolean => {
+    const trimmed = code.trim();
+    return trimmed.startsWith("@") || trimmed.startsWith("#[") || trimmed.startsWith("#![");
+  };
+
+  const declarationAfter = (firstLine: number): { info: DeclarationInfo; line: number } | null => {
+    let line = firstLine;
+    for (let hops = 0; hops < 8 && line <= lines.length; hops++) {
+      const code = codeLineText(line);
+      if (isDecoratorLine(code)) {
+        line++;
+        continue;
+      }
+      const info = detectDeclaration(code, language);
+      return info === null ? null : { info, line };
+    }
+    return null;
   };
 
   for (const unit of groupComments(items.comments)) {
@@ -314,30 +518,78 @@ export function classify(input: ClassifyInput): ContentItem[] {
     const blankBetween =
       followingLine !== null &&
       lines.slice(unit.endLine, followingLine - 1).some((line) => line.trim() === "");
-    const declaration =
-      followingLine !== null && !blankBetween
-        ? detectDeclaration(codeLineText(followingLine), language.family)
-        : null;
+    const found = followingLine !== null && !blankBetween ? declarationAfter(followingLine) : null;
+    const declaration = found?.info ?? null;
+    const declarationLine = found?.line ?? followingLine;
     const isDocForm =
       unit.form === "doc-block" ||
       unit.form === "doc-line" ||
       (language.attachedLineCommentsAreDoc === true && unit.form === "line");
+    const isInnerDoc =
+      unit.delimiter !== undefined &&
+      (language.innerDocLinePrefixes ?? []).includes(unit.delimiter);
+
+    // Inner docs (`//!`, `/*!`) document the file/module by themselves.
+    if (unit.attachment !== "trailing" && isInnerDoc) {
+      tryAdd(
+        makeItem(
+          "docstring",
+          unit.form,
+          body,
+          unit.startLine,
+          unit.endLine,
+          { docConvention: docConventionFor(language, unit.form) },
+          "structural",
+        ),
+      );
+      continue;
+    }
 
     if (
       unit.attachment !== "trailing" &&
       isDocForm &&
       declaration !== null &&
-      followingLine !== null
+      declarationLine !== null
     ) {
       const context: ContentItemContext = {
         declarationKind: declaration.kind,
         isExported: declaration.isExported,
-        adjacentCode: adjacentWindow(followingLine),
+        adjacentCode: adjacentWindow(declarationLine),
         docConvention: docConventionFor(language, unit.form),
       };
       if (declaration.name !== "") context.enclosingSymbol = declaration.name;
       tryAdd(
         makeItem("docstring", unit.form, body, unit.startLine, unit.endLine, context, "structural"),
+      );
+      continue;
+    }
+
+    // File-head doc block before a module-level import/use/package line (code
+    // that is not itself a declaration) still documents the module.
+    const followingCode = followingLine !== null ? codeLineText(followingLine).trim() : "";
+    const isModuleLine =
+      /^(?:import|use|package|module|namespace|extern|pub\s+use|pub\s+mod)\b/.test(followingCode);
+    if (
+      unit.attachment !== "trailing" &&
+      isDocForm &&
+      followingLine !== null &&
+      !blankBetween &&
+      !hasCodeBefore(unit.startLine) &&
+      isModuleLine
+    ) {
+      tryAdd(
+        makeItem(
+          "docstring",
+          unit.form,
+          body,
+          unit.startLine,
+          unit.endLine,
+          {
+            adjacentCode: adjacentWindow(followingLine),
+            docConvention: docConventionFor(language, unit.form),
+          },
+          "structural",
+        ),
       );
       continue;
     }
@@ -371,7 +623,9 @@ export function classify(input: ClassifyInput): ContentItem[] {
     if (stringItem.isDocstring === true) {
       if (body === "") continue;
       const declaration = declarationAbove(stringItem.startLine);
-      const context: ContentItemContext = { docConvention: "pep257" };
+      const context: ContentItemContext = {
+        docConvention: docConventionFor(language, "docstring-string"),
+      };
       if (declaration?.name) {
         context.enclosingSymbol = declaration.name;
         context.declarationKind = declaration.kind;
@@ -380,7 +634,7 @@ export function classify(input: ClassifyInput): ContentItem[] {
       tryAdd(
         makeItem(
           "docstring",
-          "python-docstring",
+          `${language.id}-docstring`,
           body,
           stringItem.startLine,
           stringItem.endLine,

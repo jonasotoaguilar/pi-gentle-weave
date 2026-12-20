@@ -93,13 +93,29 @@ export const DEFAULT_EXCLUDED_PATH_GLOBS: readonly string[] = [
  * (proposal section 3.2). A comment starting with one of these prefixes is excluded.
  */
 export const DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES: readonly string[] = [
+  // Cross-ecosystem lint/format suppressions and compiler directives (T9 matrix).
+  "nolint",
+  "eslint-disable",
   "biome-ignore",
   "@ts-expect-error",
+  "@ts-ignore",
+  "@ts-nocheck",
   "type: ignore",
-  "eslint-disable",
   "noqa",
-  "#!",
+  "pylint: disable",
+  "rubocop:disable",
+  "phpcs:",
+  "swiftlint:disable",
+  "ktlint",
+  "shellcheck disable",
+  "prettier-ignore",
+  "cspell:",
   "go:build",
+  "#!",
+  "v8 ignore",
+  "istanbul ignore",
+  "fmt:",
+  "noinspection",
 ];
 
 export const RULES: readonly RuleDescriptor[] = [
