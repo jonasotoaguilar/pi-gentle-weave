@@ -238,7 +238,8 @@ layer's value survives.
 
 Only the automatic edit/write feedback hooks are gated by `enabled`
 (`lib/content-quality/toggle.ts:effectiveHooksEnabled`); the `content-quality` skill and the
-`comments_audit` tool always work. The hooks are **off by default**, in layers: the built-in
+`comments_audit` tool work regardless of it (only the package master switch
+`piWorkspaces.enabled=false` disables the audit, writing nothing). The hooks are **off by default**, in layers: the built-in
 default is `false` (`defaultContentQualityConfig`); a global user setting can turn them on
 for every project; a project setting overrides the global one; and the per-repo
 `/content-quality on|off|reset` marker (one managed comment line in the common git
@@ -248,7 +249,7 @@ running session picks a toggle up immediately.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `contentQuality.enabled` | boolean | `false` | Opt-in switch for the automatic Content Quality feedback hooks only; `false` (the default) silences edit/write feedback, while the skill and `comments_audit` always work. Layers: built-in default off → global config on → project config override → per-repo `/content-quality` marker override |
+| `contentQuality.enabled` | boolean | `false` | Opt-in switch for the automatic Content Quality feedback hooks only; `false` (the default) silences edit/write feedback, while the skill and `comments_audit` still work (the audit answers only to the package master switch `piWorkspaces.enabled`). Layers: built-in default off → global config on → project config override → per-repo `/content-quality` marker override |
 | `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on" }` | On/off switch per content surface (`comment`, `docstring`); a rule on an off surface never produces findings |
 | `contentQuality.rules` | record | `{}` | Per-rule enablement override (`"on"` or `"off"`) by rule id such as `CQ-COM-001`; all rules default to `"on"`. Other values (including legacy `"note"`/`"review"`) and unknown ids are ignored. Orthogonal to per-rule severity (`error`/`warning`/`info`), which the catalog assigns and feedback displays |
 | `contentQuality.terminology` | record | `{}` | Declared terms mapped to their variants; kept for configuration compatibility (no current rule consumes it) |

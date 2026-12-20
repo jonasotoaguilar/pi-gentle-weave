@@ -5,7 +5,10 @@
  * its context. It never edits code, never blocks, and never throws: an escaping
  * path/out and any internal failure come back as short text. The audit is NOT
  * gated by `contentQuality.enabled` (T13): the hooks toggle only silences
- * automatic edit/write feedback, so the audit always runs with an active profile.
+ * automatic edit/write feedback, so the audit runs with an active profile.
+ * It IS gated by the package master switch (`piWorkspaces.enabled`): with
+ * the package disabled it returns `{ ok: false, disabled: true }` and
+ * writes nothing.
  */
 
 import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../api.ts";
@@ -21,6 +24,11 @@ export const COMMENTS_AUDIT_TOOL = "comments_audit";
 export interface CommentsAuditToolDeps {
   /** The currently resolved profile, or `null` when none is available (audit falls back to active defaults). */
   profile(): ContentQualityProfile | null;
+  /**
+   * The package master switch (`piWorkspaces.enabled`); `false` disables the
+   * audit entirely. When absent the audit assumes the package is enabled.
+   */
+  packageEnabled?: (() => boolean) | undefined;
 }
 
 function textResult(text: string, details?: unknown): PiToolExecutionResult {
@@ -83,15 +91,30 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
         const out = optionalString(input, "out");
         if (out.error !== undefined) return textResult(out.error, { ok: false });
 
+        // Package master switch: a disabled package writes no report. The
+        // `contentQuality.enabled` hooks toggle alone never gates the audit.
+        let packageEnabled = true;
+        try {
+          packageEnabled = deps.packageEnabled?.() !== false;
+        } catch {
+          packageEnabled = true;
+        }
+        if (!packageEnabled) {
+          return textResult(
+            `${COMMENTS_AUDIT_TOOL}: pi-workspaces is disabled (piWorkspaces.enabled=false); nothing was audited.`,
+            { ok: false, disabled: true },
+          );
+        }
+
         let profile: ContentQualityProfile | null = null;
         try {
           profile = deps.profile();
         } catch {
           profile = null;
         }
-        // Not gated by `enabled` (T13): audit with the configured rules/surfaces
-        // on an active profile; fall back to the active defaults when no profile
-        // is available (package disabled or a throwing provider).
+        // Not gated by `contentQuality.enabled` (T13): audit with the configured
+        // rules/surfaces on an active profile; fall back to the active defaults
+        // when no profile is available (a throwing provider).
         const auditProfile: ContentQualityProfile =
           profile !== null
             ? { ...profile, enabled: true }

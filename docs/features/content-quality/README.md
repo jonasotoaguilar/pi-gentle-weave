@@ -124,7 +124,8 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
 ## Hooks toggle (`/content-quality`, T13)
 
 Only the automatic hooks above are switchable; the preventive skill stays in the catalog and
-`tools.comments_audit` always runs (it builds an active profile regardless of `enabled`,
+`tools.comments_audit` runs regardless of `contentQuality.enabled` (it builds an active
+profile; only the package master switch `piWorkspaces.enabled=false` disables it,
 `lib/content-quality/audit-tool.ts`):
 
 | Layer | Source | Effect |
@@ -193,8 +194,9 @@ sweeps every code file in the workspace and writes a dated Markdown report
 both confined inside the workspace root). It is advisory only: it never edits
 code, never blocks, and never throws — an escaping `path`/`out` or any internal error returns
 a short text instead. It is not gated by `piWorkspaces.contentQuality.enabled` (T13): the
-toggle silences only the automatic hooks, so the audit always runs (active profile; see
-"Hooks toggle" above). The tool result carries only a compact summary (totals by severity,
+toggle silences only the automatic hooks, so the audit runs (active profile; see
+"Hooks toggle" above) — but the package master switch `piWorkspaces.enabled=false`
+disables it entirely and nothing is written. The tool result carries only a compact summary (totals by severity,
 density-finding counts, top 5 files by findings, the report path) built by
 `lib/content-quality/audit.ts:summarizeAudit`, so the agent reads the report
 selectively rather than flooding its context.

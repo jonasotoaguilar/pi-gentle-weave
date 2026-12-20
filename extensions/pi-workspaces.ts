@@ -489,8 +489,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
-  /** Resolved hooks config + its layer source, for the `/content-quality` status line. */
-  function contentQualityInfoFor(cwd: string): {
+  /**
+   * Resolved hooks config + its layer source, for the `/content-quality`
+   * status line. The source names the layer that actually applied: Pi's
+   * merged settings (`host.getSettings()`) already ignore an untrusted
+   * project's settings, so a project value present only on disk must not
+   * be credited when the host verdict says untrusted — and when no verdict
+   * is exposed, attribution falls back to whichever layer's value equals
+   * the effective merged value.
+   */
+  function contentQualityInfoFor(
+    cwd: string,
+    projectTrusted?: boolean,
+  ): {
     configEnabled: boolean;
     configSource: string;
   } {
@@ -500,7 +511,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       const project =
         settingsContentQualityEnabled(join(cwd, ".pi", "settings.json")) ??
         settingsContentQualityEnabled(join(cwd, ".gentle-shell", "settings.json"));
-      if (project !== undefined) return { configEnabled: enabled, configSource: "project config" };
       const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
       const home = process.env.HOME ?? "";
       const globalFile =
@@ -509,8 +519,24 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           : home === ""
             ? null
             : join(home, ".pi", "agent", "settings.json");
-      if (globalFile !== null && settingsContentQualityEnabled(globalFile) !== undefined) {
-        return { configEnabled: enabled, configSource: "global config" };
+      const global = globalFile !== null ? settingsContentQualityEnabled(globalFile) : undefined;
+      if (projectTrusted === false) {
+        // Project settings were ignored: the global layer (or the default)
+        // is what applied, whatever the untrusted file says.
+        return {
+          configEnabled: enabled,
+          configSource: global !== undefined ? "global config" : enabled ? "config" : "default off",
+        };
+      }
+      if (projectTrusted === true) {
+        if (project !== undefined)
+          return { configEnabled: enabled, configSource: "project config" };
+        if (global !== undefined) return { configEnabled: enabled, configSource: "global config" };
+      } else {
+        if (project !== undefined && project === enabled)
+          return { configEnabled: enabled, configSource: "project config" };
+        if (global !== undefined && global === enabled)
+          return { configEnabled: enabled, configSource: "global config" };
       }
       return { configEnabled: enabled, configSource: enabled ? "config" : "default off" };
     } catch {
@@ -1452,18 +1478,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   registerWorkspaceCommands(host, {
     state: () => state,
-    contentQualityInfo: (cwd) => contentQualityInfoFor(cwd),
+    contentQualityInfo: (cwd, projectTrusted) => contentQualityInfoFor(cwd, projectTrusted),
     onContentQualityToggle: (cwd, marker) => {
       contentQualityCwd = cwd;
       contentQualityMarker = marker;
-      if (contentQualityConfig === null) {
-        try {
-          const fresh = resolveConfig(host.getSettings());
-          contentQualityConfig = fresh.contentQuality;
-          contentQualityPackageEnabled = fresh.enabled;
-        } catch {
-          // Keep the previous (absent) config; the profile stays null.
-        }
+      // Re-resolve the cached config too (cheap: the host settings object is
+      // already merged), so a status-observed marker change and the cached
+      // gate agree even if the config cache is absent or stale.
+      try {
+        const fresh = resolveConfig(host.getSettings());
+        contentQualityConfig = fresh.contentQuality;
+        contentQualityPackageEnabled = fresh.enabled;
+      } catch {
+        // Keep the previous config; the profile refresh below still applies.
       }
       refreshContentQualityProfile();
     },
@@ -1478,9 +1505,19 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.registerTool(candidateChangesToolDefinition({ state: () => state }));
   host.registerTool(
     commentsAuditToolDefinition({
+      // Package master switch only: `piWorkspaces.enabled=false` disables
+      // the audit (nothing is written); `contentQuality.enabled=false`
+      // alone never does (T13).
+      packageEnabled: () => {
+        try {
+          return resolveConfig(host.getSettings()).enabled;
+        } catch {
+          return contentQualityPackageEnabled;
+        }
+      },
       profile: () => {
-        // The audit always runs (T13): never gated by `contentQuality.enabled`
-        // or the package switch, so always an active profile.
+        // Never gated by `contentQuality.enabled` (T13), so always an
+        // active profile when the package itself is enabled.
         try {
           const config = resolveConfig(host.getSettings());
           return { ...resolveProfile(config.contentQuality), enabled: true };

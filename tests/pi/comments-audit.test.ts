@@ -109,6 +109,15 @@ describe("comments_audit tool", () => {
     expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(true);
   });
 
+  it("does not write a report when the package master switch is off", async () => {
+    const { pi, ctx } = await startSession({ piWorkspaces: { enabled: false } });
+    const tool = pi.tools.get("comments_audit");
+    if (!tool) throw new Error("comments_audit is not registered");
+    const result = await tool.execute("package-off", {}, undefined, undefined, ctx);
+    expect(result.details).toEqual({ ok: false, disabled: true });
+    expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(false);
+  });
+
   it("also runs with completely default settings", async () => {
     const { pi, ctx } = await startSession({});
     const tool = pi.tools.get("comments_audit");

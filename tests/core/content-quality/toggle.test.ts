@@ -127,6 +127,15 @@ describe("content-quality toggle engine", () => {
     expect(await readFile(path, "utf8")).toBe("# a user comment\n/somewhere/\n\nkeep-me\n");
   });
 
+  it("round-trips an exclude with no final newline", async () => {
+    const path = await excludePath(repo);
+    const before = Buffer.from("/local-only/");
+    await writeFile(path, before);
+    expect((await setContentQualityToggle(repo, "on")).ok).toBe(true);
+    expect((await clearContentQualityToggle(repo)).ok).toBe(true);
+    expect(await readFile(path)).toEqual(before);
+  });
+
   it("tolerates an absent exclude file by creating it", async () => {
     await seedRepo();
     const path = await excludePath(repo);

@@ -62,20 +62,70 @@ function isMarkerLine(line: string): "on" | "off" | null {
   return null;
 }
 
-/** The content with every managed marker line removed; all other lines stay byte-identical. */
-function withoutMarkers(content: string): string {
-  return content
-    .split("\n")
-    .filter((line) => isMarkerLine(line) === null)
-    .join("\n");
+/** Split into line segments that each keep their terminator, so joining is byte-identical. */
+function splitLineSegments(content: string): string[] {
+  const segments: string[] = [];
+  let start = 0;
+  for (let at = 0; at < content.length; at += 1) {
+    if (content[at] === "\n") {
+      segments.push(content.slice(start, at + 1));
+      start = at + 1;
+    }
+  }
+  if (start < content.length) segments.push(content.slice(start));
+  return segments;
 }
 
-/** The content with the managed marker for `value` present exactly once (appended at the end). */
+/** The file's newline style: CRLF when the content uses it anywhere, LF otherwise. */
+function newlineStyle(content: string): string {
+  return content.includes("\r\n") ? "\r\n" : "\n";
+}
+
+/** Drop one trailing line terminator (`\r\n` or `\n`) from a segment, when present. */
+function withoutTerminator(segment: string): string {
+  if (segment.endsWith("\r\n")) return segment.slice(0, -2);
+  if (segment.endsWith("\n")) return segment.slice(0, -1);
+  return segment;
+}
+
+/**
+ * The content with every managed marker line removed; all other bytes stay
+ * identical. A marker written as the final unterminated line carries the
+ * separator newline we added before it (for a file that had no trailing
+ * newline), so that separator is removed with it — the original bytes,
+ * with or without a final newline, round-trip exactly.
+ */
+function withoutMarkers(content: string): string {
+  const segments = splitLineSegments(content);
+  const kept: string[] = [];
+  for (let at = 0; at < segments.length; at += 1) {
+    const segment = segments[at] ?? "";
+    if (isMarkerLine(segment) !== null) {
+      const isLast = at === segments.length - 1;
+      const unterminated = !segment.endsWith("\n");
+      if (isLast && unterminated) {
+        const previous = kept.at(-1);
+        if (previous !== undefined) kept[kept.length - 1] = withoutTerminator(previous);
+      }
+      continue;
+    }
+    kept.push(segment);
+  }
+  return kept.join("");
+}
+
+/**
+ * The content with the managed marker for `value` present exactly once, as
+ * the last line in the file's newline style. When the base has no trailing
+ * newline, the separator before the marker is part of the managed block
+ * and the marker itself stays unterminated (see {@link withoutMarkers}).
+ */
 function withMarker(content: string, value: "on" | "off"): string {
   const base = withoutMarkers(content);
   const line = MARKERS[value];
   if (base === "") return `${line}\n`;
-  return base.endsWith("\n") ? `${base}${line}\n` : `${base}\n${line}\n`;
+  const style = newlineStyle(base);
+  return base.endsWith("\n") ? `${base}${line}${style}` : `${base}${style}${line}`;
 }
 
 /**

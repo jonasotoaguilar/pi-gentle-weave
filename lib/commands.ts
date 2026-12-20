@@ -37,8 +37,13 @@ export interface ContentQualityCommandInfo {
 
 export interface CommandDeps {
   state(): RuntimeState | null;
-  /** Resolved content-quality config for the `/content-quality` status source; defaults to off. */
-  contentQualityInfo?(cwd: string): ContentQualityCommandInfo;
+  /**
+   * Resolved content-quality config for the `/content-quality` status source;
+   * defaults to off. `projectTrusted` is the host's project-trust verdict
+   * when the context exposes one (undefined otherwise), so an ignored
+   * project setting is never attributed to the project layer.
+   */
+  contentQualityInfo?(cwd: string, projectTrusted?: boolean): ContentQualityCommandInfo;
   /** Notified after a successful `/content-quality` toggle so the running session applies it at once. */
   onContentQualityToggle?(cwd: string, marker: ContentQualityToggleState): void | Promise<void>;
 }
@@ -291,14 +296,33 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
 const CONTENT_QUALITY_USAGE =
   "Use /content-quality, /content-quality on, /content-quality off or /content-quality reset.";
 
-function contentQualityInfoFor(deps: CommandDeps, cwd: string): ContentQualityCommandInfo {
+function contentQualityInfoFor(
+  deps: CommandDeps,
+  cwd: string,
+  ctx?: PiCommandContext,
+): ContentQualityCommandInfo {
   try {
-    const info = deps.contentQualityInfo?.(cwd);
+    const info = deps.contentQualityInfo?.(cwd, projectTrustedOf(ctx));
     if (info !== undefined) return info;
   } catch {
     // A failing info provider falls back to the built-in default (off).
   }
   return { configEnabled: false, configSource: "default off" };
+}
+
+/**
+ * The host's project-trust verdict for this context, when it exposes one
+ * (`ctx.isProjectTrusted()` in real Pi); `undefined` for hosts without it.
+ */
+function projectTrustedOf(ctx: PiCommandContext | undefined): boolean | undefined {
+  try {
+    const probe = (ctx as unknown as { isProjectTrusted?: unknown } | undefined)?.isProjectTrusted;
+    if (typeof probe !== "function") return undefined;
+    const verdict = (probe as () => unknown).call(ctx);
+    return typeof verdict === "boolean" ? verdict : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function contentQualitySourceLabel(
@@ -333,7 +357,7 @@ async function runContentQuality(
         // The marker is written; a failing session callback must not undo it.
       }
       if (raw === "reset") {
-        const info = contentQualityInfoFor(deps, cwd);
+        const info = contentQualityInfoFor(deps, cwd, ctx);
         const effective = effectiveHooksEnabled({
           marker: result.state,
           configEnabled: info.configEnabled,
@@ -370,7 +394,16 @@ async function runContentQuality(
       oddTrackedNotify(ctx, "content-quality: not a git repository; nothing was changed", "error");
       return;
     }
-    const info = contentQualityInfoFor(deps, cwd);
+    // Status observed the live marker: refresh the running session's cached
+    // gate from it (another session may have changed it), so the reported
+    // state and the next write's gate always agree. No git spawn happens on
+    // the per-tool-result path; this read happens only here.
+    try {
+      await deps.onContentQualityToggle?.(cwd, read.state);
+    } catch {
+      // The marker was read; a failing session callback must not hide status.
+    }
+    const info = contentQualityInfoFor(deps, cwd, ctx);
     const effective = effectiveHooksEnabled({
       marker: read.state,
       configEnabled: info.configEnabled,

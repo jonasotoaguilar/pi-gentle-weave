@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
 import { setContentQualityToggle } from "../../lib/content-quality/toggle.ts";
@@ -256,6 +257,36 @@ describe("content quality tool_result feedback", () => {
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }
+  });
+
+  it("attributes an ignored project setting to the active global layer", async () => {
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = homeDir;
+    try {
+      const settings = (enabled: boolean) => ({ piWorkspaces: { contentQuality: { enabled } } });
+      mkdirSync(join(fixture.repo, ".pi"), { recursive: true });
+      writeFileSync(join(homeDir, "settings.json"), JSON.stringify(settings(true)));
+      writeFileSync(join(fixture.repo, ".pi", "settings.json"), JSON.stringify(settings(false)));
+      const manager = SettingsManager.create(fixture.repo, homeDir, { projectTrusted: false });
+      const { pi, ctx } = await startSession(manager.getSettings());
+      await fireWrite(pi, ctx, "global-layer");
+      expect(contentQualityMessages(pi)).toHaveLength(1);
+      await pi.commands.get("content-quality")!.handler("status", ctx);
+      expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: global config)");
+    } finally {
+      rmSync(join(homeDir, "settings.json"), { force: true });
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
+  });
+
+  it("refreshes the live marker when status observes a change from another session", async () => {
+    const { pi, ctx } = await startSession({});
+    expect((await setContentQualityToggle(fixture.repo, "on")).ok).toBe(true);
+    await pi.commands.get("content-quality")!.handler("status", ctx);
+    expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: per-repo marker on)");
+    await fireWrite(pi, ctx, "after-marker-refresh");
+    expect(contentQualityMessages(pi)).toHaveLength(1);
   });
 
   it("a child session respects the per-repo marker off over enabled:true config", async () => {
