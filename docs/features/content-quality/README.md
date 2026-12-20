@@ -121,6 +121,34 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
 - **Incremental:** `maxContentBytesPerCall` (64 KiB) skips oversized calls whole, never
   truncating content. What a call evaluates is symbol-aware (below), not just the hunk text.
 
+## Hooks toggle (`/content-quality`, T13)
+
+Only the automatic hooks above are switchable; the preventive skill stays in the catalog and
+`tools.comments_audit` always runs (it builds an active profile regardless of `enabled`,
+`lib/content-quality/audit-tool.ts`):
+
+| Layer | Source | Effect |
+|---|---|---|
+| 1 | Built-in default (`defaultContentQualityConfig.enabled: false`) | Hooks off |
+| 2 | Global user settings (`piWorkspaces.contentQuality.enabled`) | On for every project |
+| 3 | Project settings (same key) | Overrides the global value |
+| 4 | Per-repo marker (`/content-quality on` / `off`) | Overrides both config directions |
+
+Resolution is `lib/content-quality/toggle.ts:effectiveHooksEnabled`: marker `on` → enabled,
+marker `off` → disabled, no marker (`never`) → the resolved config value. Clearing the marker
+(`reset`) falls back to config. The marker is one managed comment line
+(`# pi-workspaces content-quality: on|off`) in the repository's **common** git `info/exclude`
+(`resolveCommonExcludePath` via `git rev-parse --git-common-dir`), so linked worktrees share
+it, it is never tracked (never a `.gitignore`, never a global excludes file), and outside a
+git repository every form fails readably without writing. `/content-quality` (no args or
+`status`, `on`, `off`, `reset`) is registered in `lib/commands.ts` with `/odd-tracked`'s
+notice conventions; the extension caches the effective state per session
+(`extensions/pi-workspaces.ts`, resolved at `session_start` and updated by the command, so a
+mid-session toggle applies to the next write with no restart and no per-tool-result git spawn;
+child sessions resolve the same marker for their worktree cwd through the common dir).
+`applyContentQualityFeedback` gates on that effective state, not on
+`config.contentQuality.enabled` alone.
+
 ## Symbol ownership and change selection (T10)
 
 The unit of selection is the relation comment -> owner, computed by
@@ -163,9 +191,10 @@ verify it still matches, unless CQ-DST-001 already flagged that location.
 sweeps every code file in the workspace and writes a dated Markdown report
 (default `.pi/comments/audit.md`, gitignored; optional `path`/`out` parameters,
 both confined inside the workspace root). It is advisory only: it never edits
-code, never blocks, and never throws — a disabled module (`piWorkspaces.contentQuality.enabled: false`
-or the package disabled), an escaping `path`/`out`, or any internal error returns a
-short text instead. The tool result carries only a compact summary (totals by severity,
+code, never blocks, and never throws — an escaping `path`/`out` or any internal error returns
+a short text instead. It is not gated by `piWorkspaces.contentQuality.enabled` (T13): the
+toggle silences only the automatic hooks, so the audit always runs (active profile; see
+"Hooks toggle" above). The tool result carries only a compact summary (totals by severity,
 density-finding counts, top 5 files by findings, the report path) built by
 `lib/content-quality/audit.ts:summarizeAudit`, so the agent reads the report
 selectively rather than flooding its context.
@@ -234,7 +263,8 @@ every catalog rule id in the one reference and its checklist.
 
 ## Configuration
 
-`piWorkspaces.contentQuality` — `enabled`, `surfaces` (`comment`, `docstring`), `rules`,
+`piWorkspaces.contentQuality` — `enabled` (default `false`: hooks opt-in, see "Hooks toggle"
+above), `surfaces` (`comment`, `docstring`), `rules`,
 `terminology`, `exclusions`, `maxFindingsPerToolCall`, `maxFindingsPerSession`,
 `maxContentBytesPerCall`; every key and default is listed in
 [configuration](../../configuration.md). Unknown rule ids and invalid values are ignored per

@@ -88,7 +88,10 @@ workspace lifecycle.
   docs): a preventive `content-quality` skill with one comments reference, and
   non-blocking feedback steered once per successful write-family tool call from the `tool_result`
   handler (10-rule catalog, change-only evaluation, session suppression, per-call and per-session
-  caps, fail-open, no model calls), plus a codemode `comments_audit` tool that sweeps the
+  caps, fail-open, no model calls; the feedback hooks are **off by default** — turn them on
+  per repository with `/content-quality on` (or `off`/`reset`; a local marker in the common
+  git `info/exclude`, shared by linked worktrees) or with config `contentQuality.enabled`,
+  while the skill and `comments_audit` always work), plus a codemode `comments_audit` tool that sweeps the
   whole repo into a dated, commit-stamped `.pi/comments/audit.md` report with per-file
   comment density and returns only a short summary. Configure with
   `piWorkspaces.contentQuality`; see [Content Quality](docs/features/content-quality/README.md).

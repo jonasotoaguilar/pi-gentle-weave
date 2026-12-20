@@ -14,7 +14,9 @@ metadata:
 Load before writing or editing a code comment or docstring. Out of scope: documentation
 (README, ADR, guides — owned by the repository's `architecture-docs` skill), user-facing
 copy and error text, CLI conventions, and agent-facing text; those are project-specific or
-owned elsewhere and this skill does not cover them.
+owned elsewhere and this skill does not cover them. Automatic edit feedback is opt-in
+(`/content-quality on` per repo or config `contentQuality.enabled`); this skill and
+`comments_audit` always work.
 
 ## Hard Rules
 
