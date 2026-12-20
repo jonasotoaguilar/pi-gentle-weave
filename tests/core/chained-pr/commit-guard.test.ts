@@ -413,6 +413,20 @@ describe("bash guards S10: multi-arg eval join and --help values", () => {
     expect(violations.join("\n")).toMatch(/not a conventional subject/);
   });
 
+  it("validates gh pr create after Bash eval's option terminator", () => {
+    const reason = prCreateTitleBlockReason('eval -- "gh pr create --fill"', dir);
+    expect(reason).toContain("missing a conventional title via --title/-t");
+    expect(reason).toContain("Title format:");
+    expect(
+      prCreateTitleBlockReason(`eval -- "gh pr create --title 'feat: valid'"`, dir),
+    ).toBeNull();
+  });
+
+  it("blocks git commit after Bash eval's option terminator", () => {
+    const violations = commitGuardViolations('eval -- "git commit -m bad"', dir);
+    expect(violations.join("\n")).toContain("not a conventional subject");
+  });
+
   it("treats only plain --help, --help=true and -h as help, not --help=false", () => {
     const blocked = prCreateTitleBlockReason("gh pr create --fill --help=false", dir);
     expect(blocked).not.toBeNull();

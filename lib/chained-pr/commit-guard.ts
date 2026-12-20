@@ -786,7 +786,10 @@ function collectViolations(
         // `eval` concatenates its arguments with single spaces, then parses the
         // resulting string (S8/S10), so join the already-parsed token values
         // verbatim; re-quoting would change the command Bash actually runs.
+        // Bash `eval` also consumes a leading `--` option terminator, so
+        // drop a single leading `--` before building the nested command.
         const rest = tokens.slice(start + 1);
+        if (rest[0] === "--") rest.shift();
         nestedCommand = rest.join(" ") || undefined;
       } else {
         for (let k = start + 1; k < tokens.length; k += 1) {
