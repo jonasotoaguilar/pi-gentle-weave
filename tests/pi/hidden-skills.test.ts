@@ -699,6 +699,24 @@ describe("hidden superseded skill (S12)", () => {
     expect(readFileSync(registryFile, "utf8")).toBe(before);
   });
 
+  it("keeps child fallbacks visible when chained-pr is retained but unavailable", async () => {
+    const ours = makeSkill("chained-pr");
+    const legacy = makeSkill("gentle-ai-chained-pr", gentleManifest);
+    const branch = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
+    seedRegistry({
+      [ours.filePath]: { ...registryEntry(ours, []), available: false },
+      [legacy.filePath]: registryEntry(legacy, []),
+      [branch.filePath]: registryEntry(branch, []),
+    });
+    const before = readFileSync(registryFile, "utf8");
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    const { pi, ctx } = await startSession();
+    const event = makeBeforeStartEvent([legacy, branch], "hello");
+    await pi.fire("before_agent_start", event, ctx);
+    expect(event.systemPromptOptions.skills).toEqual([legacy, branch]);
+    expect(readFileSync(registryFile, "utf8")).toBe(before);
+  });
+
   it("does not run a hidden host skill's hook in a child", async () => {
     const skill = makeSkill("host-hidden");
     seedRegistry({ [skill.filePath]: registryEntry(skill, ["host-hidden-probe"]) });

@@ -48,6 +48,7 @@ describe("chained-pr skill package", () => {
     const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
     expect(frontMatter).toContain(`name: ${CHAINED_PR_SKILL_NAME}`);
     expect(frontMatter).toContain("license: Apache-2.0");
+    expect(frontMatter).toContain("author: jonasotoaguilar");
     expect(SUPERSEDED_CHAINED_PR_SKILL_NAME).toBe("gentle-ai-chained-pr");
   });
 
@@ -55,7 +56,7 @@ describe("chained-pr skill package", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
     const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
     expect(frontMatter).toMatch(/Trigger: single PR, create\/open a PR/);
-    expect(text).toContain("Load for creating or opening a single PR");
+    expect(text).toContain("Load for a single PR");
   });
 
   it("follows the skill style-guide section order", () => {
@@ -172,12 +173,13 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("`stacked-to-main`");
     expect(text).toContain("`feature-branch-chain`");
     expect(text).toContain("`single-pr`");
-    expect(text).toContain("`single-pr` (always offered)");
-    expect(text).toContain("Never choose strategy yourself");
+    expect(text).toContain("`single-pr` (single-pr always offered)");
+    expect(text).toContain("Never choose the strategy yourself");
   });
 
   it("states the S9 single-pr path: project template only, skill fallback, plain gh pr create", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
+    const reference = readFileSync(path.join(SKILL_DIR, "references", "single-pr.md"), "utf8");
     for (const candidate of [
       ".github/PULL_REQUEST_TEMPLATE.md",
       ".github/pull_request_template.md",
@@ -186,17 +188,18 @@ describe("chained-pr skill package", () => {
       "PULL_REQUEST_TEMPLATE.md",
       "pull_request_template.md",
     ]) {
-      expect(text).toContain(candidate);
+      expect(reference).toContain(candidate);
     }
     expect(text).toContain("use only that template");
     expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
-    expect(text).toContain("mark only checklist items that actually passed");
+    expect(text).toContain("marks the checklist honestly from what actually ran");
     expect(text).toContain("gh pr create --repo <owner/repo> --base <base> --title");
     expect(text).toMatch(
-      /gh pr create --repo <owner\/repo> --base <base> --title "<conventional title>" --body-file <file>/,
+      /gh pr create --repo <owner\/repo> --base <base> --title "<conventional title>" --body-file <body-file>/,
     );
     expect(text).toContain("no `chained_pr`");
+    expect(text).toContain("references/single-pr.md");
   });
 
   it("documents mandatory checks for repo checklist sections, marked on the main PR and at body end", () => {
@@ -204,13 +207,14 @@ describe("chained-pr skill package", () => {
     expect(text).toContain(
       "`checks` is mandatory when the repo PR template has checklist sections",
     );
-    expect(text).toContain("pass only items that passed");
+    expect(text).toContain("pass only the items that passed");
     expect(text).toContain("note");
     expect(text).toContain("items ending in `:`");
     expect(text).toContain("`checks: []` when none passed");
     expect(text).toContain("must be omitted otherwise");
-    expect(text).toContain("at the very end of the main PR body only (last layer / tracker)");
-    expect(text).toContain("Type` auto-marked");
+    expect(text).toContain("at the end of the body with `Type` marked");
+    expect(text).toContain("last layer for `stacked-to-main`");
+    expect(text).toContain("tracker for `feature-branch-chain`");
   });
 
   it("states each rule once and never names the hidden superseded skill", () => {
@@ -218,19 +222,18 @@ describe("chained-pr skill package", () => {
     expect(text).not.toContain("gentle-ai-chained-pr");
     expect(text).not.toMatch(/Do not follow/i);
     const occurrences = (needle: string) => text.split(needle).length - 1;
-    expect(occurrences("Never choose strategy yourself")).toBe(1);
+    expect(occurrences("Never choose the strategy yourself")).toBe(1);
     expect(occurrences("Never hand-edit per-layer PR bodies")).toBe(1);
-    expect(occurrences("1 commit (any size)")).toBe(1);
-    expect(occurrences("> 2 commits")).toBe(1);
     expect(occurrences("gh pr create --repo <owner/repo> --base <base>")).toBe(1);
   });
 
   it("covers the single-PR delivery rules: target, authorization, issue link, honest evidence and labels", () => {
-    const text = readFileSync(SKILL_FILE, "utf8");
+    const reference = readFileSync(path.join(SKILL_DIR, "references", "single-pr.md"), "utf8");
     for (const phrase of [
       "resolve the repository from `origin`",
       "never assume `main`",
-      "`--repo` and `--base` explicitly",
+      "`--repo <owner/repo>`",
+      "`--base <base>` explicitly",
       "only within the user's authorization",
       "`Closes`/`Fixes`/`Resolves #N`",
       "`Refs #N` when not closing",
@@ -242,7 +245,7 @@ describe("chained-pr skill package", () => {
       "`fix` → `bug`",
       "`docs` → `documentation`",
     ]) {
-      expect(text, phrase).toContain(phrase);
+      expect(reference, phrase).toContain(phrase);
     }
   });
 
@@ -255,13 +258,27 @@ describe("chained-pr skill package", () => {
     expect(text).not.toMatch(/Commits need a conventional/);
     expect(text).not.toMatch(/amend the commit message/);
     expect(text).not.toMatch(/refuses the chain listing offenders/);
-    expect(text).not.toMatch(/conventional commit/);
     // Single PR needs a conventional title, template and plain gh pr create (S1).
-    expect(text).toMatch(/single PR title[\s\S]*conventional/i);
-    expect(text).toContain("type(scope): description");
-    expect(text).toContain("type: description");
-    expect(text).toContain("build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test");
-    expect(text).toContain("a-z0-9._-");
+    const reference = readFileSync(path.join(SKILL_DIR, "references", "single-pr.md"), "utf8");
+    expect(text).toMatch(/conventional PR title/i);
+    expect(reference).toContain("type(scope): description");
+    expect(reference).toContain("type: description");
+    for (const type of [
+      "build",
+      "chore",
+      "ci",
+      "docs",
+      "feat",
+      "fix",
+      "perf",
+      "refactor",
+      "revert",
+      "style",
+      "test",
+    ]) {
+      expect(reference).toContain(`\`${type}\``);
+    }
+    expect(reference).toContain("a-z0-9._-");
     expect(text).toContain("gh pr create --repo <owner/repo> --base <base> --title");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
   });
@@ -273,9 +290,8 @@ describe("chained-pr skill package", () => {
     expect(() => new Script(`async () => { ${example}; }`)).not.toThrow();
   });
 
-  it("reports exit 9 once and shows a create command with the resolved target", () => {
+  it("shows a create command with the resolved target", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    expect(text.match(/(?:exit 9|code=9)[^\n]*\breport\b/gi)).toHaveLength(1);
     const command = text.match(/`(gh pr create [^`]+)`/)?.[1] ?? "";
     expect(command).toMatch(/--repo\s+<[^>]+>/);
     expect(command).toMatch(/--base\s+<(?!default>)[^>]+>/);

@@ -294,9 +294,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             }))
           : [];
       // An emptied catalog (Gentle hides it in package children) must not flip the toggle
-      // back on: derive the hidden set from the host list AND the existing registry names.
+      // back on: derive the hidden set from the host list AND the existing registry entries
+      // that are actually installed (available and not disabled) — a retained stale or
+      // unavailable row never counts as a loaded skill.
       const registrySkills = registries.flatMap(({ doc }) =>
-        listRegistryEntries(doc).map((entry) => ({ name: entry.name })),
+        listRegistryEntries(doc)
+          .filter((entry) => entry.available === true && entry.enabled !== false)
+          .map((entry) => ({ name: entry.name })),
       );
       const hiddenNames = hiddenSkillNames([...rawSkills, ...registrySkills], { ghStackAvailable });
       if (registries.length > 0) syncSupersededRegistryFlags(registries, hiddenNames);
@@ -478,7 +482,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           });
         }
       }
-      const hiddenNames = hiddenSkillNames([...hostSkills, ...registrySkills], {
+      const loadedRegistrySkills = registrySkills.filter((skill) => {
+        const entry =
+          entryForPath(globalDoc, skill.filePath) ?? entryForPath(projectDoc, skill.filePath);
+        return entry !== null && entry.available === true && entry.enabled !== false;
+      });
+      const hiddenNames = hiddenSkillNames([...hostSkills, ...loadedRegistrySkills], {
         ghStackAvailable,
       });
       const owningEntry = (filePath: string) =>
