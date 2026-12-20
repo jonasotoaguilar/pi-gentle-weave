@@ -37,7 +37,7 @@ Load for a possible chained/stacked PR, or merge/refresh/fix/rebase of a chain. 
 
 ### Single-pr path
 
-Read project PR template, in order: `.github/PULL_REQUEST_TEMPLATE.md`, `.github/pull_request_template.md`, `docs/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md`, `PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`; use only that template. If project has none, use `templates/PULL_REQUEST_TEMPLATE.md`. The agent fills `What and why` / `How it was tested` from the commit description and marks the checklist honestly from what actually ran. Then plain `gh pr create --base <default>` (no `chained_pr`).
+Read project PR template, in order: `.github/PULL_REQUEST_TEMPLATE.md`, `.github/pull_request_template.md`, `docs/PULL_REQUEST_TEMPLATE.md`, `docs/pull_request_template.md`, `PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`; use only that template. If project has none, use `assets/PULL_REQUEST_TEMPLATE.md`. The agent fills `What and why` / `How it was tested` from the commit description and marks the checklist honestly from what actually ran. Then plain `gh pr create --base <default>` (no `chained_pr`).
 
 ### Chain build
 

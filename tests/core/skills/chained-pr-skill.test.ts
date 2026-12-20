@@ -113,7 +113,7 @@ describe("chained-pr skill package", () => {
   });
 
   it("ships the generic base template with exactly the four S1 sections", () => {
-    const templatePath = path.join(SKILL_DIR, "templates", "PULL_REQUEST_TEMPLATE.md");
+    const templatePath = path.join(SKILL_DIR, "assets", "PULL_REQUEST_TEMPLATE.md");
     expect(existsSync(templatePath)).toBe(true);
     const text = readFileSync(templatePath, "utf8");
     const headings = text
@@ -137,7 +137,7 @@ describe("chained-pr skill package", () => {
 
   it("ships the generic transversal checklist items from L9", () => {
     const text = readFileSync(
-      path.join(SKILL_DIR, "templates", "PULL_REQUEST_TEMPLATE.md"),
+      path.join(SKILL_DIR, "assets", "PULL_REQUEST_TEMPLATE.md"),
       "utf8",
     );
     for (const item of [
@@ -184,7 +184,7 @@ describe("chained-pr skill package", () => {
       expect(text).toContain(candidate);
     }
     expect(text).toContain("use only that template");
-    expect(text).toContain("templates/PULL_REQUEST_TEMPLATE.md");
+    expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
     expect(text).toContain("marks the checklist honestly from what actually ran");
     expect(text).toContain("gh pr create --base <default>");
