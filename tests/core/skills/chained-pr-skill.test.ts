@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
   CHAINED_PR_SKILL_NAME,
@@ -263,6 +264,13 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("a-z0-9._-");
     expect(text).toContain("gh pr create --repo <owner/repo> --base <base> --title");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
+  });
+
+  it("ships a parseable codemode build example", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    const example = /^1\..*?`(await tools\.chained_pr\(.*?\))`/m.exec(text)?.[1];
+    expect(example).toBeDefined();
+    expect(() => new Script(`async () => { ${example}; }`)).not.toThrow();
   });
 
   it("reports exit 9 once and shows a create command with the resolved target", () => {

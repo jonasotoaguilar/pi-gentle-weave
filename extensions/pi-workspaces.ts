@@ -283,17 +283,23 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   ): void {
     try {
       if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
-      const hiddenNames = hiddenSkillNames(rawSkills, { ghStackAvailable });
-      if (typeof cwd === "string" && cwd.length > 0) {
-        // A child syncs the PARENT's project registry (plus global), never its own cwd's.
-        syncSupersededRegistryFlags(
-          [globalRegistryFile(), projectRegistryFile(parentProjectCwd(cwd))].map((file) => ({
-            file,
-            doc: parseRegistry(readRegistryText(file)),
-          })),
-          hiddenNames,
-        );
-      }
+      const registries: Array<{
+        file: string;
+        doc: ReturnType<typeof parseRegistry>;
+      }> =
+        typeof cwd === "string" && cwd.length > 0
+          ? [globalRegistryFile(), projectRegistryFile(parentProjectCwd(cwd))].map((file) => ({
+              file,
+              doc: parseRegistry(readRegistryText(file)),
+            }))
+          : [];
+      // An emptied catalog (Gentle hides it in package children) must not flip the toggle
+      // back on: derive the hidden set from the host list AND the existing registry names.
+      const registrySkills = registries.flatMap(({ doc }) =>
+        listRegistryEntries(doc).map((entry) => ({ name: entry.name })),
+      );
+      const hiddenNames = hiddenSkillNames([...rawSkills, ...registrySkills], { ghStackAvailable });
+      if (registries.length > 0) syncSupersededRegistryFlags(registries, hiddenNames);
       if (hiddenNames.size === 0) return;
       systemPromptOptions.skills = rawSkills.map((skill) =>
         typeof skill?.name === "string" && hiddenNames.has(skill.name)
@@ -451,11 +457,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         (entry) => ({ name: entry.name, filePath: entry.path, baseDir: dirname(entry.path) }),
       );
       const hostSkills: SkillEntry[] = [];
+      const hostHiddenNames = new Set<string>();
       if (Array.isArray(rawSkills)) {
         for (const raw of rawSkills) {
           if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
           const skill = raw as Record<string, unknown>;
           if (typeof skill.name !== "string" || skill.name === "") continue;
+          if (skill.disableModelInvocation === true) {
+            hostHiddenNames.add(skill.name);
+            continue;
+          }
           if (typeof skill.filePath !== "string" || skill.filePath === "") continue;
           hostSkills.push({
             name: skill.name,
@@ -479,7 +490,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           entry.hooks.enabled === false);
       const active: SkillEntry[] = [];
       const activeNames = new Set<string>();
-      const inactiveNames = new Set<string>(hiddenNames);
+      const inactiveNames = new Set<string>([...hiddenNames, ...hostHiddenNames]);
       for (const skill of hostSkills) {
         if (
           hiddenNames.has(skill.name) ||
@@ -493,7 +504,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
       for (const entry of [...globalEntries, ...projectOnlyEntries]) {
         if (activeNames.has(entry.name)) continue;
-        if (hiddenNames.has(entry.name) || isInactive(entry, entry.path)) {
+        if (
+          hostHiddenNames.has(entry.name) ||
+          hiddenNames.has(entry.name) ||
+          isInactive(entry, entry.path)
+        ) {
           inactiveNames.add(entry.name);
           continue;
         }
@@ -801,7 +816,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable, ctx.cwd);
         // Non-prompt skill hooks still run in children, built read-only from the host list
         // when present and the existing registry documents (never a registry refresh).
-        refreshChildSkillTriggers(rawSkills, ctx.cwd, ghStackAvailable);
+        refreshChildSkillTriggers(
+          event.systemPromptOptions?.skills ?? rawSkills,
+          ctx.cwd,
+          ghStackAvailable,
+        );
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.

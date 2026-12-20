@@ -514,7 +514,6 @@ describe("hidden superseded skill (S12)", () => {
       [branchPr.filePath]: registryEntry(branchPr, ["gentle-branch-special"]),
       [keeper.filePath]: registryEntry(keeper, ["keeper-child-cmd"]),
     });
-    const registryTextBefore = readFileSync(registryFile, "utf8");
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     try {
       const { pi, ctx } = await startSession();
@@ -534,7 +533,13 @@ describe("hidden superseded skill (S12)", () => {
         block: true,
         reason: `Read and follow the skill \`child-keeper\`: \`${keeper.filePath}\``,
       });
-      expect(readFileSync(registryFile, "utf8")).toBe(registryTextBefore);
+      // The emptied catalog must not flip the persisted flags: superseded stay disabled,
+      // ours and the keeper stay enabled.
+      const after = readRegistry();
+      expect(after[gentle.filePath]).toMatchObject({ enabled: false });
+      expect(after[branchPr.filePath]).toMatchObject({ enabled: false });
+      expect(after[ours.filePath]).toMatchObject({ enabled: true });
+      expect(after[keeper.filePath]).toMatchObject({ enabled: true });
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }
@@ -676,5 +681,33 @@ describe("hidden superseded skill (S12)", () => {
     } finally {
       await disabled.close();
     }
+  });
+
+  it("does not re-enable superseded entries when the child catalog is empty", async () => {
+    const ours = makeSkill("chained-pr");
+    const legacy = makeSkill("gentle-ai-chained-pr", gentleManifest);
+    const branch = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
+    seedRegistry({
+      [ours.filePath]: registryEntry(ours, []),
+      [legacy.filePath]: { ...registryEntry(legacy, []), enabled: false },
+      [branch.filePath]: { ...registryEntry(branch, []), enabled: false },
+    });
+    const before = readFileSync(registryFile, "utf8");
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    const { pi, ctx } = await startSession();
+    await pi.fire("before_agent_start", makeBeforeStartEvent([], "hello"), ctx);
+    expect(readFileSync(registryFile, "utf8")).toBe(before);
+  });
+
+  it("does not run a hidden host skill's hook in a child", async () => {
+    const skill = makeSkill("host-hidden");
+    seedRegistry({ [skill.filePath]: registryEntry(skill, ["host-hidden-probe"]) });
+    const before = readFileSync(registryFile, "utf8");
+    const hidden = { ...skill, disableModelInvocation: true };
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    const { pi, ctx } = await startSession();
+    await pi.fire("before_agent_start", makeBeforeStartEvent([hidden], "hello"), ctx);
+    expect(await fireBash(pi, ctx, "host-hidden-probe", "hidden-1")).toBeUndefined();
+    expect(readFileSync(registryFile, "utf8")).toBe(before);
   });
 });

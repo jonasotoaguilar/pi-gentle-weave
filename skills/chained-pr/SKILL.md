@@ -49,7 +49,7 @@ Load for creating or opening a single PR, a chained/stacked PR, or chain merge/r
 
 ## Execution Steps
 
-1. Build: `await tools.chained_pr({ branch: "feat/x", strategy: "stacked-to-main", issue?, base?, checks? })`; add `checks` per Chain build (omit `checks` when template lacks checklist sections).
+1. Build: `await tools.chained_pr({ branch: "feat/x", strategy: "stacked-to-main", checks })`; `issue` and `base` are optional, and `checks` follows the Chain build rule (bad checks fail preflight).
 2. Read summary; wait CI per PR in background; no body dumps.
 3. On `code=3` stop and follow the reference conflict procedure.
 4. After fixing/rebasing a layer, `chained_pr({ action: "refresh" })` and comment on affected PRs.
