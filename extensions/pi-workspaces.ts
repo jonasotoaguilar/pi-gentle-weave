@@ -17,7 +17,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
@@ -35,7 +35,7 @@ import type {
   PiToolInfo,
   PiToolResultEvent,
 } from "../lib/api.ts";
-import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
+import { bashBranchSwitchTargets, bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
 import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
@@ -57,7 +57,12 @@ import {
   shouldRemindCommit,
 } from "../lib/git/commit-size.ts";
 import { isIgnoredPath } from "../lib/git/status.ts";
-import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
+import {
+  evaluateWriteGuard,
+  gitIgnoredTargets,
+  PRIMARY_CLAIM_WORKTREE_ONLY_REASON,
+  type PrimaryClaimGuard,
+} from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import {
   type MergeCycleOutcome,
@@ -67,6 +72,7 @@ import {
 } from "../lib/merge-cycle.ts";
 import { type OddWriteHostPort, routeOddWrite } from "../lib/odd-route.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
+import { acquirePrimaryClaim, processStartMarker } from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
@@ -1045,6 +1051,57 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         protectedPaths.push(workspace.path);
       }
     }
+    // Primary-checkout claim (S1/S2): the first session to write or move branches in the primary
+    // checkout claims it atomically; a live other holder refuses worktree-only. The resolver is
+    // only built with the full context (primary binding, registry, repository, branch facts) —
+    // without it the guard keeps its pre-claim behavior and nothing is claimed. It runs only
+    // when the guard reaches a primary write/branch action, never for reads or outside writes;
+    // re-entering as the owner records the branch currently checked out, so the write after a
+    // branch switch updates the claimed branch.
+    let primaryClaimResolver: (() => PrimaryClaimGuard | null) | undefined;
+    if (
+      state.binding.kind === "primary" &&
+      state.registry !== null &&
+      state.repository !== null &&
+      branchFacts !== null
+    ) {
+      const registry = state.registry;
+      const repositoryId = state.repository.id;
+      const owner = {
+        sessionId: state.sessionId,
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      };
+      const branch = branchFacts.primaryBranch ?? undefined;
+      primaryClaimResolver = () => {
+        const { claim, acquired } = acquirePrimaryClaim(
+          { repositoryId, owner, ...(branch === undefined ? {} : { branch }) },
+          { dbPath: registry.dbPath },
+        );
+        return { holderSessionId: claim.sessionId, ownedByCurrentSession: acquired };
+      };
+    }
+    // A detected branch switch in the primary checkout claims before the write guard runs: a
+    // non-owner is refused worktree-only here, while the owner falls through to the guard,
+    // which re-resolves the same claim and lets its own switch on the principal branch through.
+    if (
+      event.toolName === "bash" &&
+      primaryClaimResolver !== undefined &&
+      state.repository !== null
+    ) {
+      const command = inputString(event.input, "command") ?? "";
+      const primaryRoot = resolve(state.repository.primaryPath);
+      const switchesPrimary = bashBranchSwitchTargets(command, ctx.cwd).some((target) => {
+        const base = resolve(target);
+        return base === primaryRoot || base.startsWith(`${primaryRoot}${sep}`);
+      });
+      if (switchesPrimary) {
+        const claim = primaryClaimResolver();
+        if (claim !== null && claim.holderSessionId !== null && !claim.ownedByCurrentSession) {
+          return { block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON };
+        }
+      }
+    }
     // Only a primary checkout on its principal branch blocks versioned writes; a target that Git
     // ignores is never versioned, so it is proven ignored here before the guard decides. Bash
     // commands are analyzed once here for their resolved write targets, and only when this branch
@@ -1081,6 +1138,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       cwd: ctx.cwd,
       protectedPaths,
       ignoredTargets,
+      ...(primaryClaimResolver === undefined ? {} : { resolvePrimaryClaim: primaryClaimResolver }),
     });
     if (guard !== null) return guard;
     const blocked = await interceptDelegation({

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { bashBranchSwitchTargets, bashSwitchesBranch } from "../../lib/bash-writes.ts";
 import {
   evaluateWriteGuard,
   isWriteCapableTool,
   MISSING_WORKSPACE_REASON,
+  PRIMARY_CLAIM_WORKTREE_ONLY_REASON,
   primaryCheckoutReason,
   UNKNOWN_PRIMARY_BRANCH_REASON,
 } from "../../lib/guard.ts";
@@ -652,5 +654,304 @@ describe("bash writes in the primary-checkout guard (heuristic)", () => {
       ignoredTargets: ["/repo/.pi/doc.md"],
     });
     expect(mixed?.block).toBe(true);
+  });
+});
+
+describe("primary-checkout claim in the write guard (T2)", () => {
+  const otherHolder = () => ({ holderSessionId: "session-b", ownedByCurrentSession: false });
+  const ownerHolder = () => ({ holderSessionId: "session-a", ownedByCurrentSession: true });
+  const noHolder = () => ({ holderSessionId: null, ownedByCurrentSession: false });
+
+  const primaryWrite = {
+    enabled: true,
+    toolName: "write",
+    binding: { kind: "primary", primaryPath: "/repo" } as SessionBinding,
+    hasLease: false,
+    cwd: "/repo",
+    toolInput: { path: "/repo/src.ts" },
+  };
+
+  it("preserves the old behavior exactly when no claim callback is supplied", () => {
+    expect(
+      evaluateWriteGuard({ ...primaryWrite, primaryBranch: "main", principalBranch: "main" }),
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+      }),
+    ).toBeNull();
+  });
+
+  it("blocks a non-principal primary write held by another session with the worktree-only refusal", () => {
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    const result = evaluateWriteGuard({
+      ...primaryWrite,
+      primaryBranch: "fix/typo",
+      principalBranch: "main",
+      resolvePrimaryClaim,
+    });
+    expect(result).toEqual({ block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON });
+    expect(result?.reason).not.toContain("switch branches");
+    expect(result?.reason).toContain("worktree");
+    expect(PRIMARY_CLAIM_WORKTREE_ONLY_REASON.length).toBeLessThanOrEqual(160);
+    expect(resolvePrimaryClaim).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces the principal-branch refusal with the worktree-only refusal for a non-owner", () => {
+    const result = evaluateWriteGuard({
+      ...primaryWrite,
+      primaryBranch: "main",
+      principalBranch: "main",
+      resolvePrimaryClaim: otherHolder,
+    });
+    expect(result).toEqual({ block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON });
+    expect(result?.reason).not.toContain("switch branches");
+  });
+
+  it("lets the owner write on a non-principal branch and keeps the principal refusal for the owner", () => {
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        resolvePrimaryClaim: ownerHolder,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "main",
+        principalBranch: "main",
+        resolvePrimaryClaim: ownerHolder,
+      }),
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+  });
+
+  it("preserves the old behavior when the claim resolver reports no holder or no claim context", () => {
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        resolvePrimaryClaim: noHolder,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "main",
+        principalBranch: "main",
+        resolvePrimaryClaim: noHolder,
+      }),
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        resolvePrimaryClaim: () => null,
+      }),
+    ).toBeNull();
+  });
+
+  it("does not resolve the claim for writes outside the repository or gitignored primary writes", () => {
+    const outside = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        toolInput: { path: "/tmp/notes.md" },
+        resolvePrimaryClaim: outside,
+      }),
+    ).toBeNull();
+    expect(outside).not.toHaveBeenCalled();
+
+    const ignored = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryWrite,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { path: "/repo/.pi/doc.md" },
+        ignoredTargets: ["/repo/.pi/doc.md"],
+        resolvePrimaryClaim: ignored,
+      }),
+    ).toBeNull();
+    expect(ignored).not.toHaveBeenCalled();
+  });
+
+  const primaryBash = {
+    enabled: true,
+    toolName: "bash",
+    binding: { kind: "primary", primaryPath: "/repo" } as SessionBinding,
+    hasLease: false,
+    cwd: "/repo",
+    protectedPaths: ["/repo"],
+  };
+
+  it("blocks bash writes into a primary checkout owned by another session, even off the principal branch", () => {
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    const result = evaluateWriteGuard({
+      ...primaryBash,
+      primaryBranch: "fix/typo",
+      principalBranch: "main",
+      toolInput: { command: "echo x > README.md" },
+      resolvePrimaryClaim,
+    });
+    expect(result).toEqual({ block: true, reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON });
+    expect(resolvePrimaryClaim).toHaveBeenCalledTimes(1);
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        toolInput: { command: "echo x > README.md" },
+        resolvePrimaryClaim: ownerHolder,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "echo x > README.md" },
+        resolvePrimaryClaim: ownerHolder,
+      }),
+    ).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+  });
+
+  it("does not resolve the claim for read-only bash or writes outside the primary checkout", () => {
+    const readOnly = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        toolInput: { command: "git status && cat README.md" },
+        resolvePrimaryClaim: readOnly,
+      }),
+    ).toBeNull();
+    expect(readOnly).not.toHaveBeenCalled();
+
+    const outside = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        toolInput: { command: "echo x > /tmp/notes.md" },
+        resolvePrimaryClaim: outside,
+      }),
+    ).toBeNull();
+    expect(outside).not.toHaveBeenCalled();
+  });
+
+  it("blocks a non-owner branch switch with the worktree-only refusal and allows the owner's switch on main", () => {
+    for (const command of [
+      "git switch -c feat/x",
+      "git switch feat/x",
+      "git checkout -b feat/x",
+      "git checkout -B feat/x",
+      "git checkout --orphan feat/x",
+      "git checkout feat/x",
+    ]) {
+      const result = evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command },
+        resolvePrimaryClaim: otherHolder,
+      });
+      expect(result, command).toEqual({
+        block: true,
+        reason: PRIMARY_CLAIM_WORKTREE_ONLY_REASON,
+      });
+      expect(
+        evaluateWriteGuard({
+          ...primaryBash,
+          primaryBranch: "main",
+          principalBranch: "main",
+          toolInput: { command },
+          resolvePrimaryClaim: ownerHolder,
+        }),
+        command,
+      ).toBeNull();
+    }
+    // A forced switch is a write target today; the owner still gets through on main.
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "git switch -f feat/x" },
+        resolvePrimaryClaim: ownerHolder,
+      }),
+    ).toBeNull();
+    // Without a claim callback the old behavior stands: a plain switch is not a write target.
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "git switch -c feat/x" },
+      }),
+    ).toBeNull();
+  });
+
+  it("exempts gitignored bash writes on the principal branch without resolving the claim", () => {
+    const resolvePrimaryClaim = vi.fn(otherHolder);
+    expect(
+      evaluateWriteGuard({
+        ...primaryBash,
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { command: "echo x > .pi/doc.md" },
+        ignoredTargets: ["/repo/.pi/doc.md"],
+        resolvePrimaryClaim,
+      }),
+    ).toBeNull();
+    expect(resolvePrimaryClaim).not.toHaveBeenCalled();
+  });
+});
+
+describe("bash branch-switch detection", () => {
+  it("detects switches and branch creation, including through cd and git -C", () => {
+    for (const command of [
+      "git switch -c feat/x",
+      "git switch -C feat/x",
+      "git switch feat/x",
+      "git switch -",
+      "git checkout -b feat/x",
+      "git checkout -B feat/x",
+      "git checkout --orphan feat/x",
+      "git checkout feat/x",
+      "git checkout -f feat/x",
+      "git -C /repo switch -c feat/x",
+      "cd sub && git switch feat/x",
+      "git switch -c feat/x && git status",
+    ]) {
+      expect(bashSwitchesBranch(command, "/repo"), command).toBe(true);
+    }
+    expect(bashBranchSwitchTargets("git -C /repo checkout -b feat/x", "/tmp")).toEqual(["/repo"]);
+    expect(bashBranchSwitchTargets("cd sub && git switch feat/x", "/repo")).toEqual(["/repo/sub"]);
+  });
+
+  it("does not flag read-only git commands or file restores", () => {
+    for (const command of [
+      "git status",
+      "git log --oneline -5",
+      "git branch -a",
+      "git restore README.md",
+      "git checkout -- README.md",
+      "git checkout .",
+      "git checkout ./README.md",
+      "echo git switch -c feat/x",
+      "git switch --help",
+    ]) {
+      expect(bashSwitchesBranch(command, "/repo"), command).toBe(false);
+    }
   });
 });

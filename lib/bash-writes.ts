@@ -509,6 +509,8 @@ interface ExpandedWord {
 interface AnalyzerContext {
   targets: Set<string>;
   mentions?: Set<string>;
+  /** Git bases (canonical) whose branch the command switches or creates; "" when unresolvable. */
+  branchSwitches?: Set<string>;
 }
 
 function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext): void {
@@ -1331,9 +1333,87 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       k += 1;
     }
     const sub = args[k];
-    if (sub === undefined || gitBase === null) return;
+    if (sub === undefined) return;
     const rest = args.slice(k + 1);
     const restDynamic = argDynamic.slice(k + 1);
+    // Branch switches and creations move the checkout itself, so they are recorded separately
+    // from file writes: `git switch ...`, `git checkout -b/-B/--orphan ...`, and a bare
+    // `git checkout <branch>` (no `--` path restore). A resolvable git base is recorded
+    // canonicalized; an unresolvable one (dynamic `-C`/cwd) records "" so a caller that only
+    // asks "does this switch somewhere?" still sees it, while base-scoped callers ignore it.
+    const detectBranchSwitch = (): boolean => {
+      if (rest[0] === "--help" || rest[0] === "-h") return false;
+      if (sub === "switch") {
+        let acts = false;
+        for (let j = 0; j < rest.length; j += 1) {
+          const arg = rest[j] as string;
+          if (arg === "--") {
+            if (rest[j + 1] !== undefined) acts = true;
+            break;
+          }
+          if (arg.startsWith("-") && arg !== "-") {
+            if (arg === "-c" || arg === "-C" || arg === "--create" || arg === "--force-create") {
+              acts = true;
+              j += 1;
+            } else if (
+              arg.startsWith("--create=") ||
+              arg.startsWith("--force-create=") ||
+              (arg.length > 2 && !arg.startsWith("--") && /-[cC]/.test(arg.slice(0, 2)))
+            ) {
+              acts = true;
+            } else if (arg === "--detach" || arg === "-d") {
+              acts = true;
+            }
+            continue;
+          }
+          acts = true;
+        }
+        return acts;
+      }
+      if (sub === "checkout") {
+        let creates = false;
+        let branchOperand = false;
+        for (let j = 0; j < rest.length; j += 1) {
+          const arg = rest[j] as string;
+          if (arg === "--") break;
+          if (arg.startsWith("-") && arg !== "-") {
+            const cluster = arg.startsWith("--") ? "" : arg.slice(1);
+            if (arg === "-b" || arg === "-B" || arg === "--orphan") {
+              creates = true;
+              j += 1;
+            } else if (arg.startsWith("--orphan=") || /[bB]/.test(cluster)) {
+              creates = true;
+              if (/[bB]$/.test(cluster)) j += 1;
+            } else if (arg === "--pathspec-from-file" || arg === "--conflict") {
+              j += 1;
+            }
+            continue;
+          }
+          if (arg === "-") {
+            branchOperand = true;
+            continue;
+          }
+          // Path restores (`git checkout -- f`, `git checkout .`, an existing path) never switch.
+          if (
+            arg === "." ||
+            arg === ".." ||
+            arg.startsWith("./") ||
+            arg.startsWith("../") ||
+            /[*?[]/.test(arg) ||
+            (gitBase !== null && existsSync(resolve(gitBase, arg)))
+          ) {
+            continue;
+          }
+          branchOperand = true;
+        }
+        return creates || branchOperand;
+      }
+      return false;
+    };
+    if (ctx.branchSwitches !== undefined && detectBranchSwitch()) {
+      ctx.branchSwitches.add(gitBase === null ? "" : canonicalizeAbsolute(gitBase));
+    }
+    if (gitBase === null) return;
     const record = (): void => {
       ctx.targets.add(canonicalizeAbsolute(gitBase as string));
     };
@@ -1866,4 +1946,41 @@ export function bashPathMentions(command: string, cwd: string = process.cwd()): 
     return [];
   }
   return [...(ctx.mentions ?? [])];
+}
+
+/**
+ * Whether this bash command switches or creates a branch in some checkout: a `git switch`
+ * action, a `git checkout -b/-B/--orphan`, or a bare `git checkout <branch>`. Read-only Git
+ * commands and file restores (`git checkout -- <path>`, `git checkout .`) never count.
+ */
+export function bashSwitchesBranch(command: string, cwd: string = process.cwd()): boolean {
+  if (typeof command !== "string" || command.trim() === "") return false;
+  const ctx: AnalyzerContext = { targets: new Set(), branchSwitches: new Set() };
+  try {
+    const env = new Map<string, string | null>();
+    const home = process.env.HOME;
+    if (home !== undefined) env.set("HOME", home);
+    analyzeCommand(command, cwd, env, ctx);
+  } catch {
+    return false;
+  }
+  return (ctx.branchSwitches?.size ?? 0) > 0;
+}
+
+/**
+ * Canonical checkout bases whose branch this bash command provably switches or creates (via
+ * `cd` tracking and `git -C`). Switches whose base cannot be resolved statically are omitted.
+ */
+export function bashBranchSwitchTargets(command: string, cwd: string = process.cwd()): string[] {
+  if (typeof command !== "string" || command.trim() === "") return [];
+  const ctx: AnalyzerContext = { targets: new Set(), branchSwitches: new Set() };
+  try {
+    const env = new Map<string, string | null>();
+    const home = process.env.HOME;
+    if (home !== undefined) env.set("HOME", home);
+    analyzeCommand(command, cwd, env, ctx);
+  } catch {
+    return [];
+  }
+  return [...(ctx.branchSwitches ?? [])].filter((base) => base !== "");
 }
