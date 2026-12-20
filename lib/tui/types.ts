@@ -257,6 +257,8 @@ export interface ManagerComponent {
   render(width: number): string[];
   handleInput(data: string): void;
   invalidate(): void;
+  /** Release timers (live refresh, notices); the host calls it when the panel closes. */
+  dispose?: () => void;
   /** Current view state (filter, pane, selection); exposed for tests and the action bar. */
   state(): ManagerViewState;
   /** Resolves when no manager action is in flight. */

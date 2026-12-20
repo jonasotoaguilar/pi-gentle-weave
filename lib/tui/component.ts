@@ -55,10 +55,15 @@ export interface ManagerComponentOptions {
   initial?: Partial<ManagerViewState>;
   /** How long a notice stays on screen; tests set it explicitly. */
   noticeTimeoutMs?: number;
+  /** Live-refresh cadence while the panel is open; defaults to 2000ms, 0 disables it. */
+  refreshIntervalMs?: number;
 }
 
 /** A notice is a glance: long enough to read once, short enough never to become furniture. */
 const NOTICE_TIMEOUT_MS = 5000;
+
+/** How often an open panel re-reads its data, so new worktrees and session titles appear live. */
+const DEFAULT_REFRESH_INTERVAL_MS = 2000;
 
 type PromptState = { kind: "search"; label: string; value: string };
 
@@ -120,6 +125,9 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
   // Bumped whenever a dialog is cancelled, so an in-flight preview cannot reopen it.
   let dialogEpoch = 0;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let refreshTimer: ReturnType<typeof setInterval> | null = null;
+  let refreshing = false;
+  let disposed = false;
   let busy = false;
   let pending: Promise<void> = Promise.resolve();
   let cache: { width: number; revision: number; lines: string[] } | null = null;
@@ -161,6 +169,20 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     revision += 1;
     cache = null;
     options.requestRender();
+  }
+
+  function stopRefresh(): void {
+    if (refreshTimer !== null) {
+      clearInterval(refreshTimer);
+      refreshTimer = null;
+    }
+  }
+
+  /** Close the panel: no live refresh (or any other timer) survives it. */
+  function finish(): void {
+    disposed = true;
+    stopRefresh();
+    options.done();
   }
 
   /**
@@ -609,7 +631,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       setNotice({ ok: result.ok, message: result.message });
       changed();
-      if (result.ok) options.done();
+      if (result.ok) finish();
     });
   }
 
@@ -670,7 +692,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       setNotice({ ok: result.ok, message: result.message });
       changed();
-      if (result.ok) options.done();
+      if (result.ok) finish();
     });
   }
 
@@ -689,7 +711,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       setNotice({ ok: result.ok, message: result.message });
       changed();
-      if (result.ok) options.done();
+      if (result.ok) finish();
     });
   }
 
@@ -708,7 +730,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
       }
       setNotice({ ok: result.ok, message: result.message });
       changed();
-      if (result.ok) options.done();
+      if (result.ok) finish();
     });
   }
 
@@ -807,7 +829,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
           changed();
           return;
         }
-        options.done();
+        finish();
       }
       return;
     }
@@ -854,7 +876,7 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
         changed();
         return;
       }
-      options.done();
+      finish();
       return;
     }
     if (matchKey(input, "tab")) {
@@ -917,6 +939,36 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     else sessionsKey(input);
   }
 
+  /**
+   * One live refresh of an open panel. Skipped while an action is busy, another refresh is in
+   * flight, or the all-projects load is running, so ticks never overlap or fight that loading
+   * state; a failed reload keeps the last good data silently and the next tick retries.
+   */
+  async function refreshOnce(): Promise<void> {
+    if (disposed || refreshing || busy || loadingAllProjects) return;
+    refreshing = true;
+    try {
+      const next = await actions.reload(view.allProjects);
+      if (disposed) return;
+      data = next;
+      if (view.allProjects) loadedAllProjects = true;
+      clampSelection();
+      changed();
+    } catch {
+      // Keep the last good data; the interval retrying on the next tick is the only recovery.
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  const refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
+  if (refreshIntervalMs > 0) {
+    refreshTimer = setInterval(() => {
+      void refreshOnce();
+    }, refreshIntervalMs);
+    (refreshTimer as { unref?: () => void }).unref?.();
+  }
+
   return {
     render(width: number): string[] {
       if (cache !== null && cache.width === width && cache.revision === revision) {
@@ -945,6 +997,14 @@ export function createManagerComponent(options: ManagerComponentOptions): Manage
     handleInput,
     invalidate(): void {
       cache = null;
+    },
+    dispose(): void {
+      disposed = true;
+      stopRefresh();
+      if (noticeTimer !== null) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+      }
     },
     state(): ManagerViewState {
       return { ...view };

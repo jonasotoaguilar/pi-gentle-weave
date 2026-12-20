@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -152,6 +152,67 @@ describe("primary claim loader surface", () => {
     expect(primary?.sessions.map((session) => session.id)).toEqual(
       expect.arrayContaining(["owner-1", "explorer-1"]),
     );
+  });
+
+  it("names the claim owner from a large session file whose first user turn sits mid-file", async () => {
+    const fillerLine = JSON.stringify({
+      type: "message",
+      timestamp: "2024-12-03T14:05:00.000Z",
+      message: { role: "assistant", content: "x".repeat(1024) },
+    });
+    const filler = Array.from({ length: 160 }, () => fillerLine).join("\n");
+    const dir = join(stateDir, "sessions");
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "owner.jsonl");
+    await writeFile(
+      file,
+      `${[
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "s",
+          cwd: "/x",
+          timestamp: "2024-12-03T14:00:00.000Z",
+        }),
+        filler,
+        JSON.stringify({
+          type: "message",
+          timestamp: "2024-12-03T14:06:00.000Z",
+          message: { role: "user", content: "claim owner question" },
+        }),
+        filler,
+      ].join("\n")}\n`,
+      "utf8",
+    );
+    registry.sessions.upsert({ id: "owner-1", repositoryId, file });
+    acquirePrimaryClaim(
+      {
+        repositoryId,
+        owner: { sessionId: "owner-1", pid: process.pid, startMarker: "test-marker" },
+        branch: "feat/primary-work",
+      },
+      { dbPath: registry.dbPath },
+    );
+
+    const data = await loadManagerData({
+      registry,
+      repositoryId,
+      sessionId: "someone-else",
+      currentWorkspaceId: null,
+      now: () => 1_000_000,
+      probeGit: false,
+    });
+    const primary = data.workspaces.find((row) => row.isPrimaryCheckout === true);
+    expect(primary?.sessions.find((session) => session.id === "owner-1")?.name).toBe(
+      "claim owner question",
+    );
+    const view = harness({ data });
+    const claimLine = view
+      .render()
+      .split("\n")
+      .find((line) => line.includes("claim"));
+    expect(claimLine).toContain("claim owner question");
+    expect(claimLine).not.toContain("(unnamed conversation)");
   });
 
   it("reports no claim when the repository has none", async () => {
