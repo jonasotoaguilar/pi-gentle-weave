@@ -71,6 +71,7 @@ import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
+  CHAINED_PR_SKILL_NAME,
   hiddenSkillForPrompt,
   hiddenSkillNames,
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
@@ -384,6 +385,29 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("before_agent_start", async (event, ctx) => {
+    // S11: without gh stack our chained-pr skill must stay out of the agent view even when
+    // piWorkspaces is disabled (runtime state null) and in child sessions; the enabled path below
+    // applies the same clone along with registry and trigger updates.
+    try {
+      let ghStackAvailable = true;
+      try {
+        ghStackAvailable = isGhStackAvailable();
+      } catch {
+        ghStackAvailable = false;
+      }
+      if (!ghStackAvailable) {
+        const rawSkills = event.systemPromptOptions?.skills;
+        if (Array.isArray(rawSkills) && event.systemPromptOptions !== undefined) {
+          event.systemPromptOptions.skills = rawSkills.map((skill) =>
+            typeof skill?.name === "string" && skill.name === CHAINED_PR_SKILL_NAME
+              ? hiddenSkillForPrompt(skill)
+              : skill,
+          );
+        }
+      }
+    } catch {
+      // Hiding our gated skill never breaks the turn.
+    }
     if (state === null) return undefined;
     const current = state;
     // The first real user turn is what makes this a conversation: record the session row, its

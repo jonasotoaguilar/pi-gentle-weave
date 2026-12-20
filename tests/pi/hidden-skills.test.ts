@@ -301,6 +301,33 @@ describe("hidden superseded skill (S12)", () => {
     });
   });
 
+  it("hides chained-pr when gh stack is unavailable even with piWorkspaces disabled (S11)", async () => {
+    setGhStackProbeForTests(() => false);
+    for (const child of [undefined, "1"] as const) {
+      if (child === "1") process.env.GENTLE_PI_AGENTS_CHILD = "1";
+      else delete process.env.GENTLE_PI_AGENTS_CHILD;
+      const pi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
+      const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+      const runtime = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+      try {
+        const ours = makeSkill("chained-pr", { prompt: ["x"] }, `disabled-${child ?? "primary"}`);
+        const event = makeBeforeStartEvent([ours], "hello");
+        await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+        await pi.fire("before_agent_start", event, ctx);
+        expect(runtime.state()).toBeNull();
+        const skills = event.systemPromptOptions.skills as Array<
+          SkillFixture & { disableModelInvocation?: boolean }
+        >;
+        expect(skills[0]).toMatchObject({ name: "chained-pr", disableModelInvocation: true });
+        expect(skills[0]).not.toBe(ours);
+        expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+      } finally {
+        await runtime.close();
+        delete process.env.GENTLE_PI_AGENTS_CHILD;
+      }
+    }
+  });
+
   it("hides chained-pr and keeps gentle-ai-chained-pr visible in a child session when gh stack is unavailable (S11)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const ours = makeSkill("chained-pr", { prompt: ["our chained phrase"] });

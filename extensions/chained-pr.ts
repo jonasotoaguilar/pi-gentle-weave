@@ -333,13 +333,15 @@ export default function chainedPrExtension(
   } catch {
     // A host that rejects a tool registration never breaks the extension load.
   }
+  let warnedMissingGhStack = false;
   try {
     if (typeof host?.on === "function") {
       host.on("tool_call", chainedPrCommitGuard);
       if (!ghStackAvailable) {
         host.on("session_start", (_event, ctx) => {
           try {
-            if (oddChildSession()) return;
+            if (oddChildSession() || warnedMissingGhStack) return;
+            warnedMissingGhStack = true;
             ctx?.ui?.notify?.(GH_STACK_MISSING_WARNING, "warning");
           } catch {
             // A warning that cannot be shown never breaks the session start.

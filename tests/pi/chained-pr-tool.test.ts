@@ -213,14 +213,19 @@ describe("chained_pr commit description guard", () => {
     expect(registered).toEqual([]);
     expect(sessionStarts).toHaveLength(1);
     const notices: Array<{ message: string; kind: string | undefined }> = [];
-    (sessionStarts[0] as (event: unknown, ctx: unknown) => void)(
-      {},
-      {
-        ui: {
-          notify: (message: string, kind?: string) => notices.push({ message, kind }),
+    const fireSessionStart = (reason: string) => {
+      (sessionStarts[0] as (event: unknown, ctx: unknown) => void)(
+        { type: "session_start", reason },
+        {
+          ui: {
+            notify: (message: string, kind?: string) => notices.push({ message, kind }),
+          },
         },
-      },
-    );
+      );
+    };
+    fireSessionStart("startup");
+    fireSessionStart("new");
+    fireSessionStart("resume");
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe("warning");
     expect(notices[0]?.message).toMatch(/gh stack was not detected/);
