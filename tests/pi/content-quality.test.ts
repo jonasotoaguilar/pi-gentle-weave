@@ -272,8 +272,8 @@ describe("content quality tool_result feedback", () => {
       await fireWrite(pi, ctx, "global-layer");
       expect(contentQualityMessages(pi)).toHaveLength(1);
       const command = pi.commands.get("content-quality");
-    if (command === undefined) throw new Error("content-quality command is not registered");
-    await command.handler("status", ctx);
+      if (command === undefined) throw new Error("content-quality command is not registered");
+      await command.handler("status", ctx);
       expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: global config)");
     } finally {
       rmSync(join(homeDir, "settings.json"), { force: true });

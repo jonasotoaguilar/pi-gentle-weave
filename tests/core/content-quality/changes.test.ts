@@ -203,9 +203,9 @@ describe("changesFromToolResult", () => {
       "*** End PatchXYZ",
     ].join("\n");
     for (const toolName of ["patch", "apply_patch"]) {
-      expect(
-        changesFromToolResult({ ...base, toolName, input: { patch: malformedEnd } }),
-      ).toEqual([]);
+      expect(changesFromToolResult({ ...base, toolName, input: { patch: malformedEnd } })).toEqual(
+        [],
+      );
     }
   });
 });

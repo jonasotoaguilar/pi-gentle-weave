@@ -17,7 +17,7 @@ describe("lexer: TypeScript/JavaScript", () => {
     "export function add(a: number, b: number): number {",
     '  // inner "quoted" comment',
     '  const s = "not // a comment";',
-    "  // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional template literal fixture",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional template literal fixture
     '  const t = `tpl ${fn("inner")} end`; // trailing words',
     "  return a + b; /* block words */",
     "}",
