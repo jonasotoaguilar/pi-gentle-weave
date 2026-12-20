@@ -187,6 +187,37 @@ describe("commitGuardViolations -m/-F flag forms", () => {
     expect(commitGuardViolations("git commit -F msg.txt", dir)).toEqual([]);
   });
 
+  it("accepts an absolute -F file under a fresh temp dir with a valid message", () => {
+    const fresh = mkdtempSync(join(tmpdir(), "commit-guard-abs-"));
+    try {
+      const absPath = join(fresh, "msg1.txt");
+      writeFileSync(absPath, VALID_MESSAGE, "utf8");
+      const command = `git commit -F ${shellQuote(absPath)}`;
+      expect(commitGuardViolations(command, dir)).toEqual([]);
+      expect(commitGuardBlockReason(command, dir)).toBeNull();
+      // An invalid message in a readable absolute file is still validated.
+      writeFileSync(absPath, SUBJECT_ONLY, "utf8");
+      const violations = commitGuardViolations(command, dir);
+      expect(violations).toHaveLength(1);
+      expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested"/);
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it("reports ENOENT for an unreadable absolute -F path, staying fail-closed", () => {
+    const absPath = join(dir, "does-not-exist.txt");
+    const command = `git commit -F ${shellQuote(absPath)}`;
+    const violations = commitGuardViolations(command, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain(absPath);
+    expect(violations[0]).toMatch(/cannot read commit message file/);
+    expect(violations[0]).toMatch(/resolved to/);
+    expect(violations[0]).toContain("ENOENT");
+    expect(violations[0]).toMatch(/-m/);
+    expect(commitGuardBlockReason(command, dir)).not.toBeNull();
+  });
+
   it("supports --file=<path> and validates the file content", () => {
     writeMessageFile("msg.txt", MISSING_HOW);
     const violations = commitGuardViolations("git commit --file=msg.txt", dir);
@@ -194,11 +225,13 @@ describe("commitGuardViolations -m/-F flag forms", () => {
     expect(violations[0]).toMatch(/missing the "How it was tested"/);
   });
 
-  it("blocks an unreadable -F file naming the path as given", () => {
+  it("blocks an unreadable -F file naming the path as given and the OS error", () => {
     const violations = commitGuardViolations("git commit -F missing-message.txt", dir);
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatch(/missing-message\.txt/);
     expect(violations[0]).toMatch(/cannot read|could not read|unreadable/i);
+    expect(violations[0]).toContain("ENOENT");
+    expect(violations[0]).toMatch(/resolved to/);
   });
 
   it("blocks -F - (stdin) because the message cannot be verified", () => {

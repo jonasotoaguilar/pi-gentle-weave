@@ -562,10 +562,14 @@ function validateInvocation(
       : resolve(effectiveCwd, expandTilde(file));
     try {
       parts.push(readFileSync(resolved, "utf8"));
-    } catch {
+    } catch (error) {
       unverifiable = true;
+      const code =
+        error !== null && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code ?? "unreadable")
+          : "unreadable";
       violations.push(
-        `${label}: cannot read commit message file "${file}" (resolved to "${resolved}"); ${VERIFY_HINT}`,
+        `${label}: cannot read commit message file "${file}" (resolved to "${resolved}"): ${code} (the file is checked before the command runs; create it first or ${VERIFY_HINT})`,
       );
     }
   }

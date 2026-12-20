@@ -336,7 +336,7 @@ describe("publishChain stacked-to-main", () => {
 });
 
 describe("publishChain feature-branch-chain", () => {
-  it("creates an empty draft tracker at base, stacks children open on it, issue only on tracker", async () => {
+  it("creates a draft tracker one empty anchor commit ahead of base, stacks children open on it, issue only on tracker", async () => {
     const { dir, baseSha } = makeRepo();
     const shas = makeSourceBranch(dir, { commits: THREE_COMMITS });
     const fake = new FakeGhRunner();
@@ -349,11 +349,27 @@ describe("publishChain feature-branch-chain", () => {
     });
     expect(outcome.ok).toBe(true);
 
-    // Empty tracker at base SHA, pushed to origin.
+    // Tracker is baseSha plus a single empty anchor commit (no file diffs),
+    // so GitHub accepts the tracker PR (no-commits heads are rejected).
     const trackerBranch = "feature/big-chain-tracker";
-    expect(branchSha(dir, trackerBranch)).toBe(baseSha);
+    const trackerSha = branchSha(dir, trackerBranch);
+    expect(trackerSha).not.toBe(baseSha);
+    expect(git(dir, "rev-parse", `${trackerBranch}^`).trim()).toBe(baseSha);
+    expect(git(dir, "rev-list", "--count", `main..${trackerBranch}`).trim()).toBe("1");
+    expect(git(dir, "diff", "--stat", `main..${trackerBranch}`).trim()).toBe("");
+    expect(git(dir, "diff", "--stat", `${baseSha}..${trackerBranch}`).trim()).toBe("");
+    expect(git(dir, "rev-parse", `${trackerBranch}^{tree}`).trim()).toBe(
+      git(dir, "rev-parse", `${baseSha}^{tree}`).trim(),
+    );
+    expect(git(dir, "log", "-1", "--format=%s", trackerBranch).trim()).toBe(
+      "chore: start feature/big-chain chain tracker",
+    );
+    // Checked-out branch/index/worktree untouched by the anchor creation.
+    expect(git(dir, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("feature/big-chain");
+    expect(git(dir, "status", "--porcelain").trim()).toBe("");
     const remoteTracker = git(dir, "ls-remote", "origin", trackerBranch);
     expect(remoteTracker).toContain(trackerBranch);
+    expect(remoteTracker).toContain(trackerSha);
 
     // Draft tracker PR created against base.
     const createCalls = fake.callsWith(["pr", "create"]);
@@ -401,6 +417,41 @@ describe("publishChain feature-branch-chain", () => {
       expect(body).not.toContain("Closes #7");
       expect(body).toContain("## Chain Context");
     }
+  });
+
+  it("fake gh rejects a tracker PR with no commits ahead of base (GitHub rule)", async () => {
+    const { dir, baseSha } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    // The pre-fix shape: tracker branch pointing exactly at baseSha.
+    git(dir, "branch", "feature/big-chain-tracker", baseSha);
+    const fake = new FakeGhRunner();
+    const rejected = await fake.gh(
+      [
+        "pr",
+        "create",
+        "--repo",
+        "owner/repo",
+        "--base",
+        "main",
+        "--head",
+        "feature/big-chain-tracker",
+        "--draft",
+        "--title",
+        "feat: big chain",
+        "--body",
+        "placeholder",
+      ],
+      dir,
+    );
+    expect(rejected.code).not.toBe(0);
+    expect(rejected.stderr).toContain("No commits between main and feature/big-chain-tracker");
+    expect(fake.prByBranch.has("feature/big-chain-tracker")).toBe(false);
+    // Unknown branches are not enforced (fake keeps its prior permissive shape).
+    const unknown = await fake.gh(
+      ["pr", "create", "--base", "no-such-base", "--head", "no-such-head", "--title", "feat: x"],
+      dir,
+    );
+    expect(unknown.code).toBe(0);
   });
 });
 
