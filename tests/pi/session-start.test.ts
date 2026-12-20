@@ -374,6 +374,46 @@ describe("session_start classification", () => {
     expect(fixture.registry.workspaces.list()).toHaveLength(1);
   });
 
+  it("under a missing binding a bash write spanning a longer-named live worktree and the recorded missing workspace restores both", async () => {
+    const record = await managedWorkspace();
+    const live = await createRootWorkspace({
+      ...fixture.context(),
+      name: "a-much-longer-lived-workspace-name",
+    });
+    expect(live.path.length).toBeGreaterThan(record.path.length);
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const routed = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-bash-restore-multi",
+        input: {
+          command:
+            `touch "${join(live.path, "live-notes.txt")}" && ` +
+            `echo x > "${join(record.path, "notes.txt")}"`,
+        },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(existsSync(live.path)).toBe(true);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(live.id)?.lifecycle).toBe("active");
+    expect(fixture.registry.workspaces.get(record.id)?.lifecycle).toBe("active");
+    expect(extension.state()?.binding.kind).toBe("managed");
+    expect(extension.state()?.leases.has(record.id)).toBe(true);
+    expect(extension.state()?.leases.has(live.id)).toBe(true);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
+  });
+
   it("under a missing binding restores the recorded workspace for an absolute ODD write inside it without creating a new workspace", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });

@@ -540,10 +540,10 @@ export async function routeOddWrite(input: RouteOddWriteInput): Promise<OddWrite
 }
 
 /**
- * A `bash` write whose analyzed targets land inside a managed workspace (above all the
- * recorded missing/archived/closed one) restores that workspace on demand — lease,
- * registration and the binding flip to `managed` included — and then lets the command run
- * untouched. A bash write elsewhere is not this route's business.
+ * A `bash` write whose analyzed targets land inside managed workspaces (above all the
+ * recorded missing/archived/closed one) restores every addressed workspace on demand —
+ * lease, registration and the binding flip to `managed` included — and then lets the
+ * command run untouched. A bash write elsewhere is not this route's business.
  */
 async function routeBashFromMissing(
   input: RouteOddWriteInput,
@@ -557,20 +557,25 @@ async function routeBashFromMissing(
   const workspaces = (state.registry?.workspaces.list(
     state.repository === null ? {} : { repositoryId: state.repository.id },
   ) ?? []) as WorkspaceRecord[];
-  let addressed: WorkspaceRecord | null = null;
-  let addressedRoot = "";
-  let addressedTarget: string | null = null;
-  for (const workspace of workspaces) {
-    if (!isManagedRoot(workspace)) continue;
-    const root = canonicalizeAbsolute(workspace.path);
-    if (root.length <= addressedRoot.length) continue;
-    const hit = targets.find((target) => relativeInside(root, target) !== null);
-    if (hit === undefined) continue;
-    addressed = workspace;
-    addressedRoot = root;
-    addressedTarget = hit;
+  const managed = workspaces
+    .filter(isManagedRoot)
+    .map((workspace) => ({ workspace, root: canonicalizeAbsolute(workspace.path) }));
+  // Every addressed workspace must be restored, not just the longest-rooted one: a command
+  // writing into several workspaces would otherwise run with the others still absent.
+  // Each target belongs to its longest matching root, as in `locatePath`.
+  const addressed: Array<{ workspace: WorkspaceRecord; root: string; target: string }> = [];
+  const seen = new Set<string>();
+  for (const target of targets) {
+    let best: { workspace: WorkspaceRecord; root: string } | null = null;
+    for (const candidate of managed) {
+      if (relativeInside(candidate.root, target) === null) continue;
+      if (best === null || candidate.root.length > best.root.length) best = candidate;
+    }
+    if (best === null || seen.has(best.workspace.id)) continue;
+    seen.add(best.workspace.id);
+    addressed.push({ workspace: best.workspace, root: best.root, target });
   }
-  if (addressed === null || addressedTarget === null) return undefined;
+  if (addressed.length === 0) return undefined;
   // A handled route skips the guard, so a command that also writes into the primary
   // checkout must stay with the guard (which refuses it on the principal branch);
   // restoring here would silently wave the primary write through.
@@ -579,16 +584,37 @@ async function routeBashFromMissing(
     const primaryHit = targets.some(
       (target) =>
         relativeInside(primaryRoot, target) !== null &&
-        relativeInside(addressedRoot, target) === null,
+        !addressed.some((entry) => relativeInside(entry.root, target) !== null),
     );
     if (primaryHit) return undefined;
   }
-  const writable = await writableBlockReason(state, addressed, addressedTarget);
-  if (writable !== null) return blocked(writable);
-  const workspace =
-    (state.registry?.workspaces.get(addressed.id) as WorkspaceRecord | null) ?? addressed;
-  const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
-  return finishHandled(input, workspace, "enter", null, registrationErrors);
+  const recordedId = state.binding.kind === "missing" ? state.binding.workspace?.id : undefined;
+  const restored: WorkspaceRecord[] = [];
+  let firstBlock: string | null = null;
+  for (const entry of addressed) {
+    const writable = await writableBlockReason(state, entry.workspace, entry.target);
+    if (writable !== null) {
+      firstBlock ??= writable;
+      continue;
+    }
+    restored.push(
+      (state.registry?.workspaces.get(entry.workspace.id) as WorkspaceRecord | null) ??
+        entry.workspace,
+    );
+  }
+  if (firstBlock !== null) return blocked(firstBlock);
+  const roots = new Map(addressed.map((entry) => [entry.workspace.id, entry.root]));
+  const registrationErrors = restored.flatMap((workspace) =>
+    registerWorktreeTarget(state, input.host, input.cwd, workspace),
+  );
+  // The recorded missing workspace becomes this session's workspace when it was addressed;
+  // otherwise the longest addressed root is recorded, as before.
+  const selected =
+    restored.find((workspace) => workspace.id === recordedId) ??
+    restored.reduce((best, workspace) =>
+      (roots.get(workspace.id)?.length ?? 0) > (roots.get(best.id)?.length ?? 0) ? workspace : best,
+    );
+  return finishHandled(input, selected, "enter", null, registrationErrors);
 }
 
 /**
