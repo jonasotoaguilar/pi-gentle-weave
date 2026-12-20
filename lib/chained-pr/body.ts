@@ -371,7 +371,11 @@ export function renderChecklistSections(
  * Read the marked items back out of an existing PR body (used by
  * refresh): checked task lines whose text matches a known item, by
  * prefix. The remainder after the item — past an optional em dash —
- * becomes the note.
+ * becomes the note. Items inside the `Type` section are skipped:
+ * that box is auto-marked deterministically by `markTypeCheckbox`
+ * on every render, so recovering it as a manual check would let an
+ * identical label in another section (e.g. `Test plan`) be marked
+ * too. A checked duplicate outside `Type` is still recovered.
  */
 export function markedChecksFromBody(
   sections: readonly ChecklistSection[],
@@ -380,6 +384,7 @@ export function markedChecksFromBody(
   const known = [...checklistItemTexts(sections)].sort((a, b) => b.length - a.length);
   const checks: CheckInput[] = [];
   let fence: Fence | null = null;
+  let inTypeSection = false;
   for (const line of body.split("\n")) {
     const before = fence;
     if (fence) {
@@ -388,6 +393,17 @@ export function markedChecksFromBody(
       fence = fenceOpener(line);
     }
     if (before !== null) continue;
+    const heading = HEADING_RE.exec(line);
+    if (heading?.[2]) {
+      const title = heading[2]
+        .replace(/\s#+\s*$/, "")
+        .trim()
+        .replace(/[:\s]+$/, "")
+        .toLowerCase();
+      inTypeSection = title === "type";
+      continue;
+    }
+    if (inTypeSection) continue;
     const match = /^\s*[-*+]\s+\[[xX]\]\s+(.*\S)\s*$/.exec(line);
     const text = match?.[1]?.trim().replace(/\s+/g, " ");
     if (!text) continue;

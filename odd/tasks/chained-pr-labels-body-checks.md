@@ -10,6 +10,7 @@ Feature: `chained-pr-labels-body-checks`. Branch `feat/workspace-autorecover-cha
 - **S4** — `checks` input is mandatory when the repo template has checklist sections: publish preflight fails with a clear error if `checks` is omitted while checklist sections exist (previously `{branch,strategy}` succeeded); if no checklist sections, no checks accepted; unknown items validated. User: "checks input must be MANDATORY when repo template has checklist sections: publish preflight must fail with clear error if checks omitted while repo checklist sections exist (currently optional; tool call {branch,strategy} succeeded with no checks). If no checklist sections, no checks accepted. Validate unknown items."
 - **S5** — `skills/chained-pr/SKILL.md` updated for mandatory checks and wording, staying <= 4000 bytes. User: "SKILL.md updates for mandatory checks and wording; keep <=4000 bytes."
 - **S6** — Tests updated/added in `tests/core/chained-pr/{labels,body,publish,refresh}.test.ts`, `tests/pi/chained-pr-tool.test.ts`, plus a real smoke fixture verifying actual rendered PR body order/marked boxes and the tool output string. User: "Tests: update/add tests in tests/core/chained-pr/{labels,body,publish,refresh,labels}.test.ts, tests/pi/chained-pr-tool.test.ts, plus workspace tests (guard/runtime/odd-route/hidden/prompt). MUST verify actual rendered PR body order/marked boxes and tool output string via tests/real smoke fixture; previous verification missed these."
+- **S8** — Verifier gap on S7/refresh: refresh must not recover the auto-marked `Type` row as a manual check and thereby mark an identical label duplicated in another section (e.g. the grouped Type label copied verbatim into a `Test plan` item). With a `test` commit and `checks: []`, publish marks only the Type row; refresh of both stacked main and tracker must also leave the duplicate `Test plan` row unchecked while `Type` stays marked.
 - **S7** — Verifier gap on S3: `markTypeCheckbox` must mark grouped Type rows (`` `refactor` / `test` / `chore` ``) for every listed type (`refactor`, `test`, `chore` all mark that row) and must only touch the repo template's `Type` section: a `test:` commit with `checks: []` must never mark unrelated items such as `- [ ] test integration against the remote sandbox` under `Test plan`.
 
 ## Tasks
@@ -22,7 +23,8 @@ Feature: `chained-pr-labels-body-checks`. Branch `feat/workspace-autorecover-cha
 | T4 | Mandatory `checks` preflight validation and no-checks acceptance rules | S4 | inline | ebebec8 |
 | T5 | `skills/chained-pr/SKILL.md` update (mandatory checks wording, <=4000 bytes) | S5 | inline | ebebec8 |
 | T6 | Tests for labels, body render/order, publish/refresh, tool output, smoke fixture | S6 | inline | ebebec8 |
-| T7 | Fix `markTypeCheckbox` grouped Type rows and restrict marking to the Type section; regression tests | S7 | worker | |
+| T7 | Fix `markTypeCheckbox` grouped Type rows and restrict marking to the Type section; regression tests | S7 | worker | f79de04 |
+| T8 | Refresh must not recover auto-marked Type rows into manual checks (no duplicate-section false mark); regression tests | S8 | worker | |
 
 ## Log
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { formatChainOutcome, publishChain } from "../../../lib/chained-pr/publish.ts";
+import { formatChainOutcome, publishChain, refreshChain } from "../../../lib/chained-pr/publish.ts";
 import {
   branchExists,
   branchSha,
@@ -823,6 +823,36 @@ describe("publishChain checks", () => {
       expect(mainBody).toContain("- [x] `refactor` / `test` / `chore` — no behavior change");
       expect(mainBody).toContain("- [ ] test integration against the remote sandbox");
       expect(mainBody).not.toContain("- [x] test integration against the remote sandbox");
+    },
+  );
+
+  it.each(["stacked-to-main", "feature-branch-chain"] as const)(
+    "refresh keeps a Type auto-mark out of Test plan for %s",
+    async (strategy) => {
+      const { dir } = makeRepo();
+      const item = "`refactor` / `test` / `chore` — no behavior change";
+      writeRepoTemplate(dir, `## Type\n\n- [ ] ${item}\n\n## Test plan\n\n- [ ] ${item}\n`);
+      makeSourceBranch(dir, {
+        commits: [
+          ["src/base.ts", "feat: add the base", "base\n", BODY_CORE],
+          ["src/test.ts", "test: cover the base", "test\n", BODY_API],
+        ],
+      });
+      const runner = new FakeGhRunner();
+      const published = await publishChain({
+        cwd: dir,
+        branch: "feature/big-chain",
+        strategy,
+        checks: [],
+        runner,
+      });
+      expect(published.ok).toBe(true);
+      const number = published.mainPr?.number as number;
+      const expected = `## Type\n\n- [x] ${item}\n\n## Test plan\n\n- [ ] ${item}\n`;
+      expect(runner.bodies.get(number)?.endsWith(expected)).toBe(true);
+      const refreshed = await refreshChain({ cwd: dir, runner });
+      expect(refreshed.ok).toBe(true);
+      expect(runner.bodies.get(number)?.endsWith(expected)).toBe(true);
     },
   );
 
