@@ -227,6 +227,38 @@ function unavailableReason(workspace: WorkspaceRecord, subject: string): string 
 }
 
 /**
+ * Pre-assess one addressed workspace of a multi-workspace bash write WITHOUT consuming it:
+ * check the writer lease and the liveness/closed state only — no restore, no lease, no binding
+ * flip, no registration. A live workspace passes as-is; a non-live one passes only when its
+ * lifecycle is one the restore flow accepts (`archived`/`missing`, or `active` with its
+ * directory gone or closed), so a workspace that cannot be restored blocks here too.
+ */
+function bashAddressedBlockReason(
+  state: RuntimeState,
+  workspace: WorkspaceRecord,
+  subject: string,
+): string | null {
+  const registry = state.registry;
+  if (registry === null) return null;
+  const fresh = (registry.workspaces.get(workspace.id) ?? workspace) as WorkspaceRecord;
+  const holder = leaseBlockReason(state, fresh, subject);
+  if (holder !== null) return holder;
+  const reasons = livenessReasons(fresh, () => directoryExistsSync(fresh.path));
+  if (reasons.length === 0 && !fresh.closed) return null;
+  if (
+    fresh.lifecycle === "archived" ||
+    fresh.lifecycle === "missing" ||
+    fresh.lifecycle === "active"
+  ) {
+    return null;
+  }
+  return (
+    unavailableReason(fresh, subject) ??
+    `pi-workspaces: ${subject} belongs to workspace ${fresh.displayName} (${fresh.path}), which could not be restored automatically, so this write is blocked. Nothing was written; read-only tools keep working.`
+  );
+}
+
+/**
  * Restore `workspace` on demand when it is archived, missing, closed or its directory is gone,
  * and return the live record; null when it cannot be restored. A workspace that is already live
  * is returned as recorded, without touching the restore locks. When the restored workspace is
@@ -588,21 +620,24 @@ async function routeBashFromMissing(
     );
     if (primaryHit) return undefined;
   }
+  // Pre-assess EVERY addressed workspace before restoring, leasing or flipping the binding:
+  // a blocked multi-workspace write must leave registry, leases and binding untouched, or a
+  // retry would bypass this route (binding already `managed`) and run into the other
+  // session's workspace. Only when every pre-check passes does anything get consumed.
+  for (const entry of addressed) {
+    const precheck = bashAddressedBlockReason(state, entry.workspace, entry.target);
+    if (precheck !== null) return blocked(precheck);
+  }
   const recordedId = state.binding.kind === "missing" ? state.binding.workspace?.id : undefined;
   const restored: WorkspaceRecord[] = [];
-  let firstBlock: string | null = null;
   for (const entry of addressed) {
     const writable = await writableBlockReason(state, entry.workspace, entry.target);
-    if (writable !== null) {
-      firstBlock ??= writable;
-      continue;
-    }
+    if (writable !== null) return blocked(writable);
     restored.push(
       (state.registry?.workspaces.get(entry.workspace.id) as WorkspaceRecord | null) ??
         entry.workspace,
     );
   }
-  if (firstBlock !== null) return blocked(firstBlock);
   const roots = new Map(addressed.map((entry) => [entry.workspace.id, entry.root]));
   const registrationErrors = restored.flatMap((workspace) =>
     registerWorktreeTarget(state, input.host, input.cwd, workspace),

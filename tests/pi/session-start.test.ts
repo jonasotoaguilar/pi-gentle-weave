@@ -414,6 +414,37 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
+  it("still refuses a multi-worktree bash write when retried against the same live writer lease", async () => {
+    const recorded = await managedWorkspace();
+    const live = await createRootWorkspace(
+      fixture.context({ name: "substantially-longer-active-sibling" }),
+    );
+    const dbPath = join(fixture.stateDir, "registry.db");
+    acquireLease(
+      live.id,
+      { sessionId: "other-writer", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath },
+    );
+    await rm(recorded.path, { recursive: true, force: true });
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: recorded.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+    const command = `touch "${join(live.path, "notes.txt")}" && touch "${join(recorded.path, "notes.txt")}"`;
+    for (const toolCallId of ["first-attempt", "retry"]) {
+      expect(
+        await pi.fire(
+          "tool_call",
+          { type: "tool_call", toolName: "bash", toolCallId, input: { command } },
+          ctx,
+        ),
+      ).toMatchObject({ block: true, reason: expect.stringContaining("other-writer") });
+      expect(getLease(live.id, { dbPath })?.ownerSessionId).toBe("other-writer");
+    }
+    expect(extension.state()?.binding.kind).toBe("missing");
+    expect(existsSync(recorded.path)).toBe(false);
+  });
+
   it("under a missing binding restores the recorded workspace for an absolute ODD write inside it without creating a new workspace", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });

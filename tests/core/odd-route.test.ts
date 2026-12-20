@@ -840,6 +840,51 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     );
   });
 
+  it("missing binding + bash write blocked by another writer on one addressed workspace mutates nothing and retries stay blocked", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    const live = await createRootWorkspace({
+      ...h.context(),
+      name: "substantially-longer-active-sibling",
+    });
+    acquireLease(
+      live.id,
+      {
+        sessionId: "other-writer",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: h.registry.dbPath },
+    );
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const state = await missingState(gone.workspace);
+    const command =
+      `touch "${join(live.path, "notes.txt")}" && ` +
+      `touch "${join(gone.workspace.path, "notes.txt")}"`;
+
+    for (const toolCallId of ["call-missing-bash-blocked-1", "call-missing-bash-blocked-2"]) {
+      const result = await routeOddWrite({
+        state,
+        toolName: "bash",
+        toolInput: { command },
+        toolCallId,
+        cwd: h.repo,
+        host: host(),
+      });
+      expect(result).toMatchObject({ handled: true, block: true });
+      if (result?.handled && result.block) {
+        expect(result.reason).toContain("other-writer");
+      }
+      expect(state.binding.kind).toBe("missing");
+      expect(existsSync(gone.workspace.path)).toBe(false);
+      expect(state.leases.has(gone.workspace.id)).toBe(false);
+      expect(state.leases.has(live.id)).toBe(false);
+      expect(state.registeredRoots?.has(live.path) ?? false).toBe(false);
+      expect(state.registeredRoots?.has(gone.workspace.path) ?? false).toBe(false);
+      expect(getLease(live.id, { dbPath: h.registry.dbPath })?.ownerSessionId).toBe("other-writer");
+      expect(getLease(gone.workspace.id, { dbPath: h.registry.dbPath })).toBeNull();
+    }
+  });
+
   it("missing binding + owned ODD of a missing-lifecycle workspace restores the owner and redirects", async () => {
     const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
     await rm(gone.workspace.path, { recursive: true, force: true });
