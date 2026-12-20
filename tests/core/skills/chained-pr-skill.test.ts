@@ -129,7 +129,10 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("Closes #");
     expect(text).not.toContain("Chain Context");
     expect(text).not.toContain("Chain Overview");
-    expect(text).not.toContain("<!--");
+    expect(text).toContain("What changes for the user, and why");
+    expect(text).toContain("Commands, systems you tried it on");
+    expect(text).toContain("Replace the # above with the issue number");
+    expect(text).toContain("Mark only the items that actually passed");
   });
 
   it("ships the generic transversal checklist items from L9", () => {
