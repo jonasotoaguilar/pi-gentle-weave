@@ -1180,6 +1180,38 @@ describe("skill read whole-file stripping (S2, S4)", () => {
     expect(input).toEqual({ path: referencePath });
   });
 
+  it("keeps limits and allows bash for a JSON asset with a spaced filename (S2)", async () => {
+    const skill = makeSkill("json-asset-skill");
+    const path = join(skill.baseDir, "assets", "read me.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{}\n");
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+
+    const alias = `@${path.replace("read me", "read\u00a0me")}`;
+    const input = { path: alias, offset: 2, limit: 1 };
+    expect(
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "read", toolCallId: "read-json-asset", input },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(input).toEqual({ path: alias, offset: 2, limit: 1 });
+    expect(
+      await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "bash",
+          toolCallId: "bash-json-asset",
+          input: { command: `cat "${path}"` },
+        },
+        ctx,
+      ),
+    ).toBeUndefined();
+  });
+
   it("read with offset and limit on a non-markdown file inside a skill folder preserves them (S2)", async () => {
     const skill = makeSkill("asset-skill");
     const scriptPath = join(skill.baseDir, "scripts", "docs-check.mjs");
