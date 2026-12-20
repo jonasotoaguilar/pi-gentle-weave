@@ -16,8 +16,8 @@ Feature branch `feat/primary-checkout-claim`; ODD workflow, inline implementatio
 | --- | --- | --- | --- | --- |
 | T1 | Registry v6 `primary_claims` table, atomic claim/release/store module and migrations | S1, S2, S4 | inline | 4eff641 |
 | T2 | Guard + extension: claim on primary writes/branch switches, worktree-only refusal for non-owner, release on worktree routing | S1, S2 | inline | e44b6d3 |
-| T3 | Lifecycle: automatic return to main on session close/leave with dirty-tree fallback notice, stale-claim reconciliation on resume/manual return | S3, S4 | inline | |
-| T4 | Workspace panel: distinguish exploring vs implementing primary sessions and show claim owner | S5 | inline | |
+| T3 | Lifecycle: automatic return to main on session close/leave with dirty-tree fallback notice, stale-claim reconciliation on resume/manual return | S3, S4 | inline | 25c558d |
+| T4 | Workspace panel: distinguish exploring vs implementing primary sessions and show claim owner | S5 | inline | a2fd60c |
 | T5 | Docs, prompt text consistency, focused and full verification | S1-S5 | inline | |
 
 ## Log
@@ -31,3 +31,4 @@ Asi que diria que la regla es que si hay mas de una sesion en checkout principal
 - **L3** (evidence): prior bugfix branch `fix/cancel-delegation-stale-safepoint` committed `ee3406c` (PR/merge paused at user request until this feature is addressed).
 - **L4** (evidence): work moved to isolated worktree `/home/jona/dev/projects/.pi-worktrees/pi-workspaces/primary-checkout-claim` on branch `feat/primary-checkout-claim`; doc saved before first source write.
 - **L5** (evidence/verification): T1 commit `4eff641` (schema v6 + primary-claim module; RED 6 failed → GREEN 12 passed, typecheck OK). T2 commit `e44b6d3` (guard/extension claim + branch-switch detection; RED 7 failed → GREEN 93 passed across guard, primary-checkout-claim, session-start, bash-writes; typecheck OK). Slice boundary recorded: T1 = 484 authored lines, T2 = 704 authored lines; delivery shape to choose at publishing (>2 commits and >400 lines).
+- **L6** (evidence/verification): T3 commit `25c558d` (lifecycle release/return/reconciliation; RED load failure → GREEN 90 passed across lifecycle, guard, primary-checkout-claim, session-start, odd-route; typecheck OK). T4 commit `a2fd60c` (panel claim/implementing/exploring; RED 4 failed → GREEN 125 passed across tests/pi/tui; typecheck OK). Slice boundaries: T3 = 608 lines, T4 = 218 lines.

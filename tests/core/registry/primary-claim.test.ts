@@ -99,10 +99,7 @@ describe("primary claims", () => {
 
     // Omitting branch keeps the stored branch but still refreshes updated_at.
     clock.advance(300);
-    const again = acquirePrimaryClaim(
-      { repositoryId, owner: owner("s-1") },
-      { dbPath, clock },
-    );
+    const again = acquirePrimaryClaim({ repositoryId, owner: owner("s-1") }, { dbPath, clock });
     expect(again.acquired).toBe(true);
     expect(again.claim.generation).toBe(1);
     expect(again.claim.branch).toBe("feature/b");

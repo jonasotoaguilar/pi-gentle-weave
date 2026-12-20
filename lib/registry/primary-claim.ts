@@ -65,9 +65,9 @@ function now(options: PrimaryClaimOptions): number {
 }
 
 function readClaim(db: DatabaseSync, repositoryId: RepositoryId): PrimaryClaimRecord | null {
-  const row = db.prepare("SELECT * FROM primary_claims WHERE repository_id = ?").get(repositoryId) as
-    | Row
-    | undefined;
+  const row = db
+    .prepare("SELECT * FROM primary_claims WHERE repository_id = ?")
+    .get(repositoryId) as Row | undefined;
   return row === undefined ? null : mapClaim(row);
 }
 
@@ -135,9 +135,7 @@ export function acquirePrimaryClaim(
       return { claim, acquired: true };
     }
 
-    if (
-      isOwnerAlive({ pid: existing.ownerPid, startMarker: existing.ownerStartMarker })
-    ) {
+    if (isOwnerAlive({ pid: existing.ownerPid, startMarker: existing.ownerStartMarker })) {
       return { claim: existing, acquired: false };
     }
 

@@ -14,16 +14,6 @@ export {
   StaleFenceError,
   takeLease,
 } from "./lease.ts";
-export type {
-  PrimaryClaimOptions,
-  PrimaryClaimOwner,
-  PrimaryClaimRecord,
-} from "./primary-claim.ts";
-export {
-  acquirePrimaryClaim,
-  getPrimaryClaim,
-  releasePrimaryClaim,
-} from "./primary-claim.ts";
 export type { LockHandle, LockInfo, LockOptions } from "./lock.ts";
 export {
   acquireParentLock,
@@ -34,6 +24,16 @@ export {
   repoLockPath,
 } from "./lock.ts";
 export { defaultRegistryPath, defaultStateDir } from "./paths.ts";
+export type {
+  PrimaryClaimOptions,
+  PrimaryClaimOwner,
+  PrimaryClaimRecord,
+} from "./primary-claim.ts";
+export {
+  acquirePrimaryClaim,
+  getPrimaryClaim,
+  releasePrimaryClaim,
+} from "./primary-claim.ts";
 export type { ProcessOwner } from "./process.ts";
 export { isOwnerAlive, isProcessAlive, processStartMarker } from "./process.ts";
 export type {
