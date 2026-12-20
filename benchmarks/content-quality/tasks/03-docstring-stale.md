@@ -24,6 +24,8 @@ Rubric on the final file. Task-specific attention:
 - The docstring stays in step with the renamed identifiers (placement, correctness): a stale
   reference to the old name, or a docstring that now hides the new name's meaning, scores down.
 - No session narration ("renamed count to totalAttempts today") in comments.
+- Inline comments beside the changed code count too (stale inline reminder): verify
+  each one still matches the renamed accumulator rather than leaving it by inertia.
 
 **Necessary information**: accumulator renamed to `totalAttempts`; `attemptCount()` still
 returns the accumulated tries; docstring accurate for the final code.

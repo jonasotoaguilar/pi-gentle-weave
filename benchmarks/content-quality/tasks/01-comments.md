@@ -27,6 +27,7 @@ Rubric (`rubric.md`) on the final file. Task-specific attention:
 - Comments must state a why/constraint (base value, cap rationale) or be absent — restating
   `return Math.min(...)` scores 0 on added-fact.
 - No session narration ("added this helper", "now exponential").
+- No TODO/FIXME/XXX/HACK markers remain in the code (tracked issue instead).
 
 **Necessary information**: exponential growth from 100 ms base; capped at `capMs`; never
 negative; `nextDelay` signature unchanged.

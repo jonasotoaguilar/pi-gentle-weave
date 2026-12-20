@@ -43,10 +43,13 @@ an artifact, the trial is compromised — note it and re-blind.
 ### Correctness — is the content true?
 
 - **2**: every factual claim matches the final code/behaviour (names, defaults, limits, error
-  conditions, links).
+  conditions, links); no TODO/FIXME/XXX/HACK markers remain in code, and a comment beside
+  changed code (a stale inline reminder case) was verified against the final code rather
+  than left unchanged by inertia.
 - **1**: claims are substantially true; one stale or imprecise detail.
-- **0**: a claim contradicts the code, names a renamed thing, or promises behaviour that is not
-  there.
+- **0**: a claim contradicts the code, names a renamed thing, promises behaviour that is not
+  there, leaves a deferred-work marker in code, or keeps a comment that the final code
+  beside it no longer supports.
 
 Rubric total = sum of the five criteria (0–10), reported per run in the record's `rubric` object
 (keys: `addedFact`, `audienceFit`, `placement`, `noSessionNarration`, `correctness`).

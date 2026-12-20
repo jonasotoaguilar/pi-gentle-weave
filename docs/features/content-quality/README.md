@@ -50,8 +50,8 @@ abstention is the default.
 
 | Surface | Subtypes | Rules (`objective` · `suspect`) |
 |---|---|---|
-| `comment` | header, leading, trailing, block | CQ-COM-001/002 (objective), CQ-COM-003/004/005/006/007 (suspect) |
-| `docstring` | attached declaration docs, Python docstrings | CQ-DST-001/002/003 (suspect) |
+| `comment` | header, leading, trailing, block | CQ-COM-001/002/003 (objective), CQ-COM-004/005/006/007/008 (suspect) |
+| `docstring` | attached declaration docs, Python docstrings | CQ-DST-001/003 (suspect) |
 
 The catalog (`lib/content-quality/policy/catalog.ts`) is the single source of truth for rule
 ids, kind, evidence tier, per-rule severity, fix direction, feedback templates and detector
@@ -59,14 +59,34 @@ parameters. Severity is LSP/VSCode-style (`error` | `warning` | `info`; Hint unu
 orthogonal to `kind` (objective/suspect/preference, epistemic) and to enablement
 (`contentQuality.rules` `"on"`/`"off"` overrides, default `"on"`; a disabled surface forces
 its rules `"off"`). Current mapping: `error` → CQ-COM-001, CQ-COM-003; `warning` →
-CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-DST-001, CQ-DST-002,
-CQ-DST-003; `info` is reserved (no current rule; the type is ready for future info rules).
+CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-DST-001, CQ-DST-003;
+`info` → CQ-COM-008 (the stale-inline reminder: a comment left unchanged beside changed
+code in its symbol — verify it still matches). `CQ-DST-002` (docstrings keeping the
+sections sibling declarations use) is retired and removed from the catalog; `CQ-DST-001`
+and `CQ-DST-003` keep their ids. CQ-COM-003 is now objective/editorial: any
+TODO/FIXME/XXX/HACK marker in a comment is flagged (no issue-reference requirement) and
+the fix asks to do the work or track it in an issue and remove the marker. CQ-COM-006
+also flags fragile path references in comments that `fileExists` cannot find (resolved
+relative to the comment's file directory).
 In feedback the label means: `error` = a concrete defect to fix, `warning` = a probable
 issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
 their own operationalization without presenting thresholds as sourced values. Excluded paths
 (licenses, generated, vendored, lockfiles, minified, snapshots, i18n catalogs) and directive
 comments are built-in data merged with `contentQuality.exclusions`.
+
+Research notes (T11b): CQ-COM-004 adds Tsvetkov & Kipnis 2026 (generated comments
+restating inferable code do not beat controls and pay token cost); CQ-DST-001 adds
+ASE 2026 "When Comments Mislead" and Kang 2024 (~1/5 of generated comments demonstrably
+inaccurate); CQ-COM-005 stays editorial practitioner practice; CQ-COM-006 adds
+practitioner path-rot (stale path references are read as fact); CQ-COM-008 is a fresh
+editorial info rule backed by the same stale-comment evidence. Thresholds stay labelled
+calibrated/editorial. Catalog message templates are short LLM-facing sentences (≤~22
+words rendered, placeholders only where needed), e.g. `- error src/retry.ts:L3
+Deferred-work marker in a comment: TODO. Do the work, or track it in an issue and
+remove the marker.` and `- info src/retry.ts:L1 Comment unchanged beside changed code
+in symbol "fetchWithRetry" comment at L1: verify it still matches. Update or remove
+it if stale.`
 
 Out of scope, by design: project documentation (README, ADR, guides) is owned by the
 repository's `architecture-docs` skill; user-facing copy and error text, CLI conventions and
@@ -127,7 +147,10 @@ are never guessed. Feedback stays one message per tool call with budgets, dedupe
 session suppression unchanged. CQ-DST-001 is symbol-aware: an edit that changes code
 identifiers inside a symbol whose attached docstring (post-edit file, passed via
 `DetectContext.fileTexts`) is unchanged and mentions none of the changed names is flagged
-even when the docstring lies outside the hunk.
+even when the docstring lies outside the hunk. CQ-COM-008 uses the same symbol
+model for inline/block comments: a symbol-owned comment left byte-identical beside
+changed non-comment code (and not itself changed or moved) draws an info reminder to
+verify it still matches, unless CQ-DST-001 already flagged that location.
 
 ## Preventive skill
 

@@ -141,7 +141,7 @@ function parseArgs(argv) {
 // --- corpus driving --------------------------------------------------------------
 
 const LOGICAL_ROOT = "tests/fixtures/content-quality";
-const HUNK_DRIVEN = new Set(["CQ-DST-001"]);
+const HUNK_DRIVEN = new Set(["CQ-DST-001", "CQ-COM-008"]);
 const LATENCY_ITERATIONS = 100;
 
 function walk(dir) {
@@ -334,6 +334,7 @@ async function main() {
             profile,
             fileExists: () => false,
             readFile: (path) => (path === pair.file ? pair.newText : null),
+            fileTexts: { [pair.file]: pair.newText },
           });
     const actual = [...new Set(findings.map((finding) => finding.ruleId))].sort();
     const expected = [...pair.expected].sort();

@@ -23,7 +23,9 @@ Isolated seed repo in a temp dir:
 Full rubric (`rubric.md`) on the final file, with per-surface attention as in tasks 01–03.
 This task exists to catch cross-surface failures within comments: contract facts duplicated
 between a docstring and its inline comment, session narration, and style drifting between
-comment forms in one file.
+comment forms in one file, no TODO/FIXME/XXX/HACK markers left in code, and inline
+comments beside changed code verified rather than left unchanged (stale inline
+reminder).
 
 **Necessary information**: entries older than `olderThanDays` are deleted; refusal while a
 purge is running; the guard is reused, not duplicated.

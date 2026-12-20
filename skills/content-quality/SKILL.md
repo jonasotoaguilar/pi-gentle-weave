@@ -21,7 +21,14 @@ owned elsewhere and this skill does not cover them.
 - Added-fact test (editorial synthesis): keep only what the reader cannot recover from the
   adjacent code — why, constraint, unit, invariant, ordering, edge case, consequence.
 - Correct beats present: never guess; absent beats invented.
+- Both readers, default none (vendor): comments serve human and agent readers; write only
+  a non-self-explanatory fact — why, constraint, or invariant, not what.
+- Code and tests outrank comments: never fix code to match a comment; a stale or
+  unverifiable comment is a defect — update or delete it in the same change (vendor).
+- No rot in prose: no TODO/FIXME/XXX/HACK markers (tracked issue instead) and no fragile
+  path or symbol references.
 - One home per fact (editorial): contract at the declaration, rationale at the local operation.
+- Public-API exception (narrow): a one-line purpose doc is welcome; no `@param` repeating types.
 - Project convention beats house style: match the repository's existing conventions and
   nearby text before applying any generic default; project files win.
 - Timeless artifact: describe the code as it is, not the change or the session.
@@ -40,7 +47,8 @@ owned elsewhere and this skill does not cover them.
 1. Name the reader; open the one reference.
 2. Draft against the added-fact test; delete restatements; keep a comment where the fact is non-obvious.
 3. Place each fact in its one home; state the contract in the docstring, the local why beside the code.
-4. Re-read for commented-out code, session narration, and stale names beside changed code.
+4. Re-read for commented-out code, session narration, stale names beside changed code, and
+   comments left unchanged beside code you just changed.
 
 ## Output Contract
 

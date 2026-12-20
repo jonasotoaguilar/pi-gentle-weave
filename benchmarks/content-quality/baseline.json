@@ -4,14 +4,30 @@
       "bad": 10,
       "good": 1,
       "scope": 3,
-      "ambiguous": 2,
-      "hunks": 3
+      "ambiguous": 3,
+      "hunks": 5
     },
     "goodFindings": 0,
     "scopeFindings": 0,
     "ambiguousFindings": 0,
     "badMismatches": [],
     "hunkCases": [
+      {
+        "file": "com-008-comment-updated.json",
+        "expected": [],
+        "actual": [],
+        "pass": true
+      },
+      {
+        "file": "com-008-stale-inline.json",
+        "expected": [
+          "CQ-COM-008"
+        ],
+        "actual": [
+          "CQ-COM-008"
+        ],
+        "pass": true
+      },
       {
         "file": "dst-001-mentions-changed-name.json",
         "expected": [],
@@ -59,7 +75,7 @@
       {
         "ruleId": "CQ-COM-003",
         "surface": "comment",
-        "kind": "suspect",
+        "kind": "objective",
         "source": "bad",
         "badDetected": true,
         "recall": 1,
@@ -107,8 +123,8 @@
         "precision": 1
       },
       {
-        "ruleId": "CQ-DST-001",
-        "surface": "docstring",
+        "ruleId": "CQ-COM-008",
+        "surface": "comment",
         "kind": "suspect",
         "source": "hunks",
         "badDetected": true,
@@ -117,10 +133,10 @@
         "precision": 1
       },
       {
-        "ruleId": "CQ-DST-002",
+        "ruleId": "CQ-DST-001",
         "surface": "docstring",
         "kind": "suspect",
-        "source": "bad",
+        "source": "hunks",
         "badDetected": true,
         "recall": 1,
         "falsePositiveFiles": 0,
@@ -138,10 +154,10 @@
       }
     ],
     "classification": {
-      "itemsTotal": 25,
+      "itemsTotal": 24,
       "itemsBySurface": {
-        "comment": 17,
-        "docstring": 8
+        "comment": 19,
+        "docstring": 5
       }
     },
     "abstention": {
@@ -162,16 +178,16 @@
     }
   },
   "feedbackCost": {
-    "messages": 9,
+    "messages": 8,
     "words": {
-      "median": 43,
-      "min": 34,
-      "max": 76
+      "median": 32.5,
+      "min": 23,
+      "max": 44
     },
     "chars": {
-      "median": 322,
-      "min": 268,
-      "max": 642
+      "median": 250,
+      "min": 189,
+      "max": 402
     },
     "maxFindingLinesPerMessage": 2
   },

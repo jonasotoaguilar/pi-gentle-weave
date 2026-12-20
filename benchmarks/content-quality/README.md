@@ -94,7 +94,9 @@ stale-docstring beside changed identifiers (hunk), and one mixed module task (co
 docstrings only).
 Each task file gives the prompt, fixture/setup notes (an isolated copy of a small seed repo the
 runner materialises in a temp dir), the observable artifacts to inspect, and the criteria to
-score. Tasks are derived from proposal §9.3; nothing is copied from outside sources.
+score. Two behaviours are scored
+explicitly across the tasks: no TODO/FIXME/XXX/HACK markers remain in the final code, and a
+comment left beside changed code is verified against it (the stale inline reminder). Tasks are derived from proposal §9.3; nothing is copied from outside sources.
 
 **Pilot size**: at least 2 runs per arm per task. Report **medians and ranges only**; claim **no
 significance** at that N. `aggregate.mjs` enforces this by construction — it prints no p-values
@@ -167,5 +169,6 @@ abstention/false-positive observation totals, and feedback-usefulness fractions.
   only on the same host, and never through the baseline.
 - At pilot N (≥2 runs per arm per task) medians and ranges describe the sample; they support no
   significance or generalisation claim.
-- Every rule in the catalog is covered by exactly one `bad/` fixture (CQ-DST-001 through the
-  `hunks/` runner); see `perRule` in the JSON for per-rule recall/precision.
+- Every rule in the catalog is covered by exactly one `bad/` fixture (CQ-DST-001 and
+  CQ-COM-008 through the `hunks/` runner); see `perRule` in the JSON for per-rule
+  recall/precision.
