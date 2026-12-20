@@ -328,9 +328,11 @@ async function isLegacyScopeDir(
 /**
  * Legacy (no manifest) structural proof for a configured dependency dir: the mirrored
  * `symlink` strategy — a real directory whose top-level entries are symlinks resolving
- * inside the primary checkout's same dependency directory. Scope directories are real
- * dirs of such symlinks. Anything else (real-file copies, root symlinks, foreign links)
- * is user content; no bytes are ever compared against the live source.
+ * inside the primary checkout's same dependency directory — or a single symlink from the
+ * worktree straight onto that primary dependency dir (older provisioning), which owns no
+ * data of its own. Scope directories are real dirs of such symlinks. Anything else
+ * (real-file copies, links to anywhere else, foreign links) is user content; no bytes are
+ * ever compared against the live source.
  */
 async function isLegacySymlinkedDep(
   workspacePath: string,
@@ -341,13 +343,21 @@ async function isLegacySymlinkedDep(
   if (primaryPath === null) return false;
   const depAbsolute = join(workspacePath, depPath);
   const depInfo = await lstatOrNull(depAbsolute);
-  if (depInfo === null || !depInfo.isDirectory()) return false;
+  if (depInfo === null) return false;
   let primaryDepReal: string;
   try {
     primaryDepReal = await realpath(join(primaryPath, depPath));
   } catch {
     return false;
   }
+  if (depInfo.isSymbolicLink()) {
+    if (!(await resolvesInside(depAbsolute, primaryDepReal))) return false;
+    if (normalized === depPath) return true;
+    const through = join(workspacePath, normalized);
+    if ((await lstatOrNull(through)) === null) return false;
+    return resolvesInside(through, primaryDepReal);
+  }
+  if (!depInfo.isDirectory()) return false;
   const below = normalized === depPath ? [] : normalized.slice(depPath.length + 1).split("/");
   if (below.length === 0) {
     let names: string[];

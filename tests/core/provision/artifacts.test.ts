@@ -768,6 +768,38 @@ describe("recorded digest provenance (verifier pass 4, D1-D4)", () => {
     ).toEqual(["node_modules", "node_modules/dep/index.js"]);
   });
 
+  it("S1: a legacy dependency dir linked straight into the primary checkout counts as provisioned", async () => {
+    const source = await tempDir();
+    await mkdir(join(source, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(source, "node_modules", "dep", "index.js"), "x\n");
+    const cfg = config();
+    const adminDir = await tempDir(); // no manifest: legacy
+
+    const linkedWs = await tempDir();
+    await symlink(join(source, "node_modules"), join(linkedWs, "node_modules"), "dir");
+    expect(
+      await nonProvisionedIgnoredPaths(
+        ["node_modules", "node_modules/dep", "node_modules/dep/index.js"],
+        workspace(linkedWs, adminDir, source),
+        cfg,
+      ),
+    ).toEqual([]);
+
+    // A root link pointing anywhere else is user content.
+    const foreign = await tempDir();
+    await mkdir(join(foreign, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(foreign, "node_modules", "dep", "index.js"), "x\n");
+    const foreignWs = await tempDir();
+    await symlink(join(foreign, "node_modules"), join(foreignWs, "node_modules"), "dir");
+    expect(
+      await nonProvisionedIgnoredPaths(
+        ["node_modules", "node_modules/dep/index.js"],
+        workspace(foreignWs, adminDir, source),
+        cfg,
+      ),
+    ).toEqual(["node_modules", "node_modules/dep/index.js"]);
+  });
+
   it("D3: a legacy marker with an extra user field is not the exact provisioning bytes", async () => {
     const source = await tempDir();
     await mkdir(join(source, "node_modules", "dep"), { recursive: true });
