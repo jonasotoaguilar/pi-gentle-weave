@@ -400,23 +400,100 @@ describe("publishChain feature-branch-chain", () => {
     expect(layerPrs.every((p) => p.draft === false)).toBe(true);
     expect(fake.prByBranch.get(trackerBranch)?.draft).toBe(true);
 
-    // Tracker body aggregates the chain and carries the issue; children do not.
+    // Tracker body carries the issue; children do not.
     const trackerBody = fake.bodies.get(trackerNumber) ?? "";
     expect(trackerBody).toContain("#102 add the core");
     expect(trackerBody).toContain("#103 add the api");
     expect(trackerBody).not.toContain("## Layers");
     expect(trackerBody).toContain("Closes #7");
-    // Tracker aggregates every layer commit body; children show only their own.
-    expect(trackerBody).toContain("Add the core module.");
-    expect(trackerBody).toContain("Add the api module.");
-    expect(trackerBody).toContain("Document the guide.");
-    expect(trackerBody).toContain("Ran core tests.");
-    expect(trackerBody).toContain("Proofread the guide.");
+    // Without `body` (S3): compact one-line-per-layer list, no per-layer prose.
+    expect(trackerBody).toContain("- #102 feat(core): add the core");
+    expect(trackerBody).toContain("- #103 feat(api): add the api");
+    expect(trackerBody).toContain("- #104 docs: document the guide");
+    expect(trackerBody).not.toContain("Add the core module.");
+    expect(trackerBody).not.toContain("Add the api module.");
+    expect(trackerBody).not.toContain("Document the guide.");
+    expect(trackerBody).not.toContain("Ran core tests.");
+    expect(trackerBody).not.toContain("Proofread the guide.");
+    // S1: the first layer does not depend on the tracker; later layers keep theirs.
+    const firstLayerBody = fake.bodies.get(102) ?? "";
+    expect(firstLayerBody).toContain("| Depends on | — |");
+    expect(firstLayerBody).toContain("| Tracker PR | #101 |");
+    expect(firstLayerBody).toContain("| Base | `feature/big-chain-tracker` |");
+    expect(fake.bodies.get(103)).toContain("| Depends on | #102 |");
     for (const pr of layerPrs) {
       const body = fake.bodies.get(pr.number) ?? "";
       expect(body).not.toContain("Closes #7");
       expect(body).toContain("## Chain Context");
     }
+  });
+
+  it("with body: records it in the anchor commit and renders exactly those two sections on the tracker (S2/S4)", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      body: ["Whole-chain why for the tracker.", "Whole-chain tested evidence."],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    const trackerBranch = "feature/big-chain-tracker";
+    const anchorMessage = git(dir, "log", "-1", "--format=%B", trackerBranch);
+    expect(anchorMessage).toContain("chore: start feature/big-chain chain tracker");
+    expect(anchorMessage).toContain("Whole-chain why for the tracker.");
+    expect(anchorMessage).toContain("Whole-chain tested evidence.");
+    const trackerBody = fake.bodies.get(outcome.mainPr?.number as number) ?? "";
+    expect(trackerBody).toContain("## What and why\n\nWhole-chain why for the tracker.");
+    expect(trackerBody).toContain("## How it was tested\n\nWhole-chain tested evidence.");
+    expect(trackerBody).not.toContain("Add the core module.");
+    expect(trackerBody).not.toContain("Ran core tests.");
+    expect(trackerBody).not.toContain("- #102 feat(core): add the core");
+    // Layer bodies keep their own sections.
+    const layerBody = fake.bodies.get(102) ?? "";
+    expect(layerBody).toContain("Add the core module.");
+    expect(layerBody).not.toContain("Whole-chain why");
+  });
+
+  it("rejects a malformed body in preflight, creating nothing", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      body: ["only one section"] as unknown as [string, string],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(
+      /body must be exactly two non-empty strings \[whatAndWhy, tested\]/,
+    );
+    expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("ignores body for stacked-to-main: layer bodies keep their own sections", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      body: ["Ignored chain why.", "Ignored chain tested."],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    for (const pr of outcome.prs) {
+      const body = fake.bodies.get(pr.number) ?? "";
+      expect(body).not.toContain("Ignored chain");
+    }
+    expect(fake.bodies.get(outcome.prs[0]?.number as number)).toContain("Add the core module.");
   });
 
   it("fake gh rejects a tracker PR with no commits ahead of base (GitHub rule)", async () => {

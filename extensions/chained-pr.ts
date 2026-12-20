@@ -21,6 +21,7 @@ import {
   type CheckInput,
   formatChainOutcome,
   isGhStackAvailable,
+  normalizeChainBody,
   publishChain,
   refreshChain,
 } from "../lib/chained-pr/index.ts";
@@ -158,6 +159,15 @@ function optionalChecks(value: unknown): CheckInput[] | undefined {
   return checks;
 }
 
+function optionalChainBody(value: unknown): [string, string] | undefined {
+  if (value === undefined || value === null) return undefined;
+  try {
+    return normalizeChainBody(value);
+  } catch (error) {
+    return invalid(error instanceof Error ? error.message : "body is malformed");
+  }
+}
+
 function optionalPositiveInteger(value: unknown, field: string): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
@@ -227,6 +237,14 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           description:
             "Optional base branch override (e.g. gitflow dev); defaults to the verified default branch.",
         },
+        body: {
+          type: "array",
+          minItems: 2,
+          maxItems: 2,
+          items: { type: "string" },
+          description:
+            "Optional whole-chain body for feature-branch-chain only (build only): exactly two non-empty strings [whatAndWhy, tested] describing the whole chain, used as the tracker PR's What and why / How it was tested and recorded in the tracker anchor commit so refresh preserves it. Ignored for stacked-to-main.",
+        },
         checks: {
           type: "array",
           description:
@@ -268,10 +286,11 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
             input.strategy !== undefined ||
             input.issue !== undefined ||
             input.base !== undefined ||
-            input.checks !== undefined
+            input.checks !== undefined ||
+            input.body !== undefined
           ) {
             invalid(
-              "refresh accepts only the optional branch field; strategy, issue, base and checks are build-only",
+              "refresh accepts only the optional branch field; strategy, issue, base, checks and body are build-only",
             );
           }
           const branch = optionalString(input.branch, "branch");
@@ -292,6 +311,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         const issue = optionalPositiveInteger(input.issue, "issue");
         const base = optionalString(input.base, "base");
         const checks = optionalChecks(input.checks);
+        const body = optionalChainBody(input.body);
         return outcomeResult(
           await publishChain({
             cwd: ctx.cwd,
@@ -300,6 +320,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
             ...(issue === undefined ? {} : { issue }),
             ...(base === undefined ? {} : { base }),
             ...(checks === undefined ? {} : { checks }),
+            ...(body === undefined ? {} : { body }),
             ...(deps.runner === undefined ? {} : { runner: deps.runner }),
           }),
         );

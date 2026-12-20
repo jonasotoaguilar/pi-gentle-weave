@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import chainedPrExtension, {
   CHAINED_PR_TOOL,
@@ -430,11 +431,22 @@ describe("chained_pr tool extension", () => {
     expect(Object.keys(schema.properties).sort()).toEqual([
       "action",
       "base",
+      "body",
       "branch",
       "checks",
       "issue",
       "strategy",
     ]);
+    const bodySchema = (
+      schema.properties as Record<
+        string,
+        { type?: string; minItems?: number; maxItems?: number; items?: { type?: string } }
+      >
+    ).body;
+    expect(bodySchema?.type).toBe("array");
+    expect(bodySchema?.minItems).toBe(2);
+    expect(bodySchema?.maxItems).toBe(2);
+    expect(bodySchema?.items?.type).toBe("string");
     const checksSchema = (
       schema.properties as Record<
         string,
@@ -628,6 +640,74 @@ describe("chained_pr tool extension", () => {
         "/tmp",
       ),
     ).rejects.toThrow(/checks/);
+  });
+
+  it("validates the body shape, accepts body on build, and rejects it on refresh", async () => {
+    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    for (const bad of [["only one"], ["a", "b", "c"], ["a", "  "], ["a", 3], "nope"]) {
+      await expect(
+        execute(
+          definition,
+          { branch: "feat/x", strategy: "feature-branch-chain", body: bad },
+          "/tmp",
+        ),
+      ).rejects.toThrow(/body must be exactly two non-empty strings \[whatAndWhy, tested\]/);
+    }
+    await expect(
+      execute(definition, { action: "refresh", body: ["a", "b"] }, "/tmp"),
+    ).rejects.toThrow(/refresh accepts only/);
+  });
+
+  it("passes body through build for feature-branch-chain onto the tracker only", async () => {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch: "feat/tool-body",
+      commits: [
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
+        ],
+      ],
+    });
+    const gh = new FakeGhRunner();
+    const definition = chainedPrToolDefinition({ runner: gh });
+    const result = await execute(
+      definition,
+      {
+        branch: "feat/tool-body",
+        strategy: "feature-branch-chain",
+        body: ["Tool chain why.", "Tool chain tested."],
+      },
+      repo.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(true);
+    const tracker = gh.prByBranch.get("feat/tool-body-tracker");
+    const trackerBody = gh.bodies.get(tracker?.number as number) ?? "";
+    expect(trackerBody).toContain("## What and why\n\nTool chain why.");
+    expect(trackerBody).toContain("## How it was tested\n\nTool chain tested.");
+    expect(trackerBody).not.toContain("Ran a tests.");
+    const layerBody = gh.bodies.get(102) ?? "";
+    expect(layerBody).toContain("Ran a tests.");
+    expect(layerBody).not.toContain("Tool chain why.");
+  });
+
+  it("the chained-pr skill documents the optional chain body (S5)", () => {
+    const skill = readFileSync(
+      new URL("../../skills/chained-pr/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    expect(skill).toContain("body?");
+    expect(skill).toContain("`body`");
+    expect(skill).toMatch(/only when[\s\S]{0,40}feature-branch-chain/);
+    expect(skill).toContain("whole chain");
   });
 
   it("fails build without checks when the repo template has checklist sections", async () => {

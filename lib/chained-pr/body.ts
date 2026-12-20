@@ -111,6 +111,12 @@ export interface RenderTrackerBodyInput {
   checklistSections?: readonly ChecklistSection[];
   /** Checklist items to mark on the tracker (the main PR). */
   checks?: readonly CheckInput[];
+  /**
+   * Optional whole-chain body: exactly two non-empty sections
+   * `[whatAndWhy, tested]` for the tracker. Without it the tracker
+   * falls back to a compact one-line-per-layer list.
+   */
+  body?: readonly [string, string];
 }
 
 /** Candidate repo PR template paths, in priority order. */
@@ -494,16 +500,50 @@ function singleDescriptionSections(layer: LayerBodyLayer): string {
   ].join("\n\n");
 }
 
-function aggregatedDescriptionSections(layers: readonly LayerBodyLayer[]): string {
-  const parsed = layers.map((layer) => ({
-    subject: layer.commit.subject,
-    ...parseDescriptionSections(layer.commit.body ?? ""),
-  }));
-  const block = (heading: string, pick: (p: (typeof parsed)[number]) => string | null): string =>
-    `${heading}\n\n${parsed.map((p) => `### ${p.subject}\n\n${pick(p) ?? NOT_PROVIDED}`).join("\n\n")}`;
+/** Error thrown when a chain body is not exactly `[whatAndWhy, tested]`. */
+export const CHAIN_BODY_SHAPE_ERROR =
+  "body must be exactly two non-empty strings [whatAndWhy, tested]";
+
+/**
+ * Validate an optional chain body: exactly two non-empty strings
+ * `[whatAndWhy, tested]`. Returns the trimmed pair, or `undefined`
+ * when no body was supplied. Throws {@link CHAIN_BODY_SHAPE_ERROR}
+ * for any other shape.
+ */
+export function normalizeChainBody(body: unknown): [string, string] | undefined {
+  if (body === undefined || body === null) return undefined;
+  if (
+    !Array.isArray(body) ||
+    body.length !== 2 ||
+    typeof body[0] !== "string" ||
+    typeof body[1] !== "string" ||
+    body[0].trim().length === 0 ||
+    body[1].trim().length === 0
+  ) {
+    throw new Error(CHAIN_BODY_SHAPE_ERROR);
+  }
+  return [body[0].trim(), body[1].trim()];
+}
+
+/** Tracker description sections from the whole-chain body (S2). */
+function chainDescriptionSections(body: readonly [string, string]): string {
+  return [`## What and why\n\n${body[0]}`, `## How it was tested\n\n${body[1]}`].join("\n\n");
+}
+
+/**
+ * Compact tracker fallback without a chain body (S3): one line per
+ * layer (`#PR subject`, PR number when known), no per-layer prose;
+ * test evidence lives on each layer PR.
+ */
+function compactDescriptionSections(layers: readonly LayerBodyLayer[]): string {
+  const lines = layers.map((layer) => {
+    const subject = layer.title.replace(/\s*\n\s*/g, " ").trim();
+    const prefix = layer.prNumber != null ? `#${layer.prNumber} ` : "";
+    return `- ${prefix}${subject}`;
+  });
   return [
-    block("## What and why", (p) => p.whatAndWhy),
-    block("## How it was tested", (p) => p.howItWasTested),
+    `## What and why\n\n${lines.join("\n") || NOT_PROVIDED}`,
+    "## How it was tested\n\nSee the layer PRs listed above for per-layer test evidence.",
   ].join("\n\n");
 }
 
@@ -633,7 +673,7 @@ export function renderLayerBody(input: RenderLayerBodyInput): string {
       : `| Main PR | ${prLabel(mainPrNumber)} |`,
     `| Position | ${layer.position} of ${total} |`,
     `| Base | \`${baseBranch}\` |`,
-    `| Depends on | ${previous ? prLabel(previous.prNumber) : isFeatureChain ? prLabel(mainPrNumber) : "—"} |`,
+    `| Depends on | ${previous ? prLabel(previous.prNumber) : "—"} |`,
     `| Follow-up | ${next ? prLabel(next.prNumber) : "—"} |`,
     `| Review budget | ${changedLines} changed lines / 400 |`,
     `| Starts at | \`${startsAt}\` |`,
@@ -692,10 +732,13 @@ export function renderTrackerBody(input: RenderTrackerBodyInput): string {
     }),
   ];
 
+  const chainBody = normalizeChainBody(input.body);
   const head = baseSections({
     isMainPr: true,
     issueNumber: input.issueNumber,
-    description: aggregatedDescriptionSections(layers),
+    description: chainBody
+      ? chainDescriptionSections(chainBody)
+      : compactDescriptionSections(layers),
   });
   const checklist = checklistTextForMainPr({
     ...input,

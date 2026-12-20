@@ -19,7 +19,7 @@ Read this when merging, correcting, rebasing or unblocking a chain; the tool sch
 2. `gh stack checkout <layer-branch>` and work in the worktree path it reports (with managed worktrees the branch may live elsewhere).
 3. Commit conventionally there: `git commit --amend` for review feedback (keeps the layer one unit), or a new commit for a later bug fix.
 4. Propagate upward: `gh stack rebase --upstack`, then `gh stack sync` (or `gh stack push`).
-5. Refresh bodies with `await tools.chained_pr({ "action": "refresh" })` (add `"branch"` when the chain is not the current branch) and comment what changed with `gh pr comment <n> --body "..."`.
+5. Refresh bodies with `await tools.chained_pr({ "action": "refresh" })` (add `"branch"` when the chain is not the current branch) and comment what changed with `gh pr comment <n> --body "..."`. Refresh re-renders the tracker from the chain `body` recorded in its anchor commit (or the compact one-line-per-layer fallback when none was recorded); never pass `body` to refresh — it is build-only.
 
 ## Conflicts (exit 3)
 

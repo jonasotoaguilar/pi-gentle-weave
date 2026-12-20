@@ -24,12 +24,17 @@ import {
   findPullRequestTemplate,
   type LayerBodyLayer,
   markedChecksFromBody,
+  normalizeChainBody,
   renderChecklistSections,
   renderLayerBody,
   renderTrackerBody,
 } from "./body.ts";
 import { COMMIT_TYPES, type CommitType, InvalidCommitsError, parseCommits } from "./commits.ts";
-import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
+import {
+  hasRiskTrailer,
+  missingDescriptionSections,
+  parseDescriptionSections,
+} from "./description.ts";
 import { pickLabel } from "./labels.ts";
 import { type Layer, planLayers } from "./layers.ts";
 import { type ChainRunner, defaultChainRunner, type RunResult } from "./runner.ts";
@@ -45,6 +50,13 @@ export interface PublishChainInput {
   base?: string;
   /** Repo-template checklist items to mark on the main PR only. */
   checks?: readonly CheckInput[];
+  /**
+   * Optional whole-chain body: exactly two non-empty sections
+   * `[whatAndWhy, tested]`. Used only by `feature-branch-chain`
+   * (tracker sections, recorded in the anchor commit); ignored for
+   * `stacked-to-main`.
+   */
+  body?: readonly [string, string];
   runner?: ChainRunner;
 }
 
@@ -256,6 +268,43 @@ export function deriveTrackerTitle(branch: string, layers: readonly Layer[]): st
   return `${type}: ${humanized}`;
 }
 
+const CHAIN_BODY_START = "<!-- chained-pr:chain-body -->";
+const CHAIN_BODY_END = "<!-- /chained-pr:chain-body -->";
+
+/**
+ * Tracker anchor commit message. With a chain body, the two sections
+ * are recorded between markers in the message body so refresh can
+ * re-read them from the tracker branch tip (S4).
+ */
+function anchorCommitMessage(branch: string, chainBody?: readonly [string, string]): string {
+  const subject = `chore: start ${branch} chain tracker`;
+  if (!chainBody) return subject;
+  return [
+    subject,
+    "",
+    CHAIN_BODY_START,
+    "What and why:",
+    chainBody[0],
+    "",
+    "How it was tested:",
+    chainBody[1],
+    CHAIN_BODY_END,
+  ].join("\n");
+}
+
+/** Read a recorded chain body back out of an anchor commit message. */
+function chainBodyFromAnchorMessage(message: string): [string, string] | undefined {
+  const start = message.indexOf(CHAIN_BODY_START);
+  if (start < 0) return undefined;
+  const innerStart = start + CHAIN_BODY_START.length;
+  const end = message.indexOf(CHAIN_BODY_END, innerStart);
+  if (end < 0) return undefined;
+  const parsed = parseDescriptionSections(message.slice(innerStart, end));
+  return parsed.whatAndWhy && parsed.howItWasTested
+    ? [parsed.whatAndWhy, parsed.howItWasTested]
+    : undefined;
+}
+
 /** Diff stats for one file range: numstat merged with name-status. */
 async function diffStats(
   runner: ChainRunner,
@@ -352,6 +401,7 @@ interface PreflightOk {
   repoTemplate: string | null;
   checklistSections: ChecklistSection[];
   checks?: readonly CheckInput[] | undefined;
+  chainBody?: readonly [string, string] | undefined;
 }
 
 type Preflight = { ok: true; ctx: PreflightOk } | { ok: false; outcome: ChainOutcome };
@@ -377,6 +427,15 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
 
   const source = await runner.git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], cwd);
   if (source.code !== 0) return fail(`source branch "${branch}" does not exist locally`);
+
+  // Chain body shape validation happens in preflight, before any
+  // branch creation or push, so a malformed body mutates nothing.
+  let chainBody: [string, string] | undefined;
+  try {
+    chainBody = normalizeChainBody(input.body);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
 
   // Checklist validation happens in preflight, before any branch creation or
   // push: the repo template is read fresh at build time, and unknown items
@@ -564,6 +623,7 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
       repoTemplate,
       checklistSections,
       checks: input.checks,
+      chainBody,
     },
   };
 }
@@ -584,6 +644,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       repoTemplate,
       checklistSections,
       checks,
+      chainBody,
     } = pre.ctx;
     const partial: Partial<ChainOutcome> = { strategy, branch, base, warnings };
     const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
@@ -617,7 +678,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
         );
       }
       const anchorRes = await runner.git(
-        ["commit-tree", baseTree, "-p", baseSha, "-m", `chore: start ${branch} chain tracker`],
+        ["commit-tree", baseTree, "-p", baseSha, "-m", anchorCommitMessage(branch, chainBody)],
         cwd,
       );
       const anchorSha = anchorRes.code === 0 ? anchorRes.stdout.trim() : "";
@@ -865,6 +926,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
           repoTemplate,
           ...(checklistSections.length > 0 ? { checklistSections } : {}),
           ...(checks !== undefined ? { checks } : {}),
+          ...(chainBody ? { body: chainBody } : {}),
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {
@@ -1043,6 +1105,15 @@ async function refreshChainOnCurrentBranch(
     const detectedBase = detectBaseBranch(mainPrBody);
     const chainBaseBranch = isFeatureChain ? (detectedBase ?? undefined) : trunk;
 
+    // A chain body recorded in the tracker anchor commit (S4) is
+    // re-read from the tracker branch tip; without one the tracker
+    // refreshes to the compact fallback.
+    let recordedChainBody: [string, string] | undefined;
+    if (isFeatureChain) {
+      const anchorRes = await runner.git(["log", "-1", "--format=%B", trunk], cwd);
+      if (anchorRes.code === 0) recordedChainBody = chainBodyFromAnchorMessage(anchorRes.stdout);
+    }
+
     const trunkShaRes = await runner.git(["rev-parse", trunk], cwd);
     const trunkSha =
       trunkShaRes.code === 0 && trunkShaRes.stdout.trim()
@@ -1122,6 +1193,7 @@ async function refreshChainOnCurrentBranch(
           repoTemplate,
           ...(checklistSections.length > 0 ? { checklistSections } : {}),
           checks: existingChecks,
+          ...(recordedChainBody ? { body: recordedChainBody } : {}),
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {

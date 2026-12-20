@@ -145,6 +145,68 @@ describe("refreshChain", () => {
     expect(newTrackerBody).not.toContain("## Layers");
   });
 
+  it("re-renders the tracker body from the chain body recorded in the anchor commit (S4)", async () => {
+    const { dir, baseSha } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "feat(core): add the core", "export const a = 1;\n", BODY_CORE],
+        ["src/api.ts", "feat(api): add the api", "export const b = 2;\n", BODY_API],
+      ],
+    });
+    // Tracker branch tip is the empty anchor commit carrying the chain body.
+    const tree = git(dir, "rev-parse", `${baseSha}^{tree}`).trim();
+    const anchorMessage = [
+      "chore: start feature/big-chain chain tracker",
+      "",
+      "<!-- chained-pr:chain-body -->",
+      "What and why:",
+      "Recorded whole-chain why.",
+      "",
+      "How it was tested:",
+      "Recorded whole-chain tested.",
+      "<!-- /chained-pr:chain-body -->",
+    ].join("\n");
+    const anchorSha = git(dir, "commit-tree", tree, "-p", baseSha, "-m", anchorMessage).trim();
+    git(dir, "branch", "feature/big-chain-tracker", anchorSha);
+    git(dir, "branch", "feat/add-the-core", shas[0] as string);
+    git(dir, "branch", "feat/add-the-api", shas[1] as string);
+    const trackerBody = [
+      "| Chain | `feature/big-chain` |",
+      "| Base | `main` |",
+      "Closes #5",
+      "- [x] cargo test",
+    ].join("\n");
+    const fake = new FakeGhRunner(
+      {},
+      {
+        trunk: "feature/big-chain-tracker",
+        branches: [
+          { name: "feat/add-the-core", head: shas[0], base: baseSha, prNumber: 301 },
+          { name: "feat/add-the-api", head: shas[1], base: shas[0], prNumber: 302 },
+        ],
+      },
+      [
+        presetPr(301, "feat/add-the-core", "old layer body"),
+        presetPr(302, "feat/add-the-api", "old layer body"),
+        presetPr(300, "feature/big-chain-tracker", trackerBody, "main"),
+      ],
+    );
+    const outcome = await refreshChain({ cwd: dir, runner: fake });
+    expect(outcome.ok).toBe(true);
+    const newTrackerBody = fake.bodies.get(300) ?? "";
+    expect(newTrackerBody).toContain("## What and why\n\nRecorded whole-chain why.");
+    expect(newTrackerBody).toContain("## How it was tested\n\nRecorded whole-chain tested.");
+    expect(newTrackerBody).not.toContain("Add the core module.");
+    expect(newTrackerBody).not.toContain("- #301 feat(core): add the core");
+    // Existing recovery still applies: issue and marked checks survive.
+    expect(newTrackerBody).toContain("Closes #5");
+    expect(newTrackerBody).toContain("- [x] cargo test");
+    // S1 on refresh too: first layer depends on nothing.
+    expect(fake.bodies.get(301)).toContain("| Depends on | — |");
+    expect(fake.bodies.get(301)).toContain("| Tracker PR | #300 |");
+  });
+
   it("errors clearly when the requested branch is not in the active stack, without switching branches", async () => {
     const { dir, baseSha } = makeRepo();
     const shas = makeSourceBranch(dir, {
@@ -272,9 +334,11 @@ describe("refreshChain", () => {
       "- [x] Adds dependencies: which and why: Added serde for serialization.",
     );
     expect(newTrackerBody).toContain("- [ ] cargo fmt");
-    // Aggregated What / How from every layer commit body.
-    expect(newTrackerBody).toContain("Add the core module.");
-    expect(newTrackerBody).toContain("Ran api tests.");
+    // Body-less tracker (S3/S4): compact fallback, no per-layer prose.
+    expect(newTrackerBody).toContain("- #301 feat(core): add the core");
+    expect(newTrackerBody).toContain("- #302 feat(api): add the api");
+    expect(newTrackerBody).not.toContain("Add the core module.");
+    expect(newTrackerBody).not.toContain("Ran api tests.");
     expect(fake.bodies.get(301)).not.toContain("- [x]");
     expect(fake.bodies.get(302)).not.toContain("- [x]");
   });
