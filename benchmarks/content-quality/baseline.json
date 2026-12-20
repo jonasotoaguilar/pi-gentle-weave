@@ -26,12 +26,8 @@
       },
       {
         "file": "doc-004.json",
-        "expected": [
-          "CQ-DOC-004"
-        ],
-        "actual": [
-          "CQ-DOC-004"
-        ],
+        "expected": ["CQ-DOC-004"],
+        "actual": ["CQ-DOC-004"],
         "pass": true
       },
       {
@@ -48,12 +44,8 @@
       },
       {
         "file": "dst-001.json",
-        "expected": [
-          "CQ-DST-001"
-        ],
-        "actual": [
-          "CQ-DST-001"
-        ],
+        "expected": ["CQ-DST-001"],
+        "actual": ["CQ-DST-001"],
         "pass": true
       }
     ],
