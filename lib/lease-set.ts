@@ -92,6 +92,27 @@ export function acquireExtraLease(
   }
 }
 
+/**
+ * Release this session's lease on one workspace at the recorded generation, dropping its
+ * entry from the set. A generation mismatch (the lease was taken or replaced since it was
+ * acquired) releases nothing and keeps the entry: only the generation this attempt acquired
+ * may be given back. Failures are reported as `false`, never thrown.
+ */
+export function releaseExtraLease(
+  state: RuntimeState,
+  workspaceId: string,
+  generation: number,
+): boolean {
+  if (state.registry === null || state.leases.get(workspaceId) !== generation) return false;
+  try {
+    releaseLease(workspaceId, generation, { dbPath: state.registry.dbPath });
+    state.leases.delete(workspaceId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Release every held lease; entries that fail stay recorded and are reported, never thrown. */
 export function releaseAllLeases(state: RuntimeState): ReleaseAllLeasesResult {
   const released: LeaseBinding[] = [];

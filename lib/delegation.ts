@@ -169,13 +169,13 @@ export const NO_MANAGED_WORKSPACE_REASON =
   "pi-workspaces blocked this delegation launch: no managed workspace is bound to this session, so a write-capable agent would run unisolated. Write an ODD under odd/tasks/ so this session gets its workspace, or switch to a non-default branch and work in a worktree.";
 
 export const NO_WRITER_LEASE_REASON =
-  "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). The user can run /workspace-status to see who holds it before delegating.";
+  "pi-workspaces blocked this delegation launch: this session does not hold the writer lease of its workspace (another writer may own it). Try again once the other session finishes.";
 
 export const INACTIVE_ADAPTER_REASON =
   "pi-workspaces blocked this delegation launch: the delegation adapter could not be discovered, so strict mode refuses a launch that may write.";
 
 export const REGISTRY_UNAVAILABLE_REASON =
-  "pi-workspaces blocked this delegation launch: the workspace registry is unavailable in this session, so a write-capable agent would run unisolated. Run /workspace-status for the recorded state or restart the session; nothing was created.";
+  "pi-workspaces blocked this delegation launch: the workspace registry is unavailable in this session, so a write-capable agent would run unisolated. Restart the session; nothing was created.";
 
 /** Why a launch that names the protected primary checkout creates nothing. */
 export function primaryCheckoutRefusal(path: string): string {
@@ -187,7 +187,7 @@ export function retiredParentRefusal(
   workspace: WorkspaceRecord,
   reasons: readonly string[],
 ): string {
-  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), which is not a live parent (${reasons.join("; ")}), so nothing was created. Restore it from /workspace, or delegate from a live worktree.`;
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the managed workspace ${workspace.displayName} (${workspace.path}), which is not a live parent (${reasons.join("; ")}), so nothing was created. Delegate from a live worktree.`;
 }
 
 /** Why a launch that delegates into a workspace another writer owns creates nothing. */

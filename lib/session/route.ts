@@ -95,7 +95,7 @@ export async function routeSession(input: SessionRouteInput): Promise<SessionRou
   if (workspace.closed) {
     return {
       action: "blocked",
-      reason: `workspace ${workspace.displayName} (${workspace.id}) is closed; restore it from /workspace before resuming this conversation`,
+      reason: `workspace ${workspace.displayName} (${workspace.id}) is closed; it is restored before resuming this conversation`,
       requiresConfirmation: true,
       previousWorkspaceId: workspace.id,
     };
@@ -236,7 +236,7 @@ async function newWorkspaceRoute(
     action: "new-workspace",
     reason:
       "the session has no workspace association; the primary checkout cannot host agent execution, " +
-      "so write an ODD under odd/tasks/ to create or reuse its workspace, or open /workspace to choose one",
+      "so write an ODD under odd/tasks/ to create or reuse its workspace",
     requiresConfirmation: false,
   };
 }

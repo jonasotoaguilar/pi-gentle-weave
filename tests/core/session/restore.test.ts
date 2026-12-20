@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { archiveWorkspace, removeWorkspace } from "../../../lib/lifecycle/index.ts";
+import { acquireLease, getLease, processStartMarker } from "../../../lib/registry/index.ts";
 import { restoreArchivedWorkspace } from "../../../lib/session/index.ts";
 import { commitAll, git, writeFileAt } from "../git/helpers.ts";
 import { type SessionFixture, setupSession } from "./helpers.ts";
@@ -247,6 +248,105 @@ describe("restoreArchivedWorkspace", () => {
     expect(result.reason).toContain(workspace.branch ?? "");
     expect(existsSync(workspace.path)).toBe(false);
     expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+  });
+
+  it("restores while the caller's own live lease is held and keeps that lease", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    const lease = acquireLease(
+      workspace.id,
+      {
+        sessionId: "caller-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+
+    const result = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      ownLease: { sessionId: "caller-session", generation: lease.generation },
+    });
+
+    expect(result.restored).toBe(true);
+    if (!result.restored) throw new Error("the restore was refused");
+    expect(result.workspace.lifecycle).toBe("active");
+    expect(existsSync(workspace.path)).toBe(true);
+    const held = getLease(workspace.id, { dbPath: fixture.registry.dbPath });
+    expect(held?.ownerSessionId).toBe("caller-session");
+    expect(held?.generation).toBe(lease.generation);
+  });
+
+  it("still refuses when another session holds the live lease, with or without an own session id", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    acquireLease(
+      workspace.id,
+      {
+        sessionId: "other-session",
+        pid: process.pid,
+        startMarker: processStartMarker(process.pid),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+
+    for (const ownLease of [undefined, { sessionId: "caller-session", generation: 1 }] as const) {
+      const result = await restoreArchivedWorkspace({
+        ...options(workspace.id),
+        ...(ownLease === undefined ? {} : { ownLease }),
+      });
+      expect(result.restored).toBe(false);
+      if (result.restored) throw new Error("the restore should have been refused");
+      expect(result.code).toBe("blocked");
+      expect(result.reason).toContain("other-session");
+      expect(result.recoverable).toBe(true);
+    }
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)?.lifecycle).toBe("archived");
+    expect(fixture.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(0);
+    expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
+      "other-session",
+    );
+  });
+
+  it("refuses a live lease with the caller's session id but a different generation, and the exact proof still restores and keeps the lease", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    const foreign = acquireLease(
+      workspace.id,
+      {
+        sessionId: "session-1",
+        pid: 1,
+        startMarker: processStartMarker(1),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+    const rowBefore = fixture.registry.workspaces.get(workspace.id);
+    const restoreCount = () =>
+      fixture.registry.journal.list({ operation: "workspace_restore" }).length;
+    expect(restoreCount()).toBe(0);
+
+    const refused = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      ownLease: { sessionId: "session-1", generation: foreign.generation + 999 },
+    });
+
+    expect(refused.restored).toBe(false);
+    if (refused.restored) throw new Error("the restore should have been refused");
+    expect(refused.code).toBe("blocked");
+    expect(refused.reason).toContain("session-1");
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)).toEqual(rowBefore);
+    expect(restoreCount()).toBe(0);
+    expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })).toEqual(foreign);
+
+    const restored = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      ownLease: { sessionId: "session-1", generation: foreign.generation },
+    });
+    expect(restored.restored).toBe(true);
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })).toEqual(foreign);
   });
 
   it("refuses a workspace that is not archived", async () => {

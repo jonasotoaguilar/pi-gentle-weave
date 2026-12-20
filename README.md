@@ -49,9 +49,17 @@ workspace lifecycle.
   call it from codemode as `tools.chained_pr`; one call turns a branch of conventional commits into
   layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
   or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
-  automatic type labels, and writes per-layer PR bodies in a second pass (repository template
-  preserved plus Chain Context, 📍 diagram, commits, files table and scope). While this skill is
-  loaded, the superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
+  silent best-effort type labels (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` →
+  `documentation`), and writes per-layer PR bodies in a second pass (commit description, Chain
+  Context with `#PR` tags and 📍 diagram, then the repository checklist sections at the very end
+  with `Type` auto-marked from the commit type; `checks` is mandatory when the repo template has
+  checklist sections). The same skill covers the single-PR path (conventional PR title, repository
+  template or generic fallback, plain `gh pr create`). Always-active bash guards require every
+  `git commit` to carry a conventional subject, `What and why:` / `How it was tested:` body
+  sections and a `Risk:` trailer, and every `gh pr create` to carry a conventional `--title`/`-t`;
+  their errors list every violation together with the final format. While this skill is
+  loaded — regardless of `gh stack` availability, since it also covers single PRs — the
+  superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
   entry is marked `disableModelInvocation` (so Pi omits it from `<available_skills>` and Gentle
   Shell's effective-skills block drops its on-disk duplicate), its registry entry is set to
   `enabled: false` regardless of its path (and restored to `enabled: true` once our skill is

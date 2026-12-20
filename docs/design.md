@@ -343,7 +343,8 @@ stateDiagram-v2
 ```
 
 `archived` and `missing` are recovery states: a workspace in either is never a delegation parent and
-never receives a conversation.
+never receives a conversation; a write targeting it restores it on demand before continuing, and
+the write guard never blocks on a missing workspace.
 
 ## Writer lease
 

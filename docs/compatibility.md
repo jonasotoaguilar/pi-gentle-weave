@@ -108,8 +108,9 @@ Limits of this build:
 
 - A session that starts in the primary checkout stays unbound until its first ODD write: nothing is
   created for a prompt and write-family tools are blocked. Read-only tools keep working.
-- A conversation whose recorded workspace is missing gets a recovery notice instead of a silent
-  switch to another checkout.
+- A conversation whose recorded workspace is missing gets an informational notice instead of a
+  silent switch to another checkout; the workspace is restored (or one is created from an ODD
+  write) on demand, and the write guard never blocks on a missing workspace.
 - Integration completion is reported through a separate correlated message (`tool_result`, or the
   `gentle-agents.result` custom message for background runs) because no supported pre-delivery
   completion hook exists. Execution status and integration status are reported separately.

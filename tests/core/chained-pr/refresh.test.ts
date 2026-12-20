@@ -26,6 +26,18 @@ const REPO_TEMPLATE = `## Checklist
 - [ ] None of the above
 `;
 
+const REALISTIC_TEMPLATE = `## Type
+
+- [ ] \`feat\` — new behavior
+- [ ] \`fix\` — bug fix
+- [ ] \`docs\` — documentation only
+
+## Test plan
+
+- [ ] Tests cover each rule this PR changes (RED observed before the fix)
+- [ ] Lint, type check and tests pass locally
+`;
+
 const BODY_CORE =
   "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
 const BODY_API =
@@ -76,9 +88,11 @@ describe("refreshChain", () => {
     expect(body1).not.toContain("STALE");
     expect(body2).not.toContain("STALE");
     expect(body1).toContain("## Chain Context");
-    expect(body1).toContain("src/core.ts");
-    expect(body1).not.toContain("src/api.ts");
-    expect(body2).toContain("src/api.ts");
+    expect(body1).toContain("| Follow-up | #202 |");
+    expect(body2).toContain("| Depends on | #201 |");
+    expect(body1).not.toContain("## This layer");
+    expect(body1).not.toContain("## Scope");
+    expect(body1).not.toContain("## Review notes");
     // Issue link preserved from the old main body, main PR only.
     expect(body1).not.toContain("Closes #9");
     expect(body2).toContain("Closes #9");
@@ -121,12 +135,14 @@ describe("refreshChain", () => {
     const newTrackerBody = fake.bodies.get(300) ?? "";
     expect(newTrackerBody).not.toContain("STALE-TRACKER");
     expect(newTrackerBody).toContain("Closes #5");
-    expect(newTrackerBody).toContain("feat/add-the-core");
-    expect(newTrackerBody).toContain("feat/add-the-api");
+    expect(newTrackerBody).toContain("#301 add the core");
+    expect(newTrackerBody).toContain("#302 add the api");
     // Children regenerated without the issue link.
     expect(fake.bodies.get(301)).not.toContain("Closes #5");
     expect(fake.bodies.get(302)).not.toContain("Closes #5");
-    expect(fake.bodies.get(301)).toContain("src/core.ts");
+    expect(fake.bodies.get(301)).toContain("| Follow-up | #302 |");
+    expect(fake.bodies.get(302)).toContain("| Depends on | #301 |");
+    expect(newTrackerBody).not.toContain("## Layers");
   });
 
   it("errors clearly when the requested branch is not in the active stack, without switching branches", async () => {
@@ -261,6 +277,62 @@ describe("refreshChain", () => {
     expect(newTrackerBody).toContain("Ran api tests.");
     expect(fake.bodies.get(301)).not.toContain("- [x]");
     expect(fake.bodies.get(302)).not.toContain("- [x]");
+  });
+
+  it("smoke: refresh renders Type/Test plan at the very end, marks Type from the layer type, #PR tags from stack view", async () => {
+    const { dir, baseSha } = makeRepo();
+    writeRepoTemplate(dir, REALISTIC_TEMPLATE);
+    const shas = makeSourceBranch(dir, {
+      commits: [
+        ["src/core.ts", "fix: repair the core", "export const a = 1;\n", BODY_CORE],
+        ["src/api.ts", "feat(api): add the api", "export const b = 2;\n", BODY_API],
+      ],
+    });
+    git(dir, "branch", "fix/repair-the-core", shas[0] as string);
+    git(dir, "branch", "feat/add-the-api", shas[1] as string);
+    // Old buggy body: checklists before the generated block, Type unchecked, branch-name Depends on.
+    const oldMain = [
+      "| Chain | `feature/big-chain` |",
+      "Closes #9",
+      "## Type",
+      "- [ ] `feat` — new behavior",
+      "## Test plan",
+      "- [x] Lint, type check and tests pass locally",
+      "<!-- chained-pr:generated -->",
+      "| Depends on | `fix/repair-the-core` |",
+      "## This layer",
+      "STALE",
+    ].join("\n");
+    const fake = new FakeGhRunner(
+      {},
+      {
+        trunk: "main",
+        branches: [
+          { name: "fix/repair-the-core", head: shas[0], base: baseSha, prNumber: 201 },
+          { name: "feat/add-the-api", head: shas[1], base: shas[0], prNumber: 202 },
+        ],
+      },
+      [
+        presetPr(201, "fix/repair-the-core", "old layer body"),
+        presetPr(202, "feat/add-the-api", oldMain),
+      ],
+    );
+    const outcome = await refreshChain({ cwd: dir, runner: fake });
+    expect(outcome.ok).toBe(true);
+    const body2 = fake.bodies.get(202) ?? "";
+    expect(body2).not.toContain("STALE");
+    expect(body2).not.toContain("## This layer");
+    expect(body2).not.toContain("## Scope");
+    expect(body2).not.toContain("## Review notes");
+    expect(body2).toContain("| Depends on | #201 |");
+    expect(body2).not.toContain("| Depends on | `fix/repair-the-core` |");
+    expect(body2).toContain("- [x] `feat` — new behavior");
+    expect(body2).toContain("- [ ] `fix` — bug fix");
+    expect(body2).toContain("- [x] Lint, type check and tests pass locally");
+    expect(body2.indexOf("<!-- chained-pr:generated -->")).toBeLessThan(body2.indexOf("## Type"));
+    expect(body2.indexOf("## Type")).toBeLessThan(body2.indexOf("## Test plan"));
+    expect(body2.trimEnd().endsWith("- [x] Lint, type check and tests pass locally")).toBe(true);
+    expect(fake.bodies.get(201)).toContain("| Follow-up | #202 |");
   });
 
   it("keeps layer branch tips unchanged (refresh never rewrites history)", async () => {

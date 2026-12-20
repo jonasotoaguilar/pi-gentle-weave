@@ -32,10 +32,10 @@ const bindings: ReadonlyArray<{ name: string; binding: SessionBinding; hasLease:
 ];
 
 describe("evaluateWriteGuard decision matrix (decisions unchanged by the message rework)", () => {
-  it("blocks write-capable tools only in primary, missing and managed-without-lease bindings", () => {
+  it("blocks write-capable tools only in primary and managed-without-lease bindings", () => {
     for (const { name, binding, hasLease } of bindings) {
       const result = evaluateWriteGuard({ enabled: true, toolName: "write", binding, hasLease });
-      const blocked = name === "primary" || name === "missing" || name === "managed without lease";
+      const blocked = name === "primary" || name === "managed without lease";
       expect(result?.block ?? null, name).toBe(blocked ? true : null);
     }
   });

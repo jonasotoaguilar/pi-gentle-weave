@@ -127,6 +127,29 @@ describe("pickLabel", () => {
     ).toBe("breaking-change");
   });
 
+  it("maps to GitHub default labels: feat/perf -> enhancement, fix -> bug, docs -> documentation", () => {
+    expect(pickLabel({ availableLabels: ["enhancement"], type: "feat", breaking: false })).toBe(
+      "enhancement",
+    );
+    expect(pickLabel({ availableLabels: ["enhancement"], type: "perf", breaking: false })).toBe(
+      "enhancement",
+    );
+    expect(pickLabel({ availableLabels: ["bug"], type: "fix", breaking: false })).toBe("bug");
+    expect(pickLabel({ availableLabels: ["documentation"], type: "docs", breaking: false })).toBe(
+      "documentation",
+    );
+    // Existing precedence stays: specific candidates win over the default-label fallback.
+    expect(
+      pickLabel({ availableLabels: ["feat", "enhancement"], type: "feat", breaking: false }),
+    ).toBe("feat");
+    expect(
+      pickLabel({ availableLabels: ["performance", "enhancement"], type: "perf", breaking: false }),
+    ).toBe("performance");
+    expect(pickLabel({ availableLabels: ["ENHANCEMENT"], type: "feat", breaking: false })).toBe(
+      "ENHANCEMENT",
+    );
+  });
+
   it("matches repo labels case-insensitively but returns the repo spelling", () => {
     expect(pickLabel({ availableLabels: ["Type:Feature"], type: "feat", breaking: false })).toBe(
       "Type:Feature",

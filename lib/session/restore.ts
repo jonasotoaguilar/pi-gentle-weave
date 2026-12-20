@@ -70,6 +70,16 @@ export interface RestoreSuccess {
 
 export type RestoreResult = RestoreSuccess | RestoreRefusal;
 
+/**
+ * Proof of the exact writer lease this caller already holds on a workspace: the lease's
+ * generation fencing token together with its owner session id. A session id alone never
+ * proves ownership — another live process may carry the same saved session id.
+ */
+export interface OwnLeaseProof {
+  sessionId: string;
+  generation: number;
+}
+
 export interface RestoreArchivedWorkspaceInput {
   workspaceId: WorkspaceId;
   /** Path whose Git identity must be the repository that owns the workspace. */
@@ -81,6 +91,14 @@ export interface RestoreArchivedWorkspaceInput {
   clock?: Clock;
   /** Per-operation Git overrides (adapters, tests). */
   git?: Partial<GitOps>;
+  /**
+   * Proof of a live writer lease the CALLER itself already holds on this
+   * workspace. Such a lease does not block the caller's own restore (it is the
+   * gate that excludes every other writer); another session's live lease, a
+   * same-session-id lease at a different generation, and any unverifiable
+   * lease, still refuse exactly as without this field.
+   */
+  ownLease?: OwnLeaseProof;
 }
 
 /** Journal scope of an operation bound to one workspace (the lifecycle scope convention). */
@@ -152,7 +170,9 @@ export async function restoreArchivedWorkspace(
     );
   }
 
-  // Idempotent: an active workspace that still holds its worktree is already restored.
+  // Idempotent: an active workspace that still holds its worktree is already restored. An
+  // active workspace whose directory is gone falls through to the same restore flow as an
+  // archived or missing one, so on-demand recovery recreates it from its recorded state.
   if (workspace.lifecycle === "active") {
     const state = await directoryState(git, repository, workspace);
     if (state.kind === "own") {
@@ -161,14 +181,14 @@ export async function restoreArchivedWorkspace(
         : workspace;
       return { restored: true, workspace: cleared };
     }
-    const detail = state.kind === "foreign" ? state.detail : "the directory is missing";
-    return refuse(
-      "unknown-state",
-      `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${detail}`,
-      true,
-    );
-  }
-  if (workspace.lifecycle !== "archived") {
+    if (state.kind === "foreign") {
+      return refuse(
+        "unknown-state",
+        `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${state.detail}`,
+        true,
+      );
+    }
+  } else if (workspace.lifecycle !== "archived" && workspace.lifecycle !== "missing") {
     return refuse(
       "not-archived",
       `workspace ${workspace.id} is ${workspace.lifecycle}, not archived; resume it instead of restoring it`,
@@ -210,7 +230,7 @@ export async function restoreArchivedWorkspace(
       true,
     );
   }
-  const lease = leaseRefusal(input.registry, workspace.id);
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownLease);
   if (lease !== null) return refuse("blocked", lease, true);
   const unfinished = input.registry.journal
     .listIncomplete(workspaceScope(workspace.id))
@@ -243,12 +263,41 @@ async function restoreLocked(
   // Re-read under the lock: another process may have restored the workspace meanwhile.
   const current = input.registry.workspaces.get(workspace.id);
   if (current === null) throw new WorkspaceNotFoundError(workspace.id);
-  if (current.lifecycle === "active") return { restored: true, workspace: current };
-  if (current.lifecycle !== "archived") {
+  if (current.lifecycle === "active" && directory.kind === "own")
+    return { restored: true, workspace: current };
+  if (current.lifecycle === "active" && directory.kind === "foreign") {
+    return {
+      restored: false,
+      code: "unknown-state",
+      reason: `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${directory.detail}`,
+      recoverable: true,
+      continueElsewhere: null,
+    };
+  }
+  if (
+    current.lifecycle !== "archived" &&
+    current.lifecycle !== "missing" &&
+    current.lifecycle !== "active"
+  ) {
     return {
       restored: false,
       code: "not-archived",
       reason: `workspace ${workspace.id} is ${current.lifecycle}, not archived any more`,
+      recoverable: true,
+      continueElsewhere: null,
+    };
+  }
+
+  // Re-check the lease under the lock, before any journal entry or materialization:
+  // a writer who took the lease between the pre-lock check and lock acquisition
+  // must still refuse the restore instead of racing it. The caller's own live
+  // lease (when `ownLease` proves its exact generation) remains the one permitted holder.
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownLease);
+  if (lease !== null) {
+    return {
+      restored: false,
+      code: "blocked",
+      reason: lease,
       recoverable: true,
       continueElsewhere: null,
     };
@@ -335,6 +384,12 @@ async function materialize(
   workspace: WorkspaceRecord,
   source: RestoreSource,
 ): Promise<string> {
+  // A directory deleted outside Git leaves a stale registration at this path that makes
+  // `worktree add` refuse it. This path's directory is absent (checked by the caller), so
+  // dropping its registration is safe; when no registration remains the remove simply fails.
+  await git
+    .removeWorktree(repository.primaryPath, workspace.path, { force: true })
+    .catch(() => undefined);
   const branch = source.branch;
   if (branch === null) {
     await git.createWorktree({
@@ -543,8 +598,17 @@ async function acquireRestoreLocks(
   }
 }
 
-/** A live or unverifiable lease owner means the workspace is still in use. */
-function leaseRefusal(registry: Registry, workspaceId: WorkspaceId): string | null {
+/**
+ * A live or unverifiable lease owner means the workspace is still in use —
+ * except a live lease the caller proves it holds by session id AND generation,
+ * which proves no other writer can take the workspace while the caller restores it.
+ * A session-id-only match never exempts: another live process can carry the same id.
+ */
+function leaseRefusal(
+  registry: Registry,
+  workspaceId: WorkspaceId,
+  ownLease?: OwnLeaseProof,
+): string | null {
   let lease: ReturnType<typeof getLease>;
   try {
     lease = getLease(workspaceId, { dbPath: registry.dbPath });
@@ -554,6 +618,13 @@ function leaseRefusal(registry: Registry, workspaceId: WorkspaceId): string | nu
   if (lease === null) return null;
   const alive = isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker });
   if (alive) {
+    if (
+      ownLease !== undefined &&
+      lease.ownerSessionId === ownLease.sessionId &&
+      lease.generation === ownLease.generation
+    ) {
+      return null;
+    }
     return `workspace ${workspaceId} is leased by session ${lease.ownerSessionId} (pid ${lease.ownerPid})`;
   }
   if (lease.ownerPid > 0 && isProcessAlive(lease.ownerPid)) {

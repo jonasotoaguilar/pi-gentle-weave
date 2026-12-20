@@ -12,6 +12,11 @@
  * `Risk:` trailer; `--amend --no-edit` without a new message validates the
  * reused HEAD commit message instead of bypassing the guard.
  *
+ * The same tokenization also guards single-PR creation: every
+ * `gh pr create` in a bash command must carry a conventional title via
+ * `--title`/`-t` (see {@link prCreateTitleViolations}); `chained_pr`
+ * publishing is unaffected because it never goes through bash.
+ *
  * This module never throws: malformed input is blocked conservatively
  * when it looks like a commit, and skipped otherwise, so a parser failure
  * can never let a bad commit message through by crashing.
@@ -21,7 +26,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import { COMMIT_TYPES, CONVENTIONAL_COMMIT_RE } from "./commits.ts";
+import { CONVENTIONAL_COMMIT_RE, CONVENTIONAL_SUBJECT_FORMAT } from "./commits.ts";
 import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
 
 interface Heredoc {
@@ -240,10 +245,24 @@ const COMMAND_PREFIXES = new Set([
   "env",
   "sudo",
   "doas",
-  "time",
   "nice",
   "nohup",
   "xargs",
+]);
+
+/** Shell keywords that may precede a command inside a construct (S8). */
+const SHELL_KEYWORDS = new Set([
+  "if",
+  "then",
+  "elif",
+  "else",
+  "fi",
+  "do",
+  "done",
+  "while",
+  "until",
+  "{",
+  "}",
 ]);
 
 /**
@@ -255,8 +274,16 @@ function commandIndex(tokens: readonly string[]): number {
   let idx = 0;
   while (idx < tokens.length) {
     const tok = tokens[idx] as string;
-    if (ENV_ASSIGNMENT_RE.test(tok) || tok === "!") {
+    if (ENV_ASSIGNMENT_RE.test(tok) || tok === "!" || SHELL_KEYWORDS.has(tok)) {
       idx += 1;
+      continue;
+    }
+    if (tok === "time") {
+      // `time` takes options (`-p`, `-v`, `--`, ...) before the command word:
+      // consume it plus every leading `-` option token so `time -p gh ...`
+      // still resolves to `gh` (also inside shell keyword branches, S3/S8).
+      idx += 1;
+      while (idx < tokens.length && (tokens[idx] as string).startsWith("-")) idx += 1;
       continue;
     }
     if (COMMAND_PREFIXES.has(tok)) {
@@ -457,23 +484,35 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
   return invocation;
 }
 
+/**
+ * Final commit format reference appended to every commit-guard block reason.
+ * The subject description (after `: `) is distinct from the body sections.
+ */
+export const FINAL_COMMIT_FORMAT =
+  `subject ${CONVENTIONAL_SUBJECT_FORMAT}; ` +
+  `body sections "What and why:" and "How it was tested:"; ` +
+  `trailing "Risk:" line (e.g. "Risk: none")`;
+
+const VERIFY_HINT =
+  'pass the message with -m (or -F <path>) with a conventional subject, "What and why:" and "How it was tested:" body sections, and a trailing "Risk:" line';
+
 function validateMessage(message: string, label: string): string[] {
   const violations: string[] = [];
   const subject = (message.split(/\r?\n/, 1)[0] ?? "").trim();
   if (!CONVENTIONAL_COMMIT_RE.test(subject)) {
     violations.push(
-      `${label}: commit subject ${JSON.stringify(subject)} is not a conventional commit (expected type[(scope)][!]: description with type ${COMMIT_TYPES.join("|")})`,
+      `${label}: subject ${JSON.stringify(subject)} is not a conventional subject (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
     );
   }
   const missing = missingDescriptionSections(message);
   if (missing.length > 0) {
     violations.push(
-      `${label}: commit message is missing the ${quoteList(missing)} sections; every commit description must include both the "What and why" and "How it was tested" sections`,
+      `${label}: body is missing the ${quoteList(missing)} body section${missing.length > 1 ? "s" : ""}; add the "What and why:" and "How it was tested:" body sections`,
     );
   }
   if (!hasRiskTrailer(message)) {
     violations.push(
-      `${label}: commit message is missing a Risk trailer; add a trailer line such as "Risk: none" or "Risk: medium" at the end of the commit message`,
+      `${label}: body is missing a Risk trailer; add a trailing "Risk:" line (e.g. "Risk: none")`,
     );
   }
   return violations;
@@ -514,7 +553,7 @@ function validateInvocation(
     if (file === "-") {
       unverifiable = true;
       violations.push(
-        `${label}: -F - reads the commit message from stdin, which cannot be verified; pass the message with -m or -F <path> containing both the "What and why" and "How it was tested" sections`,
+        `${label}: -F - reads the commit message from stdin, which cannot be verified; ${VERIFY_HINT}`,
       );
       continue;
     }
@@ -526,7 +565,7 @@ function validateInvocation(
     } catch {
       unverifiable = true;
       violations.push(
-        `${label}: cannot read commit message file "${file}" (resolved to "${resolved}"); pass a readable -F <path> or the message with -m containing both the "What and why" and "How it was tested" sections`,
+        `${label}: cannot read commit message file "${file}" (resolved to "${resolved}"); ${VERIFY_HINT}`,
       );
     }
   }
@@ -540,7 +579,7 @@ function validateInvocation(
       const head = readHeadMessage(effectiveCwd);
       if (head === null) {
         violations.push(
-          `${label}: cannot read the HEAD commit message to verify this --amend --no-edit commit; pass the message with -m (or -F <path>)`,
+          `${label}: cannot read the HEAD commit message to verify this --amend --no-edit commit; ${VERIFY_HINT}`,
         );
         return violations;
       }
@@ -550,8 +589,7 @@ function validateInvocation(
       return [...violations, ...validateMessage(message, label)];
     }
     violations.push(
-      `${label}: no determinable commit message (the commit would open an editor or reuse an existing message); ` +
-        `pass the message with -m (or -F <path>) containing both the "What and why" and "How it was tested" sections`,
+      `${label}: no determinable commit message (the commit would open an editor or reuse an existing message); ${VERIFY_HINT}`,
     );
     return violations;
   }
@@ -566,15 +604,173 @@ function validateInvocation(
 
 const NESTED_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
+function isGhToken(token: string): boolean {
+  return token === "gh" || token.endsWith("/gh");
+}
+
+/** `gh` global options that consume the following token as their value. */
+const GH_VALUE_OPTIONS = new Set(["--repo", "-R", "--hostname", "--config-dir", "--cache-dir"]);
+
+/** `gh pr create` long options that consume the following token as their value. */
+const PR_CREATE_VALUE_OPTIONS = new Set([
+  "--assignee",
+  "--base",
+  "--body",
+  "--body-file",
+  "--head",
+  "--label",
+  "--milestone",
+  "--project",
+  "--reviewer",
+  "--team-reviewer",
+  "--template",
+]);
+
+const PR_CREATE_VALUE_SHORTS = new Set(["a", "B", "b", "F", "H", "l", "m", "p", "r", "T"]);
+
+interface PrCreateInvocation {
+  titles: string[];
+  hasFill: boolean;
+  hasHelp: boolean;
+  missingTitleValue: boolean;
+}
+
+function parsePrCreateArgs(args: readonly string[]): PrCreateInvocation {
+  const invocation: PrCreateInvocation = {
+    titles: [],
+    hasFill: false,
+    hasHelp: false,
+    missingTitleValue: false,
+  };
+  let i = 0;
+  const nextValue = (): string | null => {
+    const value = i + 1 < args.length ? (args[i + 1] as string) : undefined;
+    if (value === undefined || REDIRECT_OP_RE.test(value)) return null;
+    i += 1;
+    return value;
+  };
+  while (i < args.length) {
+    const tok = args[i] as string;
+    if (tok === "--") break;
+    if (REDIRECT_OP_RE.test(tok)) {
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      const name = eq === -1 ? tok : tok.slice(0, eq);
+      const inline = eq === -1 ? null : tok.slice(eq + 1);
+      if (name === "--title") {
+        const value = inline ?? nextValue();
+        if (value === null) invocation.missingTitleValue = true;
+        else invocation.titles.push(value);
+      } else if (name === "--help") {
+        // Only plain `--help` or `--help=true` count as help; `--help=false` does not.
+        if (inline === null || inline === "true") invocation.hasHelp = true;
+      } else if (name === "--fill" || name === "--fill-first" || name === "--fill-verbose") {
+        invocation.hasFill = true;
+      } else if (PR_CREATE_VALUE_OPTIONS.has(name)) {
+        if (inline === null) nextValue();
+      }
+      i += 1;
+      continue;
+    }
+    if (tok.startsWith("-") && tok.length > 1) {
+      const cluster = tok.slice(1);
+      for (let j = 0; j < cluster.length; j += 1) {
+        const flag = cluster[j] as string;
+        if (flag === "h") {
+          invocation.hasHelp = true;
+          continue;
+        }
+        if (flag === "t") {
+          let rest = cluster.slice(j + 1);
+          if (rest.startsWith("=")) rest = rest.slice(1);
+          const value = rest.length > 0 ? rest : nextValue();
+          if (value === null) invocation.missingTitleValue = true;
+          else invocation.titles.push(value);
+          break;
+        }
+        if (PR_CREATE_VALUE_SHORTS.has(flag)) {
+          if (cluster.slice(j + 1).length === 0) nextValue();
+          break;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return invocation;
+}
+
+/** Index just past `pr create` when the `gh` args invoke it, else -1. */
+function prCreateArgsIndex(args: readonly string[]): number {
+  let idx = 0;
+  const skipGlobals = (): void => {
+    while (idx < args.length) {
+      const tok = args[idx] as string;
+      if (!tok.startsWith("-")) break;
+      if (tok.includes("=")) idx += 1;
+      else if (GH_VALUE_OPTIONS.has(tok)) idx += 2;
+      else idx += 1;
+    }
+  };
+  skipGlobals();
+  if (args[idx] !== "pr") return -1;
+  idx += 1;
+  skipGlobals();
+  if (args[idx] !== "create") return -1;
+  return idx + 1;
+}
+
+function validatePrCreate(invocation: PrCreateInvocation, label: string): string[] {
+  // Help/info invocations create nothing, so they need no title (S8).
+  if (invocation.hasHelp) return [];
+  const violations: string[] = [];
+  if (invocation.missingTitleValue) {
+    violations.push(
+      `${label}: --title/-t is missing its value; pass a conventional title (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
+    );
+  }
+  if (invocation.titles.length === 0) {
+    if (!invocation.missingTitleValue) {
+      violations.push(
+        `${label}: missing a conventional title via --title/-t${invocation.hasFill ? " (--fill cannot be verified: it derives the title from commits)" : ""} (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
+      );
+    }
+  } else {
+    for (const title of invocation.titles) {
+      // Trim first so a whitespace-only description (`fix:  `) is rejected (S8).
+      if (!CONVENTIONAL_COMMIT_RE.test(title.trim())) {
+        violations.push(
+          `${label}: title ${JSON.stringify(title)} is not a conventional title (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+interface CollectedViolations {
+  violations: string[];
+  prViolations: string[];
+  commitIndex: number;
+  prIndex: number;
+}
+
 function collectViolations(
   command: string,
   cwd: string,
   startIndex = 0,
-): { violations: string[]; commitIndex: number } {
+  startPrIndex = 0,
+): CollectedViolations {
   const segments = tokenizeShell(command);
   const violations: string[] = [];
+  const prViolations: string[] = [];
   let effectiveCwd = cwd;
   let commitIndex = startIndex;
+  let prIndex = startPrIndex;
 
   for (const tokens of segments) {
     const start = commandIndex(tokens);
@@ -587,7 +783,14 @@ function collectViolations(
     if (head === "eval" || NESTED_SHELLS.has(headBase)) {
       let nestedCommand: string | undefined;
       if (head === "eval") {
-        nestedCommand = tokens[start + 1];
+        // `eval` concatenates its arguments with single spaces, then parses the
+        // resulting string (S8/S10), so join the already-parsed token values
+        // verbatim; re-quoting would change the command Bash actually runs.
+        // Bash `eval` also consumes a leading `--` option terminator, so
+        // drop a single leading `--` before building the nested command.
+        const rest = tokens.slice(start + 1);
+        if (rest[0] === "--") rest.shift();
+        nestedCommand = rest.join(" ") || undefined;
       } else {
         for (let k = start + 1; k < tokens.length; k += 1) {
           const tok = tokens[k] as string;
@@ -599,10 +802,22 @@ function collectViolations(
         }
       }
       if (typeof nestedCommand === "string" && nestedCommand.length > 0) {
-        const nested = collectViolations(nestedCommand, effectiveCwd, commitIndex);
+        const nested = collectViolations(nestedCommand, effectiveCwd, commitIndex, prIndex);
         violations.push(...nested.violations);
+        prViolations.push(...nested.prViolations);
         commitIndex = nested.commitIndex;
+        prIndex = nested.prIndex;
       }
+      continue;
+    }
+
+    if (isGhToken(head)) {
+      const args = tokens.slice(start + 1);
+      const createIdx = prCreateArgsIndex(args);
+      if (createIdx === -1) continue;
+      prIndex += 1;
+      const label = `gh pr create invocation ${prIndex}`;
+      prViolations.push(...validatePrCreate(parsePrCreateArgs(args.slice(createIdx)), label));
       continue;
     }
 
@@ -636,19 +851,23 @@ function collectViolations(
     const invocation = parseCommitArgs(parsed.rest);
     violations.push(...validateInvocation(invocation, invocationCwd, label));
   }
-  return { violations, commitIndex };
+  return { violations, prViolations, commitIndex, prIndex };
+}
+
+function safeCwdOf(cwd: string): string {
+  return typeof cwd === "string" && cwd.length > 0 ? cwd : process.cwd();
 }
 
 /**
  * Validation problems for every `git commit` invocation in `command`,
- * resolved against `cwd`. Empty when there is no commit or every commit
- * message carries both required sections. Never throws.
+ * resolved against `cwd`. Empty when every commit message conforms:
+ * conventional subject, both body sections, and a `Risk:` trailer.
+ * Never throws.
  */
 export function commitGuardViolations(command: string, cwd: string): string[] {
   try {
     if (typeof command !== "string" || command.trim().length === 0) return [];
-    const safeCwd = typeof cwd === "string" && cwd.length > 0 ? cwd : process.cwd();
-    return collectViolations(command, safeCwd).violations;
+    return collectViolations(command, safeCwdOf(cwd)).violations;
   } catch {
     // Never let a crash bypass a bad message: if the raw text looks like a
     // commit, block; otherwise there is nothing commit-shaped to guard.
@@ -656,7 +875,7 @@ export function commitGuardViolations(command: string, cwd: string): string[] {
       if (typeof command === "string" && /\bgit\b[^\n;|&]*\bcommit\b/.test(command)) {
         return [
           "git commit invocation 1: could not verify the commit message in this command; " +
-            'pass the message with -m containing both the "What and why" and "How it was tested" sections',
+            VERIFY_HINT,
         ];
       }
     } catch {
@@ -671,7 +890,52 @@ export function commitGuardBlockReason(command: string, cwd: string): string | n
   const violations = commitGuardViolations(command, cwd);
   if (violations.length === 0) return null;
   return [
-    'Blocked by the commit description guard: every commit description must include both the "What and why" and "How it was tested" sections.',
+    "Blocked by the commit guard: fix every violation below; a commit passes only when its subject, body sections and Risk trailer all conform.",
     ...violations.map((violation) => `- ${violation}`),
+    `Final commit format: ${FINAL_COMMIT_FORMAT}.`,
   ].join("\n");
+}
+
+/**
+ * Validation problems for every `gh pr create` invocation in `command`.
+ * Every invocation must carry a conventional title via `--title`/`-t`;
+ * `--fill` cannot be verified and so counts as a missing title. Never throws.
+ */
+export function prCreateTitleViolations(command: string, cwd: string): string[] {
+  try {
+    if (typeof command !== "string" || command.trim().length === 0) return [];
+    return collectViolations(command, safeCwdOf(cwd)).prViolations;
+  } catch {
+    try {
+      if (typeof command === "string" && /\bgh\b[^\n;|&]*\bpr\b[^\n;|&]*\bcreate\b/.test(command)) {
+        return [
+          "gh pr create invocation 1: could not verify a conventional title in this command; " +
+            `pass it with --title/-t (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
+        ];
+      }
+    } catch {
+      return [];
+    }
+    return [];
+  }
+}
+
+/** Single block reason for `gh pr create` title violations, or `null` when allowed. */
+export function prCreateTitleBlockReason(command: string, cwd: string): string | null {
+  const violations = prCreateTitleViolations(command, cwd);
+  if (violations.length === 0) return null;
+  return [
+    "Blocked by the gh pr create title guard: every `gh pr create` must carry a conventional title via --title/-t.",
+    ...violations.map((violation) => `- ${violation}`),
+    `Title format: ${CONVENTIONAL_SUBJECT_FORMAT}.`,
+  ].join("\n");
+}
+
+/** Combined block reason for both bash guards, or `null` when allowed. */
+export function bashGuardBlockReason(command: string, cwd: string): string | null {
+  const reasons = [
+    commitGuardBlockReason(command, cwd),
+    prCreateTitleBlockReason(command, cwd),
+  ].filter((reason): reason is string => reason !== null);
+  return reasons.length > 0 ? reasons.join("\n") : null;
 }

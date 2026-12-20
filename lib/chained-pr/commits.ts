@@ -27,6 +27,16 @@ export type CommitType = (typeof COMMIT_TYPES)[number];
 export const CONVENTIONAL_COMMIT_RE =
   /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9._-]+\))?!?: .+/;
 
+/**
+ * Human-oriented rendering of {@link CONVENTIONAL_COMMIT_RE} for guard and
+ * refusal messages. `description` here is always the conventional *subject*
+ * description (the text after `: `), never a commit body section.
+ */
+export const CONVENTIONAL_SUBJECT_FORMAT =
+  `type(scope): description or type: description \u2014 type one of ${COMMIT_TYPES.join(", ")}; ` +
+  `(scope) optional lowercase a-z0-9._-; ! optional breaking-change marker; ` +
+  `subject description required after ": " (e.g. "feat(core): add export")`;
+
 export interface RawCommitInput {
   sha: string;
   subject: string;
@@ -89,9 +99,7 @@ function parseOne(input: RawCommitInput): ParsedCommit | CommitOffender {
     return {
       sha: input.sha,
       subject: input.subject,
-      reason:
-        "not a conventional commit (expected `type[(scope)][!]: description` with type " +
-        COMMIT_TYPES.join("|"),
+      reason: `subject is not a conventional commit (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
     };
   }
   const scopeGroup = match[2];

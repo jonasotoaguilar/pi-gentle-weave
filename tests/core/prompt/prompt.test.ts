@@ -45,6 +45,13 @@ describe("prompt blocks (PRD section 11, verbatim)", () => {
     );
   });
 
+  it("names no slash command in any block (the degraded block included)", () => {
+    for (const block of [ORCHESTRATOR_BLOCK, ORCHESTRATOR_DEGRADED_BLOCK, WORKER_BLOCK]) {
+      expect(block).not.toMatch(/\/workspace(-status)?\b/);
+    }
+    expect(ORCHESTRATOR_DEGRADED_BLOCK).toContain("Gentle Shell is unavailable");
+  });
+
   it("keeps the blocks stable: no dynamic ids, paths or placeholders", () => {
     for (const block of [ORCHESTRATOR_BLOCK, ORCHESTRATOR_DEGRADED_BLOCK, WORKER_BLOCK]) {
       expect(block).not.toMatch(/workspace-[0-9a-z]{4}\b/i);

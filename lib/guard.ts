@@ -49,7 +49,7 @@ export function primaryCheckoutReason(branch: string): string {
 
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
-  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree; the user can run /workspace-status.";
+  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree.";
 
 /** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
 export function primaryBranchRefusal(
@@ -62,8 +62,12 @@ export function primaryBranchRefusal(
   return current === principal ? primaryCheckoutReason(current) : null;
 }
 
+/**
+ * Kept for callers that name the missing-workspace situation. The guard no longer blocks on a
+ * missing workspace: the write route restores or recreates the workspace on demand instead.
+ */
 export const MISSING_WORKSPACE_REASON =
-  "Blocked: the recorded workspace is missing. Work in a worktree; the user can restore it from /workspace (check /workspace-status).";
+  "The recorded workspace is missing; it is restored or recreated automatically when you write.";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -82,6 +86,12 @@ export interface WriteGuardInput {
   hasLease: boolean;
   /** Branch checked out in the primary checkout; null when it could not be read. */
   primaryBranch?: string | null;
+  /**
+   * Primary checkout root to protect even under a `missing` binding: a missing recorded
+   * workspace never blocks writes into that workspace itself, but the primary checkout on its
+   * principal branch stays refused. Absent (the usual unit-test shape) keeps `missing` allowed.
+   */
+  primaryPath?: string | null;
   /** Branch this repository treats as principal, without a remote prefix. */
   principalBranch?: string | null;
   /** Tool call input, used to exempt targets outside this repository's checkout and worktrees. */
@@ -213,7 +223,9 @@ function writeTargets(toolInput: unknown): string[] | null {
  * registered worktree that the caller also listed in `protectedPaths`.
  */
 function primaryGuardRoots(input: WriteGuardInput): string[] | null {
-  return input.binding.kind === "primary" ? [input.binding.primaryPath] : null;
+  if (input.binding.kind === "primary") return [input.binding.primaryPath];
+  if (input.binding.kind === "missing" && input.primaryPath) return [input.primaryPath];
+  return null;
 }
 
 /**
@@ -235,7 +247,7 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
 }
 
 const MANAGED_NO_LEASE_REASON =
-  "Blocked: this session holds no writer lease for the workspace. Work in a worktree; the user can take over the lease in /workspace.";
+  "Blocked: this session holds no writer lease for the workspace. Work in a worktree.";
 
 function bashCommand(toolInput: unknown): string | null {
   if (!record(toolInput)) return null;
@@ -278,6 +290,11 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
     case "unavailable":
       return null;
     case "missing":
+      // A missing recorded workspace never blocks writes into itself (the ODD route restores
+      // it on demand), but with a primary root supplied the analysis below still refuses a
+      // bash write into the primary checkout on its principal branch. Without one, missing
+      // stays allowed exactly as before.
+      if (!input.primaryPath) return null;
       break;
   }
   const command = bashCommand(input.toolInput);
@@ -292,14 +309,20 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
   ).map((root) => canonicalizeAbsolute(root));
   if (roots.length === 0) return null;
   const canonicalTargets = targets.map((target) => canonicalizeAbsolute(target));
-  const insideProtected = canonicalTargets.some((target) =>
-    roots.some((root) => targetInside(root, target)),
+  const missingRoots =
+    input.binding.kind === "missing" && input.binding.path
+      ? [canonicalizeAbsolute(input.binding.path)]
+      : [];
+  const insideProtected = canonicalTargets.some(
+    (target) =>
+      roots.some((root) => targetInside(root, target)) &&
+      !missingRoots.some((root) => targetInside(root, target)),
   );
   if (!insideProtected) return null;
   const current = input.primaryBranch ?? null;
   const principal = input.principalBranch ?? null;
   if (
-    input.binding.kind === "primary" &&
+    (input.binding.kind === "primary" || input.binding.kind === "missing") &&
     current !== null &&
     principal !== null &&
     current === principal
@@ -310,16 +333,18 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
       if (canonicalTargets.every((target) => ignoredSet.has(target))) return null;
     }
   }
+  // Only primary, managed and (with a primary root) missing reach here: the fast path above
+  // already allowed missing without a primary root, unmanaged and unavailable bindings.
   switch (input.binding.kind) {
-    case "primary": {
+    case "primary":
+    case "missing": {
       const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
       return refusal === null ? null : { block: true, reason: refusal };
     }
-    case "missing":
-      return { block: true, reason: MISSING_WORKSPACE_REASON };
     case "managed":
       return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
   }
+  return null;
 }
 
 /**
@@ -353,8 +378,36 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
       }
       return { block: true, reason: refusal };
     }
-    case "missing":
-      return { block: true, reason: MISSING_WORKSPACE_REASON };
+    case "missing": {
+      // No primary root supplied: a missing recorded workspace never blocks. With one, only a
+      // target inside the primary checkout (and not inside the recorded missing workspace
+      // itself) gets the primary refusal; unreadable targets stay allowed here because they
+      // cannot be shown to land in the primary checkout.
+      if (!input.primaryPath) return null;
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      if (refusal === null) return null;
+      const targets = writeTargetPaths(input.toolInput, input.cwd ?? process.cwd());
+      if (targets === null) return null;
+      const primaryRoot = canonicalizeAbsolute(input.primaryPath);
+      const missingRoot =
+        input.binding.path === null ? null : canonicalizeAbsolute(input.binding.path);
+      const primaryTargets = targets.filter(
+        (target) =>
+          targetInside(primaryRoot, target) &&
+          (missingRoot === null || !targetInside(missingRoot, target)),
+      );
+      if (primaryTargets.length === 0) return null;
+      const current = input.primaryBranch ?? null;
+      const principal = input.principalBranch ?? null;
+      if (current !== null && principal !== null && current === principal) {
+        const ignored = input.ignoredTargets ?? [];
+        if (ignored.length > 0) {
+          const ignoredSet = new Set(ignored.map((target) => canonicalizeAbsolute(target)));
+          if (primaryTargets.every((target) => ignoredSet.has(target))) return null;
+        }
+      }
+      return { block: true, reason: refusal };
+    }
     case "managed":
       return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
     case "unmanaged":

@@ -8,6 +8,7 @@ import {
   findPullRequestTemplate,
   GENERIC_CHECKLIST_ITEMS,
   markedChecksFromBody,
+  markTypeCheckbox,
   renderChainDiagram,
   renderChecklistSections,
   renderGenericChecklist,
@@ -87,6 +88,23 @@ const REPO_TEMPLATE = [
   "## What and why",
   "",
   "- [ ] Also not extracted",
+  "",
+].join("\n");
+
+const REALISTIC_TEMPLATE = [
+  "## Type",
+  "",
+  "- [ ] `feat` — new behavior",
+  "- [ ] `fix` — bug fix",
+  "- [ ] `docs` — documentation only",
+  "- [ ] `refactor` / `test` / `chore` — no behavior change",
+  "- [ ] Breaking change (public command, config, hook contract or on-disk format)",
+  "",
+  "## Test plan",
+  "",
+  "- [ ] Tests cover each rule this PR changes (RED observed before the fix)",
+  "- [ ] Lint, type check and tests pass locally",
+  "- [ ] Docs and help text updated where behavior changed",
   "",
 ].join("\n");
 
@@ -283,12 +301,97 @@ describe("markedChecksFromBody", () => {
     expect(markedChecksFromBody(sections, body)).toEqual([{ item: "None of the above" }]);
   });
 
+  it("in Type, skips only type-labelled rows and recovers other checks with notes", () => {
+    const typeSections = extractChecklistSections(
+      "## Type\n\n- [ ] `test` — tests only\n- [ ] `refactor` / `test` / `chore` — no behavior change\n- [ ] Breaking change\n\n## Test plan\n\n- [ ] Run integration tests\n",
+    );
+    const body = [
+      "## Type",
+      "",
+      "- [x] `test` — tests only",
+      "- [x] `refactor` / `test` / `chore` — no behavior change",
+      "- [x] Breaking change — Public command renamed",
+      "",
+      "## Test plan",
+      "",
+      "- [ ] Run integration tests",
+      "",
+    ].join("\n");
+    expect(markedChecksFromBody(typeSections, body)).toEqual([
+      { item: "Breaking change", note: "Public command renamed" },
+    ]);
+  });
+
   it("prefers the longest matching item prefix", () => {
     const custom = extractChecklistSections("## C\n\n- [ ] CI\n- [ ] CI passes\n");
     expect(markedChecksFromBody(custom, "- [x] CI passes — all green\n- [x] CI\n")).toEqual([
       { item: "CI passes", note: "all green" },
       { item: "CI" },
     ]);
+  });
+
+  it("preserves meaningful spaces inside a Type-only checklist note", () => {
+    const sections = extractChecklistSections("## Type\n\n- [ ] Breaking change\n");
+    const checks = [{ item: "Breaking change", note: "Use `old  command` during migration" }];
+    const published = renderChecklistSections(sections, checks);
+    expect(published).toContain("- [x] Breaking change — Use `old  command` during migration");
+    expect(renderChecklistSections(sections, markedChecksFromBody(sections, published))).toBe(
+      published,
+    );
+  });
+});
+
+describe("markTypeCheckbox (S7)", () => {
+  const TEMPLATE_WITH_CROSS_SECTION_ITEM = [
+    "## Type",
+    "",
+    "- [ ] `feat` — new behavior",
+    "- [ ] `fix` — bug fix",
+    "- [ ] `refactor` / `test` / `chore` — no behavior change",
+    "- [ ] **docs** — documentation only",
+    "- [ ] Run the test suite before merging",
+    "",
+    "## Test plan",
+    "",
+    "- [ ] test integration against the remote sandbox",
+    "- [ ] `test` the remote sandbox by hand",
+    "",
+  ].join("\n");
+
+  it.each(["refactor", "test", "chore"] as const)(
+    "marks the grouped Type row for %s and leaves other sections untouched",
+    (type) => {
+      const marked = markTypeCheckbox(TEMPLATE_WITH_CROSS_SECTION_ITEM, type);
+      expect(marked).toContain("- [x] `refactor` / `test` / `chore` — no behavior change");
+      expect(marked).toContain("- [ ] `feat` — new behavior");
+      expect(marked).toContain("- [ ] `fix` — bug fix");
+      expect(marked).toContain("- [ ] **docs** — documentation only");
+      expect(marked).toContain("- [ ] Run the test suite before merging");
+      // S7: a `test:` commit with checks: [] must never mark Test plan prose.
+      expect(marked).toContain("- [ ] test integration against the remote sandbox");
+      expect(marked).toContain("- [ ] `test` the remote sandbox by hand");
+    },
+  );
+
+  it("still marks single backticked, plain and bold Type labels", () => {
+    const template = [
+      "## Type",
+      "",
+      "- [ ] `feat` — new behavior",
+      "- [ ] fix — bug fix",
+      "- [ ] **docs** — documentation only",
+      "",
+      "## Test plan",
+      "",
+      "- [ ] feat integration against the remote sandbox",
+      "",
+    ].join("\n");
+    expect(markTypeCheckbox(template, "feat")).toContain("- [x] `feat` — new behavior");
+    expect(markTypeCheckbox(template, "feat")).toContain(
+      "- [ ] feat integration against the remote sandbox",
+    );
+    expect(markTypeCheckbox(template, "fix")).toContain("- [x] fix — bug fix");
+    expect(markTypeCheckbox(template, "docs")).toContain("- [x] **docs** — documentation only");
   });
 });
 
@@ -354,12 +457,15 @@ describe("renderLayerBody composition (stacked-to-main)", () => {
     expect(first).not.toContain("## Linked Issue");
     expect(first).not.toContain("Closes #42");
     expect(second).not.toContain("Closes #42");
-    // generic checklist only on the main PR, before the generated block
+    // generic checklist only on the main PR, at the very end after the generated block
     expect(last).toContain("## Checklist");
     expect(first).not.toContain("## Checklist");
     expect(second).not.toContain("Formatting checked");
-    expect(last.indexOf("## Checklist")).toBeLessThan(
+    expect(last.indexOf("## Checklist")).toBeGreaterThan(
       last.indexOf("<!-- chained-pr:generated -->"),
+    );
+    expect(last.trimEnd().endsWith("- [ ] No unrelated changes outside the requested scope")).toBe(
+      true,
     );
   });
 
@@ -375,15 +481,42 @@ describe("renderLayerBody composition (stacked-to-main)", () => {
     expect(body).not.toContain("Closes #");
   });
 
-  it("appends extracted repo checklist sections at the end, replacing the generic checklist", () => {
+  it("appends extracted repo checklist sections at the very end, replacing the generic checklist", () => {
     const last = bodyFor(2, { repoTemplate: REPO_TEMPLATE });
     expect(last).toContain("## Security");
     expect(last).toContain("- [ ] None of the above");
     expect(last).not.toContain("Formatting checked");
     expect(last).not.toContain("Prose that is not a checklist section.");
-    // checklist sections sit after What/How and before the generated block
-    expect(last.indexOf("## How it was tested")).toBeLessThan(last.indexOf("## Checklist"));
-    expect(last.indexOf("## Security")).toBeLessThan(last.indexOf("<!-- chained-pr:generated -->"));
+    expect(last.indexOf("## How it was tested")).toBeLessThan(
+      last.indexOf("<!-- chained-pr:generated -->"),
+    );
+    expect(last.indexOf("<!-- chained-pr:generated -->")).toBeLessThan(
+      last.indexOf("## Checklist"),
+    );
+    expect(last.indexOf("## Security")).toBeGreaterThan(
+      last.indexOf("<!-- chained-pr:generated -->"),
+    );
+    expect(last.trimEnd().endsWith("- [ ] None of the above")).toBe(true);
+  });
+
+  it("auto-marks the repo Type checkbox from the main layer commit type, checklists at the very end", () => {
+    const last = bodyFor(2, {
+      repoTemplate: REALISTIC_TEMPLATE,
+      checks: [{ item: "Lint, type check and tests pass locally" }],
+    });
+    // layer 3 is `docs: document the thing`
+    expect(last).toContain("- [x] `docs` — documentation only");
+    expect(last).toContain("- [ ] `feat` — new behavior");
+    expect(last).toContain("- [ ] `fix` — bug fix");
+    expect(last).toContain("- [x] Lint, type check and tests pass locally");
+    expect(last.indexOf("<!-- chained-pr:generated -->")).toBeLessThan(last.indexOf("## Type"));
+    expect(last.indexOf("## Type")).toBeLessThan(last.indexOf("## Test plan"));
+    expect(last.trimEnd().endsWith("- [ ] Docs and help text updated where behavior changed")).toBe(
+      true,
+    );
+    expect(last).not.toContain("## This layer");
+    expect(last).not.toContain("## Scope");
+    expect(last).not.toContain("## Review notes");
   });
 
   it("marks repo checklist items from the checks input on the main PR only", () => {
@@ -440,8 +573,19 @@ describe("renderLayerBody generated block (stacked-to-main)", () => {
     expect(body).not.toContain("| Tracker PR |");
     expect(body).toContain("| Position | 2 of 3 |");
     expect(body).toContain("| Base | `feat/add-the-core` |");
-    expect(body).toContain("| Depends on | `feat/add-the-core` |");
-    expect(body).toContain("| Follow-up | `docs/document-the-thing` |");
+    expect(body).toContain("| Depends on | #11 |");
+    expect(body).toContain("| Follow-up | #13 |");
+    expect(body).not.toContain("| Depends on | `feat/add-the-core` |");
+    expect(body).not.toContain("| Follow-up | `docs/document-the-thing` |");
+    const layers = makeLayers().map((l) => ({ ...l, prNumber: null }));
+    const pending = renderLayerBody({
+      layers,
+      layer: layers[1] as (typeof layers)[number],
+      sourceBranch: "feature/big",
+      strategy: "stacked-to-main",
+    });
+    expect(pending).toContain("| Depends on | — |");
+    expect(pending).toContain("| Follow-up | — |");
     expect(body).toContain("changed lines / 400");
     expect(body).toContain(SHAS[1] as string);
     // overview: exactly one marker line, and it is this layer
@@ -449,16 +593,10 @@ describe("renderLayerBody generated block (stacked-to-main)", () => {
     expect(diagramLines).toHaveLength(1);
     expect(diagramLines[0]).toContain("#12");
     expect(diagramLines[0]).toContain("repair the cli");
-    // this layer commits + files table
-    expect(body).toContain("fix(cli): repair the cli");
-    expect(body).toContain("src/file-1.ts");
-    expect(body).toContain("modified");
-    expect(body).toContain("+20");
-    expect(body).toContain("Total");
-    // scope + review notes
-    expect(body).toContain("Includes");
-    expect(body).toContain("Excludes");
-    expect(body).toMatch(/diff is this layer only/i);
+    expect(body).not.toContain("## This layer");
+    expect(body).not.toContain("## Scope");
+    expect(body).not.toContain("## Review notes");
+    expect(body).not.toContain("src/file-1.ts");
   });
 
   it("nests the Chain Overview one level per layer with 📍 on the current PR", () => {
@@ -482,9 +620,9 @@ describe("renderLayerBody generated block (stacked-to-main)", () => {
     expect(bodies[0]).toContain("| Base | `main` |");
     expect(bodies[0]?.split("\n").find((l) => l.includes("📍"))).toContain("add the core");
     expect(bodies[2]).toContain("| Position | 3 of 3 |");
-    expect(bodies[2]).toContain("src/file-2.ts");
-    expect(bodies[0]).not.toContain("src/file-2.ts");
-    expect(bodies[1]).not.toContain("src/file-0.ts");
+    expect(bodies[0]).not.toContain("## This layer");
+    expect(bodies[1]).not.toContain("## Scope");
+    expect(bodies[2]).not.toContain("## Review notes");
   });
 
   it("never rejects a layer over the 400-line review budget (S4)", () => {
@@ -503,7 +641,7 @@ describe("renderLayerBody generated block (stacked-to-main)", () => {
       strategy: "stacked-to-main",
     });
     expect(body).toContain("1200 changed lines / 400");
-    expect(body).toContain("src/huge.ts");
+    expect(body).not.toContain("## This layer");
   });
 
   it("renderChainDiagram roots the tree at the chain base override", () => {
@@ -542,7 +680,13 @@ describe("renderLayerBody with feature-branch-chain", () => {
       });
       expect(body).toContain(`| Tracker PR | #10 |`);
       expect(body).not.toContain("| Main PR |");
-      if (index === 0) expect(body).toContain("| Base | `feature/big-tracker` |");
+      if (index === 0) {
+        expect(body).toContain("| Base | `feature/big-tracker` |");
+        expect(body).toContain("| Depends on | #10 |");
+        expect(body).toContain("| Follow-up | #12 |");
+      }
+      if (index === 1) expect(body).toContain("| Depends on | #11 |");
+      if (index === 2) expect(body).toContain("| Follow-up | — |");
       expect(body).not.toContain("Closes #42");
       expect(body).not.toContain("## Linked Issue");
       expect(body).not.toContain("## Checklist");
@@ -594,23 +738,20 @@ describe("renderTrackerBody", () => {
     for (const marker of ["why-core", "why-cli", "why-docs"]) expect(body).toContain(marker);
     for (const marker of ["tested-core", "tested-cli", "tested-docs"])
       expect(body).toContain(marker);
-    // generic checklist (no repo template), before the generated block
+    // generic checklist (no repo template), at the very end after the generated block
     expect(body).toContain("## Checklist");
     expect(body).toContain("- [ ] Formatting checked");
-    expect(body.indexOf("## Checklist")).toBeLessThan(
+    expect(body.indexOf("## Checklist")).toBeGreaterThan(
       body.indexOf("<!-- chained-pr:generated -->"),
     );
-    // layers table preserved
-    expect(body).toContain("feat/add-the-core");
-    expect(body).toContain("fix/repair-the-cli");
-    expect(body).toContain("docs/document-the-thing");
-    expect(body).toContain("#11");
-    expect(body).toContain("#12");
-    expect(body).toContain("#13");
+    expect(body.trimEnd().endsWith("- [ ] No unrelated changes outside the requested scope")).toBe(
+      true,
+    );
+    expect(body).not.toContain("## Layers");
+    expect(body).toContain("#11 add the core");
+    expect(body).toContain("#12 repair the cli");
+    expect(body).toContain("#13 document the thing");
     expect(body).toContain("feat(core): add the core");
-    expect(body).toContain("10");
-    expect(body).toContain("20");
-    expect(body).toContain("30");
     // Tracker PR row, not Main PR
     expect(body).toContain("| Tracker PR | #10 (this tracker PR) |");
     expect(body).not.toContain("| Main PR |");
@@ -644,6 +785,26 @@ describe("renderTrackerBody", () => {
     expect(body).toContain("## Security");
     expect(body).toContain("- [x] Adds or bumps dependencies: which and why: Added serde.");
     expect(body).not.toContain("Formatting checked");
+  });
+
+  it("auto-marks Type checkboxes for the layer types on the tracker, at the very end", () => {
+    const layers = makeLayers();
+    const body = renderTrackerBody({
+      layers,
+      sourceBranch: "feature/big",
+      strategy: "feature-branch-chain",
+      trackerBranch: "feature/big-tracker",
+      trackerPrNumber: 10,
+      baseBranch: "main",
+      repoTemplate: REALISTIC_TEMPLATE,
+      checks: [{ item: "Lint, type check and tests pass locally" }],
+    });
+    expect(body).toContain("- [x] `feat` — new behavior");
+    expect(body).toContain("- [x] `fix` — bug fix");
+    expect(body).toContain("- [x] `docs` — documentation only");
+    expect(body).toContain("- [x] Lint, type check and tests pass locally");
+    expect(body.indexOf("## Type")).toBeGreaterThan(body.indexOf("<!-- chained-pr:generated -->"));
+    expect(body).not.toContain("## Layers");
   });
 
   it("throws on unknown checks for the tracker", () => {

@@ -36,7 +36,6 @@ import type {
 } from "../lib/api.ts";
 import { bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
-import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
@@ -71,7 +70,6 @@ import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
 import {
-  CHAINED_PR_SKILL_NAME,
   hiddenSkillForPrompt,
   hiddenSkillNames,
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
@@ -188,6 +186,30 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
+   * Name-only superseded-skill hiding for sessions without the enabled primary path
+   * (S7): when our `chained-pr` skill is present, clone the superseded
+   * `gentle-ai-chained-pr` with `disableModelInvocation` so it leaves the agent
+   * context. Runs without a trigger session and never touches the registries.
+   */
+  function hideSupersededSkills(
+    rawSkills: unknown,
+    systemPromptOptions: { skills?: unknown } | undefined,
+  ): void {
+    try {
+      if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
+      const hiddenNames = hiddenSkillNames(rawSkills);
+      if (hiddenNames.size === 0) return;
+      systemPromptOptions.skills = rawSkills.map((skill) =>
+        typeof skill?.name === "string" && hiddenNames.has(skill.name)
+          ? hiddenSkillForPrompt(skill)
+          : skill,
+      );
+    } catch {
+      // Hiding is advisory; a failure here never breaks the turn.
+    }
+  }
+
+  /**
    * Steer a settled-skill reminder into the run and show it apart in the TUI: prompt and posttool
    * hooks get a visible activation line naming the hook kind and skill(s) (pretool stays a tool
    * block reason). A host rejection never breaks the handler.
@@ -253,7 +275,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     for (const lost of result.lost) {
       notifyOnce(ctx, `lease-lost:${lost.lease.workspaceId}`, {
         kind: "error",
-        message: `pi-workspaces: the writer lease was lost or fenced (${lost.reason}). Write-capable tools are blocked; run /workspace-status before continuing.`,
+        message: `pi-workspaces: the writer lease was lost or fenced (${lost.reason}). Write-capable tools are blocked; another session may own this workspace.`,
       });
     }
   }
@@ -385,30 +407,15 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("before_agent_start", async (event, ctx) => {
-    // S11: without gh stack our chained-pr skill must stay out of the agent view even when
-    // piWorkspaces is disabled (runtime state null) and in child sessions; the enabled path below
-    // applies the same clone along with registry and trigger updates.
-    try {
-      let ghStackAvailable = true;
-      try {
-        ghStackAvailable = isGhStackAvailable();
-      } catch {
-        ghStackAvailable = false;
-      }
-      if (!ghStackAvailable) {
-        const rawSkills = event.systemPromptOptions?.skills;
-        if (Array.isArray(rawSkills) && event.systemPromptOptions !== undefined) {
-          event.systemPromptOptions.skills = rawSkills.map((skill) =>
-            typeof skill?.name === "string" && skill.name === CHAINED_PR_SKILL_NAME
-              ? hiddenSkillForPrompt(skill)
-              : skill,
-          );
-        }
-      }
-    } catch {
-      // Hiding our gated skill never breaks the turn.
+    // S7: our chained-pr skill also covers single PRs, so it stays visible regardless of
+    // `gh stack` availability — even when piWorkspaces is disabled. With no state there is
+    // no trigger session or registry to run, but the name-only hiding still applies: the
+    // superseded skill stays hidden whenever ours is present (disabled primary sessions
+    // and child sessions alike).
+    if (state === null) {
+      hideSupersededSkills(event.systemPromptOptions?.skills, event.systemPromptOptions);
+      return undefined;
     }
-    if (state === null) return undefined;
     const current = state;
     // The first real user turn is what makes this a conversation: record the session row, its
     // workspace association and its real activity now, never at session_start.
@@ -491,30 +498,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // from the raw list captured here, before any mutation, so `lastLoadedSkills` still
       // replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
-      // (S11) Without `gh stack` our `chained-pr` skill never exposes: it is the hidden
-      // one instead, and `gentle-ai-chained-pr` is not hidden (its registry entry is
-      // restored to enabled below). With `gh stack` available the S12 hiding stands.
-      let ghStackAvailable = false;
-      try {
-        ghStackAvailable = isGhStackAvailable();
-      } catch {
-        ghStackAvailable = false;
-      }
+      // (S7) Our `chained-pr` skill stays visible regardless of `gh stack` availability;
+      // the superseded `gentle-ai-chained-pr` is hidden whenever ours is present.
       const hiddenNames = Array.isArray(rawSkills)
-        ? hiddenSkillNames(rawSkills, { ghStackAvailable })
+        ? hiddenSkillNames(rawSkills)
         : new Set<string>();
       if (isChildSession()) {
-        if (
-          Array.isArray(rawSkills) &&
-          hiddenNames.size > 0 &&
-          event.systemPromptOptions !== undefined
-        ) {
-          event.systemPromptOptions.skills = rawSkills.map((skill) =>
-            typeof skill?.name === "string" && hiddenNames.has(skill.name)
-              ? hiddenSkillForPrompt(skill)
-              : skill,
-          );
-        }
+        hideSupersededSkills(rawSkills, event.systemPromptOptions);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
@@ -524,12 +514,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
           const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
           const documents = [updated.global, updated.project];
-          // (S12, S11) Keep the superseded skill's registry entries in sync with our own skill:
+          // (S12, S7) Keep the superseded skill's registry entries in sync with our own skill:
           // matched by name regardless of path, the entry is persisted `enabled: false` while
-          // our `chained-pr` skill is loaded and `gh stack` is available, and restored to
-          // `enabled: true` once it is gone — or whenever `gh stack` is unavailable, so the
-          // fallback skill stays enabled and its triggers fire again. Other entries are
-          // never touched.
+          // our `chained-pr` skill is loaded (regardless of `gh stack`), and restored to
+          // `enabled: true` once it is gone. Other entries are never touched.
           const wantedEnabled = !hiddenNames.has(SUPERSEDED_CHAINED_PR_SKILL_NAME);
           const registries: Array<{
             file: string;
@@ -755,8 +743,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
       return undefined;
     }
+    // A missing binding still protects the primary checkout: its branch facts are read too,
+    // and the guard below refuses primary targets while allowing the missing workspace.
     const branchFacts =
-      state.binding.kind === "primary" && state.repository !== null
+      (state.binding.kind === "primary" || state.binding.kind === "missing") &&
+      state.repository !== null
         ? await primaryBranchFacts(state.repository.primaryPath, state.config)
         : null;
     const protectedPaths: string[] = [];
@@ -777,14 +768,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       branchFacts.primaryBranch !== null &&
       branchFacts.principalBranch !== null &&
       branchFacts.primaryBranch === branchFacts.principalBranch;
+    const protectsPrimary = state.binding.kind === "primary" || state.binding.kind === "missing";
     const bashTargets =
-      event.toolName === "bash" && state.binding.kind === "primary" && branchBlocksWrites
+      event.toolName === "bash" && protectsPrimary && branchBlocksWrites
         ? bashWriteTargets(inputString(event.input, "command") ?? "", ctx.cwd)
         : null;
     const ignoredTargets =
-      state.binding.kind === "primary" &&
-      branchBlocksWrites &&
-      (bashTargets === null || bashTargets.length > 0)
+      protectsPrimary && branchBlocksWrites && (bashTargets === null || bashTargets.length > 0)
         ? await gitIgnoredTargets({
             toolInput: event.input,
             cwd: ctx.cwd,
@@ -800,6 +790,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       hasLease: homeLease(state) !== null,
       primaryBranch: branchFacts?.primaryBranch ?? null,
       principalBranch: branchFacts?.principalBranch ?? null,
+      primaryPath: state.repository?.primaryPath ?? null,
       toolInput: event.input,
       cwd: ctx.cwd,
       protectedPaths,

@@ -1,10 +1,12 @@
 /**
  * Name-based hiding of the superseded Gentle Shell chained-PR skill (S12).
  *
- * This plugin ships its own chained-PR skill (`chained-pr`); when that skill is loaded and
- * `gh stack` is available, the superseded `gentle-ai-chained-pr` must leave the agent context
- * and its hooks must stop firing, so the agent only sees one chained-PR skill. When `gh stack`
- * is unavailable (S11) our own skill is hidden instead and the superseded one stays enabled.
+ * This plugin ships its own chained-PR skill (`chained-pr`); when that skill is loaded, the
+ * superseded `gentle-ai-chained-pr` must leave the agent context and its hooks must stop
+ * firing, so the agent only sees one chained-PR skill. Our skill stays visible/available
+ * regardless of `gh stack` availability (S7): it also covers the single-PR path, so hiding
+ * it on `gh`-only installs would leave no PR skill. The superseded one stays hidden
+ * whenever ours is present, regardless of `gh stack`.
  * Matching is by skill name only, never by path: registry entries are keyed by resolved
  * `SKILL.md` path, so a path filter would
  * miss the same skill installed anywhere else. Pure and Pi-independent; never throws.
@@ -44,12 +46,12 @@ export function hiddenSkillForPrompt<T>(skill: T): T {
   }
 }
 
-/** Availability of the `gh stack` capability our chained-PR skill needs (S11). */
+/** Options for {@link hiddenSkillNames}, retained for caller compatibility. */
 export interface HiddenSkillNamesOptions {
   /**
-   * When `false`, our `chained-pr` skill is hidden instead of the superseded one:
-   * without `gh stack` our skill never exposes and `gentle-ai-chained-pr` stays
-   * enabled. Defaults to `true` (the historical behavior) when omitted.
+   * Formerly gated hiding of our skill without `gh stack` (S11). Since S7 our skill
+   * covers the single-PR path too, so this flag no longer changes the result: the
+   * superseded skill is hidden whenever ours is present, regardless of `gh stack`.
    */
   ghStackAvailable?: boolean;
 }
@@ -57,21 +59,20 @@ export interface HiddenSkillNamesOptions {
 /**
  * The set of skill names to hide for a host-loaded skill list: exactly
  * `{gentle-ai-chained-pr}` when a skill named `chained-pr` is present (by name,
- * regardless of its path) and `gh stack` is available, exactly `{chained-pr}`
- * when `gh stack` is unavailable (S11), and an empty set otherwise. Malformed
- * input fails open (nothing hidden). Never throws.
+ * regardless of its path), regardless of `gh stack` availability (S7), and an
+ * empty set otherwise. Our own `chained-pr` skill is never hidden by this
+ * function. Malformed input fails open (nothing hidden). Never throws.
  */
 export function hiddenSkillNames(
   loadedSkills: unknown,
-  options?: HiddenSkillNamesOptions,
+  _options?: HiddenSkillNamesOptions,
 ): Set<string> {
   const hidden = new Set<string>();
   try {
     if (!Array.isArray(loadedSkills)) return hidden;
-    const ghStackAvailable = options?.ghStackAvailable !== false;
     for (const skill of loadedSkills) {
       if (nameOf(skill) === CHAINED_PR_SKILL_NAME) {
-        hidden.add(ghStackAvailable ? SUPERSEDED_CHAINED_PR_SKILL_NAME : CHAINED_PR_SKILL_NAME);
+        hidden.add(SUPERSEDED_CHAINED_PR_SKILL_NAME);
         break;
       }
     }

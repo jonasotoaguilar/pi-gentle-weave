@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { createRootWorkspace, removeWorkspace } from "../../lib/lifecycle/index.
 import { acquireLease, getLease, processStartMarker } from "../../lib/registry/index.ts";
 import { restoreArchivedWorkspace } from "../../lib/session/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
-import { git } from "../core/git/helpers.ts";
+import { commitAll, git } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
@@ -188,7 +188,7 @@ describe("session_start classification", () => {
     expect(oddInput.path).toBe(join(workspace.path, "odd/tasks/other.md"));
   });
 
-  it("blocks a closed workspace's session with a restore-first notice, and binds after restore", async () => {
+  it("notices a closed workspace's session without blocking it, and binds after restore", async () => {
     const record = await managedWorkspace();
     fixture.registry.sessions.upsert({
       id: "session-1",
@@ -222,7 +222,7 @@ describe("session_start classification", () => {
       { type: "tool_call", toolName: "write", toolCallId: "call-closed", input: {} },
       ctx,
     )) as { block?: boolean } | undefined;
-    expect(blocked?.block).toBe(true);
+    expect(blocked?.block).not.toBe(true);
 
     await installed?.close();
     installed = null;
@@ -242,7 +242,7 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
-  it("reports the missing-workspace recovery notice and refuses to write", async () => {
+  it("reports the missing-workspace recovery notice without blocking or naming a slash command", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });
     expect(existsSync(record.path)).toBe(false);
@@ -255,9 +255,9 @@ describe("session_start classification", () => {
     const state = extension.state();
     expect(state?.binding.kind).toBe("missing");
     const notice = ctx.notifications.find((entry) => entry.message.includes("is missing"));
-    expect(notice?.kind).toBe("warning");
-    expect(notice?.message).toContain("/workspace");
-    expect(notice?.message).toContain("/workspace-status");
+    expect(notice?.kind).toBe("info");
+    expect(notice?.message).not.toMatch(/\/workspace/);
+    expect(notice?.message).not.toContain("blocked");
     expect(notice?.message).not.toContain("press V");
 
     const blocked = (await pi.fire(
@@ -265,7 +265,247 @@ describe("session_start classification", () => {
       { type: "tool_call", toolName: "edit", toolCallId: "call-1", input: {} },
       ctx,
     )) as { block?: boolean } | undefined;
+    expect(blocked?.block).not.toBe(true);
+  });
+
+  it("auto-recovers a missing-workspace session when it writes an ODD", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const oddInput: Record<string, unknown> = {
+      path: "odd/tasks/recovered.md",
+      content: "# Recovered\n",
+    };
+    const routed = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-auto", input: oddInput },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    const created = fixture.registry.workspaces
+      .list()
+      .find((workspace) => workspace.id !== record.id);
+    if (!created) throw new Error("auto-recovery created no workspace");
+    expect(created.primaryOdd).toEqual({ path: "odd/tasks/recovered.md", aliases: [] });
+    expect(oddInput.path).toBe(join(created.path, "odd/tasks/recovered.md"));
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(created.id);
+  });
+
+  it("under a missing binding still refuses writes into the primary checkout on its principal branch", async () => {
+    // A tracked primary source file: the refusal below must leave its content unchanged.
+    writeFileSync(join(fixture.repo, "src.ts"), "export const tracked = true;\n");
+    await commitAll(fixture.repo, "Track primary source");
+    const trackedBefore = readFileSync(join(fixture.repo, "src.ts"), "utf8");
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const input: Record<string, unknown> = {
+      path: join(fixture.repo, "src.ts"),
+      content: "x\n",
+    };
+    const blocked = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-primary", input },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(blocked?.block === true || input.path !== join(fixture.repo, "src.ts")).toBe(true);
     expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toContain("the primary checkout has 'main' checked out");
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
+
+    const bashBlocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-primary-bash",
+        input: { command: `touch "${join(fixture.repo, "src.ts")}"` },
+      },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(bashBlocked?.block).toBe(true);
+    expect(existsSync(record.path)).toBe(false);
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
+
+    // A bash command spanning the missing workspace and the primary checkout is refused
+    // by the guard as a whole; the restore route must not wave it through.
+    const mixedBlocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-primary-mixed",
+        input: {
+          command: `touch "${join(record.path, "notes.txt")}" && touch "${join(fixture.repo, "src.ts")}"`,
+        },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(mixedBlocked?.block).toBe(true);
+    expect(existsSync(record.path)).toBe(false);
+    expect(readFileSync(join(fixture.repo, "src.ts"), "utf8")).toBe(trackedBefore);
+    // The principal-branch refusal is whole-command: binding, leases and registry unchanged.
+    expect(extension.state()?.binding.kind).toBe("missing");
+    expect(extension.state()?.leases.size).toBe(0);
+    expect(getLease(record.id, { dbPath: join(fixture.stateDir, "registry.db") })).toBeNull();
+    expect(fixture.registry.workspaces.list().map((workspace) => workspace.id)).toEqual([
+      record.id,
+    ]);
+  });
+
+  it("restores addressed workspaces when bash also writes to a writable primary topic branch", async () => {
+    const recorded = await managedWorkspace();
+    const live = await createRootWorkspace(fixture.context({ name: "topic-sibling" }));
+    await rm(recorded.path, { recursive: true, force: true });
+    await git(fixture.repo, ["checkout", "-q", "-b", "fix/topic"]);
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: recorded.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+    const command = `touch "./topic.txt" "${join(live.path, "notes.txt")}" "${join(recorded.path, "notes.txt")}"`;
+    expect(
+      await pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "bash", toolCallId: "topic-mixed", input: { command } },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(existsSync(recorded.path)).toBe(true);
+    expect(existsSync(live.path)).toBe(true);
+    expect(extension.state()?.binding.kind).toBe("managed");
+    expect(extension.state()?.leases.has(recorded.id)).toBe(true);
+    expect(extension.state()?.leases.has(live.id)).toBe(true);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(recorded.id);
+  });
+
+  it("under a missing binding restores the recorded workspace on a bash write into it", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const routed = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-bash-restore",
+        input: { command: `touch "${join(record.path, "notes.txt")}"` },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.list()).toHaveLength(1);
+  });
+
+  it("under a missing binding a bash write spanning a longer-named live worktree and the recorded missing workspace restores both", async () => {
+    const record = await managedWorkspace();
+    const live = await createRootWorkspace({
+      ...fixture.context(),
+      name: "a-much-longer-lived-workspace-name",
+    });
+    expect(live.path.length).toBeGreaterThan(record.path.length);
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const routed = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-bash-restore-multi",
+        input: {
+          command:
+            `touch "${join(live.path, "live-notes.txt")}" && ` +
+            `echo x > "${join(record.path, "notes.txt")}"`,
+        },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(existsSync(live.path)).toBe(true);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.get(live.id)?.lifecycle).toBe("active");
+    expect(fixture.registry.workspaces.get(record.id)?.lifecycle).toBe("active");
+    expect(extension.state()?.binding.kind).toBe("managed");
+    expect(extension.state()?.leases.has(record.id)).toBe(true);
+    expect(extension.state()?.leases.has(live.id)).toBe(true);
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
+  });
+
+  it("still refuses a multi-worktree bash write when retried against the same live writer lease", async () => {
+    const recorded = await managedWorkspace();
+    const live = await createRootWorkspace(
+      fixture.context({ name: "substantially-longer-active-sibling" }),
+    );
+    const dbPath = join(fixture.stateDir, "registry.db");
+    acquireLease(
+      live.id,
+      { sessionId: "other-writer", pid: process.pid, startMarker: processStartMarker(process.pid) },
+      { dbPath },
+    );
+    await rm(recorded.path, { recursive: true, force: true });
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: recorded.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+    const command = `touch "${join(live.path, "notes.txt")}" && touch "${join(recorded.path, "notes.txt")}"`;
+    for (const toolCallId of ["first-attempt", "retry"]) {
+      expect(
+        await pi.fire(
+          "tool_call",
+          { type: "tool_call", toolName: "bash", toolCallId, input: { command } },
+          ctx,
+        ),
+      ).toMatchObject({ block: true, reason: expect.stringContaining("other-writer") });
+      expect(getLease(live.id, { dbPath })?.ownerSessionId).toBe("other-writer");
+    }
+    expect(extension.state()?.binding.kind).toBe("missing");
+    expect(existsSync(recorded.path)).toBe(false);
+  });
+
+  it("under a missing binding restores the recorded workspace for an absolute ODD write inside it without creating a new workspace", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const target = join(record.path, "odd/tasks/new-feature.md");
+    const input: Record<string, unknown> = { path: target, content: "# New\n" };
+    const routed = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-abs-odd", input },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(input.path).toBe(target);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.list()).toHaveLength(1);
+    expect(fixture.registry.workspaces.list()[0]?.id).toBe(record.id);
   });
 
   it("keeps one lease across reloads and records association history", async () => {

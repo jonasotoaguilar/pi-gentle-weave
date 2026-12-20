@@ -19,12 +19,12 @@ export const BREAKING_LABEL_CANDIDATES = [
 ] as const;
 
 const TYPE_LABEL_CANDIDATES: Readonly<Record<CommitType, readonly string[]>> = {
-  feat: ["type:feature", "feature", "type:feat", "feat"],
+  feat: ["type:feature", "feature", "type:feat", "feat", "enhancement"],
   fix: ["type:bug", "bug", "type:fix", "fix"],
   docs: ["type:documentation", "documentation", "type:docs", "docs"],
   chore: ["type:maintenance", "maintenance", "type:chore", "chore"],
   refactor: ["type:refactoring", "refactoring", "type:refactor", "refactor"],
-  perf: ["type:performance", "performance", "type:perf", "perf"],
+  perf: ["type:performance", "performance", "type:perf", "perf", "enhancement"],
   test: ["type:tests", "tests", "type:testing", "testing", "type:test", "test"],
   ci: ["type:ci", "ci"],
   build: ["type:build", "build"],
