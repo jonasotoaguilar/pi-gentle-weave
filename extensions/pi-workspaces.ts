@@ -830,9 +830,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       current.processedIdleCompletions.add(entry.id);
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
-      // An active-run completion handled by `message_end` delivered the block as its own
-      // integration message and marked the persisted result details; never correlate that
-      // entry again (Pi restamps the persisted timestamp, so details is the durable marker).
+      // Older active-run deliveries persisted a marker instead of embedding the block; never
+      // correlate such an entry again (Pi restamps the persisted timestamp, so details is the
+      // durable marker).
       if (integrationDeliveredEntry(entry)) continue;
       const report = await correlateCompletion({
         state: current,
@@ -1460,39 +1460,15 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       },
     });
     if (report === null) return undefined;
-    // Active-run completion: deliver the integration block as its own displayed custom message
-    // (the same customType the idle path uses) so the TUI paints it and the model receives it
-    // once; fall back to embedding it in the result message when the host cannot send messages.
-    if (typeof host.sendMessage === "function") {
-      try {
-        host.sendMessage(
-          {
-            customType: "pi-workspaces.integration",
-            content: report.block,
-            display: true,
-          },
-          { deliverAs: "steer" },
-        );
-        // Keep the result message content untouched, but persist a marker in its details so the
-        // idle `before_agent_start` scan never correlates the same completion a second time.
-        const baseDetails =
-          event.message.details !== null &&
-          typeof event.message.details === "object" &&
-          !Array.isArray(event.message.details)
-            ? (event.message.details as Record<string, unknown>)
-            : {};
-        return {
-          message: {
-            ...event.message,
-            details: { ...baseDetails, "pi-workspaces.integrationDelivered": true },
-          },
-        };
-      } catch {
-        // Fall through to embedding the block in the result message.
-      }
-    }
+    // Active-run completion: Pi replaces the finalized message in place before persisting and
+    // painting it. Leading the result content with the block reaches the model in the same turn
+    // as the Agent answer (a steered custom message waits for the current turn to finish) and
+    // keeps the block visible in the collapsed answer card, whose preview shows the first rows.
     return {
-      message: { ...event.message, content: messageContent(event.message.content, report.block) },
+      message: {
+        ...event.message,
+        content: leadingBlockContent(event.message.content, report.block),
+      },
     };
   });
 
@@ -1504,7 +1480,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
     },
   });
-  host.registerTool(candidateChangesToolDefinition({ state: () => state }));
+  // A delegated child works inside its own isolated worktree and its prompt makes the parent the
+  // owner of candidate disposition; the tool is never advertised in a child session. The env
+  // marker is set when the child process starts, before install runs.
+  if (!isChildSession()) {
+    host.registerTool(candidateChangesToolDefinition({ state: () => state }));
+  }
 
   return {
     state: () => state,
@@ -1733,7 +1714,7 @@ function contentText(content: unknown): string {
     .join("\n");
 }
 
-/** Whether a persisted result entry was already handled by the active-run `message_end` path. */
+/** Whether a persisted result entry carries the older active-run delivery marker. */
 function integrationDeliveredEntry(entry: unknown): boolean {
   try {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
@@ -1822,6 +1803,18 @@ function messageContent(content: unknown, block: string): string | readonly unkn
     return content.trim() === "" ? block : `${content.trim()}\n${block}`;
   }
   return toolResultContent(content, block);
+}
+
+/**
+ * Put the completion block first in a result message: the card previews only the first rows and
+ * the model needs the integration id in the same turn the result arrives. Nothing is dropped.
+ */
+function leadingBlockContent(content: unknown, block: string): string | readonly unknown[] {
+  if (typeof content === "string") {
+    return content.trim() === "" ? block : `${block}\n${content}`;
+  }
+  const items = Array.isArray(content) ? content : [];
+  return [{ type: "text", text: block }, ...items];
 }
 
 /**

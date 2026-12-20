@@ -393,21 +393,22 @@ describe("mode-aware completion text", () => {
       ctx,
     );
     expect(result).toMatchObject({
-      message: {
-        content: "Subagent worker finished.",
-        details: { "pi-workspaces.integrationDelivered": true },
-      },
+      message: { content: expect.stringContaining("Subagent worker finished.") },
     });
-    const sent = pi.sentMessages
-      .slice(sentBefore)
-      .find((message) => message.customType === "pi-workspaces.integration");
-    const content = String(sent?.content ?? "");
+    expect(
+      pi.sentMessages
+        .slice(sentBefore)
+        .filter((message) => message.customType === "pi-workspaces.integration"),
+    ).toHaveLength(0);
+    const content = String((result as { message?: { content?: unknown } })?.message?.content ?? "");
     const integration = h.registry.integrations.listForWorkspace(child.id)[0];
     const id = integration?.id ?? "missing integration id";
 
-    expect(content).toContain(
-      `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}.`,
-    );
+    expect(
+      content.startsWith(
+        `pi-workspaces: candidate changes ${id} in isolated worktree ${child.path}.`,
+      ),
+    ).toBe(true);
     expect(content).not.toContain("inspect");
   });
 });
