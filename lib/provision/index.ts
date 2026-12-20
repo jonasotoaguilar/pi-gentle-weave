@@ -17,13 +17,36 @@ import { ensureProvisionedPathsExcluded, type ProvisionedPath } from "./git-safe
 import { provisionDependencyDir } from "./node-modules.ts";
 import type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
 
+export type { ProvisionManifestDocument } from "../git/identity.ts";
+export {
+  PROVISION_MANIFEST_FILE,
+  PROVISION_MANIFEST_VERSION,
+  readProvisionManifest,
+  readProvisionManifestDocument,
+  writeProvisionManifest,
+} from "../git/identity.ts";
 export { DEFAULT_PROVISIONING_ALLOWLIST } from "./allowlist.ts";
+export type {
+  NonProvisionedIgnoredPathsOptions,
+  ProvisionedArtifactOptions,
+  ProvisionedArtifactWorkspace,
+} from "./artifacts.ts";
+export {
+  hasSharedOddTasks,
+  isProvisionedArtifact,
+  isProvisionedArtifactForWorkspace,
+  loadProvisionManifest,
+  loadProvisionManifestDocument,
+  matchesProvisioningConfiguration,
+  nonProvisionedIgnoredPaths,
+} from "./artifacts.ts";
 export {
   DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
   discoverDependencyDirs,
   isSafeDependencyDirBasename,
   validateDependencyDirs,
 } from "./dependency-dirs.ts";
+export { computeCopyDigest, computeTreeDigest } from "./digest.ts";
 export type { ProvisionErrorCode } from "./errors.ts";
 export { ProvisionError } from "./errors.ts";
 export type { ProvisionedPath } from "./git-safety.ts";
@@ -41,7 +64,11 @@ export {
   validateDependencyReuse,
   validateNodeModulesReuse,
 } from "./node-modules.ts";
-export type { NodeModulesStrategy, ProvisionManifestEntry } from "./types.ts";
+export type {
+  NodeModulesStrategy,
+  ProvisionManifestEntry,
+  ProvisionMarkerRecord,
+} from "./types.ts";
 
 export interface ProvisionOptions {
   /** Checkout the workspace is provisioned from (usually the immediate parent). */
