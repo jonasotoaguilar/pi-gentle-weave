@@ -344,6 +344,130 @@ describe("evaluateWriteGuard", () => {
     expect(MISSING_WORKSPACE_REASON).not.toMatch(/\/workspace/);
   });
 
+  it("under a missing binding still refuses a write into the primary checkout on the principal branch", () => {
+    const base = {
+      enabled: true,
+      binding: {
+        kind: "missing",
+        workspace: workspaceRecord(),
+        path: "/tmp/gone",
+        reasons: [],
+      } as SessionBinding,
+      hasLease: false,
+      primaryPath: "/repo",
+      cwd: "/repo",
+      protectedPaths: ["/repo", "/tmp/gone"],
+    };
+    const blocked = evaluateWriteGuard({
+      ...base,
+      toolName: "write",
+      primaryBranch: "main",
+      principalBranch: "main",
+      toolInput: { path: "/repo/src.ts" },
+    });
+    expect(blocked).toEqual({ block: true, reason: primaryCheckoutReason("main") });
+    // Branch unreadable fails closed for a primary target, as for a primary binding.
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: null,
+        principalBranch: "main",
+        toolInput: { path: "/repo/src.ts" },
+      }),
+    ).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+    // Another branch, a target outside the primary checkout, and the recorded missing
+    // workspace itself (restored on demand by the route) all stay allowed.
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: "fix/typo",
+        principalBranch: "main",
+        toolInput: { path: "/repo/src.ts" },
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { path: "/tmp/notes.md" },
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { path: "/tmp/gone/notes.txt" },
+      }),
+    ).toBeNull();
+    // A gitignored primary target keeps the primary exemption; a tracked sibling blocks.
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { path: "/repo/.pi/doc.md" },
+        ignoredTargets: ["/repo/.pi/doc.md"],
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        toolName: "write",
+        primaryBranch: "main",
+        principalBranch: "main",
+        toolInput: { paths: ["/repo/.pi/doc.md", "/repo/src/a.ts"] },
+        ignoredTargets: ["/repo/.pi/doc.md"],
+      })?.block,
+    ).toBe(true);
+  });
+
+  it("under a missing binding refuses a bash write into the primary checkout but not into the missing workspace", () => {
+    const base = {
+      enabled: true,
+      toolName: "bash",
+      binding: {
+        kind: "missing",
+        workspace: workspaceRecord(),
+        path: "/tmp/gone",
+        reasons: [],
+      } as SessionBinding,
+      hasLease: false,
+      primaryPath: "/repo",
+      primaryBranch: "main",
+      principalBranch: "main",
+      cwd: "/repo",
+      protectedPaths: ["/repo", "/tmp/gone"],
+    };
+    expect(evaluateWriteGuard({ ...base, toolInput: { command: "echo x > src.ts" } })).toEqual({
+      block: true,
+      reason: primaryCheckoutReason("main"),
+    });
+    expect(
+      evaluateWriteGuard({ ...base, toolInput: { command: "touch /tmp/gone/notes.txt" } }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        primaryBranch: "fix/typo",
+        toolInput: { command: "echo x > src.ts" },
+      }),
+    ).toBeNull();
+    expect(
+      evaluateWriteGuard({
+        ...base,
+        primaryBranch: null,
+        toolInput: { command: "echo x > src.ts" },
+      }),
+    ).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
+  });
+
   it("is a no-op when the extension is disabled", () => {
     expect(
       evaluateWriteGuard({

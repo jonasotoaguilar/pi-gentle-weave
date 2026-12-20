@@ -15,6 +15,7 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { bashWriteTargets } from "./bash-writes.ts";
 import { acquireExtraLease } from "./lease-set.ts";
 import { leaseBlocker } from "./lifecycle/blockers.ts";
 import { directoryExistsSync, lifecycleEnv, livenessReasons } from "./lifecycle/env.ts";
@@ -500,21 +501,31 @@ async function redirectTo(
 }
 
 /**
- * Route one `write`/`edit` tool call. Returns `undefined` when the call is not this route's
- * business (the extension then runs the write guard as before); a handled result makes the
- * extension skip the guard for that call.
+ * Route one `write`/`edit` tool call (plus a `bash` write addressed into the recorded
+ * missing workspace). Returns `undefined` when the call is not this route's business (the
+ * extension then runs the write guard as before); a handled result makes the extension
+ * skip the guard for that call.
  */
 export async function routeOddWrite(input: RouteOddWriteInput): Promise<OddWriteRouteResult> {
   const { state, toolName, toolInput } = input;
+  const binding = state.binding;
   if (state.config.enabled === false) return undefined;
   if (state.registry === null || state.repository === null) return undefined;
-  if (toolName !== "write" && toolName !== "edit") return undefined;
+  if (toolName !== "write" && toolName !== "edit") {
+    // A bash write addressed into the recorded missing workspace restores it on demand
+    // (via the existing write-target analyzer) before the command runs; every other
+    // bash call stays the guard's business.
+    if (toolName === "bash" && binding.kind === "missing") {
+      if (typeof toolInput !== "object" || toolInput === null) return undefined;
+      return routeBashFromMissing(input, toolInput as Record<string, unknown>);
+    }
+    return undefined;
+  }
   if (typeof toolInput !== "object" || toolInput === null) return undefined;
   const record = toolInput as Record<string, unknown>;
   if (typeof record.path !== "string") return undefined;
 
   const located = locatePath(state, input.cwd, record.path);
-  const binding = state.binding;
 
   if (binding.kind === "primary") {
     return routeFromPrimary(input, record, located);
@@ -529,6 +540,58 @@ export async function routeOddWrite(input: RouteOddWriteInput): Promise<OddWrite
 }
 
 /**
+ * A `bash` write whose analyzed targets land inside a managed workspace (above all the
+ * recorded missing/archived/closed one) restores that workspace on demand — lease,
+ * registration and the binding flip to `managed` included — and then lets the command run
+ * untouched. A bash write elsewhere is not this route's business.
+ */
+async function routeBashFromMissing(
+  input: RouteOddWriteInput,
+  toolInput: Record<string, unknown>,
+): Promise<OddWriteRouteResult> {
+  const { state } = input;
+  const command = toolInput.command;
+  if (typeof command !== "string" || command.trim() === "") return undefined;
+  const targets = bashWriteTargets(command, input.cwd);
+  if (targets.length === 0) return undefined;
+  const workspaces = (state.registry?.workspaces.list(
+    state.repository === null ? {} : { repositoryId: state.repository.id },
+  ) ?? []) as WorkspaceRecord[];
+  let addressed: WorkspaceRecord | null = null;
+  let addressedRoot = "";
+  let addressedTarget: string | null = null;
+  for (const workspace of workspaces) {
+    if (!isManagedRoot(workspace)) continue;
+    const root = canonicalizeAbsolute(workspace.path);
+    if (root.length <= addressedRoot.length) continue;
+    const hit = targets.find((target) => relativeInside(root, target) !== null);
+    if (hit === undefined) continue;
+    addressed = workspace;
+    addressedRoot = root;
+    addressedTarget = hit;
+  }
+  if (addressed === null || addressedTarget === null) return undefined;
+  // A handled route skips the guard, so a command that also writes into the primary
+  // checkout must stay with the guard (which refuses it on the principal branch);
+  // restoring here would silently wave the primary write through.
+  if (state.repository !== null) {
+    const primaryRoot = canonicalizeAbsolute(state.repository.primaryPath);
+    const primaryHit = targets.some(
+      (target) =>
+        relativeInside(primaryRoot, target) !== null &&
+        relativeInside(addressedRoot, target) === null,
+    );
+    if (primaryHit) return undefined;
+  }
+  const writable = await writableBlockReason(state, addressed, addressedTarget);
+  if (writable !== null) return blocked(writable);
+  const workspace =
+    (state.registry?.workspaces.get(addressed.id) as WorkspaceRecord | null) ?? addressed;
+  const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
+  return finishHandled(input, workspace, "enter", null, registrationErrors);
+}
+
+/**
  * A session whose recorded workspace is missing recovers on demand instead of blocking: an ODD
  * write creates or reuses its workspace exactly as from the primary checkout (restoring the
  * owner first when it is archived or missing), and a write into a managed root — above all the
@@ -540,6 +603,16 @@ async function routeFromMissing(
   located: LocatedPath,
 ): Promise<OddWriteRouteResult> {
   const { state } = input;
+  // A path already addressed inside a managed root — an absolute ODD path inside the recorded
+  // missing workspace included — restores that workspace and lands there as addressed; it
+  // must never divert into a brand-new workspace for the same ODD.
+  if (located.containing !== null) {
+    const workspace = located.containing;
+    const writable = await writableBlockReason(state, workspace, located.absolute);
+    if (writable !== null) return blocked(writable);
+    const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
+    return finishHandled(input, workspace, "enter", located.oddPath, registrationErrors);
+  }
   if (located.oddPath !== null) {
     const owner = findOddOwner(
       state.registry as NonNullable<RuntimeState["registry"]>,
@@ -550,13 +623,6 @@ async function routeFromMissing(
       return redirectTo(input, toolInput, owner, located.oddPath, "resume");
     }
     return createAndRedirect(input, toolInput, located.oddPath);
-  }
-  if (located.containing !== null) {
-    const workspace = located.containing;
-    const writable = await writableBlockReason(state, workspace, located.absolute);
-    if (writable !== null) return blocked(writable);
-    const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
-    return finishHandled(input, workspace, "enter", located.oddPath, registrationErrors);
   }
   return undefined;
 }

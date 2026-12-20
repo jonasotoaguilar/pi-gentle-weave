@@ -296,6 +296,108 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(created.id);
   });
 
+  it("under a missing binding still refuses writes into the primary checkout on its principal branch", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const input: Record<string, unknown> = {
+      path: join(fixture.repo, "src.ts"),
+      content: "x\n",
+    };
+    const blocked = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-primary", input },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(blocked?.block === true || input.path !== join(fixture.repo, "src.ts")).toBe(true);
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toContain("the primary checkout has 'main' checked out");
+
+    const bashBlocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-primary-bash",
+        input: { command: `touch "${join(fixture.repo, "src.ts")}"` },
+      },
+      ctx,
+    )) as { block?: boolean; reason?: string } | undefined;
+    expect(bashBlocked?.block).toBe(true);
+    expect(existsSync(record.path)).toBe(false);
+
+    // A bash command spanning the missing workspace and the primary checkout is refused
+    // by the guard as a whole; the restore route must not wave it through.
+    const mixedBlocked = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-primary-mixed",
+        input: {
+          command: `touch "${join(record.path, "notes.txt")}" && touch "${join(fixture.repo, "src.ts")}"`,
+        },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(mixedBlocked?.block).toBe(true);
+    expect(existsSync(record.path)).toBe(false);
+  });
+
+  it("under a missing binding restores the recorded workspace on a bash write into it", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const routed = (await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "call-bash-restore",
+        input: { command: `touch "${join(record.path, "notes.txt")}"` },
+      },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.list()).toHaveLength(1);
+  });
+
+  it("under a missing binding restores the recorded workspace for an absolute ODD write inside it without creating a new workspace", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+    expect(existsSync(record.path)).toBe(false);
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const target = join(record.path, "odd/tasks/new-feature.md");
+    const input: Record<string, unknown> = { path: target, content: "# New\n" };
+    const routed = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-abs-odd", input },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    expect(input.path).toBe(target);
+    expect(existsSync(record.path)).toBe(true);
+    expect(fixture.registry.workspaces.list()).toHaveLength(1);
+    expect(fixture.registry.workspaces.list()[0]?.id).toBe(record.id);
+  });
+
   it("keeps one lease across reloads and records association history", async () => {
     const record = await managedWorkspace();
     const { pi } = installWith();

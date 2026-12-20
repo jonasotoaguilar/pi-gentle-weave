@@ -724,6 +724,79 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     );
   });
 
+  it("missing binding + absolute ODD path inside the recorded missing workspace restores it there and creates no new workspace", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const state = await missingState(gone.workspace);
+    const target = join(gone.workspace.path, "odd/tasks/new-feature.md");
+    const input: Record<string, unknown> = { path: target, content: "# New\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-missing-absolute-odd",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "block" in result ? result.block : undefined).not.toBe(true);
+    expect(input.path).toBe(target);
+    expect(existsSync(gone.workspace.path)).toBe(true);
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(h.registry.workspaces.get(gone.workspace.id)?.lifecycle).toBe("active");
+    expect(state.binding.kind).toBe("managed");
+    expect(state.leases.has(gone.workspace.id)).toBe(true);
+    expect(h.registry.associations.currentWorkspaceForSession(state.sessionId)).toBe(
+      gone.workspace.id,
+    );
+  });
+
+  it("missing binding + bash write inside the recorded missing workspace restores it on demand", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const state = await missingState(gone.workspace);
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "bash",
+      toolInput: { command: `touch "${join(gone.workspace.path, "notes.txt")}"` },
+      toolCallId: "call-missing-bash-restore",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result?.handled).toBe(true);
+    expect(result && "block" in result ? result.block : undefined).not.toBe(true);
+    expect(existsSync(gone.workspace.path)).toBe(true);
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(h.registry.workspaces.get(gone.workspace.id)?.lifecycle).toBe("active");
+    expect(state.binding.kind).toBe("managed");
+    expect(state.leases.has(gone.workspace.id)).toBe(true);
+  });
+
+  it("missing binding + bash write spanning the missing workspace and the primary checkout is left to the guard", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const state = await missingState(gone.workspace);
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "bash",
+      toolInput: {
+        command: `touch "${join(gone.workspace.path, "notes.txt")}" && touch "${join(h.repo, "src.ts")}"`,
+      },
+      toolCallId: "call-missing-bash-mixed",
+      cwd: h.repo,
+      host: host(),
+    });
+
+    expect(result).toBeUndefined();
+    expect(existsSync(gone.workspace.path)).toBe(false);
+    expect(state.binding.kind).toBe("missing");
+  });
+
   it("missing binding + owned ODD of a missing-lifecycle workspace restores the owner and redirects", async () => {
     const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
     await rm(gone.workspace.path, { recursive: true, force: true });

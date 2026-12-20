@@ -755,8 +755,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
       return undefined;
     }
+    // A missing binding still protects the primary checkout: its branch facts are read too,
+    // and the guard below refuses primary targets while allowing the missing workspace.
     const branchFacts =
-      state.binding.kind === "primary" && state.repository !== null
+      (state.binding.kind === "primary" || state.binding.kind === "missing") &&
+      state.repository !== null
         ? await primaryBranchFacts(state.repository.primaryPath, state.config)
         : null;
     const protectedPaths: string[] = [];
@@ -777,14 +780,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       branchFacts.primaryBranch !== null &&
       branchFacts.principalBranch !== null &&
       branchFacts.primaryBranch === branchFacts.principalBranch;
+    const protectsPrimary = state.binding.kind === "primary" || state.binding.kind === "missing";
     const bashTargets =
-      event.toolName === "bash" && state.binding.kind === "primary" && branchBlocksWrites
+      event.toolName === "bash" && protectsPrimary && branchBlocksWrites
         ? bashWriteTargets(inputString(event.input, "command") ?? "", ctx.cwd)
         : null;
     const ignoredTargets =
-      state.binding.kind === "primary" &&
-      branchBlocksWrites &&
-      (bashTargets === null || bashTargets.length > 0)
+      protectsPrimary && branchBlocksWrites && (bashTargets === null || bashTargets.length > 0)
         ? await gitIgnoredTargets({
             toolInput: event.input,
             cwd: ctx.cwd,
@@ -800,6 +802,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       hasLease: homeLease(state) !== null,
       primaryBranch: branchFacts?.primaryBranch ?? null,
       principalBranch: branchFacts?.principalBranch ?? null,
+      primaryPath: state.repository?.primaryPath ?? null,
       toolInput: event.input,
       cwd: ctx.cwd,
       protectedPaths,
