@@ -17,6 +17,10 @@ import {
   readContentQualityToggle,
   setContentQualityToggle,
 } from "./content-quality/toggle.ts";
+import {
+  type ContentQualityPanelComponent,
+  createContentQualityPanel,
+} from "./content-quality-panel.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
 import {
   disableOddVersioning,
@@ -290,7 +294,10 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
 // this repository via the per-repo marker in the common git `info/exclude`
 // (`lib/content-quality/toggle.ts`), mirroring `/odd-tracked` conventions —
 // result-object messages, never a throw for expected failures, and the running
-// session is told at once through `deps.onContentQualityToggle`.
+// session is told at once through `deps.onContentQualityToggle`. With no
+// argument (and an interactive UI) it opens the `Content quality` selector
+// panel in the input slot, mirroring `/odd-tracked`; `status` and hosts
+// without `ui.custom` keep the text notice.
 // ---------------------------------------------------------------------------
 
 const CONTENT_QUALITY_USAGE =
@@ -408,11 +415,84 @@ async function runContentQuality(
       marker: read.state,
       configEnabled: info.configEnabled,
     });
-    oddTrackedNotify(
-      ctx,
-      `content-quality: hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(read.state, info)}). Usage: /content-quality on|off|reset`,
-      "info",
-    );
+    const sourceLabel = contentQualitySourceLabel(read.state, info);
+    const textNotice = `content-quality: hooks ${effective ? "on" : "off"} (source: ${sourceLabel}). Usage: /content-quality on|off|reset`;
+    // `status` (and a host without a custom UI) keeps today's text notice;
+    // with no arguments the selector panel opens in the input slot, like
+    // `/odd-tracked`.
+    const ui = ctx.ui as unknown as OddTrackedUiShape;
+    if (raw === "status" || typeof ui?.custom !== "function") {
+      oddTrackedNotify(ctx, textNotice, "info");
+      return;
+    }
+    const custom = ui.custom;
+    const helpers = await oddTrackedTuiHelpers();
+    const holder: { view: ContentQualityPanelComponent | null } = { view: null };
+    let settled = false;
+    try {
+      // No options object: the panel mounts in the input slot, like `/skills`.
+      await custom(
+        (hostTui: unknown, theme: unknown, _keybindings: unknown, done: OddTrackedDone) => {
+          const finish = (value?: unknown) => {
+            if (settled) return;
+            settled = true;
+            try {
+              done(value);
+            } catch {
+              // A settled panel is not a failed command.
+            } finally {
+              oddTrackedRepaint(hostTui, true);
+            }
+          };
+          holder.view = createContentQualityPanel({
+            status: {
+              effective: effective ? "on" : "off",
+              source: sourceLabel,
+              marker: read.state,
+            },
+            theme,
+            helpers: helpers as never,
+            rowsAvailable: () => panelRowsForTerminal(hostTui),
+            requestRender: () => oddTrackedRepaint(hostTui),
+            onClose: () => finish(undefined),
+            applyAction: async (action) => {
+              try {
+                const result = await setContentQualityToggle(cwd, action);
+                if (!result.ok) {
+                  return { ok: false, message: result.message, kind: "error" as const };
+                }
+                try {
+                  await deps.onContentQualityToggle?.(cwd, result.state);
+                } catch {
+                  // The marker is written; a failing session callback must not undo it.
+                }
+                return { ok: true, message: result.message, kind: "info" as const };
+              } catch (err) {
+                const message = String(
+                  (err && (err as { message?: unknown }).message) || err,
+                ).split("\n")[0];
+                return {
+                  ok: false,
+                  message: `content-quality: the toggle could not be changed: ${message}`,
+                  kind: "error" as const,
+                };
+              }
+            },
+            notify: (message, kind) => oddTrackedNotify(ctx, message, kind ?? "info"),
+          });
+          return holder.view;
+        },
+      );
+    } catch (err) {
+      const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+      oddTrackedNotify(ctx, `content-quality: the panel could not open: ${message}`, "error");
+    } finally {
+      try {
+        holder.view?.dispose();
+      } catch {
+        // Disposal is best-effort on the way out.
+      }
+    }
   } catch (err) {
     const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
     oddTrackedNotify(ctx, `content-quality: status could not be read: ${message}`, "error");
@@ -449,7 +529,7 @@ const COMMANDS: Readonly<
   },
   "content-quality": {
     description:
-      "Toggle automatic comment feedback hooks for this repository via a local info/exclude marker (on|off|reset; status with no argument); skill and comments_audit always work",
+      "Toggle automatic comment feedback hooks for this repository via a local info/exclude marker: ↑↓/j/k choose, enter applies, esc cancels (or on|off|reset|status direct modes); skill and comments_audit always work",
     handler: (args, ctx, deps) => runContentQuality(args, ctx, deps),
   },
 };

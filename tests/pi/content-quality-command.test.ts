@@ -69,6 +69,10 @@ function setup(deps: Partial<CommandDeps> = {}): Setup {
   const handler = handlers.get("content-quality");
   if (!handler) throw new Error("content-quality not registered");
   expect(descriptions.get("content-quality") ?? "").toContain("info/exclude marker");
+  expect(descriptions.get("content-quality") ?? "").toContain("↑↓/j/k choose");
+  expect(descriptions.get("content-quality") ?? "").toContain("enter applies");
+  expect(descriptions.get("content-quality") ?? "").toContain("esc cancels");
+  expect(descriptions.get("content-quality") ?? "").toContain("on|off|reset|status");
   const notes: Setup["notes"] = [];
   const toggles: Setup["toggles"] = [];
   const ctx = (cwd: string) => ({
