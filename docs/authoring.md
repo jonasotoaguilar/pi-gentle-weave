@@ -177,13 +177,28 @@ stores in its entry's `hooks`:
   the entries, so Gentle Shell's effective-skills block suppresses its on-disk duplicates
   instead of re-advertising them), persists `enabled: false` on the registry entries that own
   them (matched by name, any path) and restores `enabled: true` when our skill is gone, and
-  mutes their triggers in primary and child sessions. Child and piWorkspaces-disabled
-  sessions skip the registry refresh and the triggers but still sync existing superseded
-  entries' `enabled` flags to the toggle (never creating a registry file when none
-  exists). When `gh stack` is missing the toggle
-  flips: our `chained-pr` skill is hidden instead (the `chained_pr` tools cannot run without
-  it) and the superseded skills stay visible and enabled. `/skill:` still works and Gentle
-  Shell is never modified. Do not edit the foreign skills or their own files to hide them.
+  mutes their triggers in primary and child sessions. Delegated child sessions run the
+  non-prompt skill hooks (`pretool` block-once, successful-read settling, `posttool`
+  steering) even when Gentle Shell hides Pi's skills catalog in package children
+  (`systemPromptOptions.skills` emptied): the child trigger set is built from the host list
+  when present and from the parent's existing registry documents read only — global plus the
+  parent workspace's project registry (resolved via the child workspace's `parentWorkspaceId`
+  record, falling back to the repository primary path, otherwise the cwd; never the child's
+  own cwd project registry when a parent cwd is known, even when the child is delegated into
+  another worktree) — manifests via `manifestsOfRegistry`, falling back to a skill's on-disk
+  `hooks/triggers.json` only when it has no registry entry — respecting `enabled` /
+  `available` / `hooks.enabled` and pruning hidden names computed over host + registry
+  names combined. Prompt-phase hooks (`prompt` matching and `/skill:` input settling) are
+  disabled in children, because child messages come from the parent agent, not the user.
+  Registry refresh/writes and workspace routing/guards stay primary-only: children never
+  call the registry update or create/rewrite registry files (the superseded `enabled`-flag
+  sync over existing entries is the only child registry write — over the global plus the
+  parent project registry, never child worktree files — and it never creates a file
+  when none exists); piWorkspaces-disabled sessions skip the triggers entirely but still
+  sync those flags. When `gh stack` is missing the toggle flips: our `chained-pr` skill is
+  hidden instead (the `chained_pr` tools cannot run without it) and the superseded skills
+  stay visible and enabled. `/skill:` still works and Gentle Shell is never modified. Do
+  not edit the foreign skills or their own files to hide them.
 
 ### Skill verification
 

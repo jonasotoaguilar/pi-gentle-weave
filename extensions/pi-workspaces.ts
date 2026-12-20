@@ -17,6 +17,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
@@ -98,6 +99,7 @@ import {
 import {
   createTriggerSession,
   freshSkills,
+  manifestFileIn,
   noteBashCall,
   noteBashCommand,
   notePrompt,
@@ -105,6 +107,8 @@ import {
   noteToolCall,
   noteToolResult,
   noteUserInput,
+  parseTriggersManifest,
+  readManifestDefault,
   reminderText,
   type SkillEntry,
   setSkills,
@@ -215,9 +219,10 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
-   * Whether this is a delegated child session: children skip the registry refresh and the
-   * skill triggers, but still sync existing superseded entries' `enabled` flags (see
-   * {@link hideSupersededSkills}).
+   * Whether this is a delegated child session: children skip the registry refresh, the
+   * prompt-phase skill hooks and workspace routing/guards, but still run the non-prompt
+   * skill hooks (pretool/read/posttool) and sync existing superseded entries' `enabled`
+   * flags (see {@link hideSupersededSkills} and {@link refreshChildSkillTriggers}).
    */
   function isChildSession(): boolean {
     try {
@@ -225,6 +230,39 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The parent project cwd whose project skills registry a delegated child reads: children
+   * use the PARENT's registry, not their own — even when delegated into another worktree.
+   * Resolution prefers the parent workspace record (`workspace.parentWorkspaceId` ->
+   * `registry.workspaces.get(parentId).path` for the binding's managed/missing workspace),
+   * falls back to the repository primary path when there is no parent workspace record
+   * (the child shares the parent's cwd, or the parent was the primary checkout), and only
+   * then to the given cwd.
+   */
+  function parentProjectCwd(cwd: string): string {
+    try {
+      const current = state;
+      if (current !== null) {
+        const workspace =
+          current.binding.kind === "managed" || current.binding.kind === "missing"
+            ? current.binding.workspace
+            : null;
+        const parentId = workspace?.parentWorkspaceId ?? null;
+        if (parentId !== null && current.registry !== null) {
+          const parent = current.registry.workspaces.get(parentId);
+          if (parent !== null && typeof parent.path === "string" && parent.path !== "") {
+            return parent.path;
+          }
+        }
+        const primaryPath = current.repository?.primaryPath;
+        if (typeof primaryPath === "string" && primaryPath !== "") return primaryPath;
+      }
+    } catch {
+      // Fall through to the given cwd below.
+    }
+    return cwd;
   }
 
   /**
@@ -247,8 +285,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
       const hiddenNames = hiddenSkillNames(rawSkills, { ghStackAvailable });
       if (typeof cwd === "string" && cwd.length > 0) {
+        // A child syncs the PARENT's project registry (plus global), never its own cwd's.
         syncSupersededRegistryFlags(
-          [globalRegistryFile(), projectRegistryFile(cwd)].map((file) => ({
+          [globalRegistryFile(), projectRegistryFile(parentProjectCwd(cwd))].map((file) => ({
             file,
             doc: parseRegistry(readRegistryText(file)),
           })),
@@ -294,6 +333,195 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (typeof input !== "object" || input === null) return undefined;
     const value = (input as Record<string, unknown>)[key];
     return typeof value === "string" ? value : undefined;
+  }
+
+  /**
+   * Skill pretool rules for one tool call (shared by primary and child sessions): the bash
+   * skill-read guard and the before-phase trigger rules. A match refuses this one call with
+   * the reminder as the reason and settles the skill, so the next matching call is allowed
+   * through. Fail-open: any failure returns undefined and the call proceeds.
+   */
+  function skillPretoolBlock(
+    event: { toolName: string; input: unknown },
+    ctx: PiContext,
+  ): { block: true; reason: string } | undefined {
+    try {
+      if (triggerSession === null) return undefined;
+      let reminders: ReturnType<typeof noteBashCall> = [];
+      if (event.toolName === "bash") {
+        const command = inputString(event.input, "command");
+        if (command !== undefined) {
+          for (const mention of bashPathMentions(command, ctx.cwd)) {
+            const owner = skillFileOwner(mention, ctx.cwd, skillScopes);
+            if (owner !== null) return { block: true, reason: skillReadGuardReason(owner) };
+          }
+          reminders = noteBashCall(triggerSession, command);
+        }
+      } else if (
+        event.toolName === "read" ||
+        event.toolName === "write" ||
+        event.toolName === "edit"
+      ) {
+        const toolPath = inputString(event.input, "path");
+        if (toolPath !== undefined) {
+          if (event.toolName === "read") {
+            stripSkillReadLimits(event.input, toolPath, ctx.cwd, skillScopes);
+          }
+          reminders = noteToolCall(triggerSession, event.toolName, toolPath, ctx.cwd);
+        }
+      }
+      if (reminders.length > 0) {
+        const text = reminderText(reminders);
+        if (text !== "") return { block: true, reason: text };
+      }
+    } catch {
+      // A pretool failure falls through to the normal handling below.
+    }
+    return undefined;
+  }
+
+  /**
+   * Skill posttool rules for one finished tool call (shared by primary and child sessions):
+   * a successful read of a skill's SKILL.md settles it silently, then after-phase rules steer
+   * a reminder (they never block). Fail-open throughout.
+   */
+  function skillPosttool(
+    event: { toolName: string; input: unknown; isError?: boolean },
+    ctx: PiContext,
+  ): void {
+    try {
+      if (triggerSession === null) return;
+      if (event.toolName === "read" && event.isError !== true) {
+        const readPath = inputString(event.input, "path");
+        if (readPath !== undefined) noteSkillRead(triggerSession, readPath, ctx.cwd);
+      }
+      if (event.toolName === "bash") {
+        const command = inputString(event.input, "command");
+        if (command !== undefined) {
+          sendSkillHookReminders(noteBashCommand(triggerSession, command), "posttool");
+        }
+      } else if (
+        event.toolName === "read" ||
+        event.toolName === "write" ||
+        event.toolName === "edit"
+      ) {
+        const toolPath = inputString(event.input, "path");
+        if (toolPath !== undefined) {
+          sendSkillHookReminders(
+            noteToolResult(triggerSession, event.toolName, toolPath, ctx.cwd),
+            "posttool",
+          );
+        }
+      }
+    } catch {
+      // Posttool reminders are advisory; the tool result handling proceeds regardless.
+    }
+  }
+
+  /**
+   * Refresh the trigger session for a delegated child session, read-only. Gentle Shell empties
+   * `event.systemPromptOptions.skills` for package children and handler order is unknown, so
+   * the skill set is built from the host list when present AND from the EXISTING registry
+   * documents (global + the PARENT workspace's project registry via {@link parentProjectCwd},
+   * never the child's own cwd when a parent cwd is known): `manifestsOfRegistry` derives the manifests
+   * and `listRegistryEntries`/`entryForPath` provide name/filePath/baseDir entries. No registry
+   * file is ever created or rewritten here and `updateSkillRegistries` never runs in a child
+   * (the superseded flag sync in {@link hideSupersededSkills} is the only child write). A
+   * skill with no registry entry falls back to its on-disk `hooks/triggers.json` manifest.
+   * Hidden (by name, over host + registry names combined) and effectively
+   * disabled/unavailable/hooks-disabled names are pruned from the trigger session.
+   */
+  function refreshChildSkillTriggers(
+    rawSkills: unknown,
+    cwd: string,
+    ghStackAvailable: boolean,
+  ): void {
+    try {
+      if (triggerSession === null) return;
+      const globalDoc = parseRegistry(readRegistryText(globalRegistryFile()));
+      const projectDoc = parseRegistry(
+        readRegistryText(projectRegistryFile(parentProjectCwd(cwd))),
+      );
+      const documents = [globalDoc, projectDoc];
+      const globalEntries = listRegistryEntries(globalDoc);
+      const projectOnlyEntries = listRegistryEntries(projectDoc).filter(
+        (candidate) => entryForPath(globalDoc, candidate.path) === null,
+      );
+      const registrySkills: SkillEntry[] = [...globalEntries, ...projectOnlyEntries].map(
+        (entry) => ({ name: entry.name, filePath: entry.path, baseDir: dirname(entry.path) }),
+      );
+      const hostSkills: SkillEntry[] = [];
+      if (Array.isArray(rawSkills)) {
+        for (const raw of rawSkills) {
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+          const skill = raw as Record<string, unknown>;
+          if (typeof skill.name !== "string" || skill.name === "") continue;
+          if (typeof skill.filePath !== "string" || skill.filePath === "") continue;
+          hostSkills.push({
+            name: skill.name,
+            filePath: skill.filePath,
+            baseDir:
+              typeof skill.baseDir === "string" && skill.baseDir !== ""
+                ? skill.baseDir
+                : dirname(skill.filePath),
+          });
+        }
+      }
+      const hiddenNames = hiddenSkillNames([...hostSkills, ...registrySkills], {
+        ghStackAvailable,
+      });
+      const owningEntry = (filePath: string) =>
+        entryForPath(globalDoc, filePath) ?? entryForPath(projectDoc, filePath);
+      const isInactive = (entry: ReturnType<typeof entryForPath>, filePath: string): boolean =>
+        entry !== null &&
+        (!isSkillEnabled(documents, filePath) ||
+          entry.available !== true ||
+          entry.hooks.enabled === false);
+      const active: SkillEntry[] = [];
+      const activeNames = new Set<string>();
+      const inactiveNames = new Set<string>(hiddenNames);
+      for (const skill of hostSkills) {
+        if (
+          hiddenNames.has(skill.name) ||
+          isInactive(owningEntry(skill.filePath), skill.filePath)
+        ) {
+          inactiveNames.add(skill.name);
+          continue;
+        }
+        active.push(skill);
+        activeNames.add(skill.name);
+      }
+      for (const entry of [...globalEntries, ...projectOnlyEntries]) {
+        if (activeNames.has(entry.name)) continue;
+        if (hiddenNames.has(entry.name) || isInactive(entry, entry.path)) {
+          inactiveNames.add(entry.name);
+          continue;
+        }
+        active.push({ name: entry.name, filePath: entry.path, baseDir: dirname(entry.path) });
+        activeNames.add(entry.name);
+      }
+      for (const name of inactiveNames) {
+        if (activeNames.has(name)) continue;
+        triggerSession.pending.delete(name);
+        triggerSession.settled.delete(name);
+        triggerSession.known.delete(name);
+      }
+      skillScopes = skillFileScopes(active);
+      if (freshSkills(triggerSession, active).length === 0) return;
+      const manifests = manifestsOfRegistry(documents);
+      for (const name of hiddenNames) delete manifests[name];
+      for (const skill of active) {
+        if (Object.hasOwn(manifests, skill.name)) continue;
+        // A registry entry governs its skill; only a skill with no entry at all
+        // (the parent never refreshed it) falls back to its on-disk manifest.
+        if (owningEntry(skill.filePath) !== null) continue;
+        const disk = parseTriggersManifest(readManifestDefault(manifestFileIn(skill.baseDir)));
+        if (disk !== null && disk.enabled !== false) manifests[skill.name] = disk;
+      }
+      setSkills(triggerSession, active, { manifests });
+    } catch {
+      // Child skill hooks are advisory; the prompt/catalog behavior above already stands.
+    }
   }
 
   /** Whether the recorded verdict (I9) puts this session in degraded mode. */
@@ -558,7 +786,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // being dropped: dropping it made Gentle Shell's effective-skills block re-advertise
       // the on-disk copy as a skill Pi did not load. Child sessions skip the registry
       // refresh below, so they get this separate filter (no registry refresh ever runs in
-      // a child, but existing superseded entries still sync inside it);
+      // a child, but existing superseded entries still sync inside it) plus a read-only
+      // trigger refresh for the non-prompt hooks (see refreshChildSkillTriggers): child
+      // messages come from the parent agent, not the user, so prompt triggers stay off;
       // the primary path derives the same hidden set from the raw list captured here,
       // before any mutation, so `lastLoadedSkills` still replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
@@ -569,6 +799,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         : new Set<string>();
       if (isChildSession()) {
         hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable, ctx.cwd);
+        // Non-prompt skill hooks still run in children, built read-only from the host list
+        // when present and the existing registry documents (never a registry refresh).
+        refreshChildSkillTriggers(rawSkills, ctx.cwd, ghStackAvailable);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
@@ -715,10 +948,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("tool_call", async (event, ctx) => {
+    // Skill pretool rules run in delegated children too (before skipping everything else):
+    // a match refuses this one call with the reminder and settles the skill. Workspace
+    // routing, write guards and delegation interception stay primary-only below (S2).
+    if (isChildSession()) return skillPretoolBlock(event, ctx);
     if (state === null) return undefined;
-    // Guards belong to the primary session only: a delegated child works inside its own
-    // worktree, so it is never routed, write-guarded or delegation-intercepted here (S2).
-    if (isChildSession()) return undefined;
     // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
     // call counts anywhere, because either could have run `git worktree add` this turn.
     state.toolTouched = true;
@@ -726,39 +960,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     renewLease(ctx);
     // Skill pretool rules run before routing: a match refuses this one call with the reminder
     // as the reason and settles the skill, so the next matching call is allowed through.
-    try {
-      if (triggerSession !== null && !isChildSession()) {
-        let reminders: ReturnType<typeof noteBashCall> = [];
-        if (event.toolName === "bash") {
-          const command = inputString(event.input, "command");
-          if (command !== undefined) {
-            for (const mention of bashPathMentions(command, ctx.cwd)) {
-              const owner = skillFileOwner(mention, ctx.cwd, skillScopes);
-              if (owner !== null) return { block: true, reason: skillReadGuardReason(owner) };
-            }
-            reminders = noteBashCall(triggerSession, command);
-          }
-        } else if (
-          event.toolName === "read" ||
-          event.toolName === "write" ||
-          event.toolName === "edit"
-        ) {
-          const toolPath = inputString(event.input, "path");
-          if (toolPath !== undefined) {
-            if (event.toolName === "read") {
-              stripSkillReadLimits(event.input, toolPath, ctx.cwd, skillScopes);
-            }
-            reminders = noteToolCall(triggerSession, event.toolName, toolPath, ctx.cwd);
-          }
-        }
-        if (reminders.length > 0) {
-          const text = reminderText(reminders);
-          if (text !== "") return { block: true, reason: text };
-        }
-      }
-    } catch {
-      // A pretool failure falls through to the normal routing and guard below.
-    }
+    const skillBlock = skillPretoolBlock(event, ctx);
+    if (skillBlock !== undefined) return skillBlock;
     // The ODD route runs next: a handled call redirects the write into the ODD's worktree before
     // the tool runs, and the guard is skipped for that call.
     const routed = degraded()
@@ -873,38 +1076,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("tool_result", async (event, ctx) => {
+    // Skill hooks first, before any state/child early return: a successful read of a skill's
+    // SKILL.md settles it silently, then posttool rules steer a reminder (they never block).
+    // Everything here is fail-open and leaves the delegation handling below untouched.
+    skillPosttool(event, ctx);
     if (state === null) return undefined;
-    // Skill hooks first: a successful read of a skill's SKILL.md settles it silently, then
-    // posttool rules steer a reminder (they never block). Everything here is fail-open and
-    // leaves the delegation handling below untouched.
-    try {
-      if (triggerSession !== null && !isChildSession()) {
-        if (event.toolName === "read" && event.isError !== true) {
-          const readPath = inputString(event.input, "path");
-          if (readPath !== undefined) noteSkillRead(triggerSession, readPath, ctx.cwd);
-        }
-        if (event.toolName === "bash") {
-          const command = inputString(event.input, "command");
-          if (command !== undefined) {
-            sendSkillHookReminders(noteBashCommand(triggerSession, command), "posttool");
-          }
-        } else if (
-          event.toolName === "read" ||
-          event.toolName === "write" ||
-          event.toolName === "edit"
-        ) {
-          const toolPath = inputString(event.input, "path");
-          if (toolPath !== undefined) {
-            sendSkillHookReminders(
-              noteToolResult(triggerSession, event.toolName, toolPath, ctx.cwd),
-              "posttool",
-            );
-          }
-        }
-      }
-    } catch {
-      // Posttool reminders are advisory; the tool result handling below proceeds regardless.
-    }
     // Commit-size reminder (once per session): a big `git commit` steers a reminder after the
     // fact and never blocks or alters the result.
     try {

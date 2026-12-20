@@ -741,19 +741,336 @@ describe("skill registry wiring", () => {
     expect(await call("doc-2")).toBeUndefined();
   });
 
-  it("skips the registry and triggers in a delegated child session (S11)", async () => {
-    const skill = makeSkill("child-skill", { prompt: ["child phrase"] });
+  it("runs pretool, read-settling and posttool hooks in a delegated child session", async () => {
+    const pre = makeSkill("child-pre", {
+      bash: [{ when: "before", match: ["child-pre-cmd"] }],
+    });
+    const post = makeSkill("child-post", {
+      bash: [{ when: "after", match: ["child-post-cmd"] }],
+    });
+    const reader = makeSkill("child-reader-skill", {
+      bash: [{ when: "before", match: ["child-read-cmd"] }],
+    });
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     try {
       const { pi, ctx } = await startSession();
-      const event = makeBeforeStartEvent([skill], "child phrase");
+      const event = makeBeforeStartEvent([pre, post, reader], "hello");
       await pi.fire("before_agent_start", event, ctx);
+      // No registry refresh or file creation in a child (S11).
       expect(existsSync(registryFile)).toBe(false);
-      expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+      expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(pre);
       expect(skillHookMessages(pi)).toHaveLength(0);
+
+      const fireBash = (command: string, id: string) =>
+        pi.fire(
+          "tool_call",
+          { type: "tool_call", toolName: "bash", toolCallId: id, input: { command } },
+          ctx,
+        );
+      const fireReadResult = (path: string, id: string) =>
+        pi.fire(
+          "tool_result",
+          {
+            type: "tool_result",
+            toolName: "read",
+            toolCallId: id,
+            input: { path },
+            content: [],
+            isError: false,
+          },
+          ctx,
+        );
+
+      // Reading the SKILL.md settles the reader skill before any matching call.
+      await fireReadResult(reader.filePath, "child-read-1");
+      expect(await fireBash("child-read-cmd now", "child-read-2")).toBeUndefined();
+
+      // Pretool blocks the matching call once with the read-skill reminder.
+      expect(await fireBash("child-pre-cmd now", "child-pre-1")).toEqual({
+        block: true,
+        reason: `Read and follow the skill \`child-pre\`: \`${pre.filePath}\``,
+      });
+      await fireReadResult(pre.filePath, "child-pre-2");
+      expect(await fireBash("child-pre-cmd now", "child-pre-3")).toBeUndefined();
+
+      // Posttool steering still fires in the child.
+      await pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName: "bash",
+          toolCallId: "child-post-1",
+          input: { command: "child-post-cmd run" },
+          content: [],
+          isError: false,
+        },
+        ctx,
+      );
+      expect(skillHookMessages(pi)).toHaveLength(1);
+      expect(skillHookMessages(pi)[0]?.content).toBe(
+        `Skill hook \u00b7 posttool\nRead and follow the skill \`child-post\`: \`${post.filePath}\``,
+      );
+
+      // Workspace routing/guards stay primary-only: a plain write is never intercepted.
+      expect(
+        await pi.fire(
+          "tool_call",
+          {
+            type: "tool_call",
+            toolName: "write",
+            toolCallId: "child-write-1",
+            input: { path: join(fixture.repo, "child-write.txt") },
+          },
+          ctx,
+        ),
+      ).toBeUndefined();
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }
+  });
+
+  it("runs child skill hooks from the read-only existing registry when the host skills catalog is empty", async () => {
+    const pre = makeSkill("reg-child-pre");
+    const post = makeSkill("reg-child-post");
+    const reader = makeSkill("reg-child-reader");
+    seedRegistry({
+      [pre.filePath]: registryEntry(pre, {
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["reg-child-pre-cmd"] },
+          posttool: {},
+        },
+      }),
+      [post.filePath]: registryEntry(post, {
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: {},
+          posttool: { bash: ["reg-child-post-cmd"] },
+        },
+      }),
+      [reader.filePath]: registryEntry(reader, {
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["reg-child-read-cmd"] },
+          posttool: {},
+        },
+      }),
+    });
+    const registryTextBefore = readFileSync(registryFile, "utf8");
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      // Gentle Shell empties the catalog in package children: skills = [].
+      await beforeStart(pi, ctx, [], "hello");
+      const fireBash = (command: string, id: string) =>
+        pi.fire(
+          "tool_call",
+          { type: "tool_call", toolName: "bash", toolCallId: id, input: { command } },
+          ctx,
+        );
+      expect(await fireBash("reg-child-pre-cmd now", "reg-pre-1")).toEqual({
+        block: true,
+        reason: `Read and follow the skill \`reg-child-pre\`: \`${pre.filePath}\``,
+      });
+      await pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName: "read",
+          toolCallId: "reg-read-1",
+          input: { path: reader.filePath },
+          content: [],
+          isError: false,
+        },
+        ctx,
+      );
+      expect(await fireBash("reg-child-read-cmd now", "reg-read-2")).toBeUndefined();
+      expect(await fireBash("reg-child-pre-cmd now", "reg-pre-2")).toBeUndefined();
+      await pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName: "bash",
+          toolCallId: "reg-post-1",
+          input: { command: "reg-child-post-cmd run" },
+          content: [],
+          isError: false,
+        },
+        ctx,
+      );
+      expect(skillHookMessages(pi)).toHaveLength(1);
+      expect(skillHookMessages(pi)[0]?.content).toBe(
+        `Skill hook \u00b7 posttool\nRead and follow the skill \`reg-child-post\`: \`${post.filePath}\``,
+      );
+      // The child only read the existing registry: nothing was created or rewritten.
+      expect(readFileSync(registryFile, "utf8")).toBe(registryTextBefore);
+      expect(existsSync(projectRegistryPath())).toBe(false);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("reads the parent project registry for a child delegated into another worktree", async () => {
+    const pre = makeSkill("parent-reg-pre");
+    const post = makeSkill("parent-reg-post");
+    const hooksFor = (pretool: Record<string, string[]>, posttool: Record<string, string[]>) => ({
+      enabled: true,
+      prompt: [],
+      pretool,
+      posttool,
+    });
+    const enabledEntries = {
+      [pre.filePath]: registryEntry(pre, {
+        hooks: hooksFor({ bash: ["parent-reg-pre-cmd"] }, {}),
+      }),
+      [post.filePath]: registryEntry(post, {
+        hooks: hooksFor({}, { bash: ["parent-reg-post-cmd"] }),
+      }),
+    };
+    // The parent workspace cwd holds the authoritative project registry.
+    const parentWs = join(scratch, "parent-ws");
+    mkdirSync(parentWs, { recursive: true });
+    const parentRegistryFile = join(parentWs, ".pi", "skills", "skills.json");
+    mkdirSync(dirname(parentRegistryFile), { recursive: true });
+    writeFileSync(parentRegistryFile, `${JSON.stringify(enabledEntries, null, 2)}\n`);
+    const parentRegistryText = readFileSync(parentRegistryFile, "utf8");
+    // A conflicting disabled project registry at the primary checkout (the fallback
+    // candidate) must lose to the parent workspace record.
+    seedProjectRegistry({
+      [pre.filePath]: registryEntry(pre, {
+        enabled: false,
+        hooks: hooksFor({ bash: ["parent-reg-pre-cmd"] }, {}),
+      }),
+      [post.filePath]: registryEntry(post, {
+        enabled: false,
+        hooks: hooksFor({}, { bash: ["parent-reg-post-cmd"] }),
+      }),
+    });
+    // The child runs in its own real git worktree, which has no registry at all.
+    const childWt = join(scratch, "child-wt");
+    await git(fixture.repo, ["worktree", "add", "-q", "-b", "child-wt-branch", childWt]);
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const pi = createFakePi();
+      installed = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+      const ctx = createFakeContext({ cwd: childWt, recordedCwd: childWt });
+      await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+      // Bind the session to a managed child workspace whose parent is the parent workspace.
+      const st = installed.state();
+      const registry = st?.registry ?? null;
+      const repositoryId = st?.repository?.id ?? "";
+      expect(registry).not.toBeNull();
+      expect(repositoryId).not.toBe("");
+      if (registry === null || st === null) throw new Error("child session state unavailable");
+      const parent = registry.workspaces.markCreated(
+        registry.workspaces.createIntent({
+          repositoryId,
+          kind: "root",
+          provenance: "manual",
+          path: parentWs,
+          displayName: "parent-ws",
+        }).id,
+      );
+      const child = registry.workspaces.markCreated(
+        registry.workspaces.createIntent({
+          repositoryId,
+          kind: "worker",
+          provenance: "manual",
+          path: childWt,
+          parentWorkspaceId: parent.id,
+          displayName: "child-wt",
+        }).id,
+      );
+      st.binding = { kind: "managed", workspace: child };
+
+      await beforeStart(pi, ctx, [], "hello");
+      expect(
+        await pi.fire(
+          "tool_call",
+          {
+            type: "tool_call",
+            toolName: "bash",
+            toolCallId: "parent-reg-1",
+            input: { command: "parent-reg-pre-cmd now" },
+          },
+          ctx,
+        ),
+      ).toEqual({
+        block: true,
+        reason: `Read and follow the skill \`parent-reg-pre\`: \`${pre.filePath}\``,
+      });
+      await pi.fire(
+        "tool_result",
+        {
+          type: "tool_result",
+          toolName: "bash",
+          toolCallId: "parent-reg-2",
+          input: { command: "parent-reg-post-cmd run" },
+          content: [],
+          isError: false,
+        },
+        ctx,
+      );
+      expect(skillHookMessages(pi)).toHaveLength(1);
+      expect(skillHookMessages(pi)[0]?.content).toBe(
+        `Skill hook \u00b7 posttool\nRead and follow the skill \`parent-reg-post\`: \`${post.filePath}\``,
+      );
+      // Read-only: the parent registry is untouched and nothing was created in the child cwd.
+      expect(readFileSync(parentRegistryFile, "utf8")).toBe(parentRegistryText);
+      expect(existsSync(join(childWt, ".pi", "skills", "skills.json"))).toBe(false);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("disables prompt and /skill: settling in a delegated child while the same setup fires in primary", async () => {
+    const skill = makeSkill("child-prompt-skill", {
+      prompt: ["child prompt phrase"],
+      bash: [{ when: "before", match: ["child-prompt-cmd"] }],
+    });
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      await beforeStart(pi, ctx, [skill], "please child prompt phrase");
+      // Child messages come from the parent agent, not the user: no prompt reminder.
+      expect(skillHookMessages(pi)).toHaveLength(0);
+      await pi.fire(
+        "input",
+        { type: "input", text: "/skill:child-prompt-skill do it", source: "interactive" },
+        ctx,
+      );
+      // Neither the prompt nor the input settled the skill, so pretool still blocks once.
+      expect(
+        await pi.fire(
+          "tool_call",
+          {
+            type: "tool_call",
+            toolName: "bash",
+            toolCallId: "child-prompt-1",
+            input: { command: "child-prompt-cmd now" },
+          },
+          ctx,
+        ),
+      ).toEqual({
+        block: true,
+        reason: `Read and follow the skill \`child-prompt-skill\`: \`${skill.filePath}\``,
+      });
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+    if (installed !== null) {
+      await installed.close();
+      installed = null;
+    }
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "please child prompt phrase");
+    expect(skillHookMessages(pi)).toHaveLength(1);
+    expect(skillHookMessages(pi)[0]?.content).toBe(
+      `Skill hook \u00b7 prompt\nRead and follow the skill \`child-prompt-skill\`: \`${skill.filePath}\``,
+    );
   });
 });
 
