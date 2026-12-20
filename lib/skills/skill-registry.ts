@@ -364,8 +364,41 @@ export function isSkillEnabled(
 }
 
 /**
- * Trigger manifests keyed by entry `name`, for entries with `enabled === true`,
- * `available === true`, and `hooks.enabled === true` only (S5, S6). `prompt` feeds the manifest
+ * Whether the skill at `filePath` has effectively enabled hooks across the given documents:
+ * documents apply in order, so a later document holding a boolean `hooks.enabled` for the
+ * resolved path wins over earlier ones — with `[global, project]` a bare project hooks override
+ * (`{ name, path, hooks: { enabled } }`, no `available`) governs this cwd while the owning entry
+ * stays the candidate for its rules. A non-boolean or missing value never overrides an earlier
+ * boolean; with no boolean anywhere hooks default to enabled. The raw documents are read (not
+ * normalized entries, which default a missing flag to true). Never throws.
+ */
+export function isSkillHooksEnabled(
+  documents: readonly (SkillRegistryDocument | null | undefined)[],
+  filePath: string,
+): boolean {
+  try {
+    if (!Array.isArray(documents) || !isNonEmptyString(filePath)) return true;
+    const key = path.resolve(filePath);
+    let enabled = true;
+    for (const doc of documents) {
+      if (!isPlainObject(doc) || !Object.hasOwn(doc, key)) continue;
+      const entry = doc[key];
+      if (
+        isPlainObject(entry) &&
+        isPlainObject(entry.hooks) &&
+        typeof entry.hooks.enabled === "boolean"
+      )
+        enabled = entry.hooks.enabled;
+    }
+    return enabled;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Trigger manifests keyed by entry `name`, for entries with effectively `enabled === true`,
+ * `available === true`, and effectively `hooks.enabled === true` only (S5, S6). `prompt` feeds the manifest
  * prompt, `pretool` → `before` rules, `posttool` → `after` rules; malformed lists are skipped
  * and unknown keys tolerated (S11).
  */
@@ -375,11 +408,15 @@ export function manifestsOfRegistry(
   const manifests: Record<string, TriggerManifest> = {};
   try {
     if (!Array.isArray(documents)) return manifests;
-    // Effective `enabled` per resolved path: the last boolean in document order wins (S5),
-    // so `[global, project]` lets a bare project override enable/disable the owning entry.
-    // Availability and hooks always come from a full candidate entry for that path; a
-    // minimal override supplies neither, so it never hides the owning entry's rules.
+    // Effective `enabled` and `hooks.enabled` per resolved path: the last boolean in document
+    // order wins for both (S5), so `[global, project]` lets a bare project override
+    // enable/disable the skill and its hooks while the owning entry stays the candidate.
+    // Availability and hook rules always come from a full candidate entry for that path; a
+    // minimal override supplies neither, so it never hides the owning entry's rules — it only
+    // gates them through the composed effective values below. The candidate itself need not
+    // carry `hooks.enabled === true`: the composed value (project wins, default true) gates it.
     const effective = new Map<string, boolean>();
+    const effectiveHooks = new Map<string, boolean>();
     const candidates = new Map<string, Record<string, unknown>>();
     for (const doc of documents) {
       if (!isPlainObject(doc)) continue;
@@ -387,14 +424,16 @@ export function manifestsOfRegistry(
         if (!isPlainObject(value)) continue;
         const resolved = path.resolve(entryKey);
         if (typeof value.enabled === "boolean") effective.set(resolved, value.enabled);
+        if (isPlainObject(value.hooks) && typeof value.hooks.enabled === "boolean")
+          effectiveHooks.set(resolved, value.hooks.enabled);
         if (!isNonEmptyString(value.name) || value.available !== true) continue;
-        const hooks = value.hooks;
-        if (!isPlainObject(hooks) || hooks.enabled !== true) continue;
+        if (!isPlainObject(value.hooks)) continue;
         candidates.set(resolved, value);
       }
     }
     for (const [resolved, value] of candidates) {
-      if (effective.get(resolved) !== true) continue;
+      if (effective.get(resolved) === false) continue;
+      if (effectiveHooks.get(resolved) === false) continue;
       const hooks = value.hooks as Record<string, unknown>;
       const manifest = emptyManifest();
       manifest.prompt = isStringArray(hooks.prompt) ? [...hooks.prompt] : [];
@@ -1102,14 +1141,22 @@ export function setProjectEnabledOverride(
       if (!hasEntry) return false;
       const existing = doc[key];
       if (!isPlainObject(existing)) return false;
-      const isMinimalOverride =
-        !Object.hasOwn(existing, "available") && !Object.hasOwn(existing, "hooks");
+      // A full (project-scope) entry is reset to `enabled: true`; a bare override loses just its
+      // `enabled` key and is deleted only when nothing but `name`/`path` remains — so an entry
+      // also carrying a hooks override survives as a hooks-only override.
+      const isFullEntry = Object.hasOwn(existing, "available");
+      const override: Record<string, unknown> = { ...existing };
+      if (!isFullEntry) delete override.enabled;
+      const onlyNamePath =
+        !isFullEntry &&
+        Object.keys(override).every((field) => field === "name" || field === "path");
       const next: SkillRegistryDocument = {};
       for (const [entryKey, entryValue] of Object.entries(doc)) {
-        if (entryKey === key && isMinimalOverride) continue;
+        if (entryKey === key && onlyNamePath) continue;
         if (entryKey === key) {
-          const entry: Record<string, unknown> = { ...(entryValue as Record<string, unknown>) };
-          entry.enabled = true;
+          const entry: Record<string, unknown> = isFullEntry
+            ? { ...(entryValue as Record<string, unknown>), enabled: true }
+            : override;
           setOwn(next, entryKey, entry);
         } else {
           setOwn(next, entryKey, entryValue);
@@ -1126,6 +1173,90 @@ export function setProjectEnabledOverride(
     if (!isPlainObject(existing)) return false;
     const entry: Record<string, unknown> = { ...existing };
     entry.enabled = value;
+    if (!isNonEmptyString(entry.name) && isNonEmptyString(name)) entry.name = name;
+    if (!isNonEmptyString(entry.path)) entry.path = key;
+    setOwn(doc, key, entry);
+    return writeRegistryFile(projectFile, formatRegistry(doc));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Set (or, with `null`, remove) the project-level `hooks.enabled` override at
+ * `path.resolve(skillPath)` in the project registry file: a boolean creates a minimal
+ * `{ name, path, hooks: { enabled } }` entry when absent — the same skill the global registry
+ * owns, with only its hooks disabled/enabled for this project — or updates the existing entry
+ * preserving every key (including an `enabled` override and, on a full entry, its hook rules),
+ * never adding `available`. `null` removes just the hooks flag and deletes the entry only when
+ * nothing but `name`/`path` remains (so an entry carrying only an `enabled` override survives);
+ * a full (project-scope) entry instead has its `hooks.enabled` reset to true. A missing file may
+ * be created for a boolean (with a non-empty name); an invalid JSON file is left byte-untouched
+ * and returns false, as do an absent entry for `null` and a nameless creation. Never touches any
+ * global file. Never throws.
+ */
+export function setProjectHooksOverride(
+  projectFile: string,
+  skillPath: string,
+  name: string,
+  value: boolean | null,
+): boolean {
+  try {
+    if (!isNonEmptyString(projectFile) || !isNonEmptyString(skillPath)) return false;
+    if (value !== null && typeof value !== "boolean") return false;
+    const key = path.resolve(skillPath);
+    const text = readRegistryText(projectFile);
+    const doc: SkillRegistryDocument = {};
+    if (text !== null) {
+      const parsed = parseRegistry(text);
+      if (parsed === null) return false; // Invalid JSON: byte-untouched.
+      for (const [entryKey, entryValue] of Object.entries(parsed))
+        setOwn(doc, entryKey, entryValue);
+    }
+    const hasEntry = Object.hasOwn(doc, key);
+    if (value === null) {
+      if (!hasEntry) return false;
+      const existing = doc[key];
+      if (!isPlainObject(existing)) return false;
+      const isFullEntry = Object.hasOwn(existing, "available");
+      const override: Record<string, unknown> = { ...existing };
+      if (isFullEntry) {
+        const hooks: Record<string, unknown> = isPlainObject(existing.hooks)
+          ? { ...existing.hooks }
+          : {};
+        hooks.enabled = true;
+        override.hooks = hooks;
+      } else {
+        const hooks: Record<string, unknown> = isPlainObject(existing.hooks)
+          ? { ...existing.hooks }
+          : {};
+        delete hooks.enabled;
+        if (Object.keys(hooks).length === 0) delete override.hooks;
+        else override.hooks = hooks;
+      }
+      const onlyNamePath =
+        !isFullEntry &&
+        Object.keys(override).every((field) => field === "name" || field === "path");
+      const next: SkillRegistryDocument = {};
+      for (const [entryKey, entryValue] of Object.entries(doc)) {
+        if (entryKey === key && onlyNamePath) continue;
+        setOwn(next, entryKey, entryKey === key ? override : entryValue);
+      }
+      return writeRegistryFile(projectFile, formatRegistry(next));
+    }
+    if (!hasEntry) {
+      if (!isNonEmptyString(name)) return false;
+      setOwn(doc, key, { name, path: key, hooks: { enabled: value } });
+      return writeRegistryFile(projectFile, formatRegistry(doc));
+    }
+    const existing = doc[key];
+    if (!isPlainObject(existing)) return false;
+    const entry: Record<string, unknown> = { ...existing };
+    const hooks: Record<string, unknown> = isPlainObject(existing.hooks)
+      ? { ...existing.hooks }
+      : {};
+    hooks.enabled = value;
+    entry.hooks = hooks;
     if (!isNonEmptyString(entry.name) && isNonEmptyString(name)) entry.name = name;
     if (!isNonEmptyString(entry.path)) entry.path = key;
     setOwn(doc, key, entry);
