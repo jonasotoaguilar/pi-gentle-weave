@@ -1,0 +1,6 @@
+{
+  "file": "docs/adr/0002-use-redis.md",
+  "oldText": "# ADR: Use Redis for sessions\n\nStatus: Accepted\n\n## Decision\n\nUse in-memory maps for the session cache so deploys stay simple.\n\n## Consequences\n\nDeploys need one extra service to run and back up.\n",
+  "newText": "# ADR: Use Redis for sessions\n\nStatus: Accepted\n\n## Decision\n\nUse Redis for the session cache so deploys stay simple.\n\n## Consequences\n\nDeploys need one extra service to run and back up.\n",
+  "expected": ["CQ-DOC-004"]
+}

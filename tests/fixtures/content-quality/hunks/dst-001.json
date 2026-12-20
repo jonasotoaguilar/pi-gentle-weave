@@ -1,0 +1,6 @@
+{
+  "file": "src/attempts.ts",
+  "oldText": "/**\n * Returns how many tries were made before giving up.\n */\nexport function attemptCount(): number {\n  const count = readAttempts();\n  return count;\n}\n\ndeclare function readAttempts(): number;\n",
+  "newText": "/**\n * Returns how many tries were made before giving up.\n */\nexport function attemptCount(): number {\n  const totalAttempts = readAttempts();\n  return totalAttempts;\n}\n\ndeclare function readAttempts(): number;\n",
+  "expected": ["CQ-DST-001"]
+}

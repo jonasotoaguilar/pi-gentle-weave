@@ -41,7 +41,7 @@ const withConfig = (patch: Partial<ContentQualityConfig>): ContentQualityProfile
   resolveProfile({ ...defaultContentQualityConfig, ...patch });
 
 describe("detector registry", () => {
-  it("registers exactly the sixteen T3 detectors", () => {
+  it("registers exactly the 26 detectors (16 T3 + 10 T4)", () => {
     expect(Object.keys(DETECTORS).sort()).toEqual([
       "CQ-CLI-001",
       "CQ-CLI-002",
@@ -49,9 +49,17 @@ describe("detector registry", () => {
       "CQ-COM-001",
       "CQ-COM-002",
       "CQ-COM-003",
+      "CQ-COM-004",
       "CQ-COM-005",
+      "CQ-COM-006",
+      "CQ-COM-007",
       "CQ-DOC-001",
+      "CQ-DOC-002",
       "CQ-DOC-003",
+      "CQ-DOC-004",
+      "CQ-DST-001",
+      "CQ-DST-002",
+      "CQ-DST-003",
       "CQ-TOOL-001",
       "CQ-TOOL-002",
       "CQ-TOOL-003",
@@ -59,6 +67,8 @@ describe("detector registry", () => {
       "CQ-UI-002",
       "CQ-UI-003",
       "CQ-UI-004",
+      "CQ-UI-005",
+      "CQ-UI-006",
     ]);
     for (const [ruleId, detector] of Object.entries(DETECTORS)) {
       expect(detector.ruleId).toBe(ruleId);
@@ -89,7 +99,7 @@ describe("detector registry", () => {
     expect(detectFindings(ctx(leak, withConfig({ enabled: false })))).toEqual([]);
   });
 
-  it("ignores unregistered rule ids (T4 rules have no detector yet)", () => {
+  it("relational rules abstain without their collaborators (no adjacent code here)", () => {
     const comment = [item("comment", "TODO: handle empty input")];
     const findings = detectFindings(ctx(comment));
     expect(findings.map((f) => f.ruleId)).toEqual(["CQ-COM-003"]);
