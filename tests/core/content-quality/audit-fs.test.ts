@@ -1,0 +1,123 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  collectAuditFiles,
+  gitMetadata,
+  runFilesystemCommentAudit,
+  writeAuditReport,
+} from "../../../lib/content-quality/audit-fs.ts";
+import {
+  defaultContentQualityConfig,
+  resolveProfile,
+} from "../../../lib/content-quality/policy/profile.ts";
+import { commitAll, git, makeRepo } from "../git/helpers.ts";
+
+const profile = resolveProfile(defaultContentQualityConfig);
+let roots: string[] = [];
+
+beforeEach(() => {
+  roots = [];
+});
+
+afterEach(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+  roots = [];
+});
+
+async function repoWithFile() {
+  const fixture = await makeRepo();
+  roots.push(fixture.root);
+  writeFileSync(join(fixture.repo, "src.ts"), "// TODO: loose marker\nexport const value = 1;\n");
+  mkdirSync(join(fixture.repo, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(join(fixture.repo, "node_modules", "pkg", "bad.ts"), "// TODO: vendored\n");
+  const sha = await commitAll(fixture.repo, "base");
+  return { ...fixture, sha };
+}
+
+describe("gitMetadata", () => {
+  it("reports commit, branch and dirty state from a real repo", async () => {
+    const { repo, sha } = await repoWithFile();
+    const clean = gitMetadata(repo);
+    expect(clean.commit).toBe(sha);
+    expect(clean.branch).toBe("main");
+    expect(clean.dirty).toBe(false);
+    writeFileSync(join(repo, "src.ts"), "// TODO: changed\nexport const value = 2;\n");
+    expect(gitMetadata(repo).dirty).toBe(true);
+  });
+
+  it("fails open to unknown/clean outside a git repository", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-ws-audit-nogit-"));
+    roots.push(dir);
+    expect(gitMetadata(dir)).toEqual({ commit: "unknown", branch: "unknown", dirty: false });
+  });
+});
+
+describe("collectAuditFiles", () => {
+  it("walks deterministically, skips heavy dirs and escaping symlinks, honours the path filter", async () => {
+    const { repo, root } = await repoWithFile();
+    const outside = join(root, "outside.ts");
+    writeFileSync(outside, "// TODO: outside\n");
+    symlinkSync(outside, join(repo, "link-escape.ts"));
+    const outsideDir = join(root, "outside-dir");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "x.ts"), "export const x = 1;\n");
+    symlinkSync(outsideDir, join(repo, "link-dir"), "dir");
+    mkdirSync(join(repo, "sub"), { recursive: true });
+    writeFileSync(join(repo, "sub", "deep.ts"), "export const deep = 1;\n");
+
+    const files = collectAuditFiles(repo);
+    expect(files).toContain("src.ts");
+    expect(files).toContain("sub/deep.ts");
+    expect(files).not.toContain("link-escape.ts");
+    expect(files.some((file) => file.startsWith("link-dir"))).toBe(false);
+    expect(files.some((file) => file.startsWith("node_modules"))).toBe(false);
+    expect([...files].sort()).toEqual(files);
+
+    expect(collectAuditFiles(repo, "sub")).toEqual(["sub/deep.ts"]);
+    expect(() => collectAuditFiles(repo, "../outside.ts")).toThrow(/escape|outside|inside/i);
+  });
+});
+
+describe("writeAuditReport and runFilesystemCommentAudit", () => {
+  it("writes the default report inside the root and returns its relative path", async () => {
+    const { repo } = await repoWithFile();
+    const run = runFilesystemCommentAudit({
+      root: repo,
+      profile,
+      now: "2026-12-20T12:00:00.000Z",
+    });
+    expect(run.reportPath).toBe(".pi/comments/audit.md");
+    expect(existsSync(join(repo, ".pi", "comments", "audit.md"))).toBe(true);
+    const text = readFileSync(join(repo, ".pi", "comments", "audit.md"), "utf8");
+    expect(text).toContain("2026-12-20T12:00:00.000Z");
+    expect(run.result.filesScanned).toBeGreaterThanOrEqual(1);
+    expect(run.summary.reportPath).toBe(run.reportPath);
+  });
+
+  it("rejects an out path that escapes the root", async () => {
+    const { repo } = await repoWithFile();
+    expect(() => writeAuditReport(repo, "../evil.md", "# hi\n")).toThrow(/escape|outside|inside/i);
+    expect(() => runFilesystemCommentAudit({ root: repo, profile, out: "../evil.md" })).toThrow(
+      /escape|outside|inside/i,
+    );
+    expect(existsSync(join(repo, "..", "evil.md"))).toBe(false);
+  });
+
+  it("keeps the git sha from the fixture repo in the metadata", async () => {
+    const { repo, sha } = await repoWithFile();
+    const meta = await git(repo, ["rev-parse", "HEAD"]);
+    expect(meta.trim()).toBe(sha);
+    const run = runFilesystemCommentAudit({ root: repo, profile });
+    expect(run.result.metadata.commit).toBe(sha);
+  });
+});

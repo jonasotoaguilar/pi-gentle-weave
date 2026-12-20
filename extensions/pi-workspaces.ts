@@ -10,7 +10,8 @@
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace` (also `alt+e`) and the read-only `/workspace-status`.
  * - `registerTool`: `candidate_changes`, the codemode-only root parent's decision surface for a
- *   retained worker result (integrate / discard; it never commits).
+ *   retained worker result (integrate / discard; it never commits), and `comments_audit`, the
+ *   codemode-only repo-wide comment audit that writes a dated report and returns a short summary.
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
  * path falls back silently to writing in the primary checkout.
@@ -40,6 +41,7 @@ import { bootstrapSession } from "../lib/bootstrap.ts";
 import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
+import { commentsAuditToolDefinition } from "../lib/content-quality/audit-tool.ts";
 import {
   createContentQualityState,
   resetContentQualityState,
@@ -1362,6 +1364,20 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     },
   });
   host.registerTool(candidateChangesToolDefinition({ state: () => state }));
+  host.registerTool(
+    commentsAuditToolDefinition({
+      profile: () => {
+        try {
+          const config = resolveConfig(host.getSettings());
+          if (!config.enabled) return null;
+          const resolved = resolveProfile(config.contentQuality);
+          return resolved.enabled ? resolved : null;
+        } catch {
+          return contentQualityProfile;
+        }
+      },
+    }),
+  );
 
   return {
     state: () => state,
