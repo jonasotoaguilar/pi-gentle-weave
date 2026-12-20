@@ -101,7 +101,7 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
         }
         if (!packageEnabled) {
           return textResult(
-            `${COMMENTS_AUDIT_TOOL}: pi-workspaces is disabled (piWorkspaces.enabled=false); nothing was audited.`,
+            `${COMMENTS_AUDIT_TOOL}: content quality is disabled; no audit was run and no report was written.`,
             { ok: false, disabled: true },
           );
         }

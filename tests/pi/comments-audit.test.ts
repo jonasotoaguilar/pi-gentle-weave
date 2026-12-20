@@ -115,6 +115,9 @@ describe("comments_audit tool", () => {
     if (!tool) throw new Error("comments_audit is not registered");
     const result = await tool.execute("package-off", {}, undefined, undefined, ctx);
     expect(result.details).toEqual({ ok: false, disabled: true });
+    expect(textOf(result)).toBe(
+      "comments_audit: content quality is disabled; no audit was run and no report was written.",
+    );
     expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(false);
   });
 
