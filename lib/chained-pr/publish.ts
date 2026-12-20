@@ -603,7 +603,32 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
     let trackerPr: { number: number; branch: string } | null = null;
     let trackerTitle = "";
     if (strategy === "feature-branch-chain" && trackerBranch) {
-      const made = await runner.git(["branch", trackerBranch, baseSha], cwd);
+      // GitHub rejects a PR whose head has no commits ahead of its base, so
+      // the tracker sits one empty anchor commit ahead of base: same tree,
+      // baseSha as parent, no diff. commit-tree touches neither the checked-
+      // out branch nor the index/working tree.
+      const treeRes = await runner.git(["rev-parse", `${baseSha}^{tree}`], cwd);
+      const baseTree = treeRes.code === 0 ? treeRes.stdout.trim() : "";
+      if (treeRes.code !== 0 || !baseTree) {
+        return failure(
+          "publish",
+          { ...partial, warnings },
+          `failed to create tracker branch "${trackerBranch}": ${tail(treeRes.stderr)}`,
+        );
+      }
+      const anchorRes = await runner.git(
+        ["commit-tree", baseTree, "-p", baseSha, "-m", `chore: start ${branch} chain tracker`],
+        cwd,
+      );
+      const anchorSha = anchorRes.code === 0 ? anchorRes.stdout.trim() : "";
+      if (anchorRes.code !== 0 || !anchorSha) {
+        return failure(
+          "publish",
+          { ...partial, warnings },
+          `failed to create tracker branch "${trackerBranch}": ${tail(anchorRes.stderr)}`,
+        );
+      }
+      const made = await runner.git(["branch", trackerBranch, anchorSha], cwd);
       if (made.code !== 0) {
         return failure(
           "publish",

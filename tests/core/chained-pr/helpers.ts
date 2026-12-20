@@ -177,6 +177,29 @@ export class FakeGhRunner implements ChainRunner {
       return ok(JSON.stringify({ labels: labels.map((name) => ({ name })) }));
     }
     if (a[0] === "pr" && a[1] === "create") {
+      const base = this.#flag(a, "--base") ?? "";
+      const head = this.#flag(a, "--head") ?? "";
+      // Emulate GitHub: a PR needs at least one commit ahead of its base.
+      // Only enforce when both refs resolve in the fixture repo's git state.
+      if (base && head) {
+        const baseRes = await defaultChainRunner.git(
+          ["rev-parse", "--verify", `${base}^{commit}`],
+          cwd,
+        );
+        const headRes = await defaultChainRunner.git(
+          ["rev-parse", "--verify", `${head}^{commit}`],
+          cwd,
+        );
+        if (baseRes.code === 0 && headRes.code === 0) {
+          const countRes = await defaultChainRunner.git(
+            ["rev-list", "--count", `${base}..${head}`],
+            cwd,
+          );
+          if (countRes.code === 0 && countRes.stdout.trim() === "0") {
+            return fail(1, `No commits between ${base} and ${head} (createPullRequest)`);
+          }
+        }
+      }
       const pr = this.#allocatePr(
         this.#flag(a, "--head") ?? "",
         this.#flag(a, "--base") ?? "",
