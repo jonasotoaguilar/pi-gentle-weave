@@ -41,6 +41,16 @@ import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import {
+  createContentQualityState,
+  resetContentQualityState,
+} from "../lib/content-quality/feedback/state.ts";
+import { contentQualityDeps } from "../lib/content-quality/host-deps.ts";
+import {
+  type ContentQualityProfile,
+  resolveProfile,
+} from "../lib/content-quality/policy/profile.ts";
+import { evaluateToolResult } from "../lib/content-quality/run.ts";
+import {
   attachNativeTaskId,
   correlateCompletion,
   delegationToolDescriptors,
@@ -57,7 +67,7 @@ import {
   shouldRemindCommit,
 } from "../lib/git/commit-size.ts";
 import { isIgnoredPath } from "../lib/git/status.ts";
-import { evaluateWriteGuard, gitIgnoredTargets } from "../lib/guard.ts";
+import { evaluateWriteGuard, gitIgnoredTargets, isWriteCapableTool } from "../lib/guard.ts";
 import { homeLease, releaseAllLeases, renewAllLeases } from "../lib/lease-set.ts";
 import {
   type MergeCycleOutcome,
@@ -191,6 +201,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let state: RuntimeState | null = null;
   let triggerSession: TriggerSession | null = null;
   let commitReminderFired = false;
+  const contentQualityState = createContentQualityState();
+  let contentQualityProfile: ContentQualityProfile | null = null;
   // The last host-loaded skill list `before_agent_start` observed, so `/skills`
   // can refresh both registries from it before loading (skills-panel-redesign S4).
   let lastLoadedSkills: unknown = null;
@@ -429,6 +441,44 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
+   * Content Quality feedback for one finished write-family tool call (shared by primary and
+   * child sessions): evaluate only the successful hunk and steer at most one non-blocking
+   * message, through the same channel as the commit-size reminder. Gated on the profile cached
+   * at session start (null while the package is disabled or inactive). Fail-open throughout:
+   * any failure leaves the tool result untouched.
+   */
+  function applyContentQualityFeedback(event: PiToolResultEvent, ctx: PiContext): void {
+    try {
+      const profile = contentQualityProfile;
+      if (profile === null || !profile.enabled) return;
+      if (!isWriteCapableTool(event.toolName)) return;
+      if (event.isError === true) return;
+      const plan = evaluateToolResult(
+        {
+          toolName: event.toolName,
+          input: event.input,
+          isError: event.isError,
+          toolCallId: event.toolCallId,
+        },
+        contentQualityState,
+        profile,
+        contentQualityDeps(ctx.cwd),
+      );
+      if (plan.message === null) return;
+      host.sendMessage(
+        {
+          customType: "pi-workspaces.content-quality",
+          content: plan.message,
+          display: true,
+        },
+        { deliverAs: "steer" },
+      );
+    } catch {
+      // Content Quality feedback is advisory; a failure never alters the tool result.
+    }
+  }
+
+  /**
    * Refresh the trigger session for a delegated child session, read-only. Gentle Shell empties
    * `event.systemPromptOptions.skills` for package children and handler order is unknown, so
    * the skill set is built from the host list when present AND from the EXISTING registry
@@ -606,6 +656,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state = null;
     triggerSession = null;
     commitReminderFired = false;
+    resetContentQualityState(contentQualityState);
+    contentQualityProfile = null;
     lastLoadedSkills = null;
     skillScopes = [];
     // A session that started outside Git joins every registered project's window too, so its
@@ -621,9 +673,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     closeState();
     clearPrincipalBranchCache();
     const config = resolveConfig(host.getSettings());
+    contentQualityProfile = config.enabled ? resolveProfile(config.contentQuality) : null;
     if (!config.enabled) return;
     triggerSession = createTriggerSession();
     commitReminderFired = false;
+    resetContentQualityState(contentQualityState);
 
     const adapter = createGentleShellAdapter();
     adapter.discover(delegationToolDescriptors(safeTools()));
@@ -1108,6 +1162,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // SKILL.md settles it silently, then posttool rules steer a reminder (they never block).
     // Everything here is fail-open and leaves the delegation handling below untouched.
     skillPosttool(event, ctx);
+    // Content Quality feedback runs before the primary-only state check below so delegated
+    // child sessions (the main target) get it too; it never blocks or alters the result.
+    applyContentQualityFeedback(event, ctx);
     if (state === null) return undefined;
     // Commit-size reminder (once per session): a big `git commit` steers a reminder after the
     // fact and never blocks or alters the result.
@@ -1229,6 +1286,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   onExecutionEnd("session_compact", async () => {
     if (state !== null) {
       commitReminderFired = false;
+      resetContentQualityState(contentQualityState);
       triggerSession = createTriggerSession();
     }
     return undefined;
