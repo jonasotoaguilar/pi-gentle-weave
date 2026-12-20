@@ -88,11 +88,10 @@ describe("content quality tool_result feedback", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]?.display).toBe(true);
     expect(deliverAs(messages[0] as FakePi["sentMessages"][number])).toBe("steer");
-    expect(messages[0]?.content).toContain(
-      "Content quality — non-blocking, act only where it helps.",
-    );
-    expect(messages[0]?.content).toContain("- src/retry.ts:L1 (CQ-COM-001):");
-    expect(messages[0]?.content).toContain("Keep anything you judged useful; no reply needed.");
+    expect(messages[0]?.content).toContain("Comments — advisory, keep what applies.");
+    expect(messages[0]?.content).toContain("- error src/retry.ts:L1 ");
+    expect(messages[0]?.content).not.toContain("CQ-COM-001");
+    expect(messages[0]?.content).not.toContain("no reply needed");
   });
 
   it("produces no message for an error result", async () => {
@@ -168,7 +167,7 @@ describe("content quality tool_result feedback", () => {
     expect(result).toBeUndefined();
     const messages = contentQualityMessages(pi);
     expect(messages).toHaveLength(1);
-    expect(messages[0]?.content).toContain("(CQ-COM-001)");
+    expect(messages[0]?.content).toContain("- error src/retry.ts:L1 ");
   });
 
   it("produces no message when contentQuality is disabled", async () => {
@@ -195,7 +194,8 @@ describe("content quality tool_result feedback", () => {
       expect(result).toBeUndefined();
       const messages = contentQualityMessages(pi);
       expect(messages).toHaveLength(1);
-      expect(messages[0]?.content).toContain("(CQ-COM-001)");
+      expect(messages[0]?.content).toContain("- error src/retry.ts:L1 ");
+      expect(messages[0]?.content).not.toContain("CQ-COM-001");
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }

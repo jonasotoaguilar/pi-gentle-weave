@@ -4,16 +4,19 @@
  * its kind and its message template have exactly one home.
  *
  * `objective` rules state a decidable fact, `suspect` rules are delivered as a check carrying
- * their evidence, and `preference` rules are house style that stay off unless a project enables
- * them. Default levels follow the kind: objective and suspect start at `review`, preference at
- * `off`.
+ * their evidence, and `preference` rules are house style. `kind` is epistemic and is orthogonal
+ * to `severity` (LSP/VSCode-style `error` | `warning` | `info`; Hint unused) and to enablement
+ * (`contentQuality.rules` on/off overrides in `profile.ts`).
  */
 
 export type Surface = "comment" | "docstring";
 
 export type RuleKind = "objective" | "suspect" | "preference";
 
-export type RuleLevel = "off" | "note" | "review";
+export type RuleSeverity = "error" | "warning" | "info";
+
+/** LSP `DiagnosticSeverity` order: error first, then warning, then info. */
+export const RULE_SEVERITIES: readonly RuleSeverity[] = ["error", "warning", "info"];
 
 export type EvidenceTier = "experimental" | "guidance" | "editorial";
 
@@ -34,7 +37,7 @@ export interface RuleDescriptor {
   id: string;
   surface: Surface;
   kind: RuleKind;
-  level: RuleLevel;
+  severity: RuleSeverity;
   evidence: EvidenceTier;
   summary: string;
   rationale: string;
@@ -124,7 +127,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-001",
     surface: "comment",
     kind: "objective",
-    level: "review",
+    severity: "error",
     evidence: "experimental",
     summary: "A comment must not contain commented-out code.",
     rationale: "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5",
@@ -137,7 +140,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-002",
     surface: "comment",
     kind: "objective",
-    level: "review",
+    severity: "warning",
     evidence: "experimental",
     summary: "A comment must not be a decorative banner or an author attribution.",
     rationale: "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5",
@@ -153,7 +156,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-003",
     surface: "comment",
     kind: "suspect",
-    level: "review",
+    severity: "error",
     evidence: "guidance",
     summary: "A TODO-style marker needs an issue or bug reference.",
     rationale:
@@ -170,7 +173,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-004",
     surface: "comment",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "experimental",
     summary: "A comment must add a fact beyond restating the adjacent code.",
     rationale:
@@ -286,7 +289,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-005",
     surface: "comment",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "editorial",
     summary: "A comment must describe the artifact, not the change or the session.",
     rationale:
@@ -331,7 +334,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-006",
     surface: "comment",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "experimental",
     summary: "A comment should reference symbols in its enclosing scope.",
     rationale: "EMSE 2023 Non-Local comment smell https://doi.org/10.1007/s10664-023-10425-5",
@@ -369,7 +372,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-COM-007",
     surface: "comment",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "editorial",
     summary: "One fact lives in one place, not in both a docstring and its inline comment.",
     rationale:
@@ -470,7 +473,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-DST-001",
     surface: "docstring",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "experimental",
     summary: "A docstring must stay in step with identifiers changed beside it.",
     rationale: "Outdated comment detection https://arxiv.org/abs/2403.00251",
@@ -531,7 +534,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-DST-002",
     surface: "docstring",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "editorial",
     summary: "A docstring should keep the sections sibling declarations use.",
     rationale:
@@ -553,7 +556,7 @@ export const RULES: readonly RuleDescriptor[] = [
     id: "CQ-DST-003",
     surface: "docstring",
     kind: "suspect",
-    level: "review",
+    severity: "warning",
     evidence: "editorial",
     summary: "A docstring must add contract information beyond the signature.",
     rationale:

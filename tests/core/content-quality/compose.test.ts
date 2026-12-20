@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../../../lib/content-quality/detect/types.ts";
 import {
-  CONTENT_QUALITY_FOOTER,
   CONTENT_QUALITY_HEADER,
   composeFeedback,
   orderFindings,
 } from "../../../lib/content-quality/feedback/compose.ts";
-import { RULES_BY_ID } from "../../../lib/content-quality/policy/catalog.ts";
+import { RULES_BY_ID, type RuleDescriptor } from "../../../lib/content-quality/policy/catalog.ts";
 
 function finding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -21,25 +20,27 @@ function finding(overrides: Partial<Finding> = {}): Finding {
   };
 }
 
-function ruleIdsOf(message: string): string[] {
-  return message
-    .split("\n")
-    .filter((line) => line.startsWith("- "))
-    .map((line) => /\((CQ-[^)]+)\)/.exec(line)?.[1] ?? "");
+/** Catalog copy with one rule's severity overridden (e.g. a future info rule). */
+function rulesWithSeverity(ruleId: string, severity: RuleDescriptor["severity"]) {
+  const base = RULES_BY_ID[ruleId];
+  if (base === undefined) throw new Error(`unknown rule ${ruleId}`);
+  return { ...RULES_BY_ID, [ruleId]: { ...base, severity } };
 }
 
 describe("composeFeedback", () => {
-  it("renders the exact binding format with catalog substitution", () => {
+  it("renders the compact agent format: short header, severity label, no rule id, no footer", () => {
     const message = composeFeedback({ reported: [finding()] }, [finding()], RULES_BY_ID);
     expect(message).toBe(
       [
-        "Content quality — non-blocking, act only where it helps.",
+        "Comments — advisory, keep what applies.",
         "",
-        "- src/retry.ts:L12 (CQ-COM-001): This comment has the shape of code ('const retryCount = 3;') (assignment statement in a comment). Remove the commented-out code; version history keeps the old code.",
-        "",
-        "Keep anything you judged useful; no reply needed.",
+        "- error src/retry.ts:L12 This comment has the shape of code ('const retryCount = 3;') (assignment statement in a comment). Remove the commented-out code; version history keeps the old code.",
       ].join("\n"),
     );
+    expect(message).not.toContain("CQ-");
+    expect(message).not.toContain("no reply");
+    // Header (6 words) + blank + one finding line stays within ~45 words total.
+    expect((message ?? "").trim().split(/\s+/).length).toBeLessThanOrEqual(45);
   });
 
   it("substitutes match, evidence and fix and leaves no placeholder behind", () => {
@@ -50,8 +51,7 @@ describe("composeFeedback", () => {
     expect(message).not.toContain("{match}");
     expect(message).not.toContain("{evidence}");
     expect(message).not.toContain("{fix}");
-    expect(CONTENT_QUALITY_HEADER).toBe("Content quality — non-blocking, act only where it helps.");
-    expect(CONTENT_QUALITY_FOOTER).toBe("Keep anything you judged useful; no reply needed.");
+    expect(CONTENT_QUALITY_HEADER).toBe("Comments — advisory, keep what applies.");
   });
 
   it("returns null when there are no findings", () => {
@@ -59,29 +59,32 @@ describe("composeFeedback", () => {
     expect(composeFeedback({ reported: [] }, undefined, RULES_BY_ID)).toBeNull();
   });
 
-  it("orders objective before suspect, with CQ-DST-001 first among suspects", () => {
+  it("orders error before warning before info, with CQ-DST-001 first inside warning", () => {
+    const rules = rulesWithSeverity("CQ-COM-002", "info");
     const findings = [
       finding({ ruleId: "CQ-COM-004", file: "a.ts", startLine: 1 }),
-      finding({ ruleId: "CQ-COM-003", file: "a.ts", startLine: 2 }),
+      finding({ ruleId: "CQ-COM-002", file: "a.ts", startLine: 2 }),
       finding({ ruleId: "CQ-DST-001", surface: "docstring", file: "z.ts", startLine: 99 }),
       finding({ ruleId: "CQ-COM-001", file: "m.ts", startLine: 50 }),
     ];
-    expect(orderFindings(findings).map((f) => f.ruleId)).toEqual([
+    expect(orderFindings(findings, rules).map((f) => f.ruleId)).toEqual([
       "CQ-COM-001",
       "CQ-DST-001",
       "CQ-COM-004",
-      "CQ-COM-003",
+      "CQ-COM-002",
     ]);
-    const message = composeFeedback({ reported: findings }, findings, RULES_BY_ID);
-    expect(ruleIdsOf(message ?? "")).toEqual([
-      "CQ-COM-001",
-      "CQ-DST-001",
-      "CQ-COM-004",
-      "CQ-COM-003",
+    const message = composeFeedback({ reported: findings }, findings, rules);
+    const lines = (message ?? "").split("\n").filter((line) => line.startsWith("- "));
+    expect(lines.map((line) => line.split(" ")[1])).toEqual([
+      "error",
+      "warning",
+      "warning",
+      "info",
     ]);
+    expect(message).not.toContain("CQ-");
   });
 
-  it("orders within a tier by file, then start line, then catalog order", () => {
+  it("orders within a severity by file, then start line, then catalog order", () => {
     const byFileLine = [
       finding({ file: "b.ts", startLine: 1 }),
       finding({ file: "a.ts", startLine: 9 }),
@@ -93,11 +96,12 @@ describe("composeFeedback", () => {
       "b.ts:1",
     ]);
 
+    // Both warning rules at the same place: catalog order (COM-002 before COM-004) wins.
     const samePlace = [
+      finding({ ruleId: "CQ-COM-004" }),
       finding({ ruleId: "CQ-COM-002", match: "banner", evidence: "banner separator" }),
-      finding({ ruleId: "CQ-COM-001" }),
     ];
-    expect(orderFindings(samePlace).map((f) => f.ruleId)).toEqual(["CQ-COM-001", "CQ-COM-002"]);
+    expect(orderFindings(samePlace).map((f) => f.ruleId)).toEqual(["CQ-COM-002", "CQ-COM-004"]);
   });
 
   it("keeps every finding line within about 60 words", () => {
@@ -125,11 +129,12 @@ describe("composeFeedback", () => {
     expect(lines).toHaveLength(3);
     for (const line of lines) {
       expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
-      expect(line).toContain("(");
+      expect(line).toMatch(/^- (error|warning|info) \S+:L\d+ /);
     }
+    expect(message).not.toContain("CQ-");
   });
 
-  it("clamps a very long match/evidence to a 60-word line, keeping id, location, fix and an ellipsis", () => {
+  it("clamps a very long match/evidence to a 60-word line, keeping severity, location, fix and an ellipsis", () => {
     const longMatch = Array.from({ length: 40 }, (_, i) => `element${i}`).join(" ");
     const longEvidence = Array.from({ length: 25 }, (_, i) => `detail${i}`).join(" ");
     const message = composeFeedback(
@@ -141,7 +146,8 @@ describe("composeFeedback", () => {
     expect(lines).toHaveLength(1);
     const line = lines[0] ?? "";
     expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
-    expect(line).toContain("- src/retry.ts:L12 (CQ-COM-001):");
+    expect(line).toContain("- error src/retry.ts:L12 ");
+    expect(line).not.toContain("CQ-");
     expect(line).toContain(RULES_BY_ID["CQ-COM-001"]?.fix ?? "");
     expect(line).toContain("…");
     expect(line).toContain("element0");

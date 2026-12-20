@@ -2,28 +2,37 @@
  * Feedback composer (proposal section 6.3): renders findings into the single non-blocking
  * steer message using only catalog descriptors (`RULES_BY_ID`) — the catalog is the single
  * source of truth for wording, so a finding line is `rule.message` with `{match}`,
- * `{evidence}` and `{fix}` substituted. Priority order: objective before suspect before
- * preference; within suspect, CQ-DST-001 (freshness risk) first; within a tier, by file,
- * then start line, then catalog order. Pure: no I/O, no Pi imports.
+ * `{evidence}` and `{fix}` substituted. The rendered message is read by an LLM agent, so it
+ * carries no rule ids (they stay in findings/tests/docs for traceability) and no footer: the
+ * short header carries the non-blocking escape hatch once. Line format:
+ * `- <severity> <file>:L<line> <rendered message>` with severity `error` | `warning` | `info`.
+ * Priority order: severity error before warning before info; within a severity, CQ-DST-001
+ * (freshness risk) first; then file, start line, then catalog order. Pure: no I/O, no Pi imports.
  */
 
 import type { Finding } from "../detect/types.ts";
-import { RULES, RULES_BY_ID, type RuleDescriptor, type RuleKind } from "../policy/catalog.ts";
+import {
+  RULE_SEVERITIES,
+  RULES,
+  RULES_BY_ID,
+  type RuleDescriptor,
+  type RuleSeverity,
+} from "../policy/catalog.ts";
 
-export const CONTENT_QUALITY_HEADER = "Content quality — non-blocking, act only where it helps.";
+export const CONTENT_QUALITY_HEADER = "Comments — advisory, keep what applies.";
 
-export const CONTENT_QUALITY_FOOTER = "Keep anything you judged useful; no reply needed.";
-
-const KIND_RANK: Record<RuleKind, number> = { objective: 0, suspect: 1, preference: 2 };
+const SEVERITY_RANK: Record<RuleSeverity, number> = Object.fromEntries(
+  RULE_SEVERITIES.map((severity, index) => [severity, index]),
+) as Record<RuleSeverity, number>;
 
 const CATALOG_INDEX: Readonly<Record<string, number>> = Object.fromEntries(
   RULES.map((rule, index) => [rule.id, index]),
 );
 
-function kindRank(finding: Finding, rules: Readonly<Record<string, RuleDescriptor>>): number {
+function severityRank(finding: Finding, rules: Readonly<Record<string, RuleDescriptor>>): number {
   const rule = rules[finding.ruleId];
-  // Unknown rule ids cannot come from the detectors; treat them as suspect checks.
-  return rule === undefined ? KIND_RANK.suspect : KIND_RANK[rule.kind];
+  // Unknown rule ids cannot come from the detectors; treat them as warnings.
+  return rule === undefined ? SEVERITY_RANK.warning : SEVERITY_RANK[rule.severity];
 }
 
 function catalogIndex(finding: Finding): number {
@@ -31,8 +40,8 @@ function catalogIndex(finding: Finding): number {
 }
 
 /**
- * Order findings for delivery and budgeting: objective, then suspect, then preference;
- * CQ-DST-001 leads the suspect tier; then file, start line, and catalog order.
+ * Order findings for delivery and budgeting: error, then warning, then info; CQ-DST-001
+ * leads its severity tier (warning); then file, start line, and catalog order.
  * Returns a new array; the input is not mutated.
  */
 export function orderFindings(
@@ -40,11 +49,11 @@ export function orderFindings(
   rules: Readonly<Record<string, RuleDescriptor>> = RULES_BY_ID,
 ): Finding[] {
   return [...findings].sort((a, b) => {
-    const rank = kindRank(a, rules) - kindRank(b, rules);
+    const rank = severityRank(a, rules) - severityRank(b, rules);
     if (rank !== 0) return rank;
-    // Freshness risk first among suspects (CQ-DST-001 is a suspect rule).
+    // Freshness risk first within its severity (CQ-DST-001 is a warning rule).
     const staleRank = (a.ruleId === "CQ-DST-001" ? 0 : 1) - (b.ruleId === "CQ-DST-001" ? 0 : 1);
-    if (kindRank(a, rules) === KIND_RANK.suspect && staleRank !== 0) return staleRank;
+    if (staleRank !== 0) return staleRank;
     if (a.file !== b.file) return a.file < b.file ? -1 : 1;
     if (a.startLine !== b.startLine) return a.startLine - b.startLine;
     return catalogIndex(a) - catalogIndex(b);
@@ -82,11 +91,11 @@ function renderMessage(
 
 /**
  * Render one finding line, clamping `match`/`evidence` when the full line would exceed the
- * word limit. The rule id, location, catalog wording, and `fix` direction are never cut;
- * only the substituted snippets shrink (with an ellipsis marking the elided part).
+ * word limit. The severity label, location, catalog wording, and `fix` direction are never
+ * cut; only the substituted snippets shrink (with an ellipsis marking the elided part).
  */
 function renderLine(finding: Finding, rule: RuleDescriptor): string {
-  const prefix = `- ${finding.file}:L${finding.startLine} (${finding.ruleId}): `;
+  const prefix = `- ${rule.severity} ${finding.file}:L${finding.startLine} `;
   const build = (match: string, evidence: string): string =>
     `${prefix}${renderMessage(finding, rule, match, evidence)}`;
   const full = build(finding.match, finding.evidence);
@@ -143,8 +152,8 @@ function renderLine(finding: Finding, rule: RuleDescriptor): string {
  * Compose the feedback message for one tool call, or `null` when there is nothing to say.
  * `plan.reported` is the fallback finding list when `findings` is not supplied; `rules`
  * defaults to the catalog. Findings without a catalog descriptor are skipped (rendering only
- * ever comes from the catalog). Format: header, blank line, one line per finding
- * (`- <file>:L<startLine> (<ruleId>): <rendered message>`), blank line, footer.
+ * ever comes from the catalog). Format: header, blank line, then one line per finding
+ * (`- <severity> <file>:L<line> <rendered message>`); no footer and no rule ids.
  */
 export function composeFeedback(
   plan: { readonly reported: readonly Finding[] },
@@ -160,5 +169,5 @@ export function composeFeedback(
     lines.push(renderLine(finding, rule));
   }
   if (lines.length === 0) return null;
-  return [CONTENT_QUALITY_HEADER, "", ...lines, "", CONTENT_QUALITY_FOOTER].join("\n");
+  return [CONTENT_QUALITY_HEADER, "", ...lines].join("\n");
 }

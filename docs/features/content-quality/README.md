@@ -54,8 +54,15 @@ abstention is the default.
 | `docstring` | attached declaration docs, Python docstrings | CQ-DST-001/002/003 (suspect) |
 
 The catalog (`lib/content-quality/policy/catalog.ts`) is the single source of truth for rule
-ids, kind, evidence tier, default level, fix direction, feedback templates and detector
-parameters. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
+ids, kind, evidence tier, per-rule severity, fix direction, feedback templates and detector
+parameters. Severity is LSP/VSCode-style (`error` | `warning` | `info`; Hint unused) and is
+orthogonal to `kind` (objective/suspect/preference, epistemic) and to enablement
+(`contentQuality.rules` `"on"`/`"off"` overrides, default `"on"`; a disabled surface forces
+its rules `"off"`). Current mapping: `error` → CQ-COM-001, CQ-COM-003; `warning` →
+CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-DST-001, CQ-DST-002,
+CQ-DST-003; `info` is reserved (no current rule; the type is ready for future info rules).
+In feedback the label means: `error` = a concrete defect to fix, `warning` = a probable
+issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
 their own operationalization without presenting thresholds as sourced values. Excluded paths
 (licenses, generated, vendored, lockfiles, minified, snapshots, i18n catalogs) and directive
@@ -73,9 +80,14 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
   unsupported tools and `codemode` stay silent.
 - **Delivery:** `host.sendMessage({customType: "pi-workspaces.content-quality", display: true},
   {deliverAs: "steer"})`, at most one message per tool call. The tool result is never modified.
-- **Message:** header, one line per finding (`- file:L12 (CQ-COM-004): …` rendered from the catalog
-  templates, clamped to ≤60 words per line), footer with the explicit keep-it escape hatch.
-- **Ordering and caps:** objective before suspect (CQ-DST-001 first among suspects),
+- **Message:** short header (`Comments — advisory, keep what applies.` — the non-blocking
+  escape hatch, stated once; no footer, no reply requested), then one line per finding:
+  `- <severity> <file>:L<line> <message>` (e.g. `- warning src/retry.ts:L12 …`), rendered
+  from the catalog templates and clamped to ≤60 words per line. Rule ids are deliberately
+  absent from the rendered message (the reader is an LLM agent; ids stay in findings, tests
+  and skill docs for traceability), so each message stays token-frugal.
+- **Ordering and caps:** severity `error` before `warning` before `info` (CQ-DST-001 first
+  within `warning`; then file, line, catalog order inside a severity),
   `maxFindingsPerToolCall` (3) and `maxFindingsPerSession` (12); excess dropped.
 - **Suppression:** key over rule, surface, file, normalized source text, match and evidence; a
   repeated identical finding stays silent for the session, a changed text or match reports again.

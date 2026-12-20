@@ -45,8 +45,9 @@ describe("evaluateToolResult", () => {
       defaultProfile,
       deps,
     );
-    expect(plan.message).toContain("Content quality — non-blocking, act only where it helps.");
-    expect(plan.message).toContain("(CQ-COM-001)");
+    expect(plan.message).toContain("Comments — advisory, keep what applies.");
+    expect(plan.message).toContain("- error src/retry.ts:L1 ");
+    expect(plan.message).not.toContain("CQ-");
     expect(plan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(true);
     expect(state.reportedCount).toBe(plan.reported.length);
     expect(state.suppressedKeys.size).toBe(plan.reported.length);
@@ -86,7 +87,8 @@ describe("evaluateToolResult", () => {
       defaultProfile,
       deps,
     );
-    expect(changed.message).toContain("(CQ-COM-001)");
+    expect(changed.message).toContain("- error src/retry.ts:L1 ");
+    expect(changed.message).not.toContain("CQ-");
     expect(changed.reported.length).toBeGreaterThan(0);
     expect(state.reportedCount).toBeGreaterThan(countAfterFirst);
   });
@@ -199,7 +201,8 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(plan.reported.some((f) => f.ruleId === "CQ-DST-001")).toBe(true);
-    expect(plan.message).toContain("(CQ-DST-001)");
+    expect(plan.message).toMatch(/- warning src\/attempts\.ts:L\d+ /);
+    expect(plan.message).not.toContain("CQ-");
   });
 
   it("reports a rule only when enabled in the profile", () => {
@@ -222,7 +225,8 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(onPlan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(true);
-    expect(onPlan.message).toContain("(CQ-COM-001)");
+    expect(onPlan.message).toContain("- error src/retry.ts:L1 ");
+    expect(onPlan.message).not.toContain("CQ-");
   });
 
   it("re-enables reporting after a session reset", () => {
@@ -249,7 +253,7 @@ describe("evaluateToolResult", () => {
       defaultProfile,
       deps,
     );
-    expect(again.message).toContain("(CQ-COM-001)");
+    expect(again.message).toContain("- error src/retry.ts:L1 ");
   });
 
   it("reports changed wording that shares the same flagged phrase a second time", () => {
@@ -277,7 +281,8 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(second.reported.some((f) => f.ruleId === "CQ-COM-005")).toBe(true);
-    expect(second.message).toContain("(CQ-COM-005)");
+    expect(second.message).toMatch(/- warning src\/retry\.ts:L\d+ /);
+    expect(second.message).not.toContain("CQ-");
   });
 
   it("reports an identical finding twice in one call only once", () => {
@@ -297,7 +302,9 @@ describe("evaluateToolResult", () => {
     );
     const matching = plan.reported.filter((f) => f.ruleId === "CQ-COM-001");
     expect(matching).toHaveLength(1);
-    const lines = (plan.message ?? "").split("\n").filter((l) => l.includes("(CQ-COM-001)"));
+    const lines = (plan.message ?? "")
+      .split("\n")
+      .filter((l) => l.startsWith("- error src/retry.ts:"));
     expect(lines).toHaveLength(1);
   });
 
@@ -368,6 +375,39 @@ describe("evaluateToolResult", () => {
     // Missing deps abstain from file reads but never crash the evaluation.
     expect(noDeps.message === null || typeof noDeps.message === "string").toBe(true);
     expect(state.reportedCount).toBe(0);
+  });
+
+  it("orders mixed severities error before warning and shows no rule id in the message", () => {
+    const content = [
+      "// ----------------------------------------",
+      "// const retryCount = 3;",
+      "// TODO: handle the empty-store case",
+      "// Changed the parser to reject empty tokens.",
+      "export const done = retryCount;",
+      "",
+    ].join("\n");
+    const profile = profileWith({ maxFindingsPerToolCall: 10, maxFindingsPerSession: 20 });
+    const plan = evaluateToolResult(
+      writeEvent(content, "src/retry.ts", "mixed-1"),
+      createContentQualityState(),
+      profile,
+      deps,
+    );
+    expect(plan.reported.length).toBeGreaterThanOrEqual(3);
+    const ids = plan.reported.map((f) => f.ruleId);
+    expect(ids).toContain("CQ-COM-001");
+    expect(ids).toContain("CQ-COM-003");
+    expect(ids.indexOf("CQ-COM-001")).toBeLessThan(ids.indexOf("CQ-COM-002"));
+    expect(ids.indexOf("CQ-COM-003")).toBeLessThan(ids.indexOf("CQ-COM-002"));
+    const labels = (plan.message ?? "")
+      .split("\n")
+      .filter((l) => l.startsWith("- "))
+      .map((l) => l.split(" ")[1]);
+    expect(labels[0]).toBe("error");
+    expect(labels).toContain("warning");
+    expect(labels.indexOf("warning")).toBeGreaterThan(labels.lastIndexOf("error"));
+    expect(plan.message).not.toContain("CQ-");
+    expect(plan.message).toContain("Comments — advisory, keep what applies.");
   });
 });
 

@@ -31,8 +31,8 @@ import {
   type HookName,
   type WorkspaceConfig,
 } from "./config.ts";
-import { RULES_BY_ID, type RuleLevel, SURFACES } from "./content-quality/policy/catalog.ts";
-import type { ContentQualityConfig } from "./content-quality/policy/profile.ts";
+import { RULES_BY_ID, SURFACES } from "./content-quality/policy/catalog.ts";
+import type { ContentQualityConfig, RuleState } from "./content-quality/policy/profile.ts";
 import { isSafeDependencyDirBasename } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
@@ -87,7 +87,7 @@ function configLayer(layer: unknown): Json | null {
   return isRecord(namespaced) ? namespaced : null;
 }
 
-const RULE_LEVELS: readonly RuleLevel[] = ["off", "note", "review"];
+const RULE_STATES: readonly RuleState[] = ["on", "off"];
 
 /** Finding budgets: a layer may tune any positive integer; anything else keeps the lower layer. */
 function budget(value: unknown, fallback: number): number {
@@ -113,10 +113,10 @@ function contentQuality(value: unknown, base: ContentQualityConfig): ContentQual
   }
   const rulesSource = section(source.rules);
   const rules = { ...base.rules };
-  for (const [ruleId, level] of Object.entries(rulesSource)) {
+  for (const [ruleId, state] of Object.entries(rulesSource)) {
     if (!Object.hasOwn(RULES_BY_ID, ruleId)) continue;
-    if (typeof level === "string" && (RULE_LEVELS as readonly string[]).includes(level)) {
-      rules[ruleId] = level as RuleLevel;
+    if (typeof state === "string" && (RULE_STATES as readonly string[]).includes(state)) {
+      rules[ruleId] = state as RuleState;
     }
   }
   const terminologySource = section(source.terminology);

@@ -240,7 +240,7 @@ layer's value survives.
 |---|---|---|---|
 | `contentQuality.enabled` | boolean | `true` | Master switch for Content Quality feedback; `false` disables every rule |
 | `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on" }` | On/off switch per content surface (`comment`, `docstring`); a rule on an off surface never produces findings |
-| `contentQuality.rules` | record | `{}` | Per-rule level override (`"off"`, `"note"` or `"review"`) by rule id such as `CQ-COM-001`; all rules default to `"review"` |
+| `contentQuality.rules` | record | `{}` | Per-rule enablement override (`"on"` or `"off"`) by rule id such as `CQ-COM-001`; all rules default to `"on"`. Other values (including legacy `"note"`/`"review"`) and unknown ids are ignored. Orthogonal to per-rule severity (`error`/`warning`/`info`), which the catalog assigns and feedback displays |
 | `contentQuality.terminology` | record | `{}` | Declared terms mapped to their variants; kept for configuration compatibility (no current rule consumes it) |
 | `contentQuality.exclusions` | string[] | `[]` | Extra path globs excluded from Content Quality on top of the built-in structural allowlist (license headers, generated files, vendored trees, lockfiles, minified files, snapshots and fixtures, i18n catalogs); replaced wholesale per layer |
 | `contentQuality.maxFindingsPerToolCall` | number | `3` | Maximum findings reported for one tool call. Must be a positive integer |

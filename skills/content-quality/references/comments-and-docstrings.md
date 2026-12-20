@@ -12,6 +12,9 @@ and the CRAIC comment corpus. No added fact, no comment: abstaining is a pass, a
 text beats a present one. Abstention is not unconditional: a "No Comment on Non-Obvious
 Code" smell means a non-obvious fact still deserves a comment (EMSE 2023 taxonomy above).
 Match the doc convention of the file and language (siblings first) before any generic default.
+Feedback labels each finding by severity — `error` (a concrete defect to fix), `warning` (a
+probable issue to check), or `info` (a heads-up or reminder) — orthogonal to the rule's
+objective/suspect/preference kind.
 
 ## Placement
 

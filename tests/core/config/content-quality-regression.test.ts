@@ -39,7 +39,7 @@ it("S11: rejects invalid byte budgets at each layer and at the profile boundary"
 
 it("S13: ignores all inherited names supplied as own JSON rule keys", () => {
   const rules = JSON.parse(
-    '{"constructor":"note","toString":"note","__proto__":"note","hasOwnProperty":"note"}',
+    '{"constructor":"on","toString":"on","__proto__":"on","hasOwnProperty":"on"}',
   );
   const { contentQuality } = resolveConfig(layer({ rules }));
   const resolved = resolveProfile(contentQuality);
@@ -56,14 +56,19 @@ it("S13: ignores all inherited names supplied as own JSON rule keys", () => {
 });
 
 it("S13: ignores a noncatalog ID and invalid levels without erasing a valid lower override", () => {
-  const rules = { "CQ-XXX-999": "note", "CQ-COM-001": "loud" };
+  const rules = {
+    "CQ-XXX-999": "on",
+    "CQ-COM-001": "loud",
+    "CQ-COM-003": "note",
+    "CQ-DST-001": "review",
+  };
   const { contentQuality } = resolveConfig(
-    layer({ rules: { "CQ-COM-001": "note" } }),
+    layer({ rules: { "CQ-COM-001": "on" } }),
     layer({ rules }),
   );
   const profile = resolveProfile(contentQuality);
-  expect(contentQuality.rules).toEqual({ "CQ-COM-001": "note" });
-  expect(profile.rules["CQ-COM-001"]).toBe("note");
+  expect(contentQuality.rules).toEqual({ "CQ-COM-001": "on" });
+  expect(profile.rules["CQ-COM-001"]).toBe("on");
   expect(Object.hasOwn(profile.rules, "CQ-XXX-999")).toBe(false);
   expect(isRuleEnabled(profile, "CQ-XXX-999")).toBe(false);
 });

@@ -35,7 +35,7 @@ describe("content quality profile defaults", () => {
     expect(profile.enabled).toBe(true);
     expect(profile.surfaces).toEqual(["comment", "docstring"]);
     for (const rule of RULES) {
-      expect(profile.rules[rule.id], rule.id).toBe(rule.level);
+      expect(profile.rules[rule.id], rule.id).toBe("on");
     }
     expect(profile.exclusions).toEqual([...DEFAULT_EXCLUDED_PATH_GLOBS]);
     expect(profile.maxFindingsPerToolCall).toBe(3);
@@ -47,13 +47,14 @@ describe("content quality profile defaults", () => {
 });
 
 describe("resolveProfile overrides", () => {
-  it("applies a per-rule override", () => {
+  it("applies a per-rule on/off override", () => {
     const profile = resolveProfile(
-      config({ rules: { "CQ-COM-001": "note", "CQ-DST-001": "review", "CQ-COM-002": "off" } }),
+      config({ rules: { "CQ-COM-001": "on", "CQ-DST-001": "on", "CQ-COM-002": "off" } }),
     );
-    expect(profile.rules["CQ-COM-001"]).toBe("note");
-    expect(profile.rules["CQ-DST-001"]).toBe("review");
+    expect(profile.rules["CQ-COM-001"]).toBe("on");
+    expect(profile.rules["CQ-DST-001"]).toBe("on");
     expect(profile.rules["CQ-COM-002"]).toBe("off");
+    expect(isRuleEnabled(profile, "CQ-COM-001")).toBe(true);
     expect(isRuleEnabled(profile, "CQ-DST-001")).toBe(true);
     expect(isRuleEnabled(profile, "CQ-COM-002")).toBe(false);
   });
@@ -62,7 +63,7 @@ describe("resolveProfile overrides", () => {
     const profile = resolveProfile(
       config({
         surfaces: { ...defaultContentQualityConfig.surfaces, comment: "off" },
-        rules: { "CQ-COM-001": "review" },
+        rules: { "CQ-COM-001": "on" },
       }),
     );
     expect(profile.surfaces).not.toContain("comment");
@@ -70,20 +71,24 @@ describe("resolveProfile overrides", () => {
       expect(profile.rules[rule.id], rule.id).toBe("off");
       expect(isRuleEnabled(profile, rule.id)).toBe(false);
     }
-    expect(profile.rules["CQ-DST-001"]).toBe("review");
+    expect(profile.rules["CQ-DST-001"]).toBe("on");
   });
 
-  it("ignores unknown rule ids and invalid override values", () => {
+  it("ignores unknown rule ids and invalid override values (including legacy note/review)", () => {
     const profile = resolveProfile(
       config({
         rules: {
-          "CQ-XXX-999": "review",
+          "CQ-XXX-999": "on",
           "CQ-COM-001": "loud" as ContentQualityConfig["rules"][string],
+          "CQ-COM-002": "note" as ContentQualityConfig["rules"][string],
+          "CQ-COM-003": "review" as ContentQualityConfig["rules"][string],
         },
       }),
     );
     expect(profile.rules["CQ-XXX-999"]).toBeUndefined();
-    expect(profile.rules["CQ-COM-001"]).toBe("review");
+    expect(profile.rules["CQ-COM-001"]).toBe("on");
+    expect(profile.rules["CQ-COM-002"]).toBe("on");
+    expect(profile.rules["CQ-COM-003"]).toBe("on");
   });
 
   it("merges exclusions with the built-ins and deduplicates", () => {

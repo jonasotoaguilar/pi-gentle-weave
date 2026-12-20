@@ -67,12 +67,12 @@ describe("content quality rule catalog", () => {
     }
   });
 
-  it("uses only valid surfaces, kinds, levels, evidence tiers and detector strategies", () => {
+  it("uses only valid surfaces, kinds, severities, evidence tiers and detector strategies", () => {
     const surfaces: Surface[] = ["comment", "docstring"];
     for (const rule of RULES) {
       expect(surfaces, rule.id).toContain(rule.surface);
       expect(["objective", "suspect", "preference"], rule.id).toContain(rule.kind);
-      expect(["off", "note", "review"], rule.id).toContain(rule.level);
+      expect(["error", "warning", "info"], rule.id).toContain(rule.severity);
       expect(["experimental", "guidance", "editorial"], rule.id).toContain(rule.evidence);
       expect(
         ["lexical", "structural", "relational", "consistency", "reference"],
@@ -83,12 +83,24 @@ describe("content quality rule catalog", () => {
     }
   });
 
-  it("defaults objective and suspect rules to review and preference rules to off", () => {
+  it("maps the current 10 rules to LSP-style severities (error / warning; info reserved)", () => {
+    const expected: Record<string, string> = {
+      "CQ-COM-001": "error",
+      "CQ-COM-002": "warning",
+      "CQ-COM-003": "error",
+      "CQ-COM-004": "warning",
+      "CQ-COM-005": "warning",
+      "CQ-COM-006": "warning",
+      "CQ-COM-007": "warning",
+      "CQ-DST-001": "warning",
+      "CQ-DST-002": "warning",
+      "CQ-DST-003": "warning",
+    };
     for (const rule of RULES) {
-      if (rule.kind === "preference") expect(rule.level, rule.id).toBe("off");
-      else expect(rule.level, rule.id).toBe("review");
+      expect(rule.severity, rule.id).toBe(expected[rule.id]);
+      expect(rule, rule.id).not.toHaveProperty("level");
     }
-    expect(RULES.filter((rule) => rule.kind === "preference")).toEqual([]);
+    expect([...new Set(RULES.map((rule) => rule.severity))].sort()).toEqual(["error", "warning"]);
   });
 
   it("covers every expected surface set", () => {

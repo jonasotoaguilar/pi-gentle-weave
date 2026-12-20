@@ -164,14 +164,14 @@
   "feedbackCost": {
     "messages": 9,
     "words": {
-      "median": 54,
-      "min": 45,
-      "max": 87
+      "median": 43,
+      "min": 34,
+      "max": 76
     },
     "chars": {
-      "median": 396,
-      "min": 344,
-      "max": 722
+      "median": 322,
+      "min": 268,
+      "max": 642
     },
     "maxFindingLinesPerMessage": 2
   },
