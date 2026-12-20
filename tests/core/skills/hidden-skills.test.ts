@@ -46,6 +46,27 @@ describe("hidden skill names (S12)", () => {
     );
   });
 
+  it("hides our chained-pr skill instead of gentle-ai-chained-pr when gh stack is unavailable (S11)", () => {
+    expect(
+      hiddenSkillNames([{ name: "chained-pr" }, { name: "gentle-ai-chained-pr" }], {
+        ghStackAvailable: false,
+      }),
+    ).toEqual(new Set(["chained-pr"]));
+    expect(hiddenSkillNames([{ name: "chained-pr" }], { ghStackAvailable: false })).toEqual(
+      new Set(["chained-pr"]),
+    );
+    expect(
+      hiddenSkillNames([{ name: "gentle-ai-chained-pr" }, { name: "branch-pr" }], {
+        ghStackAvailable: false,
+      }),
+    ).toEqual(new Set<string>());
+    expect(
+      hiddenSkillNames([{ name: "chained-pr" }, { name: "gentle-ai-chained-pr" }], {
+        ghStackAvailable: true,
+      }),
+    ).toEqual(new Set(["gentle-ai-chained-pr"]));
+  });
+
   it("marks a hidden skill for the agent prompt without mutating the host object", () => {
     const skill = {
       name: "gentle-ai-chained-pr",

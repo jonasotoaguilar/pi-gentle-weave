@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import chainedPrExtension, {
   CHAINED_PR_TOOL,
   chainedPrToolDefinition,
 } from "../../extensions/chained-pr.ts";
 import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../../lib/api.ts";
+import {
+  resetGhStackProbeForTests,
+  setGhStackProbeForTests,
+} from "../../lib/chained-pr/gh-stack.ts";
 import {
   cleanupTempDirs,
   FakeGhRunner,
@@ -12,7 +16,15 @@ import {
   writeRepoTemplate,
 } from "../core/chained-pr/helpers.ts";
 
-afterEach(() => cleanupTempDirs());
+beforeEach(() => {
+  // Deterministic availability: unit tests never spawn a real `gh`.
+  setGhStackProbeForTests(() => true);
+});
+
+afterEach(() => {
+  cleanupTempDirs();
+  resetGhStackProbeForTests();
+});
 
 function context(cwd: string): PiContext {
   return { cwd, hasUI: false, ui: {} as never, sessionManager: {} as never };
@@ -132,6 +144,50 @@ describe("chained_pr commit description guard", () => {
     expect(() => chainedPrExtension({} as never)).not.toThrow();
   });
 
+  it("registers no chained_pr tool when gh stack is unavailable but keeps the bash guard (S11)", async () => {
+    const repo = makeRepo();
+    const handlers: ToolCallHandler[] = [];
+    const registered: PiToolDefinition[] = [];
+    chainedPrExtension(
+      {
+        registerTool: (definition: PiToolDefinition) => registered.push(definition),
+        on: (event: string, handler: ToolCallHandler) => {
+          if (event === "tool_call") handlers.push(handler);
+        },
+      } as never,
+      { ghStackAvailable: false },
+    );
+    expect(registered).toEqual([]);
+    expect(handlers).toHaveLength(1);
+    const blocked = await (handlers[0] as ToolCallHandler)(
+      {
+        type: "tool_call",
+        toolName: "bash",
+        toolCallId: "1",
+        input: { command: "git commit -m 'feat: x'" },
+      },
+      { cwd: repo.dir },
+    );
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason).toMatch(/What and why/);
+  });
+
+  it("registers no chained_pr tool when the probe reports gh stack unavailable (S11)", () => {
+    setGhStackProbeForTests(() => false);
+    const handlers: ToolCallHandler[] = [];
+    const registered: PiToolDefinition[] = [];
+    chainedPrExtension({
+      registerTool: (definition: PiToolDefinition) => registered.push(definition),
+      on: (event: string, handler: ToolCallHandler) => {
+        if (event === "tool_call") handlers.push(handler);
+      },
+    } as never);
+    expect(registered).toEqual([]);
+    expect(handlers).toHaveLength(1);
+    expect(() => chainedPrExtension(null, { ghStackAvailable: false })).not.toThrow();
+    expect(() => chainedPrExtension({}, { ghStackAvailable: false })).not.toThrow();
+  });
+
   it("registers the guard even when the host provides on without registerTool", () => {
     const handlers: ToolCallHandler[] = [];
     chainedPrExtension({
@@ -140,6 +196,51 @@ describe("chained_pr commit description guard", () => {
       },
     } as never);
     expect(handlers).toHaveLength(1);
+  });
+
+  it("warns once at session start when gh stack is unavailable, with the install command", () => {
+    const sessionStarts: Array<(event: unknown, ctx: never) => void> = [];
+    const registered: PiToolDefinition[] = [];
+    chainedPrExtension(
+      {
+        registerTool: (definition: PiToolDefinition) => registered.push(definition),
+        on: (event: string, handler: (event: unknown, ctx: never) => void) => {
+          if (event === "session_start") sessionStarts.push(handler);
+        },
+      } as never,
+      { ghStackAvailable: false },
+    );
+    expect(registered).toEqual([]);
+    expect(sessionStarts).toHaveLength(1);
+    const notices: Array<{ message: string; kind: string | undefined }> = [];
+    (sessionStarts[0] as (event: unknown, ctx: unknown) => void)(
+      {},
+      {
+        ui: {
+          notify: (message: string, kind?: string) => notices.push({ message, kind }),
+        },
+      },
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("warning");
+    expect(notices[0]?.message).toMatch(/gh stack was not detected/);
+    expect(notices[0]?.message).toMatch(/chained_pr tool and the chained-pr skill were not loaded/);
+    expect(notices[0]?.message).toContain("gh extension install github/gh-stack");
+  });
+
+  it("does not register the gh stack warning when gh stack is available", () => {
+    const events: string[] = [];
+    chainedPrExtension(
+      {
+        registerTool: () => {},
+        on: (event: string) => {
+          events.push(event);
+        },
+      } as never,
+      { ghStackAvailable: true },
+    );
+    expect(events).toContain("tool_call");
+    expect(events).not.toContain("session_start");
   });
 });
 

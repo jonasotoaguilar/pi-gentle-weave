@@ -7,6 +7,7 @@
 // stay in the `chained-pr` skill with ordinary `gh stack` commands.
 import type {
   PiContext,
+  PiSessionStartEvent,
   PiToolCallEvent,
   PiToolCallResult,
   PiToolDefinition,
@@ -19,26 +20,40 @@ import {
   type CheckInput,
   commitGuardBlockReason,
   formatChainOutcome,
+  isGhStackAvailable,
   publishChain,
   refreshChain,
 } from "../lib/chained-pr/index.ts";
+import { oddChildSession } from "../lib/extension-support/context.ts";
 
 export const CHAINED_PR_TOOL = "chained_pr";
 
 const ACTIONS = ["build", "refresh"] as const;
 const STRATEGIES = ["stacked-to-main", "feature-branch-chain"] as const;
 
+export const GH_STACK_MISSING_WARNING =
+  "gh stack was not detected: the chained_pr tool and the chained-pr skill were not loaded. Install it with: gh extension install github/gh-stack";
+
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface ChainedPrHost {
   registerTool?: (definition: PiToolDefinition) => void;
-  /** Optional event hook; only `"tool_call"` is used (the commit description guard). */
-  on?: (
+  /** Optional event hooks: the commit description guard and the missing-gh-stack notice. */
+  on?: ChainedPrHostOn;
+}
+
+/** Event hooks consumed by this extension. */
+export interface ChainedPrHostOn {
+  (
     event: "tool_call",
     handler: (
       event: PiToolCallEvent,
       ctx: PiContext,
     ) => Promise<PiToolCallResult | undefined> | PiToolCallResult | undefined,
-  ) => unknown;
+  ): unknown;
+  (
+    event: "session_start",
+    handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
+  ): unknown;
 }
 
 /**
@@ -76,6 +91,12 @@ export function chainedPrCommitGuard(
 export interface ChainedPrToolDeps {
   /** Injectable process runner for tests; defaults to the real git/gh runner. */
   runner?: ChainRunner | undefined;
+  /**
+   * Explicit `gh stack` availability override for tests. When omitted the
+   * extension consults {@link isGhStackAvailable}; when unavailable no
+   * `chained_pr` tool is registered at all (S11).
+   */
+  ghStackAvailable?: boolean | undefined;
 }
 
 function paramsObject(params: unknown): Record<string, unknown> {
@@ -290,13 +311,24 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
   };
 }
 
-export default function chainedPrExtension(host: ChainedPrHost | null | undefined): void {
+export default function chainedPrExtension(
+  host: ChainedPrHost | null | undefined,
+  deps: ChainedPrToolDeps = {},
+): void {
   // The tool and the guard register independently: a host offering only one
   // of them still gets that one, and a host rejecting a registration never
-  // breaks the extension load (the other registration still stands).
+  // breaks the extension load (the other registration still stands). Without
+  // `gh stack` the tool never registers (S11), but the always-active commit
+  // description guard below registers regardless of availability.
+  let ghStackAvailable = false;
   try {
-    if (typeof host?.registerTool === "function") {
-      host.registerTool(chainedPrToolDefinition());
+    ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
+  } catch {
+    ghStackAvailable = false;
+  }
+  try {
+    if (ghStackAvailable && typeof host?.registerTool === "function") {
+      host.registerTool(chainedPrToolDefinition(deps));
     }
   } catch {
     // A host that rejects a tool registration never breaks the extension load.
@@ -304,6 +336,16 @@ export default function chainedPrExtension(host: ChainedPrHost | null | undefine
   try {
     if (typeof host?.on === "function") {
       host.on("tool_call", chainedPrCommitGuard);
+      if (!ghStackAvailable) {
+        host.on("session_start", (_event, ctx) => {
+          try {
+            if (oddChildSession()) return;
+            ctx?.ui?.notify?.(GH_STACK_MISSING_WARNING, "warning");
+          } catch {
+            // A warning that cannot be shown never breaks the session start.
+          }
+        });
+      }
     }
   } catch {
     // A host that rejects an event hook never breaks the extension load.
