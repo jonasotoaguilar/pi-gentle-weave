@@ -13,7 +13,8 @@ status: current
 # Content Quality
 
 Advisory quality feedback on the code comments agents write during implementation tasks
-(inline and block comments and docstrings/doc comments, in any language), plus a preventive
+(inline and block comments and docstrings/doc comments, in any language), a codemode
+repo-wide audit tool (`comments_audit`, see "Repo-wide audit" below), plus a preventive
 skill that teaches the editorial criteria before the comment is written. The module never
 blocks, never rewrites content and never calls a model; the agent decides whether to act on
 a finding. Strings are never evaluated: the lexer only masks them so comment tokens inside
@@ -40,6 +41,9 @@ flowchart TB
     feedback --> compose
     compose --> steer["host.sendMessage steer<br/>pi-workspaces.content-quality"]
     deps["host-deps.ts<br/>cwd-confined fs deps (fileExists/readFile)"] --> run
+    auditTool["tools.comments_audit (codemode)<br/>audit-tool.ts · audit-fs.ts"] --> audit["audit.ts<br/>runCommentAudit + density"]
+    audit --> detect
+    audit --> report[".pi/comments/audit.md<br/>dated, commit-stamped report"]
 ```
 
 ## Surfaces and rules
@@ -151,6 +155,72 @@ even when the docstring lies outside the hunk. CQ-COM-008 uses the same symbol
 model for inline/block comments: a symbol-owned comment left byte-identical beside
 changed non-comment code (and not itself changed or moved) draws an info reminder to
 verify it still matches, unless CQ-DST-001 already flagged that location.
+
+## Repo-wide audit (`comments_audit`, T12)
+
+`tools.comments_audit` (registered in `extensions/pi-workspaces.ts` with
+`exposure: "codemode"`, definition in `lib/content-quality/audit-tool.ts:commentsAuditToolDefinition`)
+sweeps every code file in the workspace and writes a dated Markdown report
+(default `.pi/comments/audit.md`, gitignored; optional `path`/`out` parameters,
+both confined inside the workspace root). It is advisory only: it never edits
+code, never blocks, and never throws — a disabled module (`piWorkspaces.contentQuality.enabled: false`
+or the package disabled), an escaping `path`/`out`, or any internal error returns a
+short text instead. The tool result carries only a compact summary (totals by severity,
+density-finding counts, top 5 files by findings, the report path) built by
+`lib/content-quality/audit.ts:summarizeAudit`, so the agent reads the report
+selectively rather than flooding its context.
+
+- **Pure core** (`lib/content-quality/audit.ts:runCommentAudit`, no I/O): candidates arrive
+  as `{file, text}` pairs or paths read through the deps callbacks. Each file with a
+  language profile is lexed and classified whole-file (the same selection `write` uses)
+  and evaluated with `detectFindings` and no hunks. File-scope rules run
+  (CQ-COM-001..007, CQ-DST-003, honouring `contentQuality.rules`); the hunk-only rules
+  CQ-COM-008 and CQ-DST-001 are forced off and listed in the report as not evaluated
+  (edit-time only), because they compare comments against changed code. Files are
+  skipped (and counted) when profile-excluded, generated (marker in the first lines),
+  without a language profile, unreadable, or over 256 KiB; at most 2000 files are
+  scanned and at most 500 findings listed, both with truncation notes.
+- **Filesystem/git adapter** (`lib/content-quality/audit-fs.ts`):
+  `collectAuditFiles` walks deterministically (sorted entries, skip dirs `.git`,
+  `node_modules`, `dist`, `build`, `coverage`, `.pi`, `.pi-worktrees`, `vendor`,
+  `third_party`, `target`, `.next`, `out`, `.turbo`; symlinked directories are never
+  descended and escaping symlinks are skipped through realpath, like
+  `lib/content-quality/host-deps.ts`). `gitMetadata` stamps the report from
+  `git rev-parse HEAD`, `git rev-parse --abbrev-ref HEAD` and `git status --porcelain`
+  with a short timeout, failing open to `unknown`/`clean` outside a repository.
+  `writeAuditReport` creates the directory and publishes atomically (temp file + rename).
+- **Report** (`lib/content-quality/audit.ts:formatAuditReport`): header with ISO date,
+  commit + branch + dirty/clean, files scanned/skipped, rules evaluated and not
+  evaluated, totals by severity and a per-rule count table; then a per-file density
+  table; then findings grouped by file as `- L<line> <severity> <RULE-ID> <message>`
+  (rule ids appear in the report for traceability, unlike the token-frugal agent
+  feedback message). Over 300 files with code lines, the density table keeps only the
+  top 50 by density and notes the omission.
+
+### Comment density metric (audit-only)
+
+Per scanned file, `lib/content-quality/audit.ts:computeCommentDensity` reports
+`total` (all physical lines), `code` (non-blank lines containing code — a trailing
+inline comment still counts as code), `comment` (non-blank comment-only lines from
+comments plus Python/Julia/Elixir docstring strings; blank lines inside block
+comments and delimiter-only lines never count), `doc` (the doc-comment/docstring
+subset of `comment`, for transparency) and
+`density% = comment / (comment + code) * 100`, rounded to one decimal.
+Directive-comment lines (catalog directive prefixes), license/copyright header
+lines (a comment in the first lines carrying license/copyright/SPDX/MIT/Apache-style
+markers) and generated files are excluded from both sides; a zero denominator
+reports 0%.
+
+Density findings use the audit-only id `CQ-AUDIT-DENSITY` (not a catalog rule and
+not part of skill rule parity), are labelled convention-calibrated advisory, and
+only fire at 50+ code lines: `>= 50%` → `warning` ("more comment lines than code"),
+`40% <= density < 50%` → `info` (review whether every comment adds non-obvious
+value). Evidence basis (T12 research, L43): the share formula follows SonarQube's
+`comment_lines_density`; 20% is the OSS observed mean in Arafat & Riehle (mean
+18.67%, SD 10.88) and mean + 2SD ≈ 40.4% motivates the info band; NDepend calls
+>40% "overly commented" by convention; and >=50% undisputedly means more comment
+lines than code. No upper threshold is outcome-validated, so a density finding is
+a review prompt, never a defect claim.
 
 ## Preventive skill
 

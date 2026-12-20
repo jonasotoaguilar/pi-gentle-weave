@@ -50,6 +50,16 @@ owned elsewhere and this skill does not cover them.
 4. Re-read for commented-out code, session narration, stale names beside changed code, and
    comments left unchanged beside code you just changed.
 
+## Repo audit
+
+- Run `tools.comments_audit` (optional `path`/`out`) for a repo-wide sweep of code
+  comments when asked for an audit or a whole-repo view; it returns a short summary and
+  writes `.pi/comments/audit.md` stamped with the date and git commit.
+- Read that report selectively (search or ranges); it is long by design. Per-file
+  comment-density rows are convention-calibrated advisory evidence, never a defect claim.
+- The audit never replaces per-edit feedback, and hunk-only stale-comment checks stay
+  edit-time only.
+
 ## Output Contract
 
 The artifact is the output. Report only a judgement the code and project conventions cannot settle; silence when clean.
