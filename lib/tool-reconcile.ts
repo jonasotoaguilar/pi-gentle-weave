@@ -15,7 +15,9 @@
  * root may decide only integrations that belong to its own workspace or that it launched.
  */
 
+import { SESSION_WORKTREE_ENTRY } from "./adoption.ts";
 import type { PiToolDefinition, PiToolExecutionResult } from "./api.ts";
+import { filesSessionWorktreeRoots } from "./extension-support/files-seams.ts";
 import { runGit } from "./git/index.ts";
 import { canonicalPath } from "./lifecycle/env.ts";
 import {
@@ -71,7 +73,11 @@ function requireState(deps: ReconcileToolDeps): RuntimeState {
  * worktree, a primary session deciding another parent's integration, or one that has no managed
  * workspace at all, is refused with the reason instead of being silently ignored.
  */
-async function requireRootSession(state: RuntimeState, integrationId: string): Promise<void> {
+async function requireRootSession(
+  state: RuntimeState,
+  integrationId: string,
+  registeredRoots: readonly string[] = [],
+): Promise<void> {
   if (state.registry === null) {
     throw new Error(
       `${CANDIDATE_CHANGES_TOOL} needs the pi-workspaces registry, which is not open in this session.`,
@@ -133,10 +139,24 @@ async function requireRootSession(state: RuntimeState, integrationId: string): P
             .map((association) => association.workspaceId),
         );
         if (parent.kind === "root" && associatedWorkspaceIds.has(parent.id)) return;
+        // A root this session explicitly registered through the host
+        // `session_worktree_register` tool is its parent worktree too: a resumed
+        // primary-bound session carries no association row for a root it only
+        // registered (and launched into), so the registration is what counts.
+        const parentCanonical =
+          parent.kind === "root" && registeredRoots.length > 0
+            ? await canonicalPath(parent.path)
+            : null;
+        if (parentCanonical !== null) {
+          const canonicalRoots = await Promise.all(
+            registeredRoots.map((root) => canonicalPath(root)),
+          );
+          if (canonicalRoots.includes(parentCanonical)) return;
+        }
         const primaryPath = state.repository?.primaryPath ?? state.binding.primaryPath;
         if (primaryPath !== null) {
           const [parentPath, primaryCanonical] = await Promise.all([
-            canonicalPath(parent.path),
+            parentCanonical ?? canonicalPath(parent.path),
             canonicalPath(primaryPath),
           ]);
           if (parentPath === primaryCanonical) return;
@@ -338,7 +358,7 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
         },
       },
     },
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const input = paramsOf(params);
       const state = requireState(deps);
       const action = parseAction(input);
@@ -347,7 +367,8 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
       if (registry === null) {
         throw new Error(`${CANDIDATE_CHANGES_TOOL} needs the pi-workspaces registry.`);
       }
-      await requireRootSession(state, integrationId);
+      const registeredRoots = filesSessionWorktreeRoots(ctx, SESSION_WORKTREE_ENTRY);
+      await requireRootSession(state, integrationId, registeredRoots);
       const meta = await retainedDecisionMeta(state, integrationId);
       const options = {
         registry,

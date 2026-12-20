@@ -343,7 +343,8 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       getSessionFile: () => options.sessionFile ?? null,
       getSessionName: () => options.sessionName ?? null,
       getEntries: () => [...sessionEntries],
-    },
+      getBranch: () => [...sessionEntries],
+    } as PiContext["sessionManager"],
     async switchSession(file, switchOptions) {
       return switchTo(context, file, switchOptions);
     },

@@ -3,7 +3,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import type { PiToolDefinition, PiToolExecutionResult, PiToolInfo } from "../../lib/api.ts";
+import type {
+  PiSessionEntry,
+  PiToolDefinition,
+  PiToolExecutionResult,
+  PiToolInfo,
+} from "../../lib/api.ts";
 import { createRootWorkspace } from "../../lib/lifecycle/index.ts";
 import { acquireParentLockAsync } from "../../lib/reconcile/lock.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
@@ -142,6 +147,83 @@ async function continueWorker(taskId: string): Promise<void> {
   );
   expect(blocked).toBeUndefined();
   expect(input).toEqual({ task_id: taskId, prompt: "fix the defect" });
+}
+
+/**
+ * Launch one worker from a primary-bound session into the managed root `parent` via
+ * `workspace_root`, with no session↔parent association row: the shape of a resumed primary
+ * session that launched into a registered root worktree.
+ */
+async function retainedFromPrimaryIntoParent(taskId = "task-primary"): Promise<Companion> {
+  await git(fixture.repo, ["checkout", "-q", "-b", "feature/registered-parent"]);
+  await start(fixture.repo, "session-1");
+  expect(installed?.state()?.binding.kind).toBe("primary");
+  expect(
+    fixture.registry.associations
+      .listForSession("session-1")
+      .some((row) => row.workspaceId === parent.id),
+  ).toBe(false);
+
+  const callId = `launch-primary-${++counter}`;
+  const input: Record<string, unknown> = {
+    agent: "worker",
+    task: "implement",
+    mode: "task",
+    workspace_root: parent.path,
+  };
+  const blocked = await pi.fire(
+    "tool_call",
+    { type: "tool_call", toolName: RUN_TOOL, toolCallId: callId, input },
+    ctx,
+  );
+  expect(blocked).toBeUndefined();
+  const delegation = fixture.registry.delegations.list({ parentWorkspaceId: parent.id }).at(-1);
+  if (delegation === undefined) throw new Error("expected one delegation");
+  expect(delegation.launchingSessionId).toBe("session-1");
+  expect(delegation.parentWorkspaceId).toBe(parent.id);
+  fixture.registry.delegations.attachTask(delegation.id, taskId);
+  const child =
+    delegation.childWorkspaceId === null
+      ? null
+      : fixture.registry.workspaces.get(delegation.childWorkspaceId);
+  if (child === null) throw new Error("expected one child workspace");
+
+  await writeFileAt(child.path, "feature.ts", "child work\n");
+  await pi.fire(
+    "tool_result",
+    {
+      type: "tool_result",
+      toolName: RUN_TOOL,
+      toolCallId: callId,
+      input,
+      content: [{ type: "text", text: "Subagent worker finished." }],
+      details: { gentleAgents: { taskId, status: "completed" } },
+      isError: false,
+    },
+    ctx,
+  );
+  const pending = fixture.registry.integrations
+    .listForWorkspace(child.id)
+    .find((integration) => integration.delegationId === delegation.id);
+  if (pending === undefined) throw new Error("expected one retained integration");
+  // The deciding session is still the primary one that launched the delegation.
+  expect(installed?.state()?.binding.kind).toBe("primary");
+  return {
+    delegationId: delegation.id,
+    childWorkspaceId: child.id,
+    childPath: child.path,
+    integrationId: pending.id,
+  };
+}
+
+/** Record a host `session_worktree_register` entry on this session's branch. */
+function registerRoot(root: string, sessionId = "session-1"): void {
+  (ctx.sessionEntries as PiSessionEntry[]).push({
+    type: "custom",
+    id: `registered-${++counter}`,
+    customType: "gentle-pi.session-worktree/v1",
+    data: { sessionId, root, evidence: "user" },
+  });
 }
 
 /** Everything about the parent worktree a refused decision must not change. */
@@ -370,6 +452,61 @@ describe("candidate_changes", () => {
 
     await expect(call({ action: "apply", id: worker.integrationId })).rejects.toThrow(/action/);
     await expect(call({ action: "integrate" })).rejects.toThrow(/id/);
+  });
+
+  it("lets a primary session integrate into a parent root it registered with this session", async () => {
+    const worker = await retainedFromPrimaryIntoParent();
+    registerRoot(parent.path);
+
+    const text = await call({ action: "integrate", id: worker.integrationId });
+
+    expect(text).toBe(`integrated: +1 -0 changes merged in ${parent.path}`);
+    expect(await readFile(join(parent.path, "feature.ts"), "utf8")).toBe("child work\n");
+    expect(existsSync(join(fixture.repo, "feature.ts"))).toBe(false);
+    expect(existsSync(worker.childPath)).toBe(false);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("merged");
+  });
+
+  it("refuses the same primary-launched integration without the registration", async () => {
+    const worker = await retainedFromPrimaryIntoParent();
+    const before = await parentFacts();
+
+    await expect(call({ action: "integrate", id: worker.integrationId })).rejects.toThrow(
+      /not associated with this session and is not the primary checkout/,
+    );
+    await expect(call({ action: "discard", id: worker.integrationId })).rejects.toThrow(
+      /not associated with this session and is not the primary checkout/,
+    );
+
+    expect(await parentFacts()).toEqual(before);
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+    expect(existsSync(worker.childPath)).toBe(true);
+  });
+
+  it("a registration for another session or an unrelated path does not authorize the parent", async () => {
+    const worker = await retainedFromPrimaryIntoParent();
+
+    registerRoot(parent.path, "session-other");
+    await expect(call({ action: "integrate", id: worker.integrationId })).rejects.toThrow(
+      /not associated with this session and is not the primary checkout/,
+    );
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+
+    (ctx.sessionEntries as PiSessionEntry[]).length = 0;
+    registerRoot(join(fixture.root, "elsewhere"));
+    await expect(call({ action: "integrate", id: worker.integrationId })).rejects.toThrow(
+      /not associated with this session and is not the primary checkout/,
+    );
+    expect(fixture.registry.integrations.get(worker.integrationId)?.status).toBe("pending");
+    expect(existsSync(worker.childPath)).toBe(true);
+    expect(existsSync(join(parent.path, "feature.ts"))).toBe(false);
+
+    // The refusals left the retained result decidable once this session registers the root.
+    (ctx.sessionEntries as PiSessionEntry[]).length = 0;
+    registerRoot(parent.path);
+    const text = await call({ action: "integrate", id: worker.integrationId });
+    expect(text).toContain("integrated:");
+    expect(await readFile(join(parent.path, "feature.ts"), "utf8")).toBe("child work\n");
   });
 
   it("refuses a managed root session deciding another workspace's integration", async () => {
