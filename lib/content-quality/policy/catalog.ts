@@ -133,8 +133,8 @@ export const RULES: readonly RuleDescriptor[] = [
     rationale: "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5",
     detector: { strategy: "lexical", params: { shapes: ["assignment", "call", "block-braces"] } },
     excludes: ["code examples"],
-    fix: "Remove the commented-out code; version history keeps the old code.",
-    message: "This comment has the shape of code ('{match}') ({evidence}). {fix}",
+    fix: "Delete it; version history keeps the old code.",
+    message: "Commented-out code: {match} {fix}",
   },
   {
     id: "CQ-COM-002",
@@ -149,25 +149,25 @@ export const RULES: readonly RuleDescriptor[] = [
       params: { shapes: ["banner-separator", "author-attribution"] },
     },
     excludes: ["license headers"],
-    fix: "Remove the banner or attribution tag — usually removable; history keeps attribution, and separators can ease reading.",
-    message: "This comment is a decorative banner or attribution ('{match}') ({evidence}). {fix}",
+    fix: "Remove it; history keeps attribution where it matters.",
+    message: "Decorative banner or attribution: {match}. {fix}",
   },
   {
     id: "CQ-COM-003",
     surface: "comment",
-    kind: "suspect",
+    kind: "objective",
     severity: "error",
-    evidence: "guidance",
-    summary: "A TODO-style marker needs an issue or bug reference.",
+    evidence: "editorial",
+    summary: "A comment must not carry a TODO/FIXME/XXX/HACK marker.",
     rationale:
-      "Google Python Style Guide §3.12 TODO bug reference https://google.github.io/styleguide/pyguide.html#312-todo-comments",
+      "Editorial practitioner rule: convert deferred-work markers to tracked issues and keep code free of deferred questions; agent-generated markers are tracked in MSR 2026 agent SATD https://doi.org/10.1145/3793302.3793588 (no vendor mandate)",
     detector: {
       strategy: "lexical",
-      params: { markers: ["TODO", "FIXME", "XXX"], requiresAny: ["issue-reference"] },
+      params: { markers: ["TODO", "FIXME", "XXX", "HACK"] },
     },
     excludes: [],
-    fix: "Add an issue or bug reference, or remove the marker with the unfinished work.",
-    message: "This marker may lack an issue reference ({evidence}). {fix}",
+    fix: "Do the work, or track it in an issue and remove the marker.",
+    message: "Deferred-work marker in a comment: {match}. {fix}",
   },
   {
     id: "CQ-COM-004",
@@ -177,7 +177,7 @@ export const RULES: readonly RuleDescriptor[] = [
     evidence: "experimental",
     summary: "A comment must add a fact beyond restating the adjacent code.",
     rationale:
-      "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5 + CRAIC https://arxiv.org/abs/1806.04616",
+      "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5 + CRAIC https://arxiv.org/abs/1806.04616 + Tsvetkov & Kipnis 2026 https://doi.org/10.5281/zenodo.24660207 (generated comments restating inferable code do not beat controls and pay token cost)",
     detector: {
       strategy: "relational",
       params: {
@@ -282,8 +282,8 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: ["code examples"],
-    fix: "Keep it only if it adds a constraint, a unit, or a reason; otherwise delete it.",
-    message: "This comment may restate the code ({evidence}). {fix}",
+    fix: "Keep only constraint, unit, or reason; otherwise delete.",
+    message: "Comment may only restate adjacent code ({evidence}). {fix}",
   },
   {
     id: "CQ-COM-005",
@@ -293,7 +293,7 @@ export const RULES: readonly RuleDescriptor[] = [
     evidence: "editorial",
     summary: "A comment must describe the artifact, not the change or the session.",
     rationale:
-      "Google style timeless documentation https://developers.google.com/style/timeless-documentation",
+      "Google style timeless documentation https://developers.google.com/style/timeless-documentation + practitioner practice: describe the artifact, not the change",
     detector: {
       strategy: "lexical",
       params: {
@@ -327,8 +327,8 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: [],
-    fix: "Rewrite it as a timeless fact about the code, or remove it.",
-    message: "This comment may narrate a change instead of describing the code ({evidence}). {fix}",
+    fix: "Rewrite as a timeless fact about the code, or remove it.",
+    message: "Change narration instead of a code fact: {match} {fix}",
   },
   {
     id: "CQ-COM-006",
@@ -336,8 +336,9 @@ export const RULES: readonly RuleDescriptor[] = [
     kind: "suspect",
     severity: "warning",
     evidence: "experimental",
-    summary: "A comment should reference symbols in its enclosing scope.",
-    rationale: "EMSE 2023 Non-Local comment smell https://doi.org/10.1007/s10664-023-10425-5",
+    summary: "A comment should reference only in-scope symbols and existing paths.",
+    rationale:
+      "EMSE 2023 Non-Local comment smell https://doi.org/10.1007/s10664-023-10425-5 + practitioner path-rot: stale path references are read as fact by the next reader",
     detector: {
       strategy: "relational",
       params: {
@@ -365,8 +366,8 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: ["code examples"],
-    fix: "Point it at a symbol in scope, or describe the fact without the distant name.",
-    message: "This comment may name a symbol outside its scope ({evidence}). {fix}",
+    fix: "Use an in-scope name or existing path, or drop the reference.",
+    message: "Out-of-scope or missing reference: {match}. {fix}",
   },
   {
     id: "CQ-COM-007",
@@ -465,8 +466,28 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: [],
-    fix: "Keep the fact in one place and remove it from the other.",
-    message: "This comment may repeat the attached docstring ({evidence}). {fix}",
+    fix: "Keep the fact in one place only.",
+    message: "Comment may repeat its docstring ({evidence}). {fix}",
+  },
+  {
+    id: "CQ-COM-008",
+    surface: "comment",
+    kind: "suspect",
+    severity: "info",
+    evidence: "editorial",
+    summary: "A comment left unchanged beside changed code in its symbol may be stale.",
+    rationale:
+      "Fresh editorial operationalization: ASE 2026 When Comments Mislead https://doi.org/10.1145/3832783.3834359 and outdated-comment detection https://arxiv.org/abs/2403.00251 establish stale-comment risk; this is an info reminder only",
+    detector: {
+      strategy: "relational",
+      params: {
+        relation: "comment owned by a symbol whose code changed in the hunk",
+        commentUnchanged: true,
+      },
+    },
+    excludes: [],
+    fix: "Update or remove it if stale.",
+    message: "Comment unchanged beside changed code in {evidence}: verify it still matches. {fix}",
   },
   // Docstrings — CQ-DST
   {
@@ -476,7 +497,8 @@ export const RULES: readonly RuleDescriptor[] = [
     severity: "warning",
     evidence: "experimental",
     summary: "A docstring must stay in step with identifiers changed beside it.",
-    rationale: "Outdated comment detection https://arxiv.org/abs/2403.00251",
+    rationale:
+      "Outdated comment detection https://arxiv.org/abs/2403.00251 + ASE 2026 When Comments Mislead https://doi.org/10.1145/3832783.3834359 + Kang 2024 https://arxiv.org/abs/2406.14836 (~1/5 of generated comments demonstrably inaccurate)",
     detector: {
       strategy: "relational",
       params: {
@@ -527,30 +549,8 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: [],
-    fix: "Update the docstring to cover the changed identifiers, or remove the stale part.",
-    message: "This docstring may be stale beside a code change ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-DST-002",
-    surface: "docstring",
-    kind: "suspect",
-    severity: "warning",
-    evidence: "editorial",
-    summary: "A docstring should keep the sections sibling declarations use.",
-    rationale:
-      "Google API reference comments https://developers.google.com/style/api-reference-comments require params/returns/exceptions universally; sibling inference and minSiblings: 2 are our editorial operationalization",
-    detector: {
-      strategy: "consistency",
-      params: {
-        sections: ["params", "returns", "errors"],
-        // A convention is only inferred when at least two sibling docstrings exhibit it.
-        minSiblings: 2,
-        inferredFrom: "sibling docstrings in the same file",
-      },
-    },
-    excludes: [],
-    fix: "Add the missing section, matching the sibling declarations.",
-    message: "This docstring may omit a section siblings use ({evidence}). {fix}",
+    fix: "Update it for the changed names, or remove the stale part.",
+    message: "Docstring unchanged beside changed identifiers ({evidence}). {fix}",
   },
   {
     id: "CQ-DST-003",
@@ -677,8 +677,8 @@ export const RULES: readonly RuleDescriptor[] = [
       },
     },
     excludes: [],
-    fix: "State the contract the signature cannot carry, or shorten it to that fact.",
-    message: "This docstring may only restate the signature ({evidence}). {fix}",
+    fix: "State a contract fact the signature cannot carry, or shorten it.",
+    message: "Docstring only restates its signature: {match} {fix}",
   },
 ];
 

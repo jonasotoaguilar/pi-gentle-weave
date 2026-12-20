@@ -17,8 +17,8 @@ const EXPECTED_IDS = [
   "CQ-COM-005",
   "CQ-COM-006",
   "CQ-COM-007",
+  "CQ-COM-008",
   "CQ-DST-001",
-  "CQ-DST-002",
   "CQ-DST-003",
 ] as const;
 
@@ -46,8 +46,13 @@ function expectWellFormed(rule: RuleDescriptor): void {
   expect(rule.fix.trim(), rule.id).not.toBe("");
   expect(rule.message.trim(), rule.id).not.toBe("");
   expect(rule.message, rule.id).not.toMatch(/CQ-(COM|DST)-\d{3}/);
-  expect(rule.message, rule.id).toContain("{evidence}");
   expect(rule.message, rule.id).toContain("{fix}");
+  expect(rule.message.includes("{match}") || rule.message.includes("{evidence}"), rule.id).toBe(
+    true,
+  );
+  for (const placeholder of rule.message.match(/\{[^}]+\}/g) ?? []) {
+    expect(["{match}", "{evidence}", "{fix}"], `${rule.id} placeholder`).toContain(placeholder);
+  }
   const words = rule.message.toLowerCase().split(/[^a-z]+/);
   for (const blame of BLAME_WORDS) {
     expect(words, `${rule.id} message avoids blame word "${blame}"`).not.toContain(blame);
@@ -83,7 +88,7 @@ describe("content quality rule catalog", () => {
     }
   });
 
-  it("maps the current 10 rules to LSP-style severities (error / warning; info reserved)", () => {
+  it("maps the current 10 rules to LSP-style severities (error / warning / info)", () => {
     const expected: Record<string, string> = {
       "CQ-COM-001": "error",
       "CQ-COM-002": "warning",
@@ -92,15 +97,26 @@ describe("content quality rule catalog", () => {
       "CQ-COM-005": "warning",
       "CQ-COM-006": "warning",
       "CQ-COM-007": "warning",
+      "CQ-COM-008": "info",
       "CQ-DST-001": "warning",
-      "CQ-DST-002": "warning",
       "CQ-DST-003": "warning",
     };
     for (const rule of RULES) {
       expect(rule.severity, rule.id).toBe(expected[rule.id]);
       expect(rule, rule.id).not.toHaveProperty("level");
     }
-    expect([...new Set(RULES.map((rule) => rule.severity))].sort()).toEqual(["error", "warning"]);
+    expect([...new Set(RULES.map((rule) => rule.severity))].sort()).toEqual([
+      "error",
+      "info",
+      "warning",
+    ]);
+    expect(RULES_BY_ID["CQ-DST-002"]).toBeUndefined();
+    expect(RULES_BY_ID["CQ-COM-003"]).toMatchObject({ kind: "objective", evidence: "editorial" });
+    expect(RULES_BY_ID["CQ-COM-008"]).toMatchObject({
+      kind: "suspect",
+      severity: "info",
+      evidence: "editorial",
+    });
   });
 
   it("covers every expected surface set", () => {

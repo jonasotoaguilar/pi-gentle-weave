@@ -8,8 +8,8 @@ import {
   com004Detector,
   com006Detector,
   com007Detector,
+  com008Detector,
   dst001Detector,
-  dst002Detector,
   dst003Detector,
 } from "../../../lib/content-quality/detect/relational.ts";
 import type { DetectContext, Detector } from "../../../lib/content-quality/detect/types.ts";
@@ -45,6 +45,7 @@ interface RunOptions {
   hunks?: DetectContext["hunks"];
   readFile?: DetectContext["readFile"];
   fileTexts?: DetectContext["fileTexts"];
+  fileExists?: DetectContext["fileExists"];
   profile?: ContentQualityProfile;
 }
 
@@ -57,7 +58,7 @@ function detect(
     items,
     hunks: opts.hunks ?? [],
     profile: opts.profile ?? baseProfile,
-    fileExists: () => false,
+    fileExists: opts.fileExists ?? (() => false),
     ...(opts.readFile !== undefined ? { readFile: opts.readFile } : {}),
     ...(opts.fileTexts !== undefined ? { fileTexts: opts.fileTexts } : {}),
   };
@@ -69,8 +70,9 @@ function fullCtx(items: ContentItem[], opts: RunOptions = {}): DetectContext {
     items,
     hunks: opts.hunks ?? [],
     profile: opts.profile ?? baseProfile,
-    fileExists: () => false,
+    fileExists: opts.fileExists ?? (() => false),
     ...(opts.readFile !== undefined ? { readFile: opts.readFile } : {}),
+    ...(opts.fileTexts !== undefined ? { fileTexts: opts.fileTexts } : {}),
   };
 }
 
@@ -173,6 +175,53 @@ describe("CQ-COM-006 non-local reference", () => {
     });
     const findings = detect(com006Detector, [c], { readFile: () => fileText });
     expect(findings.map((f) => f.match).sort()).toEqual(["mergeQueueItems", "retry_policy_now"]);
+  });
+
+  it("flags a fragile path reference that fileExists cannot find (no readFile needed)", () => {
+    const c = item("comment", "See src/old.ts for the previous layout.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    const findings = detect(com006Detector, [c]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.match).toBe("src/old.ts");
+    expect(findings[0]?.evidence).toBe('path "src/old.ts" not found');
+  });
+
+  it("resolves paths relative to the comment file directory and stays silent when it exists", () => {
+    const c = item("comment", "Mirrors ./old.ts beside this file.", {
+      location: { file: "src/a.ts", startLine: 2, endLine: 2 },
+    });
+    const seen: string[] = [];
+    const findings = detect(com006Detector, [c], {
+      fileExists: (path) => {
+        seen.push(path);
+        return path === "src/old.ts";
+      },
+    });
+    expect(findings).toEqual([]);
+    expect(seen).toContain("src/old.ts");
+  });
+
+  it("skips absolute, URL and template path patterns and plain slash prose", () => {
+    const c = item(
+      "comment",
+      "See https://example.com/src/old.ts, /etc/old.ts, src/<name>.ts and and/or notes.",
+      { location: { file: "a.ts", startLine: 2, endLine: 2 } },
+    );
+    expect(detect(com006Detector, [c])).toEqual([]);
+  });
+
+  it("abstains on paths when fileExists throws", () => {
+    const c = item("comment", "See src/old.ts for the previous layout.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    expect(
+      detect(com006Detector, [c], {
+        fileExists: () => {
+          throw new Error("cannot resolve");
+        },
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -301,69 +350,129 @@ describe("CQ-DST-001 stale docstring", () => {
   });
 });
 
-describe("CQ-DST-002 missing sibling section", () => {
-  const sibling = (name: string, startLine: number) =>
-    item(
-      "docstring",
-      [
-        `Does the ${name} work carefully and safely.`,
-        "The result must stay within the supported range.",
-        `@param input - the ${name} input`,
-        "@returns the computed result",
-      ].join("\n"),
-      {
-        location: { file: "a.ts", startLine, endLine: startLine + 5 },
-        context: {
-          enclosingSymbol: name,
-          adjacentCode: `export function ${name}(input: number): number {`,
-        },
-      },
-    );
-  const current = (text: string) =>
-    item("docstring", text, {
-      location: { file: "a.ts", startLine: 20, endLine: 24 },
-      context: {
-        enclosingSymbol: "scalePrice",
-        adjacentCode: "export function scalePrice(price: number, rate: number): number {",
-      },
+describe("CQ-COM-008 stale inline comment beside changed code", () => {
+  const attachedPost = [
+    "// Retries are capped at three because the server resets idle connections.",
+    "export function fetchWithRetry(): number {",
+    "  return send(4);",
+    "}",
+    "",
+    "declare function send(n: number): number;",
+    "",
+  ].join("\n");
+  const fragmentHunk = {
+    file: "a.ts",
+    added: "  return send(4);",
+    oldText: "  return send(3);",
+    newText: "  return send(4);",
+  };
+
+  it("flags an attached comment unchanged beside code changed inside its symbol", () => {
+    const findings = detect(com008Detector, [], {
+      hunks: [fragmentHunk],
+      fileTexts: { "a.ts": attachedPost },
     });
-
-  it("flags a docstring omitting the returns section siblings use", () => {
-    const findings = detect(dst002Detector, [
-      sibling("first", 1),
-      sibling("second", 8),
-      current(
-        "Scales a price by the current tax rate.\nThe rate is a fraction between zero and one.\n@param price - the net price before tax\n@param rate - the fractional tax rate",
-      ),
-    ]);
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.evidence).toContain("returns");
-    expect(findings[0]?.match).toContain("Scales a price");
+    expect(findings[0]).toMatchObject({ ruleId: "CQ-COM-008", surface: "comment", startLine: 1 });
+    expect(findings[0]?.evidence).toContain("fetchWithRetry");
+    expect(findings[0]?.evidence).toContain("L1");
+    expect(findings[0]?.match).toContain("Retries are capped at three");
   });
 
-  it("flags a missing params section and abstains with fewer than two siblings", () => {
-    const missingParams = current(
-      "Scales a price by the current tax rate.\nThe rate is a fraction between zero and one.\n@returns the scaled price",
-    );
-    const findings = detect(dst002Detector, [
-      sibling("first", 1),
-      sibling("second", 8),
-      missingParams,
-    ]);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.evidence).toContain("params");
+  it("flags a body comment of the changed symbol and a multi-line block once", () => {
+    const bodyPost = [
+      "export function work(): number {",
+      "  const total = readTotal();",
+      "  // Total is reported in milliseconds for callers.",
+      "  return total;",
+      "}",
+      "",
+      "declare function readTotal(): number;",
+      "",
+    ].join("\n");
+    const bodyFindings = detect(com008Detector, [], {
+      hunks: [
+        {
+          file: "a.ts",
+          added: "  const total = readTotal();",
+          oldText: "  const totalOld = readTotal();",
+          newText: "  const total = readTotal();",
+        },
+      ],
+      fileTexts: { "a.ts": bodyPost },
+    });
+    expect(bodyFindings).toHaveLength(1);
+    expect(bodyFindings[0]?.startLine).toBe(3);
 
-    const oneSibling = detect(dst002Detector, [sibling("first", 1), missingParams]);
-    expect(oneSibling).toEqual([]);
+    const blockOld = [
+      "/* Retries are capped at three",
+      "   because the server resets idle connections. */",
+      "export function fetchWithRetry(): number {",
+      "  return send(3);",
+      "}",
+      "",
+    ].join("\n");
+    const blockNew = blockOld.replace("send(3)", "send(4)");
+    const blockFindings = detect(com008Detector, [], {
+      hunks: [{ file: "a.ts", added: blockNew, oldText: blockOld, newText: blockNew }],
+      fileTexts: { "a.ts": blockNew },
+    });
+    expect(blockFindings).toHaveLength(1);
+    expect(blockFindings[0]?.startLine).toBe(1);
   });
 
-  it("does not fire when the section is present", () => {
-    const complete = current(
-      "Scales a price by the current tax rate.\n@param price - the net price\n@param rate - the rate\n@returns the scaled price",
-    );
-    expect(detect(dst002Detector, [sibling("first", 1), sibling("second", 8), complete])).toEqual(
-      [],
-    );
+  it("stays silent when the comment was updated in the same hunk", () => {
+    const oldText = attachedPost
+      .replace("capped at three", "capped at three")
+      .replace("send(4)", "send(3)");
+    const newText = attachedPost.replace("capped at three", "capped at four");
+    expect(
+      detect(com008Detector, [], {
+        hunks: [{ file: "a.ts", added: newText, oldText, newText }],
+        fileTexts: { "a.ts": newText },
+      }),
+    ).toEqual([]);
+  });
+
+  it("stays silent for comment-only changes and abstains without post-edit text", () => {
+    const changedComment = attachedPost.replace("capped at three", "capped at four times");
+    expect(
+      detect(com008Detector, [], {
+        hunks: [
+          { file: "a.ts", added: changedComment, oldText: attachedPost, newText: changedComment },
+        ],
+        fileTexts: { "a.ts": changedComment },
+      }),
+    ).toEqual([]);
+    expect(detect(com008Detector, [], { hunks: [fragmentHunk] })).toEqual([]);
+    expect(
+      detect(com008Detector, [], { hunks: [fragmentHunk], fileTexts: { "a.ts": "" } }),
+    ).toEqual([]);
+  });
+
+  it("does not double-report a location already flagged by CQ-DST-001", () => {
+    const goOld = [
+      "// Returns how many tries were made before giving up.",
+      "func AttemptCount() int {",
+      "\tcount := readAttempts()",
+      "\treturn count",
+      "}",
+      "",
+    ].join("\n");
+    const goNew = goOld.replaceAll("count", "totalAttempts");
+    const ctx = {
+      hunks: [
+        {
+          file: "main.go",
+          added: "\ttotalAttempts := readAttempts()\n\treturn totalAttempts",
+          oldText: "\tcount := readAttempts()\n\treturn count",
+          newText: "\ttotalAttempts := readAttempts()\n\treturn totalAttempts",
+        },
+      ],
+      fileTexts: { "main.go": goNew },
+    };
+    expect(detect(dst001Detector, [], ctx)).toHaveLength(1);
+    expect(detect(com008Detector, [], ctx)).toEqual([]);
   });
 });
 

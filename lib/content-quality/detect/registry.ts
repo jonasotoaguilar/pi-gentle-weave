@@ -13,8 +13,8 @@ import {
   com004Detector,
   com006Detector,
   com007Detector,
+  com008Detector,
   dst001Detector,
-  dst002Detector,
   dst003Detector,
 } from "./relational.ts";
 import { com001Detector } from "./structural.ts";
@@ -28,8 +28,8 @@ export const DETECTORS: Record<string, Detector> = {
   "CQ-COM-005": com005Detector,
   "CQ-COM-006": com006Detector,
   "CQ-COM-007": com007Detector,
+  "CQ-COM-008": com008Detector,
   "CQ-DST-001": dst001Detector,
-  "CQ-DST-002": dst002Detector,
   "CQ-DST-003": dst003Detector,
 };
 
@@ -72,6 +72,8 @@ function sourceTextFor(finding: Finding, items: readonly ContentItem[]): string 
  * Run every enabled, registered detector in catalog rule order. Returns `[]` when the
  * module is disabled. Duplicate findings (same rule/file/line/match) collapse to one.
  * Findings without source text gain the normalized text of their content item centrally.
+ * CQ-COM-008 info findings that overlap a CQ-DST-001 finding at the same location are
+ * dropped here as a final guard against double-reporting the same stale comment.
  */
 export function detectFindings(ctx: DetectContext): Finding[] {
   if (!ctx.profile.enabled) return [];
@@ -90,5 +92,16 @@ export function detectFindings(ctx: DetectContext): Finding[] {
       findings.push(text === undefined ? rawFinding : { ...rawFinding, text });
     }
   }
-  return findings;
+  const dst001 = findings.filter((finding) => finding.ruleId === "CQ-DST-001");
+  if (dst001.length === 0) return findings;
+  return findings.filter(
+    (finding) =>
+      finding.ruleId !== "CQ-COM-008" ||
+      !dst001.some(
+        (flagged) =>
+          flagged.file === finding.file &&
+          flagged.startLine <= finding.endLine &&
+          finding.startLine <= flagged.endLine,
+      ),
+  );
 }

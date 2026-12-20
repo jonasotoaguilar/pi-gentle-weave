@@ -69,26 +69,31 @@ describe("CQ-COM-002 banner / attribution", () => {
   });
 });
 
-describe("CQ-COM-003 TODO without an issue reference", () => {
-  it("flags a bare marker", () => {
-    const findings = run(com003Detector, [item("comment", "TODO: handle empty input")]);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({ ruleId: "CQ-COM-003", match: "TODO" });
-    expect(findings[0]?.evidence).toContain("without an issue or bug reference");
+describe("CQ-COM-003 deferred-work markers", () => {
+  it("flags any TODO/FIXME/XXX/HACK marker, case-insensitively, at a word boundary", () => {
+    const findings = run(com003Detector, [
+      item("comment", "TODO: handle empty input"),
+      item("comment", "fixme: handle empty input"),
+      item("comment", "XXX handle empty input"),
+      item("comment", "hack: handle empty input"),
+    ]);
+    expect(findings.map((f) => f.match)).toEqual(["TODO", "fixme", "XXX", "hack"]);
+    expect(findings[0]).toMatchObject({ ruleId: "CQ-COM-003" });
+    expect(findings[0]?.evidence).toContain("TODO");
   });
 
-  it("accepts an issue number, a ticket key, and a URL, and flags an owner-only mention", () => {
-    expect(
-      run(com003Detector, [
-        item("comment", "FIXME: see #42 for the details"),
-        item("comment", "XXX: tracked as ABC-123 in the backlog"),
-        item("comment", "TODO: https://example.com/issues/12"),
-      ]),
-    ).toEqual([]);
-    // An owner mention alone is not an issue/bug reference.
-    expect(run(com003Detector, [item("comment", "TODO(@jon): migrate the parser")])).toHaveLength(
-      1,
-    );
+  it("flags markers even with an issue reference, ticket key, URL or owner", () => {
+    const findings = run(com003Detector, [
+      item("comment", "FIXME: see #42 for the details"),
+      item("comment", "XXX: tracked as ABC-123 in the backlog"),
+      item("comment", "TODO: https://example.com/issues/12"),
+      item("comment", "TODO(@jon): migrate the parser"),
+    ]);
+    expect(findings).toHaveLength(4);
+  });
+
+  it("does not flag marker substrings inside other words", () => {
+    expect(run(com003Detector, [item("comment", "methodology todoist shack")])).toEqual([]);
   });
 });
 

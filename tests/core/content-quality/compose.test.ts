@@ -34,7 +34,7 @@ describe("composeFeedback", () => {
       [
         "Comments — advisory, keep what applies.",
         "",
-        "- error src/retry.ts:L12 This comment has the shape of code ('const retryCount = 3;') (assignment statement in a comment). Remove the commented-out code; version history keeps the old code.",
+        "- error src/retry.ts:L12 Commented-out code: const retryCount = 3; Delete it; version history keeps the old code.",
       ].join("\n"),
     );
     expect(message).not.toContain("CQ-");
@@ -43,10 +43,9 @@ describe("composeFeedback", () => {
     expect((message ?? "").trim().split(/\s+/).length).toBeLessThanOrEqual(45);
   });
 
-  it("substitutes match, evidence and fix and leaves no placeholder behind", () => {
+  it("substitutes the placeholders a template uses and leaves no placeholder behind", () => {
     const message = composeFeedback({ reported: [finding()] }, [finding()], RULES_BY_ID);
     expect(message).toContain("const retryCount = 3;");
-    expect(message).toContain("assignment statement in a comment");
     expect(message).toContain(RULES_BY_ID["CQ-COM-001"]?.fix);
     expect(message).not.toContain("{match}");
     expect(message).not.toContain("{evidence}");
@@ -134,8 +133,22 @@ describe("composeFeedback", () => {
     expect(message).not.toContain("CQ-");
   });
 
+  it("renders an info stale-inline reminder with no placeholder left behind", () => {
+    const info = finding({
+      ruleId: "CQ-COM-008",
+      startLine: 1,
+      match: "Retries are capped at three because the server resets connections",
+      evidence: 'symbol "fetchWithRetry" comment at L1 unchanged beside changed code',
+    });
+    const message = composeFeedback({ reported: [info] }, [info], RULES_BY_ID);
+    expect(message).toContain("- info src/retry.ts:L1 ");
+    expect(message).toContain("Comment unchanged beside changed code");
+    expect(message).toContain("verify it still matches");
+    expect(message).not.toMatch(/\{(match|evidence|fix)\}/);
+  });
+
   it("clamps a very long match/evidence to a 60-word line, keeping severity, location, fix and an ellipsis", () => {
-    const longMatch = Array.from({ length: 40 }, (_, i) => `element${i}`).join(" ");
+    const longMatch = Array.from({ length: 80 }, (_, i) => `element${i}`).join(" ");
     const longEvidence = Array.from({ length: 25 }, (_, i) => `detail${i}`).join(" ");
     const message = composeFeedback(
       { reported: [finding({ match: longMatch, evidence: longEvidence })] },

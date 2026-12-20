@@ -594,6 +594,30 @@ describe("symbol-aware selection (T10)", () => {
     expect(matches(plan)).not.toContain("obsoleteAlpha");
   });
 
+  it("reports an info stale-inline reminder when code beside an unchanged comment changes", () => {
+    const post = [
+      "// Retries are capped at three because the server resets idle connections.",
+      "export function fetchWithRetry(): number {",
+      "  return send(4);",
+      "}",
+      "",
+      "declare function send(n: number): number;",
+      "",
+    ].join("\n");
+    const plan = evaluateToolResult(
+      editEvent("  return send(3);", "  return send(4);", "sel-com008"),
+      createContentQualityState(),
+      defaultProfile,
+      { fileExists: () => false, readFile: (p: string) => (p === FILE ? post : null) },
+    );
+    const info = plan.reported.find((f) => f.ruleId === "CQ-COM-008");
+    expect(info).toBeDefined();
+    expect(info?.evidence).toContain("fetchWithRetry");
+    expect(plan.message).toContain("- info src/trio.ts:L1 ");
+    expect(plan.message).toContain("verify it still matches");
+    expect(plan.message).not.toContain("CQ-");
+  });
+
   it("flags CQ-DST-001 when a hunk edits code identifiers inside a documented function without touching its docstring", () => {
     const documented = [
       "/**",

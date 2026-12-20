@@ -91,13 +91,13 @@ const ALL_RULE_IDS = [
   "CQ-COM-005",
   "CQ-COM-006",
   "CQ-COM-007",
+  "CQ-COM-008",
   "CQ-DST-001",
-  "CQ-DST-002",
   "CQ-DST-003",
 ];
 
 // Hunk-driven rules: verified through hunks/ pairs, not the whole-file corpus run.
-const HUNK_DRIVEN = new Set(["CQ-DST-001"]);
+const HUNK_DRIVEN = new Set(["CQ-DST-001", "CQ-COM-008"]);
 
 describe("content-quality corpus", () => {
   const badFiles = walk(join(corpusRoot, "bad"));
@@ -174,6 +174,11 @@ describe("content-quality hunks corpus", () => {
     expect(names.some((name) => name.startsWith("dst-001"))).toBe(true);
   });
 
+  it("has pairs for COM-008", () => {
+    const names = hunkFiles.map((file) => file.split("/").pop() ?? "");
+    expect(names.some((name) => name.startsWith("com-008"))).toBe(true);
+  });
+
   for (const file of hunkFiles) {
     const name = relative(corpusRoot, file);
     it(`${name} yields exactly its expected rules`, () => {
@@ -215,6 +220,7 @@ describe("content-quality hunks corpus", () => {
         profile,
         fileExists: () => false,
         readFile: (path) => (path === pair.file ? pair.newText : null),
+        fileTexts: { [pair.file]: pair.newText },
       });
       expect([...new Set(findings.map((finding) => finding.ruleId))].sort()).toEqual(
         [...pair.expected].sort(),

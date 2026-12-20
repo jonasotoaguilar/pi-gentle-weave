@@ -50,8 +50,8 @@ describe("detector registry", () => {
       "CQ-COM-005",
       "CQ-COM-006",
       "CQ-COM-007",
+      "CQ-COM-008",
       "CQ-DST-001",
-      "CQ-DST-002",
       "CQ-DST-003",
     ]);
     for (const [ruleId, detector] of Object.entries(DETECTORS)) {

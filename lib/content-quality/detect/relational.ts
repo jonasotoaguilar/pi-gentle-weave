@@ -103,7 +103,7 @@ function finding(
 }
 
 // ---------------------------------------------------------------------------
-// Signature parsing shared by CQ-DST-002 / CQ-DST-003
+// Signature parsing for CQ-DST-003
 // ---------------------------------------------------------------------------
 
 interface SignatureInfo {
@@ -312,7 +312,7 @@ export const com004Detector: Detector = {
           "CQ-COM-004",
           item,
           firstPhrase(item.text),
-          `shares ${shared.map((token) => `"${token}"`).join(", ")} with the adjacent code and states no rationale`,
+          `shares ${shared.map((token) => `"${token}"`).join(", ")} with the adjacent code`,
           phraseIndex(item),
         ),
       );
@@ -322,20 +322,111 @@ export const com004Detector: Detector = {
 };
 
 // ---------------------------------------------------------------------------
-// CQ-COM-006 — comment names a symbol outside its scope
-// Boundary: abstains without `readFile`. A candidate counts as in-scope when it appears
-// anywhere in the file outside the comment's own lines, or is (part of) the enclosing
-// symbol's name. Backticked / camelCase / snake_case shapes only; common English words
-// from the catalog are never candidates.
+// CQ-COM-006 — comment names a symbol outside its scope, or a fragile path
+// Boundary: the symbol check abstains without `readFile`; a candidate counts as
+// in-scope when it appears anywhere in the file outside the comment's own lines,
+// or is (part of) the enclosing symbol's name. Backticked / camelCase / snake_case
+// shapes only; common English words from the catalog are never candidates. The
+// path check is independent: a path mentioned in the comment (slash-separated,
+// `./`/`../`, or a bare filename with an extension) that `ctx.fileExists` cannot
+// find — resolved relative to the comment file's directory — is flagged with the
+// path as match. Absolute, URL and template patterns are skipped, and a throwing
+// `fileExists` abstains for that path.
 // ---------------------------------------------------------------------------
+
+const PATH_CANDIDATE =
+  /(?<![\w.:\\/-])((?:\.{1,2}\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+|\.{1,2}\/[A-Za-z0-9_.\-/]+|[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z0-9]{2,10})/g;
+
+function normalizePosixPath(path: string): string {
+  const parts: string[] = [];
+  for (const segment of path.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+      else parts.push("..");
+      continue;
+    }
+    parts.push(segment);
+  }
+  return parts.join("/");
+}
+
+function resolveCommentPath(commentFile: string, mentioned: string): string {
+  const slash = commentFile.lastIndexOf("/");
+  const dir = slash >= 0 ? commentFile.slice(0, slash) : "";
+  return normalizePosixPath(dir === "" ? mentioned : `${dir}/${mentioned}`);
+}
+
+interface PathHit {
+  path: string;
+  index: number;
+  end: number;
+}
+
+/** Qualify a path-shaped regex hit, or null for prose/absolute/URL/template shapes. */
+function qualifyPathHit(raw: string, text: string, index: number): string | null {
+  const trimmed = raw.replace(/[.,;:]+$/, "");
+  if (trimmed === "" || trimmed.startsWith("/") || trimmed.includes("://")) return null;
+  if (/[{}<>[\]$*]/.test(trimmed)) return null;
+  if (index > 0 && text[index - 1] === "/") return null;
+  const lastSegment = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  if (lastSegment === "" || lastSegment === "." || lastSegment === "..") return null;
+  if (trimmed.startsWith("./") || trimmed.startsWith("../")) return trimmed;
+  if (trimmed.includes("/")) {
+    if (/\.[A-Za-z0-9]{1,10}$/.test(lastSegment)) return trimmed;
+    if (trimmed.split("/").filter((segment) => segment !== "").length >= 3) return trimmed;
+    if (text[index + raw.length] === "/") return trimmed;
+    return null;
+  }
+  const filename = /^([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z0-9]{2,10})$/.exec(trimmed);
+  if (filename !== null) {
+    const base = filename[1] ?? "";
+    const extension = (filename[2] ?? "").toLowerCase();
+    if (base.length >= 2 && !["com", "org", "net"].includes(extension)) return trimmed;
+  }
+  return null;
+}
 
 export const com006Detector: Detector = {
   ruleId: "CQ-COM-006",
   detect(ctx) {
-    if (ctx.readFile === undefined) return [];
     const common = new Set(paramStrings("CQ-COM-006", "commonWords").map((w) => w.toLowerCase()));
     const findings: ReturnType<typeof findingFromItem>[] = [];
     for (const item of itemsOn(ctx, ["comment"])) {
+      // Fragile path references first (independent of readFile).
+      const pathHits: PathHit[] = [];
+      for (const match of item.text.matchAll(PATH_CANDIDATE)) {
+        const raw = match[0];
+        const index = match.index ?? 0;
+        const path = qualifyPathHit(raw, item.text, index);
+        if (path !== null) pathHits.push({ path, index, end: index + path.length });
+      }
+      if (typeof ctx.fileExists === "function") {
+        const seenPaths = new Set<string>();
+        for (const hit of pathHits) {
+          if (seenPaths.has(`${hit.index}:${hit.path}`)) continue;
+          seenPaths.add(`${hit.index}:${hit.path}`);
+          let exists: boolean;
+          try {
+            exists = ctx.fileExists(resolveCommentPath(item.location.file, hit.path));
+          } catch {
+            continue;
+          }
+          if (exists) continue;
+          findings.push(
+            findingFromItem(
+              "CQ-COM-006",
+              item,
+              hit.path,
+              `path "${hit.path}" not found`,
+              hit.index,
+            ),
+          );
+        }
+      }
+
+      // Non-local symbol references (abstains without readFile).
+      if (typeof ctx.readFile !== "function") continue;
       const fileText = ctx.readFile(item.location.file);
       if (fileText === null || fileText === "") continue;
       const outside = fileText
@@ -347,14 +438,16 @@ export const com006Detector: Detector = {
 
       const candidates: { name: string; index: number }[] = [];
       const seen = new Set<string>();
-      const collect = (name: string, _index: number): void => {
+      const collect = (name: string, index: number): void => {
         if (seen.has(name)) return;
+        // A token inside a qualified path is the path finding's business, not a symbol's.
+        if (pathHits.some((hit) => index >= hit.index && index < hit.end)) return;
         seen.add(name);
-        candidates.push({ name, index: _index });
+        candidates.push({ name, index });
       };
       for (const match of item.text.matchAll(/`([^`\n]+)`/g)) {
         const name = (match[1] ?? "").trim();
-        if (/^[A-Za-z_$][\w$]*$/.test(name)) collect(name, match.index ?? 0);
+        if (/^[A-Za-z_$][\w$]*$/.test(name)) collect(name, (match.index ?? 0) + 1);
       }
       for (const match of item.text.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g)) {
         collect(match[0], match.index ?? 0);
@@ -565,7 +658,7 @@ export const dst001Detector: Detector = {
             hunk.file,
             span.startLine,
             firstPhrase(span.text),
-            `docstring is unchanged while code identifiers changed (${parts.join("; ")})`,
+            `identifiers changed beside it (${parts.join("; ")})`,
           ),
         );
       }
@@ -649,7 +742,7 @@ export const dst001Detector: Detector = {
               hunk.file,
               unit.startLine,
               firstPhrase(unit.text),
-              `docstring is unchanged while code identifiers changed (${parts.join("; ")})`,
+              `identifiers changed beside it (${parts.join("; ")})`,
             ),
           );
         }
@@ -660,106 +753,143 @@ export const dst001Detector: Detector = {
 };
 
 // ---------------------------------------------------------------------------
-// CQ-DST-002 — docstring omits a section its siblings consistently use
-// Convention inference: a section (params / returns) counts as convention when at
-// least `minSiblings` sibling docstrings of the same file exhibit it. Sibling
-// docstrings come from the changed items plus, when `readFile` (or a hunk text) is
-// available, docstring spans scanned from the file text. A section is only required
-// when the signature declares it (parameters present / explicit return type); the
-// errors section is never required because a signature does not declare thrown types.
+// CQ-COM-008 — symbol-owned comment unchanged beside changed code (info)
+// Drives from hunks with oldText/newText and the post-edit text (`fileTexts`, or
+// `readFile` fallback as in CQ-DST-001). Fires when the hunk changes non-comment
+// code inside a symbol while a comment owned by that symbol (attached or body,
+// multi-line spans grouped whole) is byte-identical before/after — or does not
+// intersect the hunk at all — and did not move. Comment-only and whitespace-only
+// hunks never fire; a comment the hunk also changed never fires. A location
+// already flagged by CQ-DST-001 in the same run is skipped (never double-report).
+// Abstains when post-edit text or the symbol index is unavailable.
 // ---------------------------------------------------------------------------
 
-function sectionsOf(text: string): Set<string> {
-  const sections = new Set<string>();
-  if (
-    /@(?:param|arg|argument)\b/.test(text) ||
-    /^\s*(?:Args|Arguments|Parameters|Params)\s*:/m.test(text) ||
-    /^\s*Parameters\s*$/m.test(text)
-  ) {
-    sections.add("params");
-  }
-  if (
-    /@returns?\b/.test(text) ||
-    /^\s*Returns?\s*:/m.test(text) ||
-    /^\s*Returns?\s*$/m.test(text) ||
-    /^\s*Return\s+value\s*:/im.test(text)
-  ) {
-    sections.add("returns");
-  }
-  return sections;
+interface OwnedCommentUnit {
+  startLine: number;
+  endLine: number;
+  startOffset: number;
+  endOffset: number;
+  text: string;
+  form: string;
+  isDocstring?: boolean;
+  raws: string[];
 }
 
-function siblingDocstringTexts(ctx: DetectContext, item: ContentItem): string[] {
-  const texts: string[] = [];
-  const seen = new Set<string>();
-  const keyOf = (text: string): string => text.trim().replace(/\s+/g, " ");
-  const add = (text: string): void => {
-    const key = keyOf(text);
-    if (key === "" || seen.has(key)) return;
-    seen.add(key);
-    texts.push(text);
-  };
-  for (const other of ctx.items) {
-    if (other === item || other.surface !== "docstring") continue;
-    if (other.location.file !== item.location.file) continue;
-    add(other.text);
-  }
-  const profile = profileForPath(item.location.file);
-  if (profile !== null) {
-    for (const source of sourceTextsFor(ctx, item.location.file)) {
-      const scanned = scan(profile, source);
-      for (const comment of scanned.comments) {
-        const isDoc =
-          comment.form === "doc-block" ||
-          comment.form === "doc-line" ||
-          (profile.attachedLineCommentsAreDoc === true && comment.form === "line");
-        if (!isDoc) continue;
-        // The item's own span dedupes against the items pass/final filter by text.
-        add(comment.text);
-      }
-      for (const stringItem of scanned.strings) {
-        if (stringItem.isDocstring !== true) continue;
-        add(stringItem.text);
-      }
-    }
-  }
-  // The current docstring's own text must never count as a sibling.
-  return texts.filter((text) => keyOf(text) !== keyOf(item.text));
-}
-
-export const dst002Detector: Detector = {
-  ruleId: "CQ-DST-002",
+export const com008Detector: Detector = {
+  ruleId: "CQ-COM-008",
   detect(ctx) {
-    const minSiblings = paramNumber("CQ-DST-002", "minSiblings", 2);
-    const findings: ReturnType<typeof findingFromItem>[] = [];
-    for (const item of itemsOn(ctx, ["docstring"])) {
-      const signature = signatureOf(ctx, item);
-      if (!signature.found) continue;
-      const siblings = siblingDocstringTexts(ctx, item);
-      const counts = { params: 0, returns: 0 };
-      for (const text of siblings) {
-        const sections = sectionsOf(text);
-        if (sections.has("params")) counts.params++;
-        if (sections.has("returns")) counts.returns++;
+    const dst001Findings = dst001Detector.detect(ctx);
+    const findings: Finding[] = [];
+    const seen = new Set<string>();
+    for (const hunk of ctx.hunks) {
+      const oldText = hunk.oldText;
+      const newTextFragment = hunk.newText ?? hunk.added;
+      if (oldText === undefined || newTextFragment === undefined || oldText === newTextFragment) {
+        continue;
       }
-      const own = sectionsOf(item.text);
-      const missing: { section: string; count: number }[] = [];
-      if (signature.params.length > 0 && counts.params >= minSiblings && !own.has("params")) {
-        missing.push({ section: "params", count: counts.params });
+      const profile = profileForPath(hunk.file);
+      if (profile === null) continue;
+      const codeOf = (source: string): string =>
+        maskCommentsAndDocstrings(source, hunk.file).replace(/\s+/g, " ").trim();
+      if (codeOf(oldText) === codeOf(newTextFragment)) continue;
+
+      let postText: string | null | undefined = ctx.fileTexts?.[hunk.file];
+      if (postText === undefined && ctx.readFile !== undefined) {
+        try {
+          postText = ctx.readFile(hunk.file);
+        } catch {
+          postText = null;
+        }
       }
-      if (signature.hasReturnType && counts.returns >= minSiblings && !own.has("returns")) {
-        missing.push({ section: "returns", count: counts.returns });
+      if (postText === null || postText === undefined || postText === "") continue;
+      const offset = postText.indexOf(newTextFragment);
+      if (offset < 0) continue;
+      const hunkStartLine = postText.slice(0, offset).split("\n").length;
+      const newLines = (newTextFragment.match(/\n/g) ?? []).length;
+      const oldLines = (oldText.match(/\n/g) ?? []).length;
+      const hunkEndLine = newTextFragment.endsWith("\n")
+        ? hunkStartLine + Math.max(0, newLines - 1)
+        : hunkStartLine + newLines;
+
+      const index = scanSymbols(hunk.file, postText);
+      if (index.symbols.length === 0) continue;
+      const oldRaws = new Set<string>();
+      for (const comment of scan(profile, oldText).comments) {
+        oldRaws.add(oldText.slice(comment.startOffset, comment.endOffset));
       }
-      if (missing.length === 0) continue;
-      const evidence = missing
-        .map(
-          (entry) =>
-            `sibling docstrings use a ${entry.section} section (${entry.count} siblings) but this docstring omits it`,
-        )
-        .join("; ");
-      findings.push(
-        findingFromItem("CQ-DST-002", item, firstPhrase(item.text), evidence, phraseIndex(item)),
-      );
+
+      for (const symbol of index.symbols) {
+        if (symbol.startLine > hunkEndLine || hunkStartLine > symbol.endLine) continue;
+        const spans = [...symbol.attachedComments, ...symbol.bodyComments].sort(
+          (a, b) => a.startLine - b.startLine || a.startOffset - b.startOffset,
+        );
+        const units: OwnedCommentUnit[] = [];
+        for (const span of spans) {
+          const raw = postText.slice(span.startOffset, span.endOffset);
+          const prev = units[units.length - 1];
+          if (
+            prev !== undefined &&
+            span.startLine === prev.endLine + 1 &&
+            (span.form === "line" || span.form === "doc-line") &&
+            span.form === prev.form
+          ) {
+            prev.text = `${prev.text}\n${span.text}`;
+            prev.endLine = span.endLine;
+            prev.endOffset = span.endOffset;
+            prev.raws.push(raw);
+            continue;
+          }
+          units.push({
+            startLine: span.startLine,
+            endLine: span.endLine,
+            startOffset: span.startOffset,
+            endOffset: span.endOffset,
+            text: span.text,
+            form: span.form,
+            ...(span.isDocstring !== undefined ? { isDocstring: span.isDocstring } : {}),
+            raws: [raw],
+          });
+        }
+        for (const unit of units) {
+          if (unit.isDocstring === true || unit.form === "doc-block" || unit.form === "doc-line") {
+            continue;
+          }
+          const intersects = unit.startLine <= hunkEndLine && hunkStartLine <= unit.endLine;
+          if (intersects) {
+            if (!unit.raws.every((raw) => oldRaws.has(raw))) continue;
+            const firstRaw = unit.raws[0] ?? "";
+            const oldAt = firstRaw === "" ? -1 : oldText.indexOf(firstRaw);
+            const newAt = firstRaw === "" ? -1 : newTextFragment.indexOf(firstRaw);
+            if (oldAt >= 0 && newAt >= 0) {
+              const oldLine = oldText.slice(0, oldAt).split("\n").length;
+              const newLine = newTextFragment.slice(0, newAt).split("\n").length;
+              if (oldLine !== newLine) continue;
+            }
+          } else if (unit.startLine > hunkEndLine && newLines !== oldLines) {
+            continue;
+          }
+          const alreadyFlagged = dst001Findings.some(
+            (flagged) =>
+              flagged.file === hunk.file &&
+              flagged.startLine <= unit.endLine &&
+              unit.startLine <= flagged.endLine,
+          );
+          if (alreadyFlagged) continue;
+          const key = `${hunk.file}:${unit.startLine}:${symbol.name}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          findings.push(
+            finding(
+              "CQ-COM-008",
+              "comment",
+              hunk.file,
+              unit.startLine,
+              firstPhrase(unit.text),
+              `symbol "${symbol.name}" comment at L${unit.startLine} unchanged beside changed code`,
+            ),
+          );
+        }
+      }
     }
     return findings;
   },

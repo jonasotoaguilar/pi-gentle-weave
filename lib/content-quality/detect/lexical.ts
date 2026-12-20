@@ -99,30 +99,26 @@ export const com002Detector: Detector = {
 };
 
 // ---------------------------------------------------------------------------
-// CQ-COM-003 — TODO/FIXME/XXX without an issue or bug reference
+// CQ-COM-003 — any TODO/FIXME/XXX/HACK deferred-work marker in a comment
+// Boundary: word-boundary, case-insensitive; no issue-reference or owner exception —
+// the fix direction is to do the work or track it in an issue and remove the marker.
 // ---------------------------------------------------------------------------
-
-const ISSUE_REF = /#\d+|\b[A-Z]{2,}-\d+\b|https?:\/\/\S+/;
 
 export const com003Detector: Detector = {
   ruleId: "CQ-COM-003",
   detect(ctx) {
     const markers = paramStrings("CQ-COM-003", "markers");
     if (markers.length === 0) return [];
-    const markerPattern = new RegExp(`\\b(?:${markers.map(escapeRegExp).join("|")})\\b`, "g");
+    const markerPattern = new RegExp(`\\b(?:${markers.map(escapeRegExp).join("|")})\\b`, "gi");
     const findings: ReturnType<typeof findingFromItem>[] = [];
     for (const item of itemsOn(ctx, ["comment", "docstring"])) {
       for (const hit of allMatches(item.text, markerPattern)) {
-        // Boundary: the issue/bug reference may appear anywhere in the same item text
-        // (`TODO: fix #42`, `TODO(PROJ-123): …`). An `@owner`-style mention does not count.
-        if (ISSUE_REF.test(item.text)) continue;
-        const word = hit.text.toUpperCase();
         findings.push(
           findingFromItem(
             "CQ-COM-003",
             item,
-            word,
-            `marker "${word}" without an issue or bug reference`,
+            hit.text,
+            `deferred-work marker "${hit.text}" in a comment`,
             hit.index,
           ),
         );
