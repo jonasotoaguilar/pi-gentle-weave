@@ -21,7 +21,11 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PiToolCallResult } from "./api.ts";
-import { bashBranchSwitchTargets, bashWriteTargets } from "./bash-writes.ts";
+import {
+  bashBranchSwitchTargets,
+  bashCheckoutRestoreTargets,
+  bashWriteTargets,
+} from "./bash-writes.ts";
 import type { SessionBinding } from "./runtime.ts";
 
 /**
@@ -396,6 +400,28 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
         canonicalTargets.every((target) => ignoredSet.has(target))
       )
         return null;
+    }
+  }
+  // A `git checkout <ref> -- <path>` restore is a path write, never a branch switch: on the
+  // principal branch it keeps the principal refusal without resolving the claim, so restoring
+  // paths neither claims the checkout nor slips through as the owner's switch out of main.
+  // The exemption is narrow: every write target of the command must be such a restore base.
+  if (
+    input.binding.kind === "primary" &&
+    current !== null &&
+    principal !== null &&
+    current === principal &&
+    !switchInPrimary &&
+    canonicalTargets.length > 0
+  ) {
+    const restoreSet = new Set(
+      bashCheckoutRestoreTargets(command, input.cwd ?? process.cwd()).map((target) =>
+        canonicalizeAbsolute(target),
+      ),
+    );
+    if (restoreSet.size > 0 && canonicalTargets.every((target) => restoreSet.has(target))) {
+      const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
+      if (refusal !== null) return { block: true, reason: refusal };
     }
   }
   // The claim resolves once, only after scope and the ignored exemption above are settled. A

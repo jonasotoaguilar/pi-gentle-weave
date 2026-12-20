@@ -77,7 +77,7 @@ import {
   releasePrimaryCheckout,
 } from "../lib/primary-checkout.ts";
 import { orchestratorInjection } from "../lib/prompt-host.ts";
-import { acquirePrimaryClaim, processStartMarker } from "../lib/registry/index.ts";
+import { acquirePrimaryClaim, getPrimaryClaim, processStartMarker } from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
@@ -1261,6 +1261,51 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // does not have to register it by hand.
     if (event.toolName === "bash" && bashMayHaveAddedWorktree(event)) {
       await adoptWorktreesFromBash(state, host, event.toolCallId);
+    }
+    // A successful bash branch switch in the primary checkout refreshes this session's own
+    // claim branch from the live HEAD, right after the switch completes (S5). Only the claim
+    // this session already owns is refreshed; another owner's claim is never taken here.
+    if (
+      event.toolName === "bash" &&
+      event.isError !== true &&
+      state.binding.kind === "primary" &&
+      state.registry !== null &&
+      state.repository !== null
+    ) {
+      try {
+        const command = inputString(event.input, "command");
+        if (command !== undefined) {
+          const primaryRoot = resolve(state.repository.primaryPath);
+          const switchesPrimary = bashBranchSwitchTargets(command, ctx.cwd).some((target) => {
+            const base = resolve(target);
+            return base === primaryRoot || base.startsWith(`${primaryRoot}${sep}`);
+          });
+          if (switchesPrimary) {
+            const registry = state.registry;
+            const repositoryId = state.repository.id;
+            const existing = getPrimaryClaim(repositoryId, { dbPath: registry.dbPath });
+            if (existing !== null && existing.sessionId === state.sessionId) {
+              const facts = await primaryBranchFacts(state.repository.primaryPath, state.config);
+              if (facts.primaryBranch !== null) {
+                acquirePrimaryClaim(
+                  {
+                    repositoryId,
+                    owner: {
+                      sessionId: state.sessionId,
+                      pid: process.pid,
+                      startMarker: processStartMarker(process.pid),
+                    },
+                    branch: facts.primaryBranch,
+                  },
+                  { dbPath: registry.dbPath },
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // The refresh is advisory; never alter or break the tool result it observed.
+      }
     }
     // Only a command that can move a ref is worth asking the cycle about; anything else does
     // not even look at the project window. The scan covers wrapped/nested tool inputs too

@@ -72,8 +72,10 @@ interface ReturnAttempt {
 
 /**
  * Try the normal (never forced) return to the principal branch. Already on the principal branch
- * needs no switch; an unreadable branch or an unresolvable principal keeps the checkout as it is
- * and is reported through the notice when a concrete branch is checked out.
+ * needs no switch. A detached HEAD (`primaryBranch === null` with a resolved principal) is
+ * returned with the same normal `git switch <principal>`; when that switch is rejected the
+ * checkout stays put and the notice says so. An unresolvable principal cannot attempt a switch
+ * at all, so the checkout keeps its state and the notice reports that no return was possible.
  */
 async function returnToPrincipal(input: PrimaryCheckoutSettlementInput): Promise<ReturnAttempt> {
   const facts: PrimaryBranchFacts = await primaryBranchFacts(
@@ -84,12 +86,13 @@ async function returnToPrincipal(input: PrimaryCheckoutSettlementInput): Promise
   if (primaryBranch !== null && principalBranch !== null && primaryBranch === principalBranch) {
     return { switchedToPrincipal: false, branch: primaryBranch, principalBranch, notice: null };
   }
-  if (primaryBranch === null || principalBranch === null) {
+  if (principalBranch === null) {
+    const branch = primaryBranch ?? "detached HEAD";
     return {
       switchedToPrincipal: false,
       branch: primaryBranch,
       principalBranch,
-      notice: primaryBranch === null ? null : primaryReturnNotice(primaryBranch, principalBranch),
+      notice: primaryReturnNotice(branch, null),
     };
   }
   const result = await runGit(input.primaryPath, ["switch", principalBranch], {
@@ -107,10 +110,10 @@ async function returnToPrincipal(input: PrimaryCheckoutSettlementInput): Promise
     }
   }
   const after = await primaryBranchFacts(input.primaryPath, input.config ?? undefined);
-  const branch = after.primaryBranch ?? primaryBranch;
+  const branch = after.primaryBranch ?? primaryBranch ?? "detached HEAD";
   return {
     switchedToPrincipal: false,
-    branch,
+    branch: after.primaryBranch,
     principalBranch,
     notice: primaryReturnNotice(branch, principalBranch),
   };

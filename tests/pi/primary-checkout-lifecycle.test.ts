@@ -131,6 +131,21 @@ describe("primary checkout lifecycle (T3)", () => {
     expect(a.ctx.notifications.some((notice) => notice.message.includes("stayed on"))).toBe(false);
   });
 
+  it("S3: detached HEAD at shutdown is returned to the principal branch and the claim is released", async () => {
+    const a = await startSession("session-a");
+    await claimAndSwitch(a);
+    await switchToFeatureBranch();
+    await git(fixture.repo, ["switch", "--detach"]);
+    expect(readHeadBranch(fixture.repo)).toBeNull();
+    const repositoryId = repositoryIdOf(a);
+
+    await shutdown(a);
+
+    expect(readHeadBranch(fixture.repo)).toBe("main");
+    expect(claimFor(repositoryId)).toBeNull();
+    expect(a.ctx.notifications.some((notice) => notice.message.includes("stayed on"))).toBe(false);
+  });
+
   it("dirty/conflicting tree: shutdown leaves the feature branch checked out, releases the claim, and notifies", async () => {
     const a = await startSession("session-a");
     await claimAndSwitch(a);

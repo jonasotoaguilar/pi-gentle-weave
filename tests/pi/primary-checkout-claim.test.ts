@@ -100,6 +100,63 @@ describe("primary-checkout claim across two sessions (T2)", () => {
     expect(blockedAfterSwitch?.reason).not.toContain("switch branches");
   });
 
+  it("S1: `git checkout <ref> -- <path>` restores on main are principal-refused writes, never branch switches, and create no claim", async () => {
+    const a = await startSession("session-a");
+
+    for (const command of ["git checkout main -- README.md", "git checkout HEAD -- README.md"]) {
+      const restore = await toolCall(a, "bash", { command });
+      expect(restore?.block, command).toBe(true);
+      expect(restore?.reason, command).toContain("the primary checkout has 'main' checked out");
+      expect(claimOf(a), command).toBeNull();
+    }
+  });
+
+  it("S1: after A claims on main, its `git checkout <ref> -- <path>` restores stay principal-refused", async () => {
+    const a = await startSession("session-a");
+
+    const first = await toolCall(a, "write", { path: "src/a.ts", content: "x" });
+    expect(first?.block).toBe(true);
+    expect(claimOf(a)?.sessionId).toBe("session-a");
+    expect(claimOf(a)?.branch).toBe("main");
+
+    for (const command of ["git checkout main -- README.md", "git checkout HEAD -- README.md"]) {
+      const restore = await toolCall(a, "bash", { command });
+      expect(restore?.block, command).toBe(true);
+      expect(restore?.reason, command).toContain("the primary checkout has 'main' checked out");
+      expect(claimOf(a)?.sessionId, command).toBe("session-a");
+    }
+  });
+
+  it("S5: a successful bash branch switch refreshes the owner's stored claim branch at tool_result time", async () => {
+    const a = await startSession("session-a");
+
+    const first = await toolCall(a, "write", { path: "src/a.ts", content: "x" });
+    expect(first?.block).toBe(true);
+    expect(claimOf(a)?.branch).toBe("main");
+
+    const ownerSwitch = await toolCall(a, "bash", { command: "git switch -c feat/claim" });
+    expect(ownerSwitch).toBeUndefined();
+    expect(claimOf(a)?.branch).toBe("main");
+
+    await git(fixture.repo, ["switch", "-c", "feat/claim"]);
+    await a.pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: `${a.sessionId}-${a.calls}`,
+        input: { command: "git switch -c feat/claim" },
+        content: [],
+        isError: false,
+      },
+      a.ctx,
+    );
+
+    // Refreshed by the switch result itself, before any further write.
+    expect(claimOf(a)?.sessionId).toBe("session-a");
+    expect(claimOf(a)?.branch).toBe("feat/claim");
+  });
+
   it("creates no claim for read-only calls or writes outside the repository", async () => {
     const a = await startSession("session-a");
 

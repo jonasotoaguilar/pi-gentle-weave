@@ -511,6 +511,8 @@ interface AnalyzerContext {
   mentions?: Set<string>;
   /** Git bases (canonical) whose branch the command switches or creates; "" when unresolvable. */
   branchSwitches?: Set<string>;
+  /** Git bases (canonical) whose paths the command restores via `git checkout <ref> -- <path>`. */
+  checkoutRestoreTargets?: Set<string>;
 }
 
 function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext): void {
@@ -1375,7 +1377,12 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
         let branchOperand = false;
         for (let j = 0; j < rest.length; j += 1) {
           const arg = rest[j] as string;
-          if (arg === "--") break;
+          if (arg === "--") {
+            // `git checkout <ref> -- <path>...` restores paths from `<ref>`; HEAD does not move,
+            // so any earlier operand is a tree-ish, never a branch switch.
+            branchOperand = false;
+            break;
+          }
           if (arg.startsWith("-") && arg !== "-") {
             const cluster = arg.startsWith("--") ? "" : arg.slice(1);
             if (arg === "-b" || arg === "-B" || arg === "--orphan") {
@@ -1437,6 +1444,7 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       const operandsList = rest.filter((arg) => !arg.startsWith("-"));
       if (rest.includes("--")) {
         record();
+        ctx.checkoutRestoreTargets?.add(canonicalizeAbsolute(gitBase as string));
         return;
       }
       if (operandsList.length === 0) return;
@@ -1983,4 +1991,23 @@ export function bashBranchSwitchTargets(command: string, cwd: string = process.c
     return [];
   }
   return [...(ctx.branchSwitches ?? [])].filter((base) => base !== "");
+}
+
+/**
+ * Canonical checkout bases whose paths this bash command provably restores with
+ * `git checkout <ref> -- <path>...` (a write target, never a branch switch). Bases that
+ * cannot be resolved statically are omitted.
+ */
+export function bashCheckoutRestoreTargets(command: string, cwd: string = process.cwd()): string[] {
+  if (typeof command !== "string" || command.trim() === "") return [];
+  const ctx: AnalyzerContext = { targets: new Set(), checkoutRestoreTargets: new Set() };
+  try {
+    const env = new Map<string, string | null>();
+    const home = process.env.HOME;
+    if (home !== undefined) env.set("HOME", home);
+    analyzeCommand(command, cwd, env, ctx);
+  } catch {
+    return [];
+  }
+  return [...(ctx.checkoutRestoreTargets ?? [])];
 }
