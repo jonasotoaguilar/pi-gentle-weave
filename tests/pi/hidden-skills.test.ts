@@ -314,17 +314,33 @@ describe("hidden superseded skill (S12)", () => {
       const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
       const runtime = install(pi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
       try {
+        const gentle = makeSkill(
+          "gentle-ai-chained-pr",
+          gentleManifest,
+          `disabled-gentle-${child ?? "primary"}`,
+        );
         const ours = makeSkill("chained-pr", { prompt: ["x"] }, `disabled-${child ?? "primary"}`);
-        const event = makeBeforeStartEvent([ours], "hello");
+        const event = makeBeforeStartEvent([gentle, ours], "hello");
         await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
         await pi.fire("before_agent_start", event, ctx);
         expect(runtime.state()).toBeNull();
         const skills = event.systemPromptOptions.skills as Array<
           SkillFixture & { disableModelInvocation?: boolean }
         >;
-        // S7: gh stack absence never hides our skill, even when piWorkspaces is disabled.
-        expect(skills[0]).toBe(ours);
+        // S7: gh stack absence never hides our skill, even when piWorkspaces is disabled;
+        // the superseded skill is still hidden (name-only, no registry updates) even though
+        // state is null because piWorkspaces is disabled.
+        expect(skills.map((skill) => skill.name)).toEqual(["gentle-ai-chained-pr", "chained-pr"]);
+        expect(skills[0]).toMatchObject({
+          name: "gentle-ai-chained-pr",
+          filePath: gentle.filePath,
+          disableModelInvocation: true,
+        });
+        expect(skills[0]).not.toBe(gentle);
+        expect(Object.hasOwn(gentle, "disableModelInvocation")).toBe(false);
+        expect(skills[1]).toBe(ours);
         expect(Object.hasOwn(ours, "disableModelInvocation")).toBe(false);
+        expect(existsSync(registryFile)).toBe(false);
       } finally {
         await runtime.close();
         delete process.env.GENTLE_PI_AGENTS_CHILD;

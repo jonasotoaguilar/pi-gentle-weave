@@ -186,6 +186,30 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
+   * Name-only superseded-skill hiding for sessions without the enabled primary path
+   * (S7): when our `chained-pr` skill is present, clone the superseded
+   * `gentle-ai-chained-pr` with `disableModelInvocation` so it leaves the agent
+   * context. Runs without a trigger session and never touches the registries.
+   */
+  function hideSupersededSkills(
+    rawSkills: unknown,
+    systemPromptOptions: { skills?: unknown } | undefined,
+  ): void {
+    try {
+      if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
+      const hiddenNames = hiddenSkillNames(rawSkills);
+      if (hiddenNames.size === 0) return;
+      systemPromptOptions.skills = rawSkills.map((skill) =>
+        typeof skill?.name === "string" && hiddenNames.has(skill.name)
+          ? hiddenSkillForPrompt(skill)
+          : skill,
+      );
+    } catch {
+      // Hiding is advisory; a failure here never breaks the turn.
+    }
+  }
+
+  /**
    * Steer a settled-skill reminder into the run and show it apart in the TUI: prompt and posttool
    * hooks get a visible activation line naming the hook kind and skill(s) (pretool stays a tool
    * block reason). A host rejection never breaks the handler.
@@ -384,9 +408,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   host.on("before_agent_start", async (event, ctx) => {
     // S7: our chained-pr skill also covers single PRs, so it stays visible regardless of
-    // `gh stack` availability — even when piWorkspaces is disabled (nothing to hide here)
-    // and in child sessions (the name filter below hides only the superseded skill).
-    if (state === null) return undefined;
+    // `gh stack` availability — even when piWorkspaces is disabled. With no state there is
+    // no trigger session or registry to run, but the name-only hiding still applies: the
+    // superseded skill stays hidden whenever ours is present (disabled primary sessions
+    // and child sessions alike).
+    if (state === null) {
+      hideSupersededSkills(event.systemPromptOptions?.skills, event.systemPromptOptions);
+      return undefined;
+    }
     const current = state;
     // The first real user turn is what makes this a conversation: record the session row, its
     // workspace association and its real activity now, never at session_start.
@@ -475,17 +504,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ? hiddenSkillNames(rawSkills)
         : new Set<string>();
       if (isChildSession()) {
-        if (
-          Array.isArray(rawSkills) &&
-          hiddenNames.size > 0 &&
-          event.systemPromptOptions !== undefined
-        ) {
-          event.systemPromptOptions.skills = rawSkills.map((skill) =>
-            typeof skill?.name === "string" && hiddenNames.has(skill.name)
-              ? hiddenSkillForPrompt(skill)
-              : skill,
-          );
-        }
+        hideSupersededSkills(rawSkills, event.systemPromptOptions);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.

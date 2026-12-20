@@ -377,6 +377,24 @@ describe("commitGuardViolations Risk trailer", () => {
   });
 });
 
+describe("bash guards S3/S8: timed gh pr create", () => {
+  it("requires a conventional PR title inside a timed shell branch", () => {
+    const reason = prCreateTitleBlockReason("if true; then time -p gh pr create --fill; fi", dir);
+    expect(reason).toContain("missing a conventional title via --title/-t");
+    expect(reason).toContain("Title format:");
+  });
+
+  it("requires a conventional PR title for a directly timed gh pr create", () => {
+    const reason = prCreateTitleBlockReason("time -p gh pr create --fill", dir);
+    expect(reason).toContain("missing a conventional title via --title/-t");
+    expect(reason).toContain("Title format:");
+  });
+
+  it("allows a timed gh pr create carrying a conventional title", () => {
+    expect(prCreateTitleBlockReason("time -p gh pr create --title 'feat: ok'", dir)).toBeNull();
+  });
+});
+
 describe("bash guards S10: multi-arg eval join and --help values", () => {
   it('blocks eval "gh pr create" --fill as a missing conventional title', () => {
     const reason = prCreateTitleBlockReason('eval "gh pr create" --fill', dir);

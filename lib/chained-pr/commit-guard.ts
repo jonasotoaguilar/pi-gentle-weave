@@ -245,7 +245,6 @@ const COMMAND_PREFIXES = new Set([
   "env",
   "sudo",
   "doas",
-  "time",
   "nice",
   "nohup",
   "xargs",
@@ -277,6 +276,14 @@ function commandIndex(tokens: readonly string[]): number {
     const tok = tokens[idx] as string;
     if (ENV_ASSIGNMENT_RE.test(tok) || tok === "!" || SHELL_KEYWORDS.has(tok)) {
       idx += 1;
+      continue;
+    }
+    if (tok === "time") {
+      // `time` takes options (`-p`, `-v`, `--`, ...) before the command word:
+      // consume it plus every leading `-` option token so `time -p gh ...`
+      // still resolves to `gh` (also inside shell keyword branches, S3/S8).
+      idx += 1;
+      while (idx < tokens.length && (tokens[idx] as string).startsWith("-")) idx += 1;
       continue;
     }
     if (COMMAND_PREFIXES.has(tok)) {
