@@ -10,6 +10,7 @@ import {
   type ChainOutcome,
   type ChainRunner,
   type ChainStrategy,
+  type CheckInput,
   formatChainOutcome,
   publishChain,
   refreshChain,
@@ -53,6 +54,39 @@ function optionalString(value: unknown, field: string): string | undefined {
     invalid(`${field} must be a non-empty string when provided`);
   }
   return value.trim();
+}
+
+function optionalChecks(value: unknown): CheckInput[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    invalid("checks must be an array of { item, note? } objects when provided");
+  }
+  const checks: CheckInput[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const entry: unknown = value[i];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      invalid(`checks[${i}] must be an object with a non-empty item string`);
+    }
+    const rec = entry as Record<string, unknown>;
+    for (const key of Object.keys(rec)) {
+      if (key !== "item" && key !== "note") {
+        invalid(`checks[${i}] has unsupported field "${key}"; only item and note are allowed`);
+      }
+    }
+    if (typeof rec.item !== "string" || rec.item.trim().length === 0) {
+      invalid(`checks[${i}].item is required and must be a non-empty string`);
+    }
+    if (rec.note !== undefined && rec.note !== null && typeof rec.note !== "string") {
+      invalid(`checks[${i}].note must be a string when provided`);
+    }
+    checks.push({
+      item: rec.item.trim(),
+      ...(typeof rec.note === "string" && rec.note.trim().length > 0
+        ? { note: rec.note.trim() }
+        : {}),
+    });
+  }
+  return checks;
 }
 
 function optionalPositiveInteger(value: unknown, field: string): number | undefined {
@@ -125,6 +159,27 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           description:
             "Optional base branch override (e.g. gitflow dev); defaults to the verified default branch.",
         },
+        checks: {
+          type: "array",
+          description:
+            "Checklist items from the repository PR template to mark on the main PR only (build only). Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit when the repo template has no checklist sections.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["item"],
+            properties: {
+              item: {
+                type: "string",
+                description: "Exact text of the repo template checklist item to mark.",
+              },
+              note: {
+                type: "string",
+                description:
+                  "Optional note appended after the item (e.g. for items ending in ':').",
+              },
+            },
+          },
+        },
       },
     },
     async execute(
@@ -144,10 +199,11 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           if (
             input.strategy !== undefined ||
             input.issue !== undefined ||
-            input.base !== undefined
+            input.base !== undefined ||
+            input.checks !== undefined
           ) {
             invalid(
-              "refresh accepts only the optional branch field; strategy, issue and base are build-only",
+              "refresh accepts only the optional branch field; strategy, issue, base and checks are build-only",
             );
           }
           const branch = optionalString(input.branch, "branch");
@@ -167,6 +223,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         const strategy = rawStrategy as ChainStrategy;
         const issue = optionalPositiveInteger(input.issue, "issue");
         const base = optionalString(input.base, "base");
+        const checks = optionalChecks(input.checks);
         return outcomeResult(
           await publishChain({
             cwd: ctx.cwd,
@@ -174,6 +231,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
             strategy,
             ...(issue === undefined ? {} : { issue }),
             ...(base === undefined ? {} : { base }),
+            ...(checks === undefined ? {} : { checks }),
             ...(deps.runner === undefined ? {} : { runner: deps.runner }),
           }),
         );

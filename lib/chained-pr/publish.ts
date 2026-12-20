@@ -17,9 +17,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ChainStrategy,
+  type CheckInput,
+  type ChecklistSection,
+  extractChecklistSections,
   type FileStat,
   findPullRequestTemplate,
   type LayerBodyLayer,
+  markedChecksFromBody,
+  renderChecklistSections,
   renderLayerBody,
   renderTrackerBody,
 } from "./body.ts";
@@ -37,6 +42,8 @@ export interface PublishChainInput {
   issue?: number;
   /** Override for the verified default branch (e.g. gitflow `dev`). */
   base?: string;
+  /** Repo-template checklist items to mark on the main PR only. */
+  checks?: readonly CheckInput[];
   runner?: ChainRunner;
 }
 
@@ -363,6 +370,9 @@ interface PreflightOk {
   nameWithOwner: string;
   layers: Layer[];
   warnings: string[];
+  repoTemplate: string | null;
+  checklistSections: ChecklistSection[];
+  checks?: readonly CheckInput[] | undefined;
 }
 
 type Preflight = { ok: true; ctx: PreflightOk } | { ok: false; outcome: ChainOutcome };
@@ -388,6 +398,25 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
 
   const source = await runner.git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], cwd);
   if (source.code !== 0) return fail(`source branch "${branch}" does not exist locally`);
+
+  // Checklist validation happens in preflight, before any branch creation or
+  // push: the repo template is read fresh at build time, and unknown items
+  // fail listing the available ones.
+  const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
+  const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
+  if (input.checks !== undefined) {
+    if (checklistSections.length === 0) {
+      return fail(
+        "the repository PR template has no checklist sections so `checks` must be omitted " +
+          "(remove the checks field, or add a checklist section to the repository PR template)",
+      );
+    }
+    try {
+      renderChecklistSections(checklistSections, input.checks);
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const warnings: string[] = [];
   let defaultBranch = "";
@@ -449,7 +478,7 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     baseShaRes.code === 0 && baseShaRes.stdout.trim() ? baseShaRes.stdout.trim() : base;
 
   const logRes = await runner.git(
-    ["log", "--first-parent", "--reverse", "--format=%H%x1f%s", `${base}..${branch}`],
+    ["log", "--first-parent", "--reverse", "--format=%H%x1f%s%x1f%b%x1e", `${base}..${branch}`],
     cwd,
   );
   if (logRes.code !== 0) {
@@ -465,17 +494,26 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
       : [],
   );
   const rawCommits = logRes.stdout
-    .split("\n")
-    .filter((l) => l.trim().length > 0)
-    .map((line) => {
-      const sep = line.indexOf("\x1f");
-      const sha = sep >= 0 ? line.slice(0, sep) : line.trim();
-      const subject = sep >= 0 ? line.slice(sep + 1) : "";
+    .split("\x1e")
+    // git puts a newline after each record separator; strip it.
+    .map((record) => (record.startsWith("\n") ? record.slice(1) : record))
+    .filter((record) => record.trim().length > 0)
+    .map((record) => {
+      const firstSep = record.indexOf("\x1f");
+      const secondSep = firstSep >= 0 ? record.indexOf("\x1f", firstSep + 1) : -1;
+      const sha = firstSep >= 0 ? record.slice(0, firstSep) : record.trim();
+      const subject =
+        firstSep >= 0
+          ? secondSep >= 0
+            ? record.slice(firstSep + 1, secondSep)
+            : record.slice(firstSep + 1)
+          : "";
+      const body = secondSep >= 0 ? record.slice(secondSep + 1) : "";
       // A merge subject that happens to look conventional still counts as a
       // merge: synthesize two parents so the parser names it.
       return mergeShas.has(sha)
-        ? { sha, subject, parents: ["merge-parent-1", "merge-parent-2"] }
-        : { sha, subject };
+        ? { sha, subject, body, parents: ["merge-parent-1", "merge-parent-2"] }
+        : { sha, subject, body };
     });
 
   let layers: Layer[];
@@ -505,7 +543,20 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     return fail(`planned branch(es) already exist: ${existing.join(", ")}`);
   }
 
-  return { ok: true, ctx: { base, baseSha, remote, nameWithOwner, layers, warnings } };
+  return {
+    ok: true,
+    ctx: {
+      base,
+      baseSha,
+      remote,
+      nameWithOwner,
+      layers,
+      warnings,
+      repoTemplate,
+      checklistSections,
+      checks: input.checks,
+    },
+  };
 }
 
 export async function publishChain(input: PublishChainInput): Promise<ChainOutcome> {
@@ -514,7 +565,17 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
   try {
     const pre = await preflight(input, runner);
     if (!pre.ok) return pre.outcome;
-    const { base, baseSha, remote, nameWithOwner, layers, warnings } = pre.ctx;
+    const {
+      base,
+      baseSha,
+      remote,
+      nameWithOwner,
+      layers,
+      warnings,
+      repoTemplate,
+      checklistSections,
+      checks,
+    } = pre.ctx;
     const partial: Partial<ChainOutcome> = { strategy, branch, base, warnings };
     const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
 
@@ -748,8 +809,9 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       );
     }
 
-    // Second pass: per-layer bodies (and the tracker body).
-    const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
+    // Second pass: per-layer bodies (and the tracker body). The repo
+    // template, its checklist sections and the marked checks come from
+    // preflight, so what was validated is what gets rendered.
     for (let i = 0; i < enriched.length; i++) {
       const layer = enriched[i] as LayerBodyLayer;
       const prevSha = i === 0 ? baseSha : (layers[i - 1] as Layer).sha;
@@ -776,6 +838,8 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
           trackerBranch,
           issueNumber: isMainLayer ? (input.issue ?? null) : null,
           repoTemplate,
+          ...(checklistSections.length > 0 ? { checklistSections } : {}),
+          ...(isMainLayer && checks !== undefined ? { checks } : {}),
         });
         const edited = await writeBody(runner, cwd, pr.number, body, tempDir);
         if (edited.code !== 0) {
@@ -792,6 +856,8 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
           baseBranch: base,
           issueNumber: input.issue ?? null,
           repoTemplate,
+          ...(checklistSections.length > 0 ? { checklistSections } : {}),
+          ...(checks !== undefined ? { checks } : {}),
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {
@@ -895,17 +961,21 @@ async function refreshChainOnCurrentBranch(
     const isFeatureChain = trunk.endsWith("-tracker");
     const warnings: string[] = [];
 
-    // Rebuild layers from branch heads/subjects.
-    const rawCommits: { sha: string; subject: string }[] = [];
+    // Rebuild layers from branch heads/subjects, including each head
+    // commit's body so What and why / How it was tested re-render.
+    const rawCommits: { sha: string; subject: string; body: string }[] = [];
     for (const vb of view.branches) {
       let head = vb.head ?? "";
       if (!head) {
         const rev = await runner.git(["rev-parse", vb.name], cwd);
         head = rev.code === 0 ? rev.stdout.trim() : vb.name;
       }
-      const logRes = await runner.git(["log", "-1", "--format=%s", head], cwd);
-      const subject = logRes.code === 0 ? logRes.stdout.trim() : "";
-      rawCommits.push({ sha: head, subject });
+      const logRes = await runner.git(["log", "-1", "--format=%s%x1f%b", head], cwd);
+      const raw = logRes.code === 0 ? logRes.stdout : "";
+      const sep = raw.indexOf("\x1f");
+      const subject = (sep >= 0 ? raw.slice(0, sep) : raw).trim();
+      const body = sep >= 0 ? raw.slice(sep + 1) : "";
+      rawCommits.push({ sha: head, subject, body });
     }
     let baseLayers: Layer[];
     try {
@@ -987,6 +1057,12 @@ async function refreshChainOnCurrentBranch(
     }
 
     const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
+    const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
+    // Refresh takes no `checks` input: recover the marked items (and notes)
+    // from the already-fetched main PR body, falling back to [] when the
+    // repo template has no checklist sections or nothing was marked.
+    const existingChecks =
+      checklistSections.length > 0 ? markedChecksFromBody(checklistSections, mainPrBody) : [];
     const strategy: ChainStrategy = isFeatureChain ? "feature-branch-chain" : "stacked-to-main";
     const prs: ChainPrSummary[] = [];
     const tempDir = mkdtempSync(join(tmpdir(), "chained-pr-"));
@@ -1019,6 +1095,8 @@ async function refreshChainOnCurrentBranch(
           trackerBranch: isFeatureChain ? trunk : null,
           issueNumber: isMainLayer ? issueNumber : null,
           repoTemplate,
+          ...(checklistSections.length > 0 ? { checklistSections } : {}),
+          ...(isMainLayer ? { checks: existingChecks } : {}),
         });
         const edited = await writeBody(runner, cwd, viewBranch.prNumber, body, tempDir);
         if (edited.code !== 0) {
@@ -1037,6 +1115,8 @@ async function refreshChainOnCurrentBranch(
           ...(chainBaseBranch ? { baseBranch: chainBaseBranch } : {}),
           issueNumber,
           repoTemplate,
+          ...(checklistSections.length > 0 ? { checklistSections } : {}),
+          checks: existingChecks,
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {

@@ -9,6 +9,7 @@ import {
   FakeGhRunner,
   makeRepo,
   makeSourceBranch,
+  writeRepoTemplate,
 } from "../core/chained-pr/helpers.ts";
 
 afterEach(() => cleanupTempDirs());
@@ -50,9 +51,30 @@ describe("chained_pr tool extension", () => {
       "action",
       "base",
       "branch",
+      "checks",
       "issue",
       "strategy",
     ]);
+    const checksSchema = (
+      schema.properties as Record<
+        string,
+        {
+          type?: string;
+          items?: {
+            type?: string;
+            additionalProperties?: boolean;
+            required?: string[];
+            properties?: Record<string, { type?: string }>;
+          };
+        }
+      >
+    ).checks;
+    expect(checksSchema?.type).toBe("array");
+    expect(checksSchema?.items?.type).toBe("object");
+    expect(checksSchema?.items?.additionalProperties).toBe(false);
+    expect(checksSchema?.items?.required).toEqual(["item"]);
+    expect(checksSchema?.items?.properties?.item?.type).toBe("string");
+    expect(checksSchema?.items?.properties?.note?.type).toBe("string");
     expect(schema.properties.strategy?.enum).toEqual(["stacked-to-main", "feature-branch-chain"]);
     expect(schema.properties.action?.enum).toEqual(["build", "refresh"]);
     expect(definition.exposure).toBe("codemode");
@@ -132,5 +154,110 @@ describe("chained_pr tool extension", () => {
     await expect(
       execute(definition, { branch: "feat/x", strategy: "nope" }, "/tmp"),
     ).rejects.toThrow(/strategy/);
+  });
+
+  it("validates the checks shape and rejects checks on refresh", async () => {
+    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    await expect(
+      execute(definition, { action: "refresh", checks: [{ item: "cargo fmt" }] }, "/tmp"),
+    ).rejects.toThrow(/refresh accepts only/);
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/x", strategy: "stacked-to-main", checks: "cargo fmt" },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/x", strategy: "stacked-to-main", checks: [{ note: "x" }] },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/x", strategy: "stacked-to-main", checks: [{ item: "  " }] },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/x", strategy: "stacked-to-main", checks: [{ item: 3 }] },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        {
+          branch: "feat/x",
+          strategy: "stacked-to-main",
+          checks: [{ item: "cargo fmt", note: 3 }],
+        },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        {
+          branch: "feat/x",
+          strategy: "stacked-to-main",
+          checks: [{ item: "cargo fmt", extra: true }],
+        },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/x", strategy: "stacked-to-main", checks: ["cargo fmt"] },
+        "/tmp",
+      ),
+    ).rejects.toThrow(/checks/);
+  });
+
+  it("passes checks through build and marks them only on the main PR", async () => {
+    const repo = makeRepo();
+    writeRepoTemplate(repo.dir, "## Checklist\n\n- [ ] cargo fmt\n- [ ] cargo test\n");
+    makeSourceBranch(repo.dir, {
+      branch: "feat/tool-checks",
+      commits: [
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.",
+        ],
+      ],
+    });
+    const gh = new FakeGhRunner();
+    const definition = chainedPrToolDefinition({ runner: gh });
+    const result = await execute(
+      definition,
+      {
+        branch: "feat/tool-checks",
+        strategy: "stacked-to-main",
+        checks: [{ item: "cargo fmt" }],
+      },
+      repo.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(true);
+    const prs = (result.details as { prs: { number: number }[] }).prs;
+    const bodies = prs.map((p) => gh.bodies.get(p.number) ?? "");
+    expect(bodies[0]).toContain("Add a.");
+    expect(bodies[0]).not.toContain("- [x]");
+    expect(bodies[1]).toContain("- [x] cargo fmt");
+    expect(bodies[1]).toContain("- [ ] cargo test");
+    expect(bodies[1]).toContain("Fix b.");
   });
 });
