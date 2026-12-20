@@ -796,6 +796,36 @@ describe("publishChain checks", () => {
     );
   });
 
+  it.each(["refactor", "test", "chore"] as const)(
+    "smoke: %s layer marks the grouped Type row and leaves the appended Test plan item unchecked (S7)",
+    async (type) => {
+      const { dir } = makeRepo();
+      writeRepoTemplate(
+        dir,
+        `${REALISTIC_TEMPLATE}- [ ] test integration against the remote sandbox\n`,
+      );
+      makeSourceBranch(dir, {
+        commits: [
+          ["src/first.ts", "feat: add the first layer", "x\n", BODY_CORE],
+          [`src/tidy.ts`, `${type}: tidy the core`, "y\n", BODY_API],
+        ],
+      });
+      const fake = new FakeGhRunner();
+      const outcome = await publishChain({
+        cwd: dir,
+        branch: "feature/big-chain",
+        strategy: "stacked-to-main",
+        checks: [],
+        runner: fake,
+      });
+      expect(outcome.ok).toBe(true);
+      const mainBody = fake.bodies.get(outcome.mainPr?.number as number) ?? "";
+      expect(mainBody).toContain("- [x] `refactor` / `test` / `chore` — no behavior change");
+      expect(mainBody).toContain("- [ ] test integration against the remote sandbox");
+      expect(mainBody).not.toContain("- [x] test integration against the remote sandbox");
+    },
+  );
+
   it("fails when checks are supplied and there is no repo template at all", async () => {
     const { dir } = makeRepo();
     makeSourceBranch(dir, { commits: THREE_COMMITS });

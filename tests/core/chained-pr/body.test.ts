@@ -8,6 +8,7 @@ import {
   findPullRequestTemplate,
   GENERIC_CHECKLIST_ITEMS,
   markedChecksFromBody,
+  markTypeCheckbox,
   renderChainDiagram,
   renderChecklistSections,
   renderGenericChecklist,
@@ -306,6 +307,60 @@ describe("markedChecksFromBody", () => {
       { item: "CI passes", note: "all green" },
       { item: "CI" },
     ]);
+  });
+});
+
+describe("markTypeCheckbox (S7)", () => {
+  const TEMPLATE_WITH_CROSS_SECTION_ITEM = [
+    "## Type",
+    "",
+    "- [ ] `feat` — new behavior",
+    "- [ ] `fix` — bug fix",
+    "- [ ] `refactor` / `test` / `chore` — no behavior change",
+    "- [ ] **docs** — documentation only",
+    "- [ ] Run the test suite before merging",
+    "",
+    "## Test plan",
+    "",
+    "- [ ] test integration against the remote sandbox",
+    "- [ ] `test` the remote sandbox by hand",
+    "",
+  ].join("\n");
+
+  it.each(["refactor", "test", "chore"] as const)(
+    "marks the grouped Type row for %s and leaves other sections untouched",
+    (type) => {
+      const marked = markTypeCheckbox(TEMPLATE_WITH_CROSS_SECTION_ITEM, type);
+      expect(marked).toContain("- [x] `refactor` / `test` / `chore` — no behavior change");
+      expect(marked).toContain("- [ ] `feat` — new behavior");
+      expect(marked).toContain("- [ ] `fix` — bug fix");
+      expect(marked).toContain("- [ ] **docs** — documentation only");
+      expect(marked).toContain("- [ ] Run the test suite before merging");
+      // S7: a `test:` commit with checks: [] must never mark Test plan prose.
+      expect(marked).toContain("- [ ] test integration against the remote sandbox");
+      expect(marked).toContain("- [ ] `test` the remote sandbox by hand");
+    },
+  );
+
+  it("still marks single backticked, plain and bold Type labels", () => {
+    const template = [
+      "## Type",
+      "",
+      "- [ ] `feat` — new behavior",
+      "- [ ] fix — bug fix",
+      "- [ ] **docs** — documentation only",
+      "",
+      "## Test plan",
+      "",
+      "- [ ] feat integration against the remote sandbox",
+      "",
+    ].join("\n");
+    expect(markTypeCheckbox(template, "feat")).toContain("- [x] `feat` — new behavior");
+    expect(markTypeCheckbox(template, "feat")).toContain(
+      "- [ ] feat integration against the remote sandbox",
+    );
+    expect(markTypeCheckbox(template, "fix")).toContain("- [x] fix — bug fix");
+    expect(markTypeCheckbox(template, "docs")).toContain("- [x] **docs** — documentation only");
   });
 });
 

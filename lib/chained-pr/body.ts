@@ -159,18 +159,72 @@ export function findPullRequestTemplate(repoRoot: string): PullRequestTemplate |
 }
 
 /**
- * Mark `- [ ] \`type\``-style checkboxes for `type` as `- [x]` in a
- * repo template. Only an unchecked box whose label starts with the
- * exact type token (optionally wrapped in backticks/bold) is touched;
- * every other line is returned unchanged.
+ * Whether a checkbox label starts with `type` as its exact leading
+ * token: a single backticked, bold or plain token (`feat`, **feat**),
+ * or one of the slash-grouped backticked tokens at the start of the
+ * label (`` `refactor` / `test` / `chore` ``). Words elsewhere in the
+ * label never count.
+ */
+function labelStartsWithType(label: string, type: CommitType): boolean {
+  let rest = label.trimStart();
+  let first = true;
+  while (rest.length > 0) {
+    const backticked = /^`{1,3}([^`]+?)`{1,3}/.exec(rest);
+    const bold = backticked ? null : /^\*\*([^*]+)\*\*/.exec(rest);
+    const plain = backticked || bold ? null : /^([A-Za-z]+)/.exec(rest);
+    const picked = backticked ?? bold ?? plain;
+    if (!picked?.[1]) return false;
+    const kind = backticked ? "backticked" : bold ? "bold" : "plain";
+    const token = picked[1].trim().replace(/[:\s]+$/, "");
+    rest = rest.slice(picked[0].length);
+    const next = rest[0];
+    if (next !== undefined && !/[\s:.,()\-—–/]/.test(next)) return false;
+    if (token === type && (first || kind === "backticked")) return true;
+    if (kind !== "backticked") return false;
+    const slash = /^\s*\/\s*/.exec(rest);
+    if (!slash) return false;
+    rest = rest.slice(slash[0].length);
+    first = false;
+  }
+  return false;
+}
+
+/**
+ * Mark `- [ ] \`type\``-style checkboxes for `type` as `- [x]`, but
+ * only inside the repo template's `Type` section (the section whose
+ * heading is `Type`). Items in any other section (e.g. `Test plan`)
+ * are never touched, even when their label starts with the type.
+ * Within that section only a label whose exact leading token(s)
+ * name the type (see {@link labelStartsWithType}) is marked; every
+ * other line is returned unchanged.
  */
 export function markTypeCheckbox(template: string, type: CommitType): string {
-  const labelRe = new RegExp(`^(\`{1,3}|\\*\\*)?${type}($|\`{1,3}|\\*\\*)?(?=$|[\\s:.,()\\-—–])`);
+  let inTypeSection = false;
+  let fence: Fence | null = null;
   return template
     .split("\n")
     .map((line) => {
+      const before = fence;
+      if (fence) {
+        if (isFenceCloser(line, fence)) fence = null;
+      } else {
+        fence = fenceOpener(line);
+      }
+      if (before === null) {
+        const heading = /^\s{0,3}#{1,6}\s+(.*?)\s*$/.exec(line);
+        if (heading?.[1]) {
+          const title = heading[1]
+            .replace(/\s+#+\s*$/, "")
+            .trim()
+            .replace(/[:\s]+$/, "")
+            .toLowerCase();
+          inTypeSection = title === "type";
+          return line;
+        }
+      }
+      if (!inTypeSection) return line;
       const match = /^(\s*(?:[-*+])\s+)\[\s*\](\s+)(.*)$/.exec(line);
-      if (!match?.[3] || !labelRe.test(match[3])) return line;
+      if (!match?.[3] || !labelStartsWithType(match[3], type)) return line;
       return `${match[1]}[x]${match[2]}${match[3]}`;
     })
     .join("\n");
