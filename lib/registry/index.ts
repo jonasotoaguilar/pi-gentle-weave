@@ -10,6 +10,7 @@ export {
   getLease,
   heartbeatLease,
   LeaseHeldError,
+  listLeases,
   releaseLease,
   StaleFenceError,
   takeLease,
