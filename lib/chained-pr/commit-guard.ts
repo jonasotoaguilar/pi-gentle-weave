@@ -6,8 +6,9 @@
  * resolves each commit's message from `-m`/`--message` (repeated parts are
  * joined with blank lines, as git does) or `-F`/`--file` (read relative to
  * the effective cwd, honouring `git -C <dir>`), and validates it with
- * {@link missingDescriptionSections}. Every commit must carry both the
- * `What and why` and `How it was tested` sections; `--amend --no-edit`
+ * {@link missingDescriptionSections}, and checks the subject matches the
+ * conventional-commit format. Every commit must carry a conventional
+ * subject and both the `What and why` and `How it was tested` sections; `--amend --no-edit`
  * without a new message is allowed because the message is unchanged (the
  * chained-PR preflight still validates that existing message).
  *
@@ -19,6 +20,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { COMMIT_TYPES, CONVENTIONAL_COMMIT_RE } from "./commits.ts";
 import { missingDescriptionSections } from "./description.ts";
 
 interface Heredoc {
@@ -506,6 +508,12 @@ function validateInvocation(
   if (invocation.missingValues.length > 0) return violations;
 
   const message = parts.join("\n\n");
+  const subject = (message.split(/\r?\n/, 1)[0] ?? "").trim();
+  if (!CONVENTIONAL_COMMIT_RE.test(subject)) {
+    violations.push(
+      `${label}: commit subject ${JSON.stringify(subject)} is not a conventional commit (expected type[(scope)][!]: description with type ${COMMIT_TYPES.join("|")})`,
+    );
+  }
   const missing = missingDescriptionSections(message);
   if (missing.length > 0) {
     violations.push(

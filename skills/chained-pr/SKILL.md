@@ -41,7 +41,7 @@ Read project PR template, in order: `.github/PULL_REQUEST_TEMPLATE.md`, `.github
 
 ### Chain build
 
-Pass `checks` only when the repo PR template has checklist sections (tool extracts them; pass only the items that passed, `note` for items ending in `:`). Checklist sections appear only on the main PR (last layer for `stacked-to-main`, tracker for `feature-branch-chain`). `What and why` / `How it was tested` come from each commit description. Commits without those sections are blocked by the always-active bash commit guard, and `chained_pr` refuses the chain listing the offending commits — tell the writer to amend the commit message.
+Pass `checks` only when the repo PR template has checklist sections (tool extracts them; pass only the items that passed, `note` for items ending in `:`). Checklist sections appear only on the main PR (last layer for `stacked-to-main`, tracker for `feature-branch-chain`). `What and why` / `How it was tested` come from each commit description. Commits without a conventional subject or those sections are blocked by the always-active bash commit guard, and `chained_pr` refuses the chain listing the offending commits — amend the commit message.
 
 ## Execution Steps
 

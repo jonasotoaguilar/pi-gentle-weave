@@ -59,10 +59,22 @@ describe("commitGuardViolations message validation", () => {
     expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested" sections/);
   });
 
-  it("blocks an empty -m message as missing both sections", () => {
+  it("blocks an empty -m message for its subject and missing sections", () => {
     const violations = commitGuardViolations(`git commit -m ''`, dir);
+    expect(violations).toHaveLength(2);
+    const joined = violations.join("\n");
+    expect(joined).toMatch(/not a conventional commit/);
+    expect(joined).toMatch(/missing the "What and why" and "How it was tested"/);
+  });
+
+  it("blocks a non-conventional subject even when both sections are present", () => {
+    const message =
+      "update things\n\nWhat and why:\nAdd the core.\n\nHow it was tested:\nRan core tests.";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
     expect(violations).toHaveLength(1);
-    expect(violations[0]).toMatch(/missing the "What and why" and "How it was tested"/);
+    expect(violations[0]).toMatch(/not a conventional commit/);
+    expect(violations[0]).toMatch(/expected type\[\(scope\)\]\[!\]: description/);
+    expect(violations[0]).not.toMatch(/missing the/);
   });
 
   it("joins repeated -m parts with blank lines like git does", () => {
