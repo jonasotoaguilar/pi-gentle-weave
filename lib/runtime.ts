@@ -135,6 +135,11 @@ export interface RuntimeState {
    */
   pendingLaunches?: Map<string, PendingDelegationLaunch>;
   /**
+   * Native task id targeted by a `subagent_cancel` call, keyed by its tool call id until the
+   * tool result confirms or rejects the cancellation. Created on the first cancel.
+   */
+  pendingCancels?: Map<string, string>;
+  /**
    * Persisted `gentle-agents.result` custom message entries already scanned at
    * `before_agent_start`, by entry id, so an idle background completion is processed once.
    */

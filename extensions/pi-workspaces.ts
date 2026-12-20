@@ -46,6 +46,7 @@ import {
   delegationToolDescriptors,
   interceptDelegation,
   nativeTaskIdOfResult,
+  retireStaleDelegations,
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
@@ -637,6 +638,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
       });
       state = boot.state;
+      if (boot.state.registry !== null) {
+        retireStaleDelegations(boot.state.registry);
+      }
       emit(ctx, boot.notices);
       // Bootstrap already probed (I9) and recorded the verdict on state; warn once here,
       // through the same once-per-session notice port as the before_agent_start re-probe.
@@ -981,6 +985,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // routing, write guards and delegation interception stay primary-only below (S2).
     if (isChildSession()) return skillPretoolBlock(event, ctx);
     if (state === null) return undefined;
+    if (event.toolName === "subagent_cancel") {
+      const taskId = inputString(event.input, "task_id") ?? inputString(event.input, "taskId");
+      if (taskId !== undefined && taskId.trim() !== "") {
+        state.pendingCancels ??= new Map<string, string>();
+        state.pendingCancels.set(event.toolCallId, taskId.trim());
+      }
+    }
     // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
     // call counts anywhere, because either could have run `git worktree add` this turn.
     state.toolTouched = true;
@@ -1109,6 +1120,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // Everything here is fail-open and leaves the delegation handling below untouched.
     skillPosttool(event, ctx);
     if (state === null) return undefined;
+    const cancelTaskId = state.pendingCancels?.get(event.toolCallId);
+    if (cancelTaskId !== undefined) {
+      state.pendingCancels?.delete(event.toolCallId);
+      if (event.isError !== true && state.registry !== null) {
+        state.adapter.cancel({ registry: state.registry, taskId: cancelTaskId });
+      }
+    }
     // Commit-size reminder (once per session): a big `git commit` steers a reminder after the
     // fact and never blocks or alters the result.
     try {
@@ -1219,6 +1237,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     if (state === null) return undefined;
     const record = event as { toolCallId?: unknown; isError?: unknown };
     if (record.isError !== true || typeof record.toolCallId !== "string") return undefined;
+    state.pendingCancels?.delete(record.toolCallId);
     if (state.pendingLaunches?.has(record.toolCallId) !== true) return undefined;
     await rollbackRejectedLaunch({ state, toolCallId: record.toolCallId });
     return undefined;
