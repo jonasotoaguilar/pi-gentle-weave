@@ -191,7 +191,10 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
     expect(text).toContain("mark only checklist items that actually passed");
-    expect(text).toContain("gh pr create --base <default>");
+    expect(text).toContain("gh pr create --base <default> --title");
+    expect(text).toMatch(
+      /gh pr create --base <default> --title "<conventional title>" --body-file <file>/,
+    );
     expect(text).toContain("no `chained_pr`");
   });
 

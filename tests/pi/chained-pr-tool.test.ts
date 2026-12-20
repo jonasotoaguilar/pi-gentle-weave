@@ -395,7 +395,8 @@ describe("chained_pr commit description guard", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe("warning");
     expect(notices[0]?.message).toMatch(/gh stack was not detected/);
-    expect(notices[0]?.message).toMatch(/chained_pr tool and the chained-pr skill were not loaded/);
+    expect(notices[0]?.message).toMatch(/chained_pr tool is unavailable/);
+    expect(notices[0]?.message).not.toMatch(/skill.*not loaded/i);
     expect(notices[0]?.message).toContain("gh extension install github/gh-stack");
   });
 

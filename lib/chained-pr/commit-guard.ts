@@ -597,11 +597,6 @@ function validateInvocation(
 
 const NESTED_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
-/** Single-quote one already-tokenized word so re-tokenizing keeps it whole. */
-function shellQuoteToken(token: string): string {
-  return `'${token.replace(/'/g, `'\\''`)}'`;
-}
-
 function isGhToken(token: string): boolean {
   return token === "gh" || token.endsWith("/gh");
 }
@@ -663,7 +658,8 @@ function parsePrCreateArgs(args: readonly string[]): PrCreateInvocation {
         if (value === null) invocation.missingTitleValue = true;
         else invocation.titles.push(value);
       } else if (name === "--help") {
-        invocation.hasHelp = true;
+        // Only plain `--help` or `--help=true` count as help; `--help=false` does not.
+        if (inline === null || inline === "true") invocation.hasHelp = true;
       } else if (name === "--fill" || name === "--fill-first" || name === "--fill-verbose") {
         invocation.hasFill = true;
       } else if (PR_CREATE_VALUE_OPTIONS.has(name)) {
@@ -780,12 +776,11 @@ function collectViolations(
     if (head === "eval" || NESTED_SHELLS.has(headBase)) {
       let nestedCommand: string | undefined;
       if (head === "eval") {
-        // `eval` executes the join of all its arguments (S8). A single argument is
-        // already a whole command string to re-tokenize; with several arguments,
-        // quote each word so titles/messages containing spaces survive intact.
+        // `eval` concatenates its arguments with single spaces, then parses the
+        // resulting string (S8/S10), so join the already-parsed token values
+        // verbatim; re-quoting would change the command Bash actually runs.
         const rest = tokens.slice(start + 1);
-        nestedCommand =
-          rest.length === 1 ? rest[0] : rest.map(shellQuoteToken).join(" ") || undefined;
+        nestedCommand = rest.join(" ") || undefined;
       } else {
         for (let k = start + 1; k < tokens.length; k += 1) {
           const tok = tokens[k] as string;

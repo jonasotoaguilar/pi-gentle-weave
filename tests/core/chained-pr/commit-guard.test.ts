@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   commitGuardBlockReason,
   commitGuardViolations,
+  prCreateTitleBlockReason,
 } from "../../../lib/chained-pr/commit-guard.ts";
 
 function shellQuote(value: string): string {
@@ -373,6 +374,34 @@ describe("commitGuardViolations Risk trailer", () => {
     expect(violations).toHaveLength(2);
     expect(violations.join("\n")).toMatch(/missing the "What and why" and "How it was tested"/);
     expect(violations.join("\n")).toMatch(/missing a Risk trailer/);
+  });
+});
+
+describe("bash guards S10: multi-arg eval join and --help values", () => {
+  it('blocks eval "gh pr create" --fill as a missing conventional title', () => {
+    const reason = prCreateTitleBlockReason('eval "gh pr create" --fill', dir);
+    expect(reason).not.toBeNull();
+    expect(reason).toMatch(/missing a conventional title/);
+  });
+
+  it("allows eval gh pr create with a nested-quoted conventional title", () => {
+    expect(
+      prCreateTitleBlockReason(`eval gh pr create --title '"fix(ui)!: valid title"'`, dir),
+    ).toBeNull();
+  });
+
+  it('blocks eval "git commit" -m bad as a non-conventional subject', () => {
+    const violations = commitGuardViolations('eval "git commit" -m bad', dir);
+    expect(violations.join("\n")).toMatch(/not a conventional subject/);
+  });
+
+  it("treats only plain --help, --help=true and -h as help, not --help=false", () => {
+    const blocked = prCreateTitleBlockReason("gh pr create --fill --help=false", dir);
+    expect(blocked).not.toBeNull();
+    expect(blocked).toMatch(/missing a conventional title/);
+    expect(prCreateTitleBlockReason("gh pr create --help", dir)).toBeNull();
+    expect(prCreateTitleBlockReason("gh pr create --help=true", dir)).toBeNull();
+    expect(prCreateTitleBlockReason("gh pr create -h", dir)).toBeNull();
   });
 });
 

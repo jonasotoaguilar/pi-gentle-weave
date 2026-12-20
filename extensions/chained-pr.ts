@@ -32,7 +32,7 @@ const ACTIONS = ["build", "refresh"] as const;
 const STRATEGIES = ["stacked-to-main", "feature-branch-chain"] as const;
 
 export const GH_STACK_MISSING_WARNING =
-  "gh stack was not detected: the chained_pr tool and the chained-pr skill were not loaded. Install it with: gh extension install github/gh-stack";
+  "gh stack was not detected: the chained_pr tool is unavailable. Install it with: gh extension install github/gh-stack";
 
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface ChainedPrHost {

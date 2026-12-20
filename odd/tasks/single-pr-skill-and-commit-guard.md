@@ -11,6 +11,8 @@ Feature: `single-pr-skill-and-commit-guard`. Branch `feat/workspace-autorecover-
 - **S5** — Multiple guards can fire together on one commit: the commit guard must aggregate subject, body sections and Risk trailer violations in one message and describe the real final commit format coherently (conventional subject + `What and why:` + `How it was tested:` + `Risk:` trailer), without conflating the subject `description` with the body sections. User: "fijate bien, recuerda que tambien tenemos el bloqueo de nuestra description y target para el commits, no puedes poner ahi descirption with type y luego poner que description tenga why y eso, debe condederar los casos que salten mas de un guard a la vez y tambie conetar bien el formato real final que armamos para un commit"
 - **S7** — The `chained-pr` skill must stay visible/available even when `gh stack` is unavailable (it also covers single PRs); the superseded `gentle-ai-chained-pr` stays hidden whenever our `chained-pr` skill is present, regardless of `gh stack`. User: "tengo pensado eliminar branch-pr/apagarla, con esta skill basta" — hiding our skill on `gh`-only installs would leave no PR skill.
 - **S8** — Title-guard verification gaps (commit ee7f951): every `gh pr create` inside shell keywords (`if true; then gh pr create --fill; fi`) and `eval gh pr create ...` must be validated/blocked; `gh pr create --help`/`-h` must NOT be blocked; a title with a whitespace-only description (`--title 'fix:  '`) must be rejected as non-conventional.
+- **S9** — The single-PR command in `SKILL.md` must pass the prepared body non-interactively (e.g. `--body`/`--body-file`) so Bash delivery is self-sufficient; supplying only `--title` leaves `gh pr create` prompting for the body.
+- **S10** — When `gh stack` is unavailable the warning/notice must not claim the `chained-pr` skill was not loaded (only the `chained_pr` tool is unavailable); `gh pr create --title '"fix(ui)!: valid title"'`-style multi-argument `eval` must validate the command Bash actually constructs (`eval` joins args with single spaces) — `eval "gh pr create" --fill` and `eval "git commit" -m bad` block, valid `eval gh pr create --title '"fix(ui)!: valid title"'` passes; `--help=false` must NOT count as help.
 - **S6** — Tests cover: SKILL.md single-PR path and budget/absence of commit-format teaching; gh pr create title guard (valid accepted, invalid/missing blocked with format guidance, compound commands); commit guard aggregated violations with the full final format; asset template.
 
 ## Tasks
@@ -20,7 +22,8 @@ Feature: `single-pr-skill-and-commit-guard`. Branch `feat/workspace-autorecover-
 | T1 | Update chained-pr SKILL.md (+ asset template if needed) for self-sufficient single PR, remove commit-format teaching, add conventional single PR title | S1, S2, S6 | worker | |
 | T2 | Add gh pr create bash title guard and rework commit-guard messages to orient the full final commit format with aggregated violations | S3, S4, S5, S6 | worker | |
 | T3 | Tests for skill, guard messages, title guard and template | S6 | worker | ee7f951 |
-| T4 | Keep chained-pr skill visible without gh stack; guard shell keywords/eval/help/whitespace title; regression tests | S7, S8 | worker | |
+| T4 | Keep chained-pr skill visible without gh stack; guard shell keywords/eval/help/whitespace title; regression tests | S7, S8 | worker | 737c0ef |
+| T5 | SKILL.md single-PR command passes body; fix multi-arg eval join, --help=false and gh-stack warning text; regression tests | S9, S10 | worker | |
 
 ## Log
 
