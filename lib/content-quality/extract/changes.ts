@@ -101,6 +101,12 @@ function flushSection(section: PatchSection, hunks: ChangedHunk[]): void {
 
 /** Parse unified-diff (`diff --git`) and `*** Begin Patch` texts into per-hunk changes. */
 export function parsePatchText(patch: string): ChangedHunk[] {
+  const lines = patch.split("\n");
+  // A `*** Begin Patch` text is only valid when closed by `*** End Patch`; a truncated patch
+  // would otherwise yield partial hunks and false feedback, so it fails open with [].
+  const beginPatch = lines.some((line) => line.startsWith("*** Begin Patch"));
+  const endPatch = lines.some((line) => line.startsWith("*** End Patch"));
+  if (beginPatch && !endPatch) return [];
   const hunks: ChangedHunk[] = [];
   let current: PatchSection | null = null;
   let pendingGitFile: string | null = null;
@@ -110,7 +116,7 @@ export function parsePatchText(patch: string): ChangedHunk[] {
     current = { file, addedLines: [], removedLines: [] };
   };
 
-  for (const line of patch.split("\n")) {
+  for (const line of lines) {
     const gitMatch = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
     if (gitMatch !== null) {
       pendingGitFile = gitMatch[2] ?? null;

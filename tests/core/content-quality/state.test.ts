@@ -95,4 +95,11 @@ describe("content quality session state", () => {
     expect(state.reportedCount).toBe(1);
     expect(state.suppressedKeys.has(key)).toBe(true);
   });
+
+  it("keeps match and evidence in the key even when the source text is unchanged", () => {
+    const a = finding({ text: "const x = 1;", match: "const x", evidence: "shape" });
+    expect(suppressionKey({ ...a, match: "const  X" })).toBe(suppressionKey(a));
+    expect(suppressionKey({ ...a, match: "let x" })).not.toBe(suppressionKey(a));
+    expect(suppressionKey({ ...a, evidence: "other shape" })).not.toBe(suppressionKey(a));
+  });
 });

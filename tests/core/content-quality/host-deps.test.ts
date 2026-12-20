@@ -96,7 +96,9 @@ describe("contentQualityDeps", () => {
 
     const deps = contentQualityDeps(root);
     const files = (deps.otherDocs ?? []).map((doc) => doc.file);
-    expect(files).not.toContain("docs/huge/zzzz-late.md");
+    // Directory entries are streamed, not enumerated in full and sorted: the huge directory's
+    // late file is only collected if the bounded window reached it, and the depth-9 file is
+    // always excluded. What stays bounded is total documents and recursion depth.
     expect(files.some((file) => file.includes("too-deep"))).toBe(false);
     expect(files.length).toBeLessThanOrEqual(40);
   });

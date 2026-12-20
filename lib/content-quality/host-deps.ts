@@ -12,7 +12,7 @@
  * Uses `node:fs`/`node:path` only.
  */
 
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { opendirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ContentQualityDeps } from "./run.ts";
 
@@ -98,12 +98,29 @@ function collectOtherDocs(root: string, realRoot: string): { file: string; text:
     const current = pending.pop();
     if (current === undefined) break;
     const { dir, depth } = current;
-    let entries: string[];
+    const budget = MAX_OTHER_DOC_TRAVERSAL_ENTRIES - visitedEntries;
+    if (budget <= 0) break;
+    // Stream the directory instead of readdir: a huge directory must not be enumerated and
+    // sorted in full just to visit a bounded number of entries.
+    const entries: string[] = [];
+    let handle: ReturnType<typeof opendirSync> | null = null;
     try {
-      entries = readdirSync(dir).sort();
+      handle = opendirSync(dir);
+      for (let read = 0; read < budget; read += 1) {
+        const entry = handle.readSync();
+        if (entry === null) break;
+        entries.push(entry.name);
+      }
     } catch {
       continue;
+    } finally {
+      try {
+        handle?.closeSync();
+      } catch {
+        // Closing a failed directory handle changes nothing.
+      }
     }
+    entries.sort();
     const subdirs: { dir: string; depth: number }[] = [];
     let stopped = false;
     for (const entry of entries) {

@@ -29,22 +29,24 @@ function normalizeKeyText(text: string): string {
 
 /**
  * Deterministic suppression key for a finding: a small stable FNV-1a hash (hex) over
- * `ruleId + surface + file + normalized(text ?? (match + "|" + evidence))` (each part
- * normalized before joining), where `text` is
- * the finding's normalized source content when available. Changed source content produces a
- * different key even when two findings share the same flagged phrase, so a still-violating
- * correction (or different content) is reported again while identical content never repeats
- * within the session. Case/whitespace normalization keeps the key stable under cosmetic
- * differences in `match`; without `text`, the key stays sensitive to `match` and `evidence`.
+ * `ruleId + surface + file + normalized(text) + normalized(match) + normalized(evidence)`
+ * (each part normalized before joining), where `text` is the finding's normalized source
+ * content when available. Changed source content produces a different key even when two
+ * findings share the same flagged phrase, and a changed `match` still differs when the source
+ * text is unchanged; identical content with cosmetic whitespace/case differences never repeats
+ * within the session.
  */
 export function suppressionKey(
   finding: Pick<Finding, "ruleId" | "surface" | "file" | "match" | "evidence" | "text">,
 ): string {
-  const content =
-    finding.text !== undefined
-      ? normalizeKeyText(finding.text)
-      : `${normalizeKeyText(finding.match)}|${normalizeKeyText(finding.evidence)}`;
-  const material = [finding.ruleId, finding.surface, finding.file, content].join("\n");
+  const material = [
+    finding.ruleId,
+    finding.surface,
+    finding.file,
+    finding.text !== undefined ? normalizeKeyText(finding.text) : "",
+    normalizeKeyText(finding.match),
+    normalizeKeyText(finding.evidence),
+  ].join("\n");
   let hash = 2166136261;
   for (let i = 0; i < material.length; i++) {
     hash ^= material.charCodeAt(i);

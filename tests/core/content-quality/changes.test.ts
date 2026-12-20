@@ -182,4 +182,19 @@ describe("changesFromToolResult", () => {
       [],
     );
   });
+
+  it("rejects a Begin Patch text truncated before its End Patch line", () => {
+    const truncated = [
+      "*** Begin Patch",
+      "*** Add File: truncated.ts",
+      "+// const delay = 3;",
+      "+export const interval = delay;",
+    ].join("\n");
+    expect(
+      changesFromToolResult({ ...base, toolName: "patch", input: { patch: truncated } }),
+    ).toEqual([]);
+    expect(
+      changesFromToolResult({ ...base, toolName: "apply_patch", input: { patch: truncated } }),
+    ).toEqual([]);
+  });
 });
