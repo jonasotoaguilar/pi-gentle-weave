@@ -1,0 +1,412 @@
+{
+  "corpus": {
+    "files": {
+      "bad": 26,
+      "good": 7,
+      "scope": 3,
+      "ambiguous": 4,
+      "hunks": 6
+    },
+    "goodFindings": 0,
+    "scopeFindings": 0,
+    "ambiguousFindings": 0,
+    "badMismatches": [],
+    "hunkCases": [
+      {
+        "file": "doc-004-proposed.json",
+        "expected": [],
+        "actual": [],
+        "pass": true
+      },
+      {
+        "file": "doc-004-status-only.json",
+        "expected": [],
+        "actual": [],
+        "pass": true
+      },
+      {
+        "file": "doc-004.json",
+        "expected": [
+          "CQ-DOC-004"
+        ],
+        "actual": [
+          "CQ-DOC-004"
+        ],
+        "pass": true
+      },
+      {
+        "file": "dst-001-mentions-changed-name.json",
+        "expected": [],
+        "actual": [],
+        "pass": true
+      },
+      {
+        "file": "dst-001-whitespace-only.json",
+        "expected": [],
+        "actual": [],
+        "pass": true
+      },
+      {
+        "file": "dst-001.json",
+        "expected": [
+          "CQ-DST-001"
+        ],
+        "actual": [
+          "CQ-DST-001"
+        ],
+        "pass": true
+      }
+    ],
+    "perRule": [
+      {
+        "ruleId": "CQ-COM-001",
+        "surface": "comment",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-002",
+        "surface": "comment",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-003",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-004",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-005",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-006",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-007",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DST-001",
+        "surface": "docstring",
+        "kind": "suspect",
+        "source": "hunks",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DST-002",
+        "surface": "docstring",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DST-003",
+        "surface": "docstring",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-001",
+        "surface": "ui.copy",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-002",
+        "surface": "ui.copy",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-003",
+        "surface": "ui.copy",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-004",
+        "surface": "ui.copy",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-005",
+        "surface": "ui.copy",
+        "kind": "preference",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-UI-006",
+        "surface": "ui.copy",
+        "kind": "preference",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-CLI-001",
+        "surface": "cli.text",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-CLI-002",
+        "surface": "cli.text",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-CLI-003",
+        "surface": "cli.text",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-TOOL-001",
+        "surface": "agent.tool",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-TOOL-002",
+        "surface": "agent.tool",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-TOOL-003",
+        "surface": "agent.tool",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DOC-001",
+        "surface": "docs",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DOC-002",
+        "surface": "docs",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DOC-003",
+        "surface": "docs",
+        "kind": "objective",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-DOC-004",
+        "surface": "docs",
+        "kind": "suspect",
+        "source": "hunks",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      }
+    ],
+    "classification": {
+      "itemsTotal": 69,
+      "itemsBySurface": {
+        "docs": 13,
+        "cli.text": 6,
+        "comment": 17,
+        "docstring": 8,
+        "agent.tool": 7,
+        "ui.copy": 18
+      }
+    },
+    "abstention": {
+      "probes": [
+        {
+          "name": "unknown-language",
+          "messages": 0,
+          "abstained": true
+        },
+        {
+          "name": "unknown-anchor",
+          "messages": 0,
+          "abstained": true
+        }
+      ],
+      "coverage": 1,
+      "scopeZeroRate": 1
+    }
+  },
+  "feedbackCost": {
+    "messages": 24,
+    "words": {
+      "median": 48,
+      "min": 40,
+      "max": 77
+    },
+    "chars": {
+      "median": 361,
+      "min": 309,
+      "max": 646
+    },
+    "maxFindingLinesPerMessage": 2
+  },
+  "suppression": {
+    "repeats": 3,
+    "messagesForRepeats": 1,
+    "messagesForChangedText": 1,
+    "pass": true
+  },
+  "gates": [
+    {
+      "name": "good-zero-findings",
+      "pass": true,
+      "detail": "0 finding(s) on good/"
+    },
+    {
+      "name": "scope-zero-findings",
+      "pass": true,
+      "detail": "0 finding(s) on scope/"
+    },
+    {
+      "name": "bad-exact-rule",
+      "pass": true,
+      "detail": "every non-hunk bad fixture yields exactly its expected rule"
+    },
+    {
+      "name": "ambiguous-expected-silence",
+      "pass": true,
+      "detail": "0 finding(s) on ambiguous/"
+    },
+    {
+      "name": "hunks-expected",
+      "pass": true,
+      "detail": "every hunk case yields exactly its expected rules"
+    },
+    {
+      "name": "abstention-probes",
+      "pass": true,
+      "detail": "unknown-language:abstained, unknown-anchor:abstained"
+    },
+    {
+      "name": "suppression",
+      "pass": true,
+      "detail": "3 repeats -> 1 message(s); changed text -> 1"
+    },
+    {
+      "name": "feedback-budget",
+      "pass": true,
+      "detail": "max finding lines per message 2 <= maxFindingsPerToolCall 3"
+    }
+  ]
+}
