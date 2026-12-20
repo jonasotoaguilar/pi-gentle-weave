@@ -105,7 +105,7 @@ export function parsePatchText(patch: string): ChangedHunk[] {
   // A `*** Begin Patch` text is only valid when closed by `*** End Patch`; a truncated patch
   // would otherwise yield partial hunks and false feedback, so it fails open with [].
   const beginPatch = lines.some((line) => line.startsWith("*** Begin Patch"));
-  const endPatch = lines.some((line) => line.startsWith("*** End Patch"));
+  const endPatch = lines.some((line) => line.trimEnd() === "*** End Patch");
   if (beginPatch && !endPatch) return [];
   const hunks: ChangedHunk[] = [];
   let current: PatchSection | null = null;
@@ -127,7 +127,7 @@ export function parsePatchText(patch: string): ChangedHunk[] {
       startSection(updateMatch[1] ?? "");
       continue;
     }
-    if (line.startsWith("*** End Patch")) break;
+    if (line.trimEnd() === "*** End Patch") break;
 
     if (line.startsWith("+++ ")) {
       const target = line.slice(4).trim();

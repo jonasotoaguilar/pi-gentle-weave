@@ -196,5 +196,16 @@ describe("changesFromToolResult", () => {
     expect(
       changesFromToolResult({ ...base, toolName: "apply_patch", input: { patch: truncated } }),
     ).toEqual([]);
+    const malformedEnd = [
+      "*** Begin Patch",
+      "*** Add File: malformed.ts",
+      "+// const delay = 3;",
+      "*** End PatchXYZ",
+    ].join("\n");
+    for (const toolName of ["patch", "apply_patch"]) {
+      expect(
+        changesFromToolResult({ ...base, toolName, input: { patch: malformedEnd } }),
+      ).toEqual([]);
+    }
   });
 });
