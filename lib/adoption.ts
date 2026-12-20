@@ -47,7 +47,8 @@ export interface AdoptionScanResult {
   errors: string[];
 }
 
-const SESSION_WORKTREE_ENTRY = "gentle-pi.session-worktree/v1";
+/** The session custom-entry type the host `session_worktree_register` tool writes. */
+export const SESSION_WORKTREE_ENTRY = "gentle-pi.session-worktree/v1";
 const SESSION_WORKTREE_CHANGED = "gentle-pi:session-worktree-changed";
 
 function errorMessage(error: unknown): string {
