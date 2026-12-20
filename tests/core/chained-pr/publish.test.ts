@@ -27,6 +27,22 @@ const REPO_TEMPLATE = `## Checklist
 - [ ] None of the above
 `;
 
+const REALISTIC_TEMPLATE = `## Type
+
+- [ ] \`feat\` — new behavior
+- [ ] \`fix\` — bug fix
+- [ ] \`docs\` — documentation only
+- [ ] \`refactor\` / \`test\` / \`chore\` — no behavior change
+- [ ] Breaking change (public command, config, hook contract or on-disk format)
+
+## Test plan
+
+- [ ] Tests cover each rule this PR changes (RED observed before the fix)
+- [ ] Lint, type check and tests pass locally
+- [ ] Docs and help text updated where behavior changed
+- [ ] No credentials or private paths in code, fixtures or logs
+`;
+
 const BODY_CORE =
   "What and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium";
 const BODY_API =
@@ -210,28 +226,38 @@ describe("publishChain stacked-to-main", () => {
       "feat/add-the-api",
       "docs/document-the-guide",
     ]);
-    expect(outcome.prs.map((p) => p.label)).toEqual(["type:feature", "type:feature", "docs"]);
     expect(outcome.prs.every((p) => p.draft === false)).toBe(true);
     expect(fake.prByBranch.get("feat/add-the-core")?.labels).toEqual(["type:feature"]);
+    expect(fake.prByBranch.get("feat/add-the-api")?.labels).toEqual(["type:feature"]);
+    expect(fake.prByBranch.get("docs/document-the-guide")?.labels).toEqual(["docs"]);
+    expect(outcome).not.toHaveProperty("skippedLabels");
 
-    // Bodies differ per layer, carry Chain Context/diagram/files; issue only on last.
+    // Bodies differ per layer, carry Chain Context/diagram; issue only on last. PR numbers are the allocated ones (101..103).
     const bodies = outcome.prs.map((p) => fake.bodies.get(p.number) ?? "");
     for (const body of bodies) {
       expect(body).toContain("## Chain Context");
       expect(body).toContain("## Chain Overview");
       expect(body).toContain("📍");
-      expect(body).toContain("| File | Status | Additions | Deletions |");
+      expect(body).not.toContain("## This layer");
+      expect(body).not.toContain("## Scope");
+      expect(body).not.toContain("## Review notes");
+      expect(body).not.toContain("| File | Status | Additions | Deletions |");
     }
+    expect(bodies[0]).toContain("| Follow-up | #102 |");
+    expect(bodies[0]).toContain("| Depends on | — |");
+    expect(bodies[1]).toContain("| Depends on | #101 |");
+    expect(bodies[1]).toContain("| Follow-up | #103 |");
+    expect(bodies[2]).toContain("| Depends on | #102 |");
+    expect(bodies[2]).toContain("| Follow-up | — |");
     expect(new Set(bodies).size).toBe(3);
     expect(bodies[0]).toContain("Position | 1 of 3");
     expect(bodies[2]).toContain("Position | 3 of 3");
     expect(bodies[0]).not.toContain("Closes #42");
     expect(bodies[1]).not.toContain("Closes #42");
     expect(bodies[2]).toContain("Closes #42");
-    // File lists are per-layer.
-    expect(bodies[0]).toContain("src/core.ts");
-    expect(bodies[0]).not.toContain("src/api.ts");
-    expect(bodies[1]).toContain("src/api.ts");
+    // Per-layer content comes from each commit description, not other layers.
+    expect(bodies[0]).not.toContain("Add the api module.");
+    expect(bodies[1]).toContain("Add the api module.");
     // What and why / How it was tested come from each layer commit body.
     expect(bodies[0]).toContain("## What and why");
     expect(bodies[0]).toContain("Add the core module.");
@@ -241,11 +267,18 @@ describe("publishChain stacked-to-main", () => {
     expect(bodies[1]).not.toContain("Add the core module.");
     expect(bodies[2]).toContain("Document the guide.");
     expect(bodies[2]).toContain("Proofread the guide.");
-    // No repo template: generic base Checklist only on the main PR, unchecked.
+    // No repo template: generic base Checklist only on the main PR, unchecked, at the very end.
     expect(bodies[0]).not.toContain("## Checklist");
     expect(bodies[1]).not.toContain("## Checklist");
     expect(bodies[2]).toContain("## Checklist");
     expect(bodies[2]).toContain("- [ ] CI passes (tests, lint, typecheck)");
+    const mainBody = bodies[2] ?? "";
+    expect(mainBody.indexOf("## Checklist")).toBeGreaterThan(
+      mainBody.indexOf("<!-- chained-pr:generated -->"),
+    );
+    expect(
+      mainBody.trimEnd().endsWith("- [ ] No unrelated changes outside the requested scope"),
+    ).toBe(true);
 
     // Compact summary without bodies.
     const summary = formatChainOutcome(outcome);
@@ -253,6 +286,16 @@ describe("publishChain stacked-to-main", () => {
     expect(summary).toContain("main=#");
     expect(summary).not.toContain("Chain Context");
     expect(summary).not.toContain("src/core.ts");
+    expect(summary).not.toContain("skipped label");
+    expect(summary).not.toContain("[type:feature]");
+    expect(formatChainOutcome(outcome)).toBe(
+      [
+        `ok publish stacked-to-main main=#${outcome.prs[2]?.number} (docs/document-the-guide)`,
+        `#${outcome.prs[0]?.number} feat/add-the-core feat(core): add the core`,
+        `#${outcome.prs[1]?.number} feat/add-the-api feat(api): add the api`,
+        `#${outcome.prs[2]?.number} docs/document-the-guide docs: document the guide`,
+      ].join("\n"),
+    );
   });
 
   it("still succeeds when a commit changes more than 400 lines (S4: no budget check here)", async () => {
@@ -343,7 +386,9 @@ describe("publishChain feature-branch-chain", () => {
 
     // Tracker body aggregates the chain and carries the issue; children do not.
     const trackerBody = fake.bodies.get(trackerNumber) ?? "";
-    expect(trackerBody).toContain("feat/add-the-core");
+    expect(trackerBody).toContain("#102 add the core");
+    expect(trackerBody).toContain("#103 add the api");
+    expect(trackerBody).not.toContain("## Layers");
     expect(trackerBody).toContain("Closes #7");
     // Tracker aggregates every layer commit body; children show only their own.
     expect(trackerBody).toContain("Add the core module.");
@@ -509,10 +554,9 @@ describe("publishChain draft fallback and label failures", () => {
     expect(formatChainOutcome(outcome)).toContain("draft");
   });
 
-  it("records a skipped label when the label edit fails but still succeeds", async () => {
+  it("stays silent when a label edit fails but still succeeds, with no label noise in output", async () => {
     const { dir } = makeRepo();
     makeSourceBranch(dir, { commits: THREE_COMMITS });
-    // First allocated PR number is 101.
     const fake = new FakeGhRunner({ labelEditFailPrNumbers: new Set([101]) });
     const outcome = await publishChain({
       cwd: dir,
@@ -521,14 +565,29 @@ describe("publishChain draft fallback and label failures", () => {
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
-    expect(outcome.skippedLabels).toHaveLength(1);
-    expect(outcome.skippedLabels[0]).toMatchObject({
-      branch: "feat/add-the-core",
-      prNumber: 101,
-      label: "type:feature",
-    });
+    expect(outcome).not.toHaveProperty("skippedLabels");
     // The other layers still got their labels.
-    expect(outcome.prs[1]?.label).toBe("type:feature");
+    expect(fake.prByBranch.get("feat/add-the-api")?.labels).toEqual(["type:feature"]);
+    const summary = formatChainOutcome(outcome);
+    expect(summary).not.toContain("skipped");
+    expect(summary).not.toContain("[type:feature]");
+  });
+
+  it("applies GitHub default labels silently (feat -> enhancement, fix -> bug, docs -> documentation)", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({ labels: ["enhancement", "bug", "documentation"] });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(fake.prByBranch.get("feat/add-the-core")?.labels).toEqual(["enhancement"]);
+    expect(fake.prByBranch.get("feat/add-the-api")?.labels).toEqual(["enhancement"]);
+    expect(fake.prByBranch.get("docs/document-the-guide")?.labels).toEqual(["documentation"]);
+    expect(formatChainOutcome(outcome)).not.toContain("enhancement");
   });
 });
 
@@ -630,6 +689,111 @@ describe("publishChain checks", () => {
     expect(outcome.error).toMatch(/checks.*omitted/i);
     expect(branchExists(dir, "feat/add-the-core")).toBe(false);
     expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("fails in preflight when checks is omitted while the repo template has checklist sections", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/checks/);
+    expect(outcome.error).toMatch(/required|mandatory/i);
+    expect(outcome.error).toContain("Checklist");
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(fake.calls.some((c) => c.tool === "git" && c.args[0] === "branch")).toBe(false);
+  });
+
+  it("accepts an explicitly empty checks array when checklist sections exist", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REPO_TEMPLATE);
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [],
+      runner: new FakeGhRunner(),
+    });
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("smoke: real pipeline renders Type/Test plan at the very end, Type auto-marked, #PR tags, exact silent output", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, REALISTIC_TEMPLATE);
+    makeSourceBranch(dir, {
+      commits: [
+        ["src/fix.ts", "fix: repair the thing", "x\n", BODY_API],
+        ["src/core.ts", "feat(core): add the core", "y\n", BODY_CORE],
+      ],
+    });
+    const fake = new FakeGhRunner({ labels: ["enhancement", "bug"] });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [
+        { item: "Tests cover each rule this PR changes (RED observed before the fix)" },
+        { item: "Lint, type check and tests pass locally" },
+      ],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.prs.map((p) => p.number)).toEqual([101, 102]);
+    const [first = "", main = ""] = outcome.prs.map((p) => fake.bodies.get(p.number) ?? "");
+    // Second pass: Depends on / Follow-up carry PR numbers, not branch names.
+    expect(first).toContain("| Follow-up | #102 |");
+    expect(first).not.toContain("| Follow-up | `feat/add-the-core` |");
+    expect(main).toContain("| Depends on | #101 |");
+    expect(main).not.toContain("| Depends on | `fix/repair-the-thing` |");
+    // Exact order: What/How, generated Chain Context/Overview, then Type/Test plan at the very end.
+    const order = [
+      main.indexOf("## What and why"),
+      main.indexOf("## How it was tested"),
+      main.indexOf("<!-- chained-pr:generated -->"),
+      main.indexOf("## Chain Context"),
+      main.indexOf("## Chain Overview"),
+      main.indexOf("## Type"),
+      main.indexOf("## Test plan"),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(
+      main.trimEnd().endsWith("- [ ] No credentials or private paths in code, fixtures or logs"),
+    ).toBe(true);
+    // Type auto-marked from the main layer commit type (feat); other boxes stay as checked.
+    expect(main).toContain("- [x] `feat` — new behavior");
+    expect(main).toContain("- [ ] `fix` — bug fix");
+    expect(main).toContain(
+      "- [x] Tests cover each rule this PR changes (RED observed before the fix)",
+    );
+    expect(main).toContain("- [x] Lint, type check and tests pass locally");
+    expect(main).toContain("- [ ] Docs and help text updated where behavior changed");
+    // No undesigned sections anywhere.
+    for (const body of [first, main]) {
+      expect(body).not.toContain("## This layer");
+      expect(body).not.toContain("## Scope");
+      expect(body).not.toContain("## Review notes");
+      expect(body).not.toContain("## Layers");
+    }
+    // Labels applied silently; exact tool output has no label noise.
+    expect(fake.prByBranch.get("feat/add-the-core")?.labels).toEqual(["enhancement"]);
+    expect(fake.prByBranch.get("fix/repair-the-thing")?.labels).toEqual(["bug"]);
+    expect(formatChainOutcome(outcome)).toBe(
+      [
+        "ok publish stacked-to-main main=#102 (feat/add-the-core)",
+        "#101 fix/repair-the-thing fix: repair the thing",
+        "#102 feat/add-the-core feat(core): add the core",
+      ].join("\n"),
+    );
   });
 
   it("fails when checks are supplied and there is no repo template at all", async () => {

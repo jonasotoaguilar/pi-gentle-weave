@@ -177,7 +177,6 @@ function outcomeResult(outcome: ChainOutcome): PiToolExecutionResult {
       code: outcome.code,
       recommendation: outcome.recommendation,
       draftFallback: outcome.draftFallback,
-      skippedLabels: outcome.skippedLabels,
       warnings: outcome.warnings,
     },
   };
@@ -230,7 +229,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         checks: {
           type: "array",
           description:
-            "Checklist items from the repository PR template to mark on the main PR only (build only). Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit when the repo template has no checklist sections.",
+            "Checklist items from the repository PR template to mark on the main PR only (build only). Mandatory when the repo template has checklist sections: pass every item that passed (empty array when none passed); the build fails in preflight when omitted while checklist sections exist. Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit only when the repo template has no checklist sections.",
           items: {
             type: "object",
             additionalProperties: false,

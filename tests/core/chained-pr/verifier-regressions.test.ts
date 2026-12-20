@@ -107,7 +107,7 @@ describe("chained-pr verifier regressions", () => {
     for (const pr of outcome.prs) expect(summary).toContain(`#${pr.number}`);
   });
 
-  it("names skipped labels and layers in the compact summary", async () => {
+  it("keeps label failures silent in the compact summary and tool details", async () => {
     const { dir } = makeRepo();
     makeSourceBranch(dir, {
       branch: "feat/lbl",
@@ -142,9 +142,15 @@ describe("chained-pr verifier regressions", () => {
         typeof item === "object" && item !== null && "text" in item ? String(item.text) : "",
       )
       .join("");
-    expect(text).toMatch(/skipped label type:feature on feat\/a/);
-    const details = result.details as { skippedLabels?: unknown[] };
-    expect(Array.isArray(details.skippedLabels)).toBe(true);
-    expect(details.skippedLabels?.length).toBe(1);
+    expect(text).not.toMatch(/skipped/i);
+    expect(text).not.toContain("[type:feature]");
+    expect(text).not.toContain("[bug]");
+    const details = result.details as Record<string, unknown>;
+    expect(details).not.toHaveProperty("skippedLabels");
+    for (const pr of details.prs as Record<string, unknown>[]) {
+      expect(pr).not.toHaveProperty("label");
+    }
+    expect(text).toContain("feat/a");
+    expect(text).toContain("fix/b");
   });
 });

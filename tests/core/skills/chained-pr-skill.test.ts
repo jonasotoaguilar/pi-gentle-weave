@@ -164,8 +164,8 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("`stacked-to-main`");
     expect(text).toContain("`feature-branch-chain`");
     expect(text).toContain("`single-pr`");
-    expect(text).toContain("single-pr always offered");
-    expect(text).toContain("Never choose the strategy yourself");
+    expect(text).toContain("`single-pr` (always offered)");
+    expect(text).toContain("Never choose strategy yourself");
   });
 
   it("states the S9 single-pr path: project template only, skill fallback, plain gh pr create", () => {
@@ -183,28 +183,30 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("use only that template");
     expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
-    expect(text).toContain("marks the checklist honestly from what actually ran");
+    expect(text).toContain("mark the checklist honestly from what ran");
     expect(text).toContain("gh pr create --base <default>");
     expect(text).toContain("no `chained_pr`");
   });
 
-  it("documents passing checks only for repo checklist sections, only on the main PR", () => {
+  it("documents mandatory checks for repo checklist sections, marked on the main PR and at body end", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    expect(text).toContain("checks");
-    expect(text).toContain("only when the repo PR template has checklist sections");
-    expect(text).toContain("pass only the items that passed");
+    expect(text).toContain(
+      "`checks` is mandatory when the repo PR template has checklist sections",
+    );
+    expect(text).toContain("pass only items that passed");
     expect(text).toContain("note");
     expect(text).toContain("items ending in `:`");
-    expect(text).toContain("only on the main PR");
-    expect(text).toContain("last layer for `stacked-to-main`");
-    expect(text).toContain("tracker for `feature-branch-chain`");
+    expect(text).toContain("`checks: []` when none passed");
+    expect(text).toContain("must be omitted otherwise");
+    expect(text).toContain("at the very end of the main PR body only (last layer / tracker)");
+    expect(text).toContain("Type` auto-marked");
   });
 
   it("documents commit-description sections, the bash guard and chained_pr refusal", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
     expect(text).toContain("come from each commit description");
-    expect(text).toContain("always-active bash commit guard");
-    expect(text).toContain("refuses the chain listing the offending commits");
+    expect(text).toContain("bash commit guard blocks otherwise");
+    expect(text).toContain("refuses the chain listing offenders");
     expect(text).toContain("`Risk:` trailer");
     expect(text).toContain("amend the commit message");
   });

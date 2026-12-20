@@ -333,9 +333,19 @@ describe("chained_pr tool extension", () => {
       repo.dir,
     );
     const text = textOf(result);
-    expect(text).toContain("ok publish stacked-to-main");
-    expect(text).toContain("feat/add-a");
-    expect(text).toContain("fix/fix-b");
+    expect(text).toBe(
+      [
+        "ok publish stacked-to-main main=#102 (fix/fix-b)",
+        "#101 feat/add-a feat: add a",
+        "#102 fix/fix-b fix: fix b",
+      ].join("\n"),
+    );
+    expect(text).not.toContain("skipped");
+    expect(text).not.toContain("[type:feature]");
+    expect(result.details).not.toHaveProperty("skippedLabels");
+    for (const pr of (result.details as { prs: Record<string, unknown>[] }).prs) {
+      expect(pr).not.toHaveProperty("label");
+    }
     expect(text.split("\n").length).toBeLessThanOrEqual(12);
     // Compact: no PR bodies in the tool output.
     expect(text).not.toContain("## Chain Context");
@@ -452,6 +462,37 @@ describe("chained_pr tool extension", () => {
         "/tmp",
       ),
     ).rejects.toThrow(/checks/);
+  });
+
+  it("fails build without checks when the repo template has checklist sections", async () => {
+    const repo = makeRepo();
+    writeRepoTemplate(repo.dir, "## Checklist\n\n- [ ] cargo fmt\n- [ ] cargo test\n");
+    makeSourceBranch(repo.dir, {
+      branch: "feat/tool-no-checks",
+      commits: [
+        [
+          "a.txt",
+          "feat: add a",
+          undefined,
+          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
+        ],
+        [
+          "b.txt",
+          "fix: fix b",
+          undefined,
+          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
+        ],
+      ],
+    });
+    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(
+      definition,
+      { branch: "feat/tool-no-checks", strategy: "stacked-to-main" },
+      repo.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(false);
+    expect(textOf(result)).toContain("checks");
+    expect(textOf(result)).toMatch(/required|mandatory/i);
   });
 
   it("passes checks through build and marks them only on the main PR", async () => {

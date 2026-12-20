@@ -5,18 +5,19 @@
  * from disk (`findPullRequestTemplate`): no `gh`/`git` execution.
  *
  * A body is composed from the generic base sections, then a generated
- * block. The base sections are: `## Linked Issue` (`Closes #N`; main
- * PR only, when an issue was supplied), `## What and why` and
- * `## How it was tested` (from that layer commit's description body),
- * and the checklist sections (main PR only): the repo template's
- * checklist-bearing sections, marked from the `checks` input, or the
- * generic base Checklist when the repo template has none. The
- * generated block (`<!-- chained-pr:generated -->`) carries Chain
- * Context (with a `Tracker PR` row instead of `Main PR` for
- * `feature-branch-chain`), a nested Chain Overview tree with 📍 on
- * this PR, this layer's commits and files, scope, and review notes.
- * The main PR is the last layer for `stacked-to-main` and the tracker
- * PR for `feature-branch-chain`.
+ * block, then the checklist sections at the very end. The base
+ * sections are: `## Linked Issue` (`Closes #N`; main PR only, when an
+ * issue was supplied), `## What and why` and `## How it was tested`
+ * (from that layer commit's description body). The generated block
+ * (`<!-- chained-pr:generated -->`) carries Chain Context (with a
+ * `Tracker PR` row instead of `Main PR` for `feature-branch-chain`;
+ * `Depends on` / `Follow-up` show `#<PR>` tags) and a nested Chain
+ * Overview tree with 📍 on this PR. The checklist sections (main PR
+ * only) come last: the repo template's checklist-bearing sections,
+ * marked from the `checks` input with the `Type` box auto-marked from
+ * the layer commit type, or the generic base Checklist when the repo
+ * template has none. The main PR is the last layer for
+ * `stacked-to-main` and the tracker PR for `feature-branch-chain`.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -395,8 +396,14 @@ function checklistTextForMainPr(input: {
   repoTemplate?: string | null;
   checklistSections?: readonly ChecklistSection[];
   checks?: readonly CheckInput[];
+  commitTypes?: readonly CommitType[];
 }): string {
-  return renderChecklistSections(resolveChecklistSections(input), input.checks ?? []);
+  const rendered = renderChecklistSections(resolveChecklistSections(input), input.checks ?? []);
+  let marked = rendered;
+  for (const type of new Set(input.commitTypes ?? [])) {
+    marked = markTypeCheckbox(marked, type);
+  }
+  return marked;
 }
 
 // ---------------------------------------------------------------------------
@@ -428,15 +435,20 @@ function baseSections(input: {
   isMainPr: boolean;
   issueNumber?: number | null | undefined;
   description: string;
-  checklist: string | null;
 }): string {
   const parts: string[] = [];
   if (input.isMainPr && input.issueNumber != null) {
     parts.push(`## Linked Issue\n\nCloses #${input.issueNumber}`);
   }
   parts.push(input.description);
-  if (input.isMainPr && input.checklist !== null) parts.push(input.checklist);
   return parts.join("\n\n");
+}
+
+/** Base sections + generated block, with checklist sections at the very end. */
+function assembleBody(head: string, generated: string[], checklist: string | null): string {
+  const block = `<!-- chained-pr:generated -->\n${generated.join("\n")}`;
+  const base = `${head}\n\n---\n\n${block}\n`;
+  return checklist === null ? base : `${base}\n---\n\n${checklist}\n`;
 }
 
 // ---------------------------------------------------------------------------
@@ -459,22 +471,6 @@ function sumFiles(files: readonly FileStat[]): { additions: number; deletions: n
     deletions += file.deletions;
   }
   return { additions, deletions };
-}
-
-function filesTable(files: readonly FileStat[]): string {
-  const lines = ["| File | Status | Additions | Deletions |", "| --- | --- | ---: | ---: |"];
-  for (const file of files) {
-    lines.push(
-      `| \`${escapeCell(file.path)}\` | ${escapeCell(file.status)} | +${file.additions} | -${file.deletions} |`,
-    );
-  }
-  const totals = sumFiles(files);
-  lines.push(`| **Total** | | **+${totals.additions}** | **-${totals.deletions}** |`);
-  lines.push(
-    "",
-    `**Total:** ${files.length} file(s), +${totals.additions}/-${totals.deletions} (${totals.additions + totals.deletions} changed lines)`,
-  );
-  return lines.join("\n");
 }
 
 interface DiagramOptions {
@@ -545,10 +541,6 @@ export function renderLayerBody(input: RenderLayerBodyInput): string {
   const changedLines = totals.additions + totals.deletions;
   const startsAt = input.startSha ?? layer.startSha ?? previous?.commit.sha ?? layer.commit.sha;
   const endsWith = input.endSha ?? layer.endSha ?? layer.commit.sha;
-  const otherBranches = layers
-    .filter((_, index) => index !== layerIndex)
-    .map((other) => `\`${other.branch}\``)
-    .join(", ");
 
   const rootBranch =
     input.chainBaseBranch ??
@@ -565,8 +557,8 @@ export function renderLayerBody(input: RenderLayerBodyInput): string {
       : `| Main PR | ${prLabel(mainPrNumber)} |`,
     `| Position | ${layer.position} of ${total} |`,
     `| Base | \`${baseBranch}\` |`,
-    `| Depends on | ${previous ? `\`${previous.branch}\`` : "—"} |`,
-    `| Follow-up | ${next ? `\`${next.branch}\`` : "—"} |`,
+    `| Depends on | ${previous ? prLabel(previous.prNumber) : isFeatureChain ? prLabel(mainPrNumber) : "—"} |`,
+    `| Follow-up | ${next ? prLabel(next.prNumber) : "—"} |`,
     `| Review budget | ${changedLines} changed lines / 400 |`,
     `| Starts at | \`${startsAt}\` |`,
     `| Ends with | \`${endsWith}\` |`,
@@ -579,36 +571,17 @@ export function renderLayerBody(input: RenderLayerBodyInput): string {
       trackerBranch: isFeatureChain ? trackerBranch : null,
       trackerPrNumber: mainPrNumber,
     }),
-    "",
-    "## This layer",
-    "",
-    "Commits:",
-    "",
-    `- \`${layer.commit.sha}\` ${escapeCell(layer.commit.subject)}`,
-    "",
-    "Files changed:",
-    "",
-    filesTable(files),
-    "",
-    "## Scope",
-    "",
-    `**Includes:** \`${escapeCell(layer.title)}\` — the commit listed above.`,
-    `**Excludes:** every other layer commit${otherBranches ? ` (${otherBranches})` : ""}; those changes belong to their own PRs in this chain.`,
-    "",
-    "## Review notes",
-    "",
-    `This PR diff is this layer only: review just the files above against \`${baseBranch}\`${previous ? ` (which depends on \`${previous.branch}\`)` : ""}. Do not review commits from other layers here; they are stacked above or below this PR. The 400-line review budget is informational for this layer (${changedLines} changed lines).`,
   ];
 
   const head = baseSections({
     isMainPr: isMainLayer,
     issueNumber: input.issueNumber,
     description: singleDescriptionSections(layer),
-    checklist: isMainLayer ? checklistTextForMainPr(input) : null,
   });
-
-  const block = `<!-- chained-pr:generated -->\n${generated.join("\n")}`;
-  return `${head}\n\n---\n\n${block}\n`;
+  const checklist = isMainLayer
+    ? checklistTextForMainPr({ ...input, commitTypes: [layer.type] })
+    : null;
+  return assembleBody(head, generated, checklist);
 }
 
 /** Render the feature-branch-chain tracker PR body (the chain's main PR). */
@@ -618,10 +591,6 @@ export function renderTrackerBody(input: RenderTrackerBodyInput): string {
   const baseBranch = input.baseBranch ?? "main";
   const trackerPrNumber = input.trackerPrNumber ?? input.mainPrNumber ?? null;
 
-  const layerRows = layers.map((layer) => {
-    const totals = sumFiles(layer.files ?? []);
-    return `| ${layer.position} | \`${layer.branch}\` | ${prLabel(layer.prNumber)} | ${escapeCell(layer.title)} | +${totals.additions} | -${totals.deletions} |`;
-  });
   const allFiles = layers.flatMap((layer) => layer.files ?? []);
   const grand = sumFiles(allFiles);
 
@@ -645,23 +614,16 @@ export function renderTrackerBody(input: RenderTrackerBodyInput): string {
       trackerBranch,
       trackerPrNumber,
     }),
-    "",
-    "## Layers",
-    "",
-    "| Position | Branch | PR | Title | Additions | Deletions |",
-    "| ---: | --- | --- | --- | ---: | ---: |",
-    ...layerRows,
-    "",
-    `**Total:** ${layers.length} layer(s), +${grand.additions}/-${grand.deletions} (${grand.additions + grand.deletions} changed lines)`,
   ];
 
   const head = baseSections({
     isMainPr: true,
     issueNumber: input.issueNumber,
     description: aggregatedDescriptionSections(layers),
-    checklist: checklistTextForMainPr(input),
   });
-
-  const block = `<!-- chained-pr:generated -->\n${generated.join("\n")}`;
-  return `${head}\n\n---\n\n${block}\n`;
+  const checklist = checklistTextForMainPr({
+    ...input,
+    commitTypes: layers.map((layer) => layer.type),
+  });
+  return assembleBody(head, generated, checklist);
 }

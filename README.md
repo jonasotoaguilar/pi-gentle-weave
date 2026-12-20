@@ -49,8 +49,11 @@ workspace lifecycle.
   call it from codemode as `tools.chained_pr`; one call turns a branch of conventional commits into
   layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
   or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
-  automatic type labels, and writes per-layer PR bodies in a second pass (repository template
-  preserved plus Chain Context, 📍 diagram, commits, files table and scope). While this skill is
+  silent best-effort type labels (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` →
+  `documentation`), and writes per-layer PR bodies in a second pass (commit description, Chain
+  Context with `#PR` tags and 📍 diagram, then the repository checklist sections at the very end
+  with `Type` auto-marked from the commit type; `checks` is mandatory when the repo template has
+  checklist sections). While this skill is
   loaded, the superseded `gentle-ai-chained-pr` stays out of the agent context by name: its host
   entry is marked `disableModelInvocation` (so Pi omits it from `<available_skills>` and Gentle
   Shell's effective-skills block drops its on-disk duplicate), its registry entry is set to

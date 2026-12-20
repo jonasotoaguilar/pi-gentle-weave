@@ -59,16 +59,7 @@ export interface ChainPrSummary {
   number: number;
   branch: string;
   title: string;
-  label?: string | undefined;
   draft?: boolean | undefined;
-}
-
-export interface SkippedLabel {
-  branch: string;
-  prNumber?: number;
-  label?: string;
-  type?: string;
-  reason: string;
 }
 
 export interface ChainOutcome {
@@ -85,7 +76,6 @@ export interface ChainOutcome {
   mainPr?: { number: number; branch: string } | null;
   trackerPr?: { number: number; branch: string } | null;
   prs: ChainPrSummary[];
-  skippedLabels: SkippedLabel[];
   draftFallback?: boolean | undefined;
   warnings: string[];
 }
@@ -100,20 +90,9 @@ export function formatChainOutcome(outcome: ChainOutcome): string {
       `${outcome.code !== undefined ? ` code=${outcome.code}` : ""}`,
   );
   for (const pr of outcome.prs) {
-    lines.push(
-      `#${pr.number} ${pr.branch}${pr.draft ? " (draft)" : ""}${pr.label ? ` [${pr.label}]` : ""} ${pr.title}`,
-    );
+    lines.push(`#${pr.number} ${pr.branch}${pr.draft ? " (draft)" : ""} ${pr.title}`);
   }
   if (outcome.draftFallback) lines.push("draft fallback: PRs created as drafts");
-  if (outcome.skippedLabels.length > 0) {
-    lines.push(`skipped labels: ${outcome.skippedLabels.length}`);
-    for (const skipped of outcome.skippedLabels) {
-      lines.push(
-        `skipped label ${skipped.label ?? skipped.type ?? "?"} on ${skipped.branch}` +
-          `${skipped.prNumber === undefined ? "" : ` #${skipped.prNumber}`}: ${singleLine(skipped.reason)}`,
-      );
-    }
-  }
   if (!outcome.ok && outcome.error) lines.push(`error: ${singleLine(outcome.error)}`);
   if (outcome.recommendation) lines.push(`recommendation: ${outcome.recommendation}`);
   if (outcome.warnings.length > 0) {
@@ -145,7 +124,6 @@ function failure(
     ok: false,
     action,
     prs: [],
-    skippedLabels: [],
     warnings: [],
     ...partial,
     error,
@@ -405,6 +383,13 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
   // fail listing the available ones.
   const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
   const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
+  if (checklistSections.length > 0 && input.checks === undefined) {
+    return fail(
+      "`checks` is required (mandatory) when the repository PR template has checklist sections " +
+        `(${checklistSections.map((s) => s.title).join(", ")}); pass checks for the items that passed ` +
+        "(an empty array when none passed); checklist marks are never guessed",
+    );
+  }
   if (input.checks !== undefined) {
     if (checklistSections.length === 0) {
       return fail(
@@ -767,8 +752,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       trackerPr ??
       (mainPrEntry ? { number: mainPrEntry.number, branch: mainPrEntry.branch } : null);
 
-    // Labels (never create; failures are recorded, not fatal).
-    const skippedLabels: SkippedLabel[] = [];
+    // Labels are silent best-effort (never create; failures are ignored, never reported).
     let availableLabels: string[] = [];
     const labelListRes = await runner.gh(
       ["label", "list", "--json", "name", "--limit", "200"],
@@ -790,47 +774,21 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
     }
     const applyLabel = async (
       prNumber: number,
-      branchName: string,
       type: CommitType,
       breaking: boolean,
-    ): Promise<string | undefined> => {
+    ): Promise<void> => {
       const label = pickLabel({ availableLabels, type, breaking, issueLabels });
-      if (!label) {
-        skippedLabels.push({
-          branch: branchName,
-          prNumber,
-          type,
-          reason: "no matching repository label",
-        });
-        return undefined;
-      }
-      const edit = await runner.gh(["pr", "edit", String(prNumber), "--add-label", label], cwd);
-      if (edit.code !== 0) {
-        skippedLabels.push({
-          branch: branchName,
-          prNumber,
-          label,
-          type,
-          reason: tail(edit.stderr) || "failed to add label",
-        });
-        return undefined;
-      }
-      return label;
+      if (!label) return;
+      await runner.gh(["pr", "edit", String(prNumber), "--add-label", label], cwd);
     };
     for (let i = 0; i < layers.length; i++) {
       const layer = layers[i] as Layer;
       const pr = prs[i] as ChainPrSummary;
-      pr.label = await applyLabel(pr.number, pr.branch, layer.type, layer.breaking);
+      await applyLabel(pr.number, layer.type, layer.breaking);
     }
-    let trackerLabel: string | undefined;
     if (trackerPr) {
       const first = layers[0] as Layer;
-      trackerLabel = await applyLabel(
-        trackerPr.number,
-        trackerPr.branch,
-        first.type,
-        first.breaking,
-      );
+      await applyLabel(trackerPr.number, first.type, first.breaking);
     }
 
     // Second pass: per-layer bodies (and the tracker body). The repo
@@ -908,13 +866,11 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
               number: trackerPr.number,
               branch: trackerPr.branch,
               title: trackerTitle,
-              label: trackerLabel,
               draft: true,
             },
             ...prs,
           ]
         : prs,
-      skippedLabels,
       draftFallback: draftFallback || undefined,
       warnings,
     };
@@ -1174,7 +1130,6 @@ async function refreshChainOnCurrentBranch(
       mainPr,
       trackerPr,
       prs: allPrs,
-      skippedLabels: [],
       warnings,
     };
   } catch (error) {
