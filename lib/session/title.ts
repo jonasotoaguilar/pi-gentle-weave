@@ -3,7 +3,7 @@
  *
  * The registry stores no name for a routed conversation, so the panel would list every one of them
  * as unnamed. Pi's own session list names a conversation after its `session_info` name or, without
- * one, its first user message; this reads the same two facts from the head of the file. The text
+ * one, its first user message; this reads the same two facts by scanning the whole file. The text
  * pi-workspaces itself injects as a notice is never a title.
  *
  * A session that never started (header only, or only notices) has neither a name nor a user
@@ -14,9 +14,9 @@
 
 import { closeSync, openSync, readSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
+import { StringDecoder } from "node:string_decoder";
 
 const READ_BYTES = 64 * 1024;
-const TAIL_BYTES = 64 * 1024;
 const MAX_TITLE = 60;
 const MAX_CACHE_ENTRIES = 512;
 
@@ -67,34 +67,62 @@ function truncateTitle(text: string): string {
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
-function scanText(text: string, into: ParsedScan, skipFirstFragment: boolean): void {
-  const lines = text.split("\n");
-  if (skipFirstFragment) lines.shift();
-  for (const line of lines) {
-    let entry: {
-      type?: unknown;
-      name?: unknown;
-      timestamp?: unknown;
-      message?: { role?: unknown; content?: unknown; timestamp?: unknown };
-    };
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const at = timestampNumber(entry.timestamp) ?? timestampNumber(entry.message?.timestamp);
-    if (at !== null) into.latestTimestamp = Math.max(into.latestTimestamp, at);
-    if (entry.type === "session_info") {
-      into.named =
-        typeof entry.name === "string" && entry.name.trim() !== "" ? entry.name.trim() : null;
-    } else if (entry.type === "message" && entry.message?.role === "user") {
-      const candidate = userText(entry.message.content).replace(/\s+/g, " ").trim();
-      if (candidate !== "" && !isNotice(candidate)) {
-        into.hasUserMessage = true;
-        if (into.first === null) into.first = candidate;
-      }
+function scanLine(line: string, into: ParsedScan): void {
+  if (line.trim() === "") return;
+  let entry: {
+    type?: unknown;
+    name?: unknown;
+    timestamp?: unknown;
+    message?: { role?: unknown; content?: unknown; timestamp?: unknown };
+  };
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return;
+  }
+  const at = timestampNumber(entry.timestamp) ?? timestampNumber(entry.message?.timestamp);
+  if (at !== null) into.latestTimestamp = Math.max(into.latestTimestamp, at);
+  if (entry.type === "session_info") {
+    into.named =
+      typeof entry.name === "string" && entry.name.trim() !== "" ? entry.name.trim() : null;
+  } else if (entry.type === "message" && entry.message?.role === "user") {
+    const candidate = userText(entry.message.content).replace(/\s+/g, " ").trim();
+    if (candidate !== "" && !isNotice(candidate)) {
+      into.hasUserMessage = true;
+      if (into.first === null) into.first = candidate;
     }
   }
+}
+
+/**
+ * Feeds decoded text chunk by chunk, reassembling lines split across chunk boundaries, so a whole
+ * session file is scanned without ever buffering it (only the current line's fragments are held).
+ */
+function createLineScanner(into: ParsedScan): { feed(text: string): void; finish(): void } {
+  let fragments: string[] = [];
+  return {
+    feed(text: string): void {
+      let start = 0;
+      for (;;) {
+        const newline = text.indexOf("\n", start);
+        if (newline === -1) {
+          if (start < text.length) fragments.push(text.slice(start));
+          return;
+        }
+        const piece = text.slice(start, newline);
+        const line = fragments.length === 0 ? piece : [...fragments, piece].join("");
+        fragments = [];
+        scanLine(line, into);
+        start = newline + 1;
+      }
+    },
+    finish(): void {
+      if (fragments.length > 0) {
+        scanLine(fragments.join(""), into);
+        fragments = [];
+      }
+    },
+  };
 }
 
 function titleOf(scan: ParsedScan): string | null {
@@ -106,27 +134,31 @@ function titleOf(scan: ParsedScan): string | null {
 /** The latest `session_info` name, else the first user message, else null; never throws. */
 export function sessionTitle(file: string | null): string | null {
   if (file === null) return null;
-  let text: string;
-  try {
-    const fd = openSync(file, "r");
-    try {
-      const buffer = Buffer.alloc(READ_BYTES);
-      const read = readSync(fd, buffer, 0, READ_BYTES, 0);
-      text = buffer.subarray(0, read).toString("utf8");
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
   const scan: ParsedScan = {
     named: null,
     first: null,
     hasUserMessage: false,
     latestTimestamp: 0,
   };
-  // The last line may be cut by the read limit; a line that does not parse is skipped.
-  scanText(text, scan, false);
+  try {
+    const fd = openSync(file, "r");
+    try {
+      const scanner = createLineScanner(scan);
+      const decoder = new StringDecoder("utf8");
+      const buffer = Buffer.alloc(READ_BYTES);
+      for (;;) {
+        const read = readSync(fd, buffer, 0, READ_BYTES, null);
+        if (read === 0) break;
+        scanner.feed(decoder.write(buffer.subarray(0, read)));
+      }
+      scanner.feed(decoder.end());
+      scanner.finish();
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
   return titleOf(scan);
 }
 
@@ -142,8 +174,9 @@ function rememberFacts(file: string, stamp: string, facts: SessionFileFacts): vo
 
 /**
  * Facts of one Pi session file: whether it started, its display title and its real last activity.
- * Reads the head (for title and first user turn) and, for a large file, the tail (for the latest
- * name and entry timestamp); cached by path plus size and mtime so repeated panel loads are free.
+ * Scans the whole file sequentially in bounded chunks — real sessions carry large context entries
+ * before the first user turn and renames or fresh timestamps anywhere, so head/tail windows miss
+ * live conversations. Cached by path plus size and mtime so repeated panel loads are free.
  * Returns null when the path is null or the file cannot be read.
  */
 export async function readSessionFacts(file: string | null): Promise<SessionFileFacts | null> {
@@ -162,35 +195,33 @@ export async function readSessionFacts(file: string | null): Promise<SessionFile
   const cached = factsCache.get(file);
   if (cached !== undefined && cached.stamp === stamp) return cached.facts;
 
-  let head: string;
-  let tail: string | null = null;
-  try {
-    const handle = await open(file, "r");
-    try {
-      const headBuffer = Buffer.alloc(Math.min(READ_BYTES, size));
-      await handle.read(headBuffer, 0, headBuffer.length, 0);
-      head = headBuffer.toString("utf8");
-      if (size > READ_BYTES) {
-        const tailStart = Math.max(0, size - TAIL_BYTES);
-        const tailBuffer = Buffer.alloc(Math.min(TAIL_BYTES, size));
-        await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
-        tail = tailBuffer.toString("utf8");
-      }
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return null;
-  }
-
   const scan: ParsedScan = {
     named: null,
     first: null,
     hasUserMessage: false,
     latestTimestamp: 0,
   };
-  scanText(head, scan, false);
-  if (tail !== null) scanText(tail, scan, true);
+  try {
+    const handle = await open(file, "r");
+    try {
+      const scanner = createLineScanner(scan);
+      const decoder = new StringDecoder("utf8");
+      const buffer = Buffer.alloc(Math.min(READ_BYTES, Math.max(1, size)));
+      let position = 0;
+      while (position < size) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+        if (bytesRead === 0) break;
+        position += bytesRead;
+        scanner.feed(decoder.write(buffer.subarray(0, bytesRead)));
+      }
+      scanner.feed(decoder.end());
+      scanner.finish();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
   const facts: SessionFileFacts = {
     name: scan.named,
     title: titleOf(scan),

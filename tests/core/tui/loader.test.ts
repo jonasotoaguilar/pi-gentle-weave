@@ -412,6 +412,34 @@ describe("panel loader session activity and started rows", () => {
     expect(row?.lastActivityAt).toBe(Date.parse("2024-12-04T09:00:00.000Z"));
   });
 
+  it("lists a workspace whose only started session has its first user turn outside the head and tail windows", async () => {
+    const workspace = makeWorkspace({ name: "large-session-ws" });
+    const fillerLine = JSON.stringify({
+      type: "message",
+      timestamp: "2024-12-03T14:05:00.000Z",
+      message: { role: "assistant", content: "x".repeat(1024) },
+    });
+    const filler = Array.from({ length: 160 }, () => fillerLine).join("\n");
+    const file = writeSessionFile("large-middle.jsonl", [
+      sessionHeader(HEADER_ONLY_AT),
+      filler,
+      userEntry("2024-12-03T14:06:00.000Z", "buried first question"),
+      filler,
+    ]);
+    // No registry name and not meaningful: started-ness must come from the session file itself.
+    registry.sessions.upsert({ id: "s-large-middle", repositoryId, file, lastActivityAt: NOW });
+    registry.associations.append({
+      sessionId: "s-large-middle",
+      workspaceId: workspace.id,
+      cwd: workspace.path,
+    });
+
+    const data = await load();
+    const row = data.workspaces.find((workspaceRow) => workspaceRow.workspaceId === workspace.id);
+    expect(row?.sessions.map((session) => session.id)).toEqual(["s-large-middle"]);
+    expect(row?.sessions[0]?.name).toBe("buried first question");
+  });
+
   it("hides the workspace row when no started sessions remain (S5)", async () => {
     const workspace = makeWorkspace({ name: "empty-activity-ws" });
     const workspaceTime = 1_600_000_000_000;

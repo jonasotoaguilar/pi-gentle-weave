@@ -383,9 +383,12 @@ legacy flat tool-rule manifests stay readable) and only feeds its entry; updates
 user-added hooks, manual values, unknown keys and disabled flags survive; nothing is deleted or
 duplicated. Bytes that are not a valid JSON object are left
 untouched and contribute no triggers or filtering; a malformed entry is skipped without breaking
-its siblings. A project registry entry for the same skill path overrides `enabled`: the project value wins over the
-global entry for that cwd in both context filtering and hooks, and a minimal project override holds
-only `{ name, path, enabled }` without hiding the owning entry's availability or hooks.
+its siblings. A project registry entry for the same skill path overrides `enabled` and
+`hooks.enabled`: for either flag the latest boolean across `[global, project]` wins for that cwd
+in both context filtering and hooks, and a minimal project override holds only
+`{ name, path, enabled }` and/or `{ name, path, hooks: { enabled } }` without hiding the owning
+entry's availability or hook rules (a hooks override alone leaves the skill in context; its
+candidate rules simply do not fire here).
 `enabled: false` filters the skill out of `event.systemPromptOptions.skills` (gone
 from the agent context, still loaded in Pi) and turns its hooks off; `hooks.enabled: false` keeps
 the skill visible and turns only its hooks off; `available: false` disables its hooks
@@ -404,7 +407,8 @@ Modules: `lib/skills/skill-triggers.ts`, `lib/skills/skill-registry.ts`, the `/s
 the available entries of both scope registries with their scope badge, opens a read-only detail
 (path, effective status, hooks totals; `enter` there opens a separate scrollable hooks view
 listing the configured rules) and toggles `g` (global `enabled`), `p` (project
-override in `<cwd>/<config dir>/skills/skills.json`, winning for that cwd) or `h` (`hooks.enabled`); the
+override in `<cwd>/<config dir>/skills/skills.json`, winning for that cwd), `h` (the owning entry's
+`hooks.enabled`) or `o` (the project hooks override in the same project file, winning for that cwd); the
 registries are refreshed from the last host-loaded skill list before opening and `available` is
 never editable from the panel.
 

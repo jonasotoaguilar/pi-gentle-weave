@@ -102,6 +102,14 @@ function booleanOrNull(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
+/** The raw `hooks.enabled` boolean of a registry entry, or null when it holds none. */
+function hooksEnabledOrNull(raw: Record<string, unknown> | undefined): boolean | null {
+  if (raw === undefined) return null;
+  const hooks = raw.hooks;
+  if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) return null;
+  return booleanOrNull((hooks as Record<string, unknown>).enabled);
+}
+
 interface CollectedEntry {
   entry: SkillRegistryEntry;
   raw: Record<string, unknown>;
@@ -125,9 +133,9 @@ function collectEntries(doc: SkillRegistryDocument | null): Map<string, Collecte
 
 /**
  * The skills of both scopes for `cwd`, composed so each skill appears once (S5): the owning
- * entry keeps its scope/file and governs `available`/`hooks`, while the raw global/project
- * `enabled` booleans and their effective value (project wins) ride along for the panel's
- * `g`/`p` toggles. A bare project override for a global skill never becomes a second row and
+ * entry keeps its scope/file and governs `available`/hook rules, while the raw global/project
+ * `enabled` and `hooks.enabled` booleans and their effective values (project wins) ride along
+ * for the panel's `g`/`p`/`o` toggles. A bare project override for a global skill never becomes a second row and
  * never hides the owning entry; an orphan minimal override with no owning entry is skipped.
  * Both registry files are carried on every entry so the panel writers aim at `cwd`. Never throws.
  */
@@ -172,6 +180,8 @@ export function loadScopedSkills(cwd: string): ScopedSkillEntry[] {
       if (owning === null) continue;
       const globalEnabled = global !== undefined ? booleanOrNull(global.raw.enabled) : null;
       const projectEnabled = project !== undefined ? booleanOrNull(project.raw.enabled) : null;
+      const globalHooksEnabled = hooksEnabledOrNull(global?.raw);
+      const projectHooksEnabled = hooksEnabledOrNull(project?.raw);
       out.push({
         entry: owning.collected.entry,
         scope: owning.scope,
@@ -182,6 +192,10 @@ export function loadScopedSkills(cwd: string): ScopedSkillEntry[] {
         hasGlobalEntry: global !== undefined,
         hasProjectEntry: project !== undefined,
         projectOverride: owning.scope === "global" && projectEnabled !== null,
+        effectiveHooksEnabled: projectHooksEnabled ?? globalHooksEnabled ?? true,
+        globalHooksEnabled,
+        projectHooksEnabled,
+        projectHooksOverride: owning.scope === "global" && projectHooksEnabled !== null,
         globalFile,
         projectFile,
       });
@@ -329,7 +343,7 @@ export function registerSkillsCommand(
   };
   host.registerCommand("skills", {
     description:
-      "Show the available skills from the global and project registries: enter opens a skill, enter in its detail opens its hooks, g toggles it globally, p toggles it for this project, h toggles its hooks",
+      "Show the available skills from the global and project registries: enter opens a skill, enter in its detail opens its hooks, g toggles it globally, p toggles it for this project, h toggles its hooks, o toggles its hooks for this project",
     handler,
   });
 }

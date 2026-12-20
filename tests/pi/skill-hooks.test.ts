@@ -500,6 +500,94 @@ describe("skill registry wiring", () => {
     expect(call).toBeUndefined();
   });
 
+  it("a project hooks override keeps the skill in context but turns prompt/pretool hooks off here only", async () => {
+    const skill = makeSkill("proj-hooks-off", {
+      prompt: ["proj hooks off phrase"],
+      bash: [{ when: "before", match: ["proj-hooks-off-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: true,
+          prompt: ["proj hooks off phrase"],
+          pretool: { bash: ["proj-hooks-off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, hooks: { enabled: false } },
+    });
+    const { pi, ctx } = await startSession();
+    const event = makeBeforeStartEvent([skill], "proj hooks off phrase");
+    await pi.fire("before_agent_start", event, ctx);
+    // Still visible/available in this project; only its hooks stop firing.
+    expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+    expect(skillHookMessages(pi)).toHaveLength(0);
+    const call = await pi.fire(
+      "tool_call",
+      {
+        type: "tool_call",
+        toolCallId: "pho-1",
+        toolName: "bash",
+        input: { command: "proj-hooks-off-tool" },
+      },
+      ctx,
+    );
+    expect(call).toBeUndefined();
+    // The global entry keeps hooks on; the minimal project override survives the refresh untouched.
+    expect(readRegistry()[skill.filePath]).toMatchObject({
+      enabled: true,
+      available: true,
+      hooks: { enabled: true },
+    });
+    expect(readProjectRegistry()[skill.filePath]).toEqual({
+      name: skill.name,
+      path: skill.filePath,
+      hooks: { enabled: false },
+    });
+  });
+
+  it("a project hooks override also turns pretool hooks off in a delegated child session", async () => {
+    const skill = makeSkill("child-hooks-off", {
+      bash: [{ when: "before", match: ["child-hooks-off-tool"] }],
+    });
+    seedRegistry({
+      [skill.filePath]: registryEntry(skill, {
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["child-hooks-off-tool"] },
+          posttool: {},
+        },
+      }),
+    });
+    seedProjectRegistry({
+      [skill.filePath]: { name: skill.name, path: skill.filePath, hooks: { enabled: false } },
+    });
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      const event = makeBeforeStartEvent([skill], "hello");
+      await pi.fire("before_agent_start", event, ctx);
+      expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(skill);
+      const call = await pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolCallId: "cho-1",
+          toolName: "bash",
+          input: { command: "child-hooks-off-tool" },
+        },
+        ctx,
+      );
+      expect(call).toBeUndefined();
+      expect(skillHookMessages(pi)).toHaveLength(0);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
   it("keeps a deleted skill's entry with available:false and stops its hooks (S3, S5)", async () => {
     const skill = makeSkill("deleted-skill", {
       prompt: ["deleted phrase"],

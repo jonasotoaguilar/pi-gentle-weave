@@ -104,6 +104,7 @@ import {
   entryForPath,
   globalRegistryFile,
   isSkillEnabled,
+  isSkillHooksEnabled,
   listRegistryEntries,
   manifestsOfRegistry,
   parseRegistry,
@@ -513,7 +514,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         entry !== null &&
         (!isSkillEnabled(documents, filePath) ||
           entry.available !== true ||
-          entry.hooks.enabled === false);
+          !isSkillHooksEnabled(documents, filePath));
       const active: SkillEntry[] = [];
       const activeNames = new Set<string>();
       const inactiveNames = new Set<string>([...hiddenNames, ...hostHiddenNames]);
@@ -966,7 +967,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             entry !== null &&
             (!isSkillEnabled(documents, filePath) ||
               entry.available !== true ||
-              entry.hooks.enabled === false);
+              !isSkillHooksEnabled(documents, filePath));
           const activeNames = new Set<string>();
           const inactiveNames = new Set<string>();
           for (const skill of skills) {

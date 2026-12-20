@@ -160,7 +160,7 @@ describe("discoverProjectSessions", () => {
     expect(fixture.registry.sessions.list()).toHaveLength(0);
   });
 
-  it("reads only the header and the tail of a large session file", async () => {
+  it("reads a mid-file rename and the tail timestamp of a large session file", async () => {
     const filler: string[] = [];
     for (let index = 0; index < 400; index += 1) {
       filler.push(
@@ -189,8 +189,8 @@ describe("discoverProjectSessions", () => {
     const result = await discover();
 
     const byId = new Map(result.sessions.map((session) => [session.id, session]));
-    // An entry outside the header and tail windows is deliberately not read.
-    expect(byId.get("sess-large")?.name).toBeNull();
+    // The whole file is scanned: a rename between the head and tail windows is found too.
+    expect(byId.get("sess-large")?.name).toBe("Only in the middle");
     expect(byId.get("sess-large")?.lastActivityAt).toBe(Date.parse("2024-12-03T14:59:00.000Z"));
     expect(byId.get("sess-tail")?.name).toBe("In the tail");
     expect(byId.get("sess-tail")?.lastActivityAt).toBe(Date.parse("2024-12-03T14:59:30.000Z"));
