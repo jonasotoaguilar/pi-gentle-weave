@@ -301,6 +301,27 @@ describe("markedChecksFromBody", () => {
     expect(markedChecksFromBody(sections, body)).toEqual([{ item: "None of the above" }]);
   });
 
+  it("in Type, skips only type-labelled rows and recovers other checks with notes", () => {
+    const typeSections = extractChecklistSections(
+      "## Type\n\n- [ ] `test` — tests only\n- [ ] `refactor` / `test` / `chore` — no behavior change\n- [ ] Breaking change\n\n## Test plan\n\n- [ ] Run integration tests\n",
+    );
+    const body = [
+      "## Type",
+      "",
+      "- [x] `test` — tests only",
+      "- [x] `refactor` / `test` / `chore` — no behavior change",
+      "- [x] Breaking change — Public command renamed",
+      "",
+      "## Test plan",
+      "",
+      "- [ ] Run integration tests",
+      "",
+    ].join("\n");
+    expect(markedChecksFromBody(typeSections, body)).toEqual([
+      { item: "Breaking change", note: "Public command renamed" },
+    ]);
+  });
+
   it("prefers the longest matching item prefix", () => {
     const custom = extractChecklistSections("## C\n\n- [ ] CI\n- [ ] CI passes\n");
     expect(markedChecksFromBody(custom, "- [x] CI passes — all green\n- [x] CI\n")).toEqual([

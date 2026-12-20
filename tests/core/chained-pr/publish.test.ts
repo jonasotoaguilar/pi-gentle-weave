@@ -856,6 +856,39 @@ describe("publishChain checks", () => {
     },
   );
 
+  it.each(["stacked-to-main", "feature-branch-chain"] as const)(
+    "refresh recovers an explicit check made only in Type for %s (S8)",
+    async (strategy) => {
+      const { dir } = makeRepo();
+      writeRepoTemplate(
+        dir,
+        "## Type\n\n- [ ] `test` — tests only\n- [ ] Breaking change\n\n## Test plan\n\n- [ ] Run integration tests\n",
+      );
+      makeSourceBranch(dir, {
+        commits: [
+          ["src/base.ts", "feat: add the base", "base\n", BODY_CORE],
+          ["src/test.ts", "test: cover the base", "test\n", BODY_API],
+        ],
+      });
+      const runner = new FakeGhRunner();
+      const published = await publishChain({
+        cwd: dir,
+        branch: "feature/big-chain",
+        strategy,
+        checks: [{ item: "Breaking change", note: "Public command renamed" }],
+        runner,
+      });
+      expect(published.ok).toBe(true);
+      const number = published.mainPr?.number as number;
+      const expected =
+        "## Type\n\n- [x] `test` — tests only\n- [x] Breaking change — Public command renamed\n\n## Test plan\n\n- [ ] Run integration tests\n";
+      expect(runner.bodies.get(number)?.endsWith(expected)).toBe(true);
+      const refreshed = await refreshChain({ cwd: dir, runner });
+      expect(refreshed.ok).toBe(true);
+      expect(runner.bodies.get(number)?.endsWith(expected)).toBe(true);
+    },
+  );
+
   it("fails when checks are supplied and there is no repo template at all", async () => {
     const { dir } = makeRepo();
     makeSourceBranch(dir, { commits: THREE_COMMITS });

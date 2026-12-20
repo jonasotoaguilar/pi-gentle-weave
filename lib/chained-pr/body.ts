@@ -22,7 +22,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { CommitType } from "./commits.ts";
+import { COMMIT_TYPES, type CommitType } from "./commits.ts";
 import { parseDescriptionSections } from "./description.ts";
 import type { Layer } from "./layers.ts";
 
@@ -187,6 +187,11 @@ function labelStartsWithType(label: string, type: CommitType): boolean {
     first = false;
   }
   return false;
+}
+
+/** Whether a label's leading token is any commit type (see {@link labelStartsWithType}). */
+function labelStartsWithAnyCommitType(label: string): boolean {
+  return COMMIT_TYPES.some((type) => labelStartsWithType(label, type));
 }
 
 /**
@@ -371,11 +376,13 @@ export function renderChecklistSections(
  * Read the marked items back out of an existing PR body (used by
  * refresh): checked task lines whose text matches a known item, by
  * prefix. The remainder after the item — past an optional em dash —
- * becomes the note. Items inside the `Type` section are skipped:
- * that box is auto-marked deterministically by `markTypeCheckbox`
- * on every render, so recovering it as a manual check would let an
- * identical label in another section (e.g. `Test plan`) be marked
- * too. A checked duplicate outside `Type` is still recovered.
+ * becomes the note. Inside the `Type` section, only rows whose label
+ * starts with a commit type are skipped: `markTypeCheckbox` re-marks
+ * those deterministically on every render, so recovering them as a
+ * manual check would let an identical label in another section (e.g.
+ * `Test plan`) be marked too. Any other checked item in `Type` (e.g.
+ * `Breaking change`) is recovered as a manual check with its note. A
+ * checked duplicate outside `Type` is still recovered.
  */
 export function markedChecksFromBody(
   sections: readonly ChecklistSection[],
@@ -403,10 +410,10 @@ export function markedChecksFromBody(
       inTypeSection = title === "type";
       continue;
     }
-    if (inTypeSection) continue;
     const match = /^\s*[-*+]\s+\[[xX]\]\s+(.*\S)\s*$/.exec(line);
     const text = match?.[1]?.trim().replace(/\s+/g, " ");
     if (!text) continue;
+    if (inTypeSection && labelStartsWithAnyCommitType(text)) continue;
     for (const item of known) {
       const normalizedItem = item.replace(/\s+/g, " ");
       if (text === normalizedItem) {
