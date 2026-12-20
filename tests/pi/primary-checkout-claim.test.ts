@@ -213,4 +213,30 @@ describe("primary-checkout claim across two sessions (T2)", () => {
 
     expect(claimOf(a)).toBeNull();
   });
+
+  it("S1 regression: non-owner restore forms get worktree-only while owner keeps principal refusal", async () => {
+    const a = await startSession("session-a");
+    const b = await startSession("session-b");
+    expect((await toolCall(a, "write", { path: "src/a.ts", content: "x" }))?.block).toBe(true);
+    const principal =
+      "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.";
+    const worktreeOnly =
+      "Blocked: another Pi session owns the primary checkout. Write an ODD at odd/tasks/<feature>.md for a worktree.";
+    for (const command of [
+      "git checkout main README.md",
+      "git checkout HEAD README.md",
+      "git checkout HEAD~1 README.md",
+      "git checkout HEAD -- README.md",
+    ]) {
+      expect(await toolCall(a, "bash", { command }), command).toEqual({
+        block: true,
+        reason: principal,
+      });
+      expect(await toolCall(b, "bash", { command }), command).toEqual({
+        block: true,
+        reason: worktreeOnly,
+      });
+      expect(claimOf(a)?.sessionId, command).toBe("session-a");
+    }
+  });
 });
