@@ -487,7 +487,7 @@ export const RULES: readonly RuleDescriptor[] = [
     },
     excludes: [],
     fix: "Update or remove it if stale.",
-    message: "Comment unchanged beside changed code in {evidence}: verify it still matches. {fix}",
+    message: "Comment in {evidence} unchanged beside changed code: verify it still matches. {fix}",
   },
   // Docstrings — CQ-DST
   {

@@ -138,11 +138,11 @@ describe("composeFeedback", () => {
       ruleId: "CQ-COM-008",
       startLine: 1,
       match: "Retries are capped at three because the server resets connections",
-      evidence: 'symbol "fetchWithRetry" comment at L1 unchanged beside changed code',
+      evidence: 'symbol "fetchWithRetry" (L1)',
     });
     const message = composeFeedback({ reported: [info] }, [info], RULES_BY_ID);
     expect(message).toContain("- info src/retry.ts:L1 ");
-    expect(message).toContain("Comment unchanged beside changed code");
+    expect(message).toContain('Comment in symbol "fetchWithRetry" (L1) unchanged beside changed code');
     expect(message).toContain("verify it still matches");
     expect(message).not.toMatch(/\{(match|evidence|fix)\}/);
   });

@@ -658,7 +658,7 @@ export const dst001Detector: Detector = {
             hunk.file,
             span.startLine,
             firstPhrase(span.text),
-            `identifiers changed beside it (${parts.join("; ")})`,
+            parts.join("; "),
           ),
         );
       }
@@ -742,7 +742,7 @@ export const dst001Detector: Detector = {
               hunk.file,
               unit.startLine,
               firstPhrase(unit.text),
-              `identifiers changed beside it (${parts.join("; ")})`,
+              parts.join("; "),
             ),
           );
         }
@@ -885,7 +885,7 @@ export const com008Detector: Detector = {
               hunk.file,
               unit.startLine,
               firstPhrase(unit.text),
-              `symbol "${symbol.name}" comment at L${unit.startLine} unchanged beside changed code`,
+              `symbol "${symbol.name}" (L${unit.startLine})`,
             ),
           );
         }
