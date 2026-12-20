@@ -84,6 +84,12 @@ workspace lifecycle.
   source tree (the primary checkout for root/ODD workspaces, the parent for worker children). Reuse
   is validated and falls back automatically to a reflink clone and then a private copy instead of
   failing creation; the platform marker is written only in the new worktree's `node_modules`.
+- Advises on the written content agents produce (comments, docstrings, UI/TUI copy, CLI text, tool
+  descriptions, docs): a preventive `content-quality` skill with per-surface references, and
+  non-blocking feedback steered once per successful write-family tool call from the `tool_result`
+  handler (26-rule catalog, change-only evaluation, session suppression, per-call and per-session
+  caps, fail-open, no model calls). Configure with `piWorkspaces.contentQuality`; see
+  [Content Quality](docs/features/content-quality/README.md).
 
 The full specification is in [PRD.md](PRD.md).
 
