@@ -329,6 +329,16 @@ describe("markedChecksFromBody", () => {
       { item: "CI" },
     ]);
   });
+
+  it("preserves meaningful spaces inside a Type-only checklist note", () => {
+    const sections = extractChecklistSections("## Type\n\n- [ ] Breaking change\n");
+    const checks = [{ item: "Breaking change", note: "Use `old  command` during migration" }];
+    const published = renderChecklistSections(sections, checks);
+    expect(published).toContain("- [x] Breaking change — Use `old  command` during migration");
+    expect(renderChecklistSections(sections, markedChecksFromBody(sections, published))).toBe(
+      published,
+    );
+  });
 });
 
 describe("markTypeCheckbox (S7)", () => {

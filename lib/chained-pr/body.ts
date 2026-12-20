@@ -411,17 +411,16 @@ export function markedChecksFromBody(
       continue;
     }
     const match = /^\s*[-*+]\s+\[[xX]\]\s+(.*\S)\s*$/.exec(line);
-    const text = match?.[1]?.trim().replace(/\s+/g, " ");
+    const text = match?.[1]?.trim();
     if (!text) continue;
     if (inTypeSection && labelStartsWithAnyCommitType(text)) continue;
     for (const item of known) {
-      const normalizedItem = item.replace(/\s+/g, " ");
-      if (text === normalizedItem) {
+      if (text === item) {
         checks.push({ item });
         break;
       }
-      if (!text.startsWith(normalizedItem)) continue;
-      let rest = text.slice(normalizedItem.length);
+      if (!text.startsWith(item)) continue;
+      let rest = text.slice(item.length);
       if (!/^\s/.test(rest)) continue;
       rest = rest.trim();
       if (rest.startsWith("—") || rest.startsWith("–") || rest.startsWith("-")) {
