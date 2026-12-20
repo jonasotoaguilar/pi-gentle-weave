@@ -51,12 +51,13 @@ function actionsOf(extension: InstalledExtension) {
 }
 
 describe("workspace command surface", () => {
-  it("registers /workspace, the read-only /workspace-status, /odd-tracked and /skills", async () => {
+  it("registers /workspace, the read-only /workspace-status, /odd-tracked, /content-quality and /skills", async () => {
     const { pi } = await startInPrimary();
     expect([...pi.commands.keys()]).toEqual([
       "workspace",
       "workspace-status",
       "odd-tracked",
+      "content-quality",
       "skills",
     ]);
   });

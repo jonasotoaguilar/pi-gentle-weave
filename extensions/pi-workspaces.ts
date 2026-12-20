@@ -10,14 +10,15 @@
  * - `before_agent_start`: additive, idempotent orchestrator prompt injection.
  * - `registerCommand`: `/workspace` (also `alt+e`) and the read-only `/workspace-status`.
  * - `registerTool`: `candidate_changes`, the codemode-only root parent's decision surface for a
- *   retained worker result (integrate / discard; it never commits).
+ *   retained worker result (integrate / discard; it never commits), and `comments_audit`, the
+ *   codemode-only repo-wide comment audit that writes a dated report and returns a short summary.
  *
  * Every hook is a no-op when the extension is disabled or the runtime could not be built, and no
  * path falls back silently to writing in the primary checkout.
  */
 
-import { existsSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
@@ -40,6 +41,23 @@ import { bootstrapSession } from "../lib/bootstrap.ts";
 import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
+import { commentsAuditToolDefinition } from "../lib/content-quality/audit-tool.ts";
+import {
+  createContentQualityState,
+  resetContentQualityState,
+} from "../lib/content-quality/feedback/state.ts";
+import { contentQualityDeps } from "../lib/content-quality/host-deps.ts";
+import {
+  type ContentQualityConfig,
+  type ContentQualityProfile,
+  resolveProfile,
+} from "../lib/content-quality/policy/profile.ts";
+import { evaluateToolResult } from "../lib/content-quality/run.ts";
+import {
+  type ContentQualityToggleState,
+  effectiveHooksEnabled,
+  readContentQualityToggle,
+} from "../lib/content-quality/toggle.ts";
 import {
   attachNativeTaskId,
   correlateCompletion,
@@ -61,6 +79,7 @@ import { isIgnoredPath } from "../lib/git/status.ts";
 import {
   evaluateWriteGuard,
   gitIgnoredTargets,
+  isWriteCapableTool,
   PRIMARY_CLAIM_WORKTREE_ONLY_REASON,
   type PrimaryClaimGuard,
 } from "../lib/guard.ts";
@@ -209,6 +228,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let state: RuntimeState | null = null;
   let triggerSession: TriggerSession | null = null;
   let commitReminderFired = false;
+  const contentQualityState = createContentQualityState();
+  let contentQualityProfile: ContentQualityProfile | null = null;
+  // Hooks toggle cache (T13): the resolved config plus the per-repo marker,
+  // resolved at session_start for the session cwd and updated in place by
+  // `/content-quality`, so the running session sees a toggle at once (the
+  // marker is re-read only when a tool result arrives from a different cwd).
+  let contentQualityConfig: ContentQualityConfig | null = null;
+  let contentQualityPackageEnabled = false;
+  let contentQualityMarker: ContentQualityToggleState = "never";
+  let contentQualityCwd = "";
   // The last host-loaded skill list `before_agent_start` observed, so `/skills`
   // can refresh both registries from it before loading (skills-panel-redesign S4).
   let lastLoadedSkills: unknown = null;
@@ -447,6 +476,137 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   }
 
   /**
+   * Content Quality feedback for one finished write-family tool call (shared by primary and
+   * child sessions): evaluate only the successful hunk and steer at most one non-blocking
+   * message, through the same channel as the commit-size reminder. Gated on the profile cached
+   * at session start (null while the package is disabled or inactive). Fail-open throughout:
+   * any failure leaves the tool result untouched.
+   */
+  /** Rebuild the cached profile from the session config + marker (hooks gate only, T13). */
+  function refreshContentQualityProfile(): void {
+    if (contentQualityConfig === null || !contentQualityPackageEnabled) {
+      contentQualityProfile = null;
+      return;
+    }
+    const effective = effectiveHooksEnabled({
+      marker: contentQualityMarker,
+      configEnabled: contentQualityConfig.enabled,
+    });
+    contentQualityProfile = resolveProfile({ ...contentQualityConfig, enabled: effective });
+  }
+
+  /** `contentQuality.enabled` in a settings file, or undefined when absent/unreadable/not a boolean. */
+  function settingsContentQualityEnabled(file: string): boolean | undefined {
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+        piWorkspaces?: { contentQuality?: { enabled?: unknown } };
+      };
+      const value = parsed?.piWorkspaces?.contentQuality?.enabled;
+      return typeof value === "boolean" ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Resolved hooks config + its layer source, for the `/content-quality`
+   * status line. The source names the layer that actually applied: Pi's
+   * merged settings (`host.getSettings()`) already ignore an untrusted
+   * project's settings, so a project value present only on disk must not
+   * be credited when the host verdict says untrusted — and when no verdict
+   * is exposed, attribution falls back to whichever layer's value equals
+   * the effective merged value.
+   */
+  function contentQualityInfoFor(
+    cwd: string,
+    projectTrusted?: boolean,
+  ): {
+    configEnabled: boolean;
+    configSource: string;
+  } {
+    try {
+      const config = resolveConfig(host.getSettings());
+      const enabled = config.contentQuality.enabled;
+      const project =
+        settingsContentQualityEnabled(join(cwd, ".pi", "settings.json")) ??
+        settingsContentQualityEnabled(join(cwd, ".gentle-shell", "settings.json"));
+      const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+      const home = process.env.HOME ?? "";
+      const globalFile =
+        agentDir !== undefined && agentDir !== ""
+          ? join(agentDir, "settings.json")
+          : home === ""
+            ? null
+            : join(home, ".pi", "agent", "settings.json");
+      const global = globalFile !== null ? settingsContentQualityEnabled(globalFile) : undefined;
+      if (projectTrusted === false) {
+        // Project settings were ignored: the global layer (or the default)
+        // is what applied, whatever the untrusted file says.
+        return {
+          configEnabled: enabled,
+          configSource: global !== undefined ? "global config" : enabled ? "config" : "default off",
+        };
+      }
+      if (projectTrusted === true) {
+        if (project !== undefined)
+          return { configEnabled: enabled, configSource: "project config" };
+        if (global !== undefined) return { configEnabled: enabled, configSource: "global config" };
+      } else {
+        if (project !== undefined && project === enabled)
+          return { configEnabled: enabled, configSource: "project config" };
+        if (global !== undefined && global === enabled)
+          return { configEnabled: enabled, configSource: "global config" };
+      }
+      return { configEnabled: enabled, configSource: enabled ? "config" : "default off" };
+    } catch {
+      return { configEnabled: false, configSource: "default off" };
+    }
+  }
+
+  async function applyContentQualityFeedback(
+    event: PiToolResultEvent,
+    ctx: PiContext,
+  ): Promise<void> {
+    try {
+      if (ctx.cwd !== contentQualityCwd) {
+        contentQualityCwd = ctx.cwd;
+        try {
+          contentQualityMarker = (await readContentQualityToggle(ctx.cwd)).state;
+        } catch {
+          contentQualityMarker = "never";
+        }
+        refreshContentQualityProfile();
+      }
+      const profile = contentQualityProfile;
+      if (profile === null || !profile.enabled) return;
+      if (!isWriteCapableTool(event.toolName)) return;
+      if (event.isError === true) return;
+      const plan = evaluateToolResult(
+        {
+          toolName: event.toolName,
+          input: event.input,
+          isError: event.isError,
+          toolCallId: event.toolCallId,
+        },
+        contentQualityState,
+        profile,
+        contentQualityDeps(ctx.cwd),
+      );
+      if (plan.message === null) return;
+      host.sendMessage(
+        {
+          customType: "pi-workspaces.content-quality",
+          content: plan.message,
+          display: true,
+        },
+        { deliverAs: "steer" },
+      );
+    } catch {
+      // Content Quality feedback is advisory; a failure never alters the tool result.
+    }
+  }
+
+  /**
    * Refresh the trigger session for a delegated child session, read-only. Gentle Shell empties
    * `event.systemPromptOptions.skills` for package children and handler order is unknown, so
    * the skill set is built from the host list when present AND from the EXISTING registry
@@ -660,6 +820,12 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     state = null;
     triggerSession = null;
     commitReminderFired = false;
+    resetContentQualityState(contentQualityState);
+    contentQualityProfile = null;
+    contentQualityConfig = null;
+    contentQualityPackageEnabled = false;
+    contentQualityMarker = "never";
+    contentQualityCwd = "";
     lastLoadedSkills = null;
     skillScopes = [];
     // A session that started outside Git joins every registered project's window too, so its
@@ -675,9 +841,21 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     closeState();
     clearPrincipalBranchCache();
     const config = resolveConfig(host.getSettings());
+    contentQualityConfig = config.contentQuality;
+    contentQualityPackageEnabled = config.enabled;
+    contentQualityCwd = typeof ctx.cwd === "string" ? ctx.cwd : "";
+    try {
+      contentQualityMarker = (
+        await readContentQualityToggle(contentQualityCwd === "" ? process.cwd() : contentQualityCwd)
+      ).state;
+    } catch {
+      contentQualityMarker = "never";
+    }
+    refreshContentQualityProfile();
     if (!config.enabled) return;
     triggerSession = createTriggerSession();
     commitReminderFired = false;
+    resetContentQualityState(contentQualityState);
 
     const adapter = createGentleShellAdapter();
     adapter.discover(delegationToolDescriptors(safeTools()));
@@ -1259,6 +1437,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // SKILL.md settles it silently, then posttool rules steer a reminder (they never block).
     // Everything here is fail-open and leaves the delegation handling below untouched.
     skillPosttool(event, ctx);
+    // Content Quality feedback runs before the primary-only state check below so delegated
+    // child sessions (the main target) get it too; it never blocks or alters the result.
+    await applyContentQualityFeedback(event, ctx);
     if (state === null) return undefined;
     const cancelTaskId = state.pendingCancels?.get(event.toolCallId);
     if (cancelTaskId !== undefined) {
@@ -1431,6 +1612,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   // A compaction resets the commit-size reminder and the skill-trigger session, so both can fire
   // again afterwards: a compacted session re-reads its skills.
   onExecutionEnd("session_compact", async () => {
+    // Content Quality suppression resets on every compaction, including delegated child
+    // sessions whose workspace state is null, so later findings are not silently dropped.
+    resetContentQualityState(contentQualityState);
     if (state !== null) {
       commitReminderFired = false;
       triggerSession = createTriggerSession();
@@ -1473,7 +1657,25 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     };
   });
 
-  registerWorkspaceCommands(host, { state: () => state });
+  registerWorkspaceCommands(host, {
+    state: () => state,
+    contentQualityInfo: (cwd, projectTrusted) => contentQualityInfoFor(cwd, projectTrusted),
+    onContentQualityToggle: (cwd, marker) => {
+      contentQualityCwd = cwd;
+      contentQualityMarker = marker;
+      // Re-resolve the cached config too (cheap: the host settings object is
+      // already merged), so a status-observed marker change and the cached
+      // gate agree even if the config cache is absent or stale.
+      try {
+        const fresh = resolveConfig(host.getSettings());
+        contentQualityConfig = fresh.contentQuality;
+        contentQualityPackageEnabled = fresh.enabled;
+      } catch {
+        // Keep the previous config; the profile refresh below still applies.
+      }
+      refreshContentQualityProfile();
+    },
+  });
   registerSkillsCommand(host, {
     refresh: (cwd) => {
       if (Array.isArray(lastLoadedSkills)) {
@@ -1487,6 +1689,32 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   if (!isChildSession()) {
     host.registerTool(candidateChangesToolDefinition({ state: () => state }));
   }
+  host.registerTool(
+    commentsAuditToolDefinition({
+      // Package master switch only: `piWorkspaces.enabled=false` disables
+      // the audit (nothing is written); `contentQuality.enabled=false`
+      // alone never does (T13).
+      packageEnabled: () => {
+        try {
+          return resolveConfig(host.getSettings()).enabled;
+        } catch {
+          return contentQualityPackageEnabled;
+        }
+      },
+      profile: () => {
+        // Never gated by `contentQuality.enabled` (T13), so always an
+        // active profile when the package itself is enabled.
+        try {
+          const config = resolveConfig(host.getSettings());
+          return { ...resolveProfile(config.contentQuality), enabled: true };
+        } catch {
+          return contentQualityProfile !== null
+            ? { ...contentQualityProfile, enabled: true }
+            : null;
+        }
+      },
+    }),
+  );
 
   return {
     state: () => state,

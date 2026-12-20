@@ -1,0 +1,6 @@
+{
+  "file": "src/retry.ts",
+  "oldText": "// Retries are capped at three because the server resets idle connections.\nexport function fetchWithRetry(): number {\n  return send(3);\n}\n\ndeclare function send(n: number): number;\n",
+  "newText": "// Retries are capped at three because the server resets idle connections.\nexport function fetchWithRetry(): number {\n  return send(4);\n}\n\ndeclare function send(n: number): number;\n",
+  "expected": ["CQ-COM-008"]
+}

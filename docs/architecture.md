@@ -56,6 +56,7 @@ write creates or reuses its workspace and moves the session at `agent_settled`.
 | `lib/prompt/` | Stable prompt blocks and additive composition |
 | `lib/diagnostics/` | Pure diagnostic report and its stable text rendering |
 | `lib/observability/` | Opt-in, bounded, rotating and payload-free debug log (`createDebugLog`) |
+| `lib/content-quality/` | Content Quality module: rule catalog and profile, lexical-scanner comment/docstring extraction and surface classification, 10 rule-bound detectors, suppression state, catalog-rendered feedback composer and cwd-confined fs deps |
 | `lib/` (host-facing files) | Runtime binding, write guard, delegation interception, `candidate_changes`, commands, `/workspace` TUI, prompt injection |
 | `lib/tui/` | `/workspace` manager: data loader, pure view, key handling, actions, readiness/tag helpers |
 | `lib/files/` | `/files` picker: scope view/detail, file orders/fuzzy query, preview, insertion formatting |

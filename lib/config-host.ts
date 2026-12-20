@@ -17,6 +17,9 @@
  *   `provisioning.dependencyDirs` and the definitions of one hook name come from a single layer.
  *   Hook names merge one level deep, so a layer that defines `before_reconcile` replaces that
  *   hook's list while an `after_reconcile` list from a lower layer survives.
+ * - `contentQuality` maps (`surfaces`, `rules`, `terminology`) merge per key over the layer
+ *   below, while its `exclusions` list is replaced as a whole like the other lists. Budgets
+ *   must be positive integers; anything else keeps the lower layer's value.
  * - String lists keep only their string entries; a value that is not an array is ignored.
  *   `provisioning.dependencyDirs` also drops entries that are not safe basenames.
  * - `hooks: {}` (and a `hooks` value that is not an object) leaves the lower layer's hooks alone.
@@ -28,6 +31,8 @@ import {
   type HookName,
   type WorkspaceConfig,
 } from "./config.ts";
+import { RULES_BY_ID, SURFACES } from "./content-quality/policy/catalog.ts";
+import type { ContentQualityConfig, RuleState } from "./content-quality/policy/profile.ts";
 import { isSafeDependencyDirBasename } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
@@ -80,6 +85,60 @@ function configLayer(layer: unknown): Json | null {
   if (!isRecord(layer)) return null;
   const namespaced = layer[SETTINGS_KEY];
   return isRecord(namespaced) ? namespaced : null;
+}
+
+const RULE_STATES: readonly RuleState[] = ["on", "off"];
+
+/** Finding budgets: a layer may tune any positive integer; anything else keeps the lower layer. */
+function budget(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Merge one `contentQuality` layer over the layer below: maps merge per key, the exclusions
+ * list is replaced as a whole, and every invalid entry keeps the lower layer's value.
+ */
+function contentQuality(value: unknown, base: ContentQualityConfig): ContentQualityConfig {
+  const source = section(value);
+  const surfaces = section(source.surfaces);
+  const mergedSurfaces = { ...base.surfaces };
+  for (const surface of SURFACES) {
+    if (Object.hasOwn(surfaces, surface)) {
+      mergedSurfaces[surface] = enumValue(
+        surfaces[surface],
+        ["on", "off"] as const,
+        mergedSurfaces[surface],
+      );
+    }
+  }
+  const rulesSource = section(source.rules);
+  const rules = { ...base.rules };
+  for (const [ruleId, state] of Object.entries(rulesSource)) {
+    if (!Object.hasOwn(RULES_BY_ID, ruleId)) continue;
+    if (typeof state === "string" && (RULE_STATES as readonly string[]).includes(state)) {
+      rules[ruleId] = state as RuleState;
+    }
+  }
+  const terminologySource = section(source.terminology);
+  const terminology: Record<string, string[]> = {};
+  for (const [term, variants] of Object.entries(base.terminology)) {
+    terminology[term] = [...variants];
+  }
+  for (const [term, variants] of Object.entries(terminologySource)) {
+    if (Array.isArray(variants)) {
+      terminology[term] = variants.filter((entry): entry is string => typeof entry === "string");
+    }
+  }
+  return {
+    enabled: bool(source.enabled, base.enabled),
+    surfaces: mergedSurfaces,
+    rules,
+    terminology,
+    exclusions: strings(source.exclusions, base.exclusions),
+    maxFindingsPerToolCall: budget(source.maxFindingsPerToolCall, base.maxFindingsPerToolCall),
+    maxFindingsPerSession: budget(source.maxFindingsPerSession, base.maxFindingsPerSession),
+    maxContentBytesPerCall: budget(source.maxContentBytesPerCall, base.maxContentBytesPerCall),
+  };
 }
 
 const ROLES: readonly AgentRole[] = ["worker", "verify", "explore", "unknown"];
@@ -179,6 +238,7 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
           ? retention.maxConcurrentChildren
           : base.retention.maxConcurrentChildren,
     },
+    contentQuality: contentQuality(layer.contentQuality, base.contentQuality),
     debug: bool(layer.debug, base.debug),
   };
 }

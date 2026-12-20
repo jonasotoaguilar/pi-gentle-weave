@@ -1,0 +1,6 @@
+{
+  "file": "src/attempts.ts",
+  "oldText": "/**\n * Returns totalAttempts accumulated so far, not just the raw count.\n */\nexport function attemptCount(): number {\n  const count = readAttempts();\n  return count;\n}\n\ndeclare function readAttempts(): number;\n",
+  "newText": "/**\n * Returns totalAttempts accumulated so far, not just the raw count.\n */\nexport function attemptCount(): number {\n  const totalAttempts = readAttempts();\n  return totalAttempts;\n}\n\ndeclare function readAttempts(): number;\n",
+  "expected": []
+}

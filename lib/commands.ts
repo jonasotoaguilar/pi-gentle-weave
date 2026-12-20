@@ -10,6 +10,13 @@ import type { FilesCommandContext } from "../extensions/files.ts";
 import { openFilesAt } from "../extensions/files.ts";
 import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
+import {
+  type ContentQualityToggleState,
+  clearContentQualityToggle,
+  effectiveHooksEnabled,
+  readContentQualityToggle,
+  setContentQualityToggle,
+} from "./content-quality/toggle.ts";
 import { createWorkspaceManager, diagnosticsLines, workspaceListLines } from "./manager.ts";
 import {
   disableOddVersioning,
@@ -21,8 +28,24 @@ import { createOddTrackedPanel, type OddTrackedPanelComponent } from "./odd-trac
 import { resumeConversation, startConversationInWorkspace } from "./routing.ts";
 import type { RuntimeState } from "./runtime.ts";
 
+export interface ContentQualityCommandInfo {
+  /** Resolved `contentQuality.enabled` (config layers only, before any per-repo marker). */
+  configEnabled: boolean;
+  /** Human-readable config source: `project config`, `global config`, `default off` or `config`. */
+  configSource: string;
+}
+
 export interface CommandDeps {
   state(): RuntimeState | null;
+  /**
+   * Resolved content-quality config for the `/content-quality` status source;
+   * defaults to off. `projectTrusted` is the host's project-trust verdict
+   * when the context exposes one (undefined otherwise), so an ignored
+   * project setting is never attributed to the project layer.
+   */
+  contentQualityInfo?(cwd: string, projectTrusted?: boolean): ContentQualityCommandInfo;
+  /** Notified after a successful `/content-quality` toggle so the running session applies it at once. */
+  onContentQualityToggle?(cwd: string, marker: ContentQualityToggleState): void | Promise<void>;
 }
 
 const DISABLED_MESSAGE =
@@ -262,6 +285,140 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
   }
 }
 
+// ---------------------------------------------------------------------------
+// `/content-quality` (T13): toggles the automatic comment-feedback hooks for
+// this repository via the per-repo marker in the common git `info/exclude`
+// (`lib/content-quality/toggle.ts`), mirroring `/odd-tracked` conventions —
+// result-object messages, never a throw for expected failures, and the running
+// session is told at once through `deps.onContentQualityToggle`.
+// ---------------------------------------------------------------------------
+
+const CONTENT_QUALITY_USAGE =
+  "Use /content-quality, /content-quality on, /content-quality off or /content-quality reset.";
+
+function contentQualityInfoFor(
+  deps: CommandDeps,
+  cwd: string,
+  ctx?: PiCommandContext,
+): ContentQualityCommandInfo {
+  try {
+    const info = deps.contentQualityInfo?.(cwd, projectTrustedOf(ctx));
+    if (info !== undefined) return info;
+  } catch {
+    // A failing info provider falls back to the built-in default (off).
+  }
+  return { configEnabled: false, configSource: "default off" };
+}
+
+/**
+ * The host's project-trust verdict for this context, when it exposes one
+ * (`ctx.isProjectTrusted()` in real Pi); `undefined` for hosts without it.
+ */
+function projectTrustedOf(ctx: PiCommandContext | undefined): boolean | undefined {
+  try {
+    const probe = (ctx as unknown as { isProjectTrusted?: unknown } | undefined)?.isProjectTrusted;
+    if (typeof probe !== "function") return undefined;
+    const verdict = (probe as () => unknown).call(ctx);
+    return typeof verdict === "boolean" ? verdict : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function contentQualitySourceLabel(
+  marker: ContentQualityToggleState,
+  info: ContentQualityCommandInfo,
+): string {
+  if (marker === "on") return "per-repo marker on";
+  if (marker === "off") return "per-repo marker off";
+  return info.configSource;
+}
+
+async function runContentQuality(
+  args: string,
+  ctx: PiCommandContext,
+  deps: CommandDeps,
+): Promise<void> {
+  const cwd = typeof ctx.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : process.cwd();
+  const raw = args.trim().toLowerCase();
+  if (raw === "on" || raw === "off" || raw === "reset") {
+    try {
+      const result =
+        raw === "reset"
+          ? await clearContentQualityToggle(cwd)
+          : await setContentQualityToggle(cwd, raw);
+      if (!result.ok) {
+        oddTrackedNotify(ctx, result.message, "error");
+        return;
+      }
+      try {
+        await deps.onContentQualityToggle?.(cwd, result.state);
+      } catch {
+        // The marker is written; a failing session callback must not undo it.
+      }
+      if (raw === "reset") {
+        const info = contentQualityInfoFor(deps, cwd, ctx);
+        const effective = effectiveHooksEnabled({
+          marker: result.state,
+          configEnabled: info.configEnabled,
+        });
+        oddTrackedNotify(
+          ctx,
+          `${result.message} — hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(result.state, info)})`,
+          "info",
+        );
+        return;
+      }
+      oddTrackedNotify(ctx, result.message, "info");
+    } catch (err) {
+      const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+      oddTrackedNotify(
+        ctx,
+        `content-quality: the toggle could not be changed: ${message}`,
+        "error",
+      );
+    }
+    return;
+  }
+  if (raw !== "" && raw !== "status") {
+    oddTrackedNotify(
+      ctx,
+      `content-quality: unknown option "${args.trim()}". ${CONTENT_QUALITY_USAGE}`,
+      "error",
+    );
+    return;
+  }
+  try {
+    const read = await readContentQualityToggle(cwd);
+    if (read.notGit === true) {
+      oddTrackedNotify(ctx, "content-quality: not a git repository; nothing was changed", "error");
+      return;
+    }
+    // Status observed the live marker: refresh the running session's cached
+    // gate from it (another session may have changed it), so the reported
+    // state and the next write's gate always agree. No git spawn happens on
+    // the per-tool-result path; this read happens only here.
+    try {
+      await deps.onContentQualityToggle?.(cwd, read.state);
+    } catch {
+      // The marker was read; a failing session callback must not hide status.
+    }
+    const info = contentQualityInfoFor(deps, cwd, ctx);
+    const effective = effectiveHooksEnabled({
+      marker: read.state,
+      configEnabled: info.configEnabled,
+    });
+    oddTrackedNotify(
+      ctx,
+      `content-quality: hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(read.state, info)}). Usage: /content-quality on|off|reset`,
+      "info",
+    );
+  } catch (err) {
+    const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+    oddTrackedNotify(ctx, `content-quality: status could not be read: ${message}`, "error");
+  }
+}
+
 async function runStatus(_args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
   const state = deps.state();
   if (state === null) {
@@ -290,11 +447,24 @@ const COMMANDS: Readonly<
       "Toggle whether odd/ is versioned in this repository via a local info/exclude rule (never edits .gitignore): ↑↓/j/k choose, enter applies, esc cancels",
     handler: (args, ctx) => runOddTracked(args, ctx),
   },
+  "content-quality": {
+    description:
+      "Toggle automatic comment feedback hooks for this repository via a local info/exclude marker (on|off|reset; status with no argument); skill and comments_audit always work",
+    handler: (args, ctx, deps) => runContentQuality(args, ctx, deps),
+  },
 };
 
 /** Register the workspace command on a Pi host. */
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
-  const resolved: CommandDeps = { state: deps.state };
+  const resolved: CommandDeps = {
+    state: deps.state,
+    ...(deps.contentQualityInfo !== undefined
+      ? { contentQualityInfo: deps.contentQualityInfo }
+      : {}),
+    ...(deps.onContentQualityToggle !== undefined
+      ? { onContentQualityToggle: deps.onContentQualityToggle }
+      : {}),
+  };
   for (const [name, definition] of Object.entries(COMMANDS)) {
     const command: PiCommandDefinition = {
       description: definition.description,

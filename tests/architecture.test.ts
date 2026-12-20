@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const PURE_MODULES = [
   "adapter",
   "cleanup",
+  "content-quality",
   "diagnostics",
   "git",
   "hooks",

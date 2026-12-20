@@ -1,6 +1,12 @@
+import {
+  type ContentQualityConfig,
+  defaultContentQualityConfig,
+} from "./content-quality/policy/profile.ts";
 import { DEFAULT_PROVISIONING_ALLOWLIST } from "./provision/allowlist.ts";
 import { DEFAULT_PROVISIONING_DEPENDENCY_DIRS } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
+
+export type { ContentQualityConfig } from "./content-quality/policy/profile.ts";
 
 export interface HookDefinition {
   command: string;
@@ -54,6 +60,8 @@ export interface WorkspaceConfig {
   };
   hooks: Partial<Record<HookName, HookDefinition[]>>;
   retention: { keepChangesets: boolean; maxConcurrentChildren: number };
+  /** Content Quality policy (proposal section 8.3); defaults always set every field. */
+  contentQuality: ContentQualityConfig;
   debug: boolean;
 }
 
@@ -81,5 +89,12 @@ export const defaultConfig: WorkspaceConfig = {
   },
   hooks: {},
   retention: { keepChangesets: true, maxConcurrentChildren: 4 },
+  contentQuality: {
+    ...defaultContentQualityConfig,
+    surfaces: { ...defaultContentQualityConfig.surfaces },
+    rules: { ...defaultContentQualityConfig.rules },
+    terminology: { ...defaultContentQualityConfig.terminology },
+    exclusions: [...defaultContentQualityConfig.exclusions],
+  },
   debug: false,
 };

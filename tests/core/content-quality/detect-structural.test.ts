@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { com001Detector } from "../../../lib/content-quality/detect/structural.ts";
+import type { DetectContext } from "../../../lib/content-quality/detect/types.ts";
+import type { ContentItem } from "../../../lib/content-quality/extract/types.ts";
+import {
+  defaultContentQualityConfig,
+  resolveProfile,
+} from "../../../lib/content-quality/policy/profile.ts";
+
+const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
+
+function item(
+  surface: ContentItem["surface"],
+  text: string,
+  extra: Partial<ContentItem> = {},
+): ContentItem {
+  return {
+    surface,
+    subtype: extra.subtype ?? "test",
+    text,
+    normalized: text.toLowerCase(),
+    location: extra.location ?? { file: "a.ts", startLine: 1, endLine: 1 },
+    context: extra.context ?? {},
+    change: { added: text },
+    origin: { toolCallId: "c1", toolName: "write" },
+    confidence: "structural",
+  };
+}
+
+type CtxOverrides = Partial<DetectContext>;
+
+function run(detector: typeof com001Detector, items: ContentItem[], overrides: CtxOverrides = {}) {
+  return detector.detect({
+    items,
+    hunks: overrides.hunks ?? [],
+    profile,
+    fileExists: () => false,
+    ...(overrides.readFile !== undefined ? { readFile: overrides.readFile } : {}),
+  });
+}
+
+describe("CQ-COM-001 commented-out code", () => {
+  it("flags assignment, call, and brace shapes", () => {
+    expect(
+      run(com001Detector, [item("comment", "const retryCount = 3;")]).map((f) => f.match),
+    ).toEqual(["const retryCount = 3;"]);
+    expect(run(com001Detector, [item("comment", "save({ retry: true });")])[0]?.evidence).toContain(
+      "call statement",
+    );
+    expect(run(com001Detector, [item("comment", "if (ready) { save(); }")])[0]?.evidence).toContain(
+      "brace block",
+    );
+  });
+
+  it("does not flag prose comments or code examples in docstrings", () => {
+    expect(
+      run(com001Detector, [
+        item("comment", "Retries are capped because the server resets idle connections"),
+        item("comment", "Set the timeout to 30 seconds for slow networks"),
+      ]),
+    ).toEqual([]);
+    expect(
+      run(com001Detector, [
+        item("docstring", "Example:\n\nconst value = compute();\nvalue.save();", {
+          subtype: "doc-block",
+        }),
+      ]),
+    ).toEqual([]);
+  });
+});
