@@ -8,7 +8,7 @@ import { sleepSync } from "./sleep.ts";
  * Every entry in MIGRATIONS upgrades exactly one version, so migrations are applied in order and
  * a partially migrated database is rolled back to its previous version.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const MIGRATIONS: readonly string[] = [
   `
@@ -155,6 +155,18 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX session_odds_by_workspace ON session_odds(workspace_id, last_at);
   CREATE INDEX session_odds_by_session ON session_odds(session_id, last_at);
+  `,
+  `
+  CREATE TABLE primary_claims (
+    repository_id TEXT PRIMARY KEY REFERENCES repositories(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    owner_pid INTEGER NOT NULL,
+    owner_start_marker TEXT,
+    branch TEXT,
+    generation INTEGER NOT NULL,
+    acquired_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
   `,
 ];
 

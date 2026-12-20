@@ -549,6 +549,7 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
   // Each row is a single ODD document: one ODD path + tasks pair, never a multi-ODD slice.
   rows += workspace.odds.length * 2;
   rows += 1; // branch
+  if (workspace.isPrimaryCheckout === true) rows += 1; // primary claim
   rows += 1; // activity
   rows += 1; // path
   if (workspace.isPrimaryCheckout !== true && isClosedWorkspace(workspace)) rows += 1; // close line
@@ -915,6 +916,9 @@ function sessionColumn(
     }
   }
   lines.push(fact(theme, "branch", workspace.branch ?? "detached", width));
+  if (workspace.isPrimaryCheckout === true) {
+    lines.push(fact(theme, "claim", primaryClaimText(theme, workspace), width));
+  }
   lines.push(fact(theme, "activity", formatAge(now, workspace.lastActivityAt), width));
   lines.push(fact(theme, "path", tailPath(workspace.path, Math.max(1, width - 9)), width));
   if (workspace.isPrimaryCheckout !== true && isClosedWorkspace(workspace)) {
@@ -982,7 +986,9 @@ function sessionColumn(
   }
 
   const sessionLines = hasSessions
-    ? workspace.sessions.map((session) => sessionLine(input, session, selectedSessionId, width))
+    ? workspace.sessions.map((session) =>
+        sessionLine(input, session, selectedSessionId, width, workspace),
+      )
     : [paint(theme, "dim", "  none yet")];
   const scrollViewport = sessionLines.length > capacity ? Math.max(1, capacity - 2) : capacity;
   const window = windowWithCapacity(
@@ -1043,16 +1049,38 @@ function candidateLine(
   );
 }
 
+/**
+ * Primary-checkout claim fact (S5): who is implementing in the primary checkout and on which
+ * claimed branch, or that nobody has claimed it yet and every session there is only exploring.
+ */
+function primaryClaimText(theme: ManagerTheme, workspace: WorkspaceRow): string {
+  const claim = workspace.primaryClaim ?? null;
+  if (claim === null) return paint(theme, "muted", "unclaimed · exploring");
+  const owner =
+    workspace.sessions.find((session) => session.id === claim.sessionId)?.name ?? claim.sessionId;
+  const branch = claim.branch ?? workspace.branch;
+  return branch === null ? `implementing · ${owner}` : `implementing · ${owner} · ${branch}`;
+}
+
 function sessionLine(
   input: RenderInput,
   session: SessionRow,
   selectedSessionId: string | null,
   width: number,
+  workspace?: WorkspaceRow,
 ): string {
   const { view, theme, now } = input;
   const selected = view.pane === "sessions" && selectedSessionId === session.id;
   // The blue dot is the whole marker; the word "current" repeated it in every row.
   const name = session.name;
+  // Primary checkout sessions (S5): the claim owner is implementing there, every other session
+  // is only exploring. The word rides next to the name like the unfinished tag, never colour alone.
+  const claimTag =
+    workspace?.isPrimaryCheckout === true
+      ? workspace.primaryClaim?.sessionId === session.id
+        ? { text: "implementing", role: "accent" as const }
+        : { text: "exploring", role: "muted" as const }
+      : undefined;
   return listRow(
     theme,
     width,
@@ -1061,6 +1089,7 @@ function sessionLine(
       glyph: session.isCurrent || session.open === true ? "●" : "○",
       role: session.isCurrent ? "accent" : session.open === true ? "warning" : "muted",
       name,
+      ...(claimTag === undefined ? {} : { tag: claimTag }),
       // The ODD belongs to the worktree and the header already states it: repeating it on every
       // conversation inside that worktree says the same fact N times.
       tail: formatAge(now, session.lastActivityAt),

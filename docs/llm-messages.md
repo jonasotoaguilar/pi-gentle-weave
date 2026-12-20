@@ -173,6 +173,18 @@ Guard refusal:
 Blocked: the primary checkout has '<branch>' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.
 ```
 
+Primary-checkout claim refusal (another live session owns the checkout):
+
+```text
+Blocked: another Pi session owns the primary checkout. Write an ODD at odd/tasks/<feature>.md for a worktree.
+```
+
+Automatic return-to-principal failure notice:
+
+```text
+pi-workspaces: the primary checkout stayed on '<branch>' because it could not switch back to '<principal>'. Commit or stash the uncommitted changes there, then switch back manually.
+```
+
 Announcement (`pi-workspaces.odd-worktree`, TUI block; human-facing title, model-facing body):
 
 ```text
