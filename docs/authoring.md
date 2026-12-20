@@ -177,7 +177,10 @@ stores in its entry's `hooks`:
   the entries, so Gentle Shell's effective-skills block suppresses its on-disk duplicates
   instead of re-advertising them), persists `enabled: false` on the registry entries that own
   them (matched by name, any path) and restores `enabled: true` when our skill is gone, and
-  mutes their triggers in primary and child sessions. When `gh stack` is missing the toggle
+  mutes their triggers in primary and child sessions. Child and piWorkspaces-disabled
+  sessions skip the registry refresh and the triggers but still sync existing superseded
+  entries' `enabled` flags to the toggle (never creating a registry file when none
+  exists). When `gh stack` is missing the toggle
   flips: our `chained-pr` skill is hidden instead (the `chained_pr` tools cannot run without
   it) and the superseded skills stay visible and enabled. `/skill:` still works and Gentle
   Shell is never modified. Do not edit the foreign skills or their own files to hide them.

@@ -191,9 +191,9 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("assets/PULL_REQUEST_TEMPLATE.md");
     expect(text).toContain("from the commit description");
     expect(text).toContain("mark only checklist items that actually passed");
-    expect(text).toContain("gh pr create --base <default> --title");
+    expect(text).toContain("gh pr create --repo <owner/repo> --base <base> --title");
     expect(text).toMatch(
-      /gh pr create --base <default> --title "<conventional title>" --body-file <file>/,
+      /gh pr create --repo <owner\/repo> --base <base> --title "<conventional title>" --body-file <file>/,
     );
     expect(text).toContain("no `chained_pr`");
   });
@@ -221,7 +221,7 @@ describe("chained-pr skill package", () => {
     expect(occurrences("Never hand-edit per-layer PR bodies")).toBe(1);
     expect(occurrences("1 commit (any size)")).toBe(1);
     expect(occurrences("> 2 commits")).toBe(1);
-    expect(occurrences("gh pr create --base <default>")).toBe(1);
+    expect(occurrences("gh pr create --repo <owner/repo> --base <base>")).toBe(1);
   });
 
   it("covers the single-PR delivery rules: target, authorization, issue link, honest evidence and labels", () => {
@@ -261,7 +261,15 @@ describe("chained-pr skill package", () => {
     expect(text).toContain("type: description");
     expect(text).toContain("build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test");
     expect(text).toContain("a-z0-9._-");
-    expect(text).toContain("gh pr create --base <default> --title");
+    expect(text).toContain("gh pr create --repo <owner/repo> --base <base> --title");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
+  });
+
+  it("reports exit 9 once and shows a create command with the resolved target", () => {
+    const text = readFileSync(SKILL_FILE, "utf8");
+    expect(text.match(/(?:exit 9|code=9)[^\n]*\breport\b/gi)).toHaveLength(1);
+    const command = text.match(/`(gh pr create [^`]+)`/)?.[1] ?? "";
+    expect(command).toMatch(/--repo\s+<[^>]+>/);
+    expect(command).toMatch(/--base\s+<(?!default>)[^>]+>/);
   });
 });

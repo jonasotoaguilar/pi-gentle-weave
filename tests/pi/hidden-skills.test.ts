@@ -485,4 +485,110 @@ describe("hidden superseded skill (S12)", () => {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }
   });
+
+  it("syncs existing fallback registry entries in a delegated child", async () => {
+    const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
+    const ours = makeSkill("chained-pr");
+    const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
+    const { pi, ctx } = await startSession();
+    try {
+      // No registry file exists yet: a child fire creates none.
+      process.env.GENTLE_PI_AGENTS_CHILD = "1";
+      await pi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        ctx,
+      );
+      expect(existsSync(registryFile)).toBe(false);
+      // Primary fire creates the registry rows with both superseded skills enabled.
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+      await pi.fire("before_agent_start", makeBeforeStartEvent([gentle, branchPr], "hello"), ctx);
+      expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: true });
+      expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: true });
+      // In a delegated child with gh stack available both entries sync to disabled.
+      process.env.GENTLE_PI_AGENTS_CHILD = "1";
+      await pi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        ctx,
+      );
+      expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: false });
+      expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: false });
+      // With gh stack unavailable the child restores both to enabled.
+      setGhStackProbeForTests(() => false);
+      await pi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        ctx,
+      );
+      expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: true });
+      expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: true });
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("syncs existing fallback registry entries in a piWorkspaces-disabled session", async () => {
+    const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "disabled-sync-gentle");
+    const ours = makeSkill("chained-pr", undefined, "disabled-sync-ours");
+    const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest, "disabled-sync-branch");
+    const disabledCtx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
+    // No registry file exists yet: a disabled-session fire creates none.
+    const absentPi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
+    const absent = install(absentPi, { stateDir: fixture.stateDir, mergeCycle: async () => null });
+    try {
+      await absentPi.fire(
+        "session_start",
+        { type: "session_start", reason: "startup" },
+        disabledCtx,
+      );
+      await absentPi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        disabledCtx,
+      );
+      expect(absent.state()).toBeNull();
+      expect(existsSync(registryFile)).toBe(false);
+    } finally {
+      await absent.close();
+    }
+    // Primary fire creates the registry rows with both superseded skills enabled.
+    const { pi, ctx } = await startSession();
+    await pi.fire("before_agent_start", makeBeforeStartEvent([gentle, branchPr], "hello"), ctx);
+    expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: true });
+    expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: true });
+    await installed?.close();
+    installed = null;
+    // A disabled session (state null) still syncs the existing entries for this turn.
+    const disabledPi = createFakePi({ settings: { piWorkspaces: { enabled: false } } });
+    const disabled = install(disabledPi, {
+      stateDir: fixture.stateDir,
+      mergeCycle: async () => null,
+    });
+    try {
+      await disabledPi.fire(
+        "session_start",
+        { type: "session_start", reason: "startup" },
+        disabledCtx,
+      );
+      expect(disabled.state()).toBeNull();
+      await disabledPi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        disabledCtx,
+      );
+      expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: false });
+      expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: false });
+      setGhStackProbeForTests(() => false);
+      await disabledPi.fire(
+        "before_agent_start",
+        makeBeforeStartEvent([gentle, ours, branchPr], "hello"),
+        disabledCtx,
+      );
+      expect(readRegistry()[gentle.filePath]).toMatchObject({ enabled: true });
+      expect(readRegistry()[branchPr.filePath]).toMatchObject({ enabled: true });
+    } finally {
+      await disabled.close();
+    }
+  });
 });

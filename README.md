@@ -44,7 +44,7 @@ workspace lifecycle.
   its hooks off; `available: false` turns its hooks off automatically. `pretool` refuses the
   matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
-  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions skip the registry and the triggers; the chained-PR compatibility filter still applies the gh-stack skill toggle by name in children (hiding the superseded skills behind ours, or ours behind them when `gh stack` is missing).
+  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions and piWorkspaces-disabled sessions skip the registry refresh and the triggers, but still sync existing superseded entries' `enabled` flags to the toggle (never creating a registry file when none exists); the chained-PR compatibility filter applies the gh-stack skill toggle by name in children too (hiding the superseded skills behind ours, or ours behind them when `gh stack` is missing).
 - Ships the codemode-exposed `chained_pr` tool and its `chained-pr` skill for chained/stacked PRs:
   call it from codemode as `tools.chained_pr`; one call turns a branch of conventional commits into
   layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,

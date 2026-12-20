@@ -88,7 +88,10 @@ import {
   isSkillEnabled,
   listRegistryEntries,
   manifestsOfRegistry,
+  parseRegistry,
   projectRegistryFile,
+  readRegistryText,
+  type SkillRegistryDocument,
   setSkillFlag,
   updateSkillRegistries,
 } from "../lib/skills/skill-registry.ts";
@@ -145,6 +148,40 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Sync EXISTING registry entries for the superseded skills with this turn's name toggle
+ * (S12): matched by name regardless of path, each entry is persisted `enabled: false`
+ * while it is the hidden one and restored to `enabled: true` while it is visible, via
+ * {@link setSkillFlag} (which refuses missing/invalid files and absent entries, so no
+ * registry file is ever created here). Our own entry is never toggled, so a manual
+ * disable of our skill survives; other entries are never touched. A successful sync also
+ * updates the passed document in place, so callers holding it (the primary refresh) see
+ * the new flags without re-reading the file.
+ */
+function syncSupersededRegistryFlags(
+  registries: readonly { file: string; doc: SkillRegistryDocument | null }[],
+  hiddenNames: ReadonlySet<string>,
+): void {
+  try {
+    const supersededNames = new Set<string>(SUPERSEDED_SKILL_NAMES);
+    for (const { file, doc } of registries) {
+      for (const raw of Object.values(doc ?? {})) {
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+        const entry = raw as Record<string, unknown>;
+        if (typeof entry.name !== "string" || !supersededNames.has(entry.name)) continue;
+        const wantedEnabled = !hiddenNames.has(entry.name);
+        if (typeof entry.enabled !== "boolean" || entry.enabled === wantedEnabled) continue;
+        if (typeof entry.path !== "string" || entry.path.length === 0) continue;
+        if (setSkillFlag(file, entry.path, "enabled", wantedEnabled)) {
+          entry.enabled = wantedEnabled;
+        }
+      }
+    }
+  } catch {
+    // Entry sync is advisory; a failure here never breaks the turn.
+  }
+}
+
 /** Install the extension on a Pi host (the real `ExtensionAPI` or a fake in tests). */
 export function install(host: PiHost, options: ExtensionOptions = {}): InstalledExtension {
   let state: RuntimeState | null = null;
@@ -177,7 +214,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
-  /** Whether this is a delegated child session: children neither write the registry nor fire skill triggers. */
+  /**
+   * Whether this is a delegated child session: children skip the registry refresh and the
+   * skill triggers, but still sync existing superseded entries' `enabled` flags (see
+   * {@link hideSupersededSkills}).
+   */
   function isChildSession(): boolean {
     try {
       return oddChildSession();
@@ -191,16 +232,29 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
    * `chained-pr` skill is present, clone the toggled skill(s) with
    * `disableModelInvocation` so they leave the agent context — both superseded skills
    * when `gh stack` is available, ours instead when it is not. Runs without a trigger
-   * session and never touches the registries.
+   * session and skips the registry refresh, but still syncs EXISTING registry entries
+   * for the superseded skills (by name) to this turn's toggle — `enabled: false` while
+   * hidden, `enabled: true` while visible — reading the on-disk documents so no registry
+   * file is ever created here (a missing/invalid file simply has nothing to sync).
    */
   function hideSupersededSkills(
     rawSkills: unknown,
     systemPromptOptions: { skills?: unknown } | undefined,
     ghStackAvailable: boolean,
+    cwd?: string,
   ): void {
     try {
       if (!Array.isArray(rawSkills) || systemPromptOptions === undefined) return;
       const hiddenNames = hiddenSkillNames(rawSkills, { ghStackAvailable });
+      if (typeof cwd === "string" && cwd.length > 0) {
+        syncSupersededRegistryFlags(
+          [globalRegistryFile(), projectRegistryFile(cwd)].map((file) => ({
+            file,
+            doc: parseRegistry(readRegistryText(file)),
+          })),
+          hiddenNames,
+        );
+      }
       if (hiddenNames.size === 0) return;
       systemPromptOptions.skills = rawSkills.map((skill) =>
         typeof skill?.name === "string" && hiddenNames.has(skill.name)
@@ -413,14 +467,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // The gh-stack probe decides the skill-hiding toggle for this turn (cached per
     // process): with `gh stack` the superseded skills hide behind ours; without it the
     // chained_pr tools cannot run, so ours hides instead and the superseded skills stay
-    // as the fallback. With no state there is no trigger session or registry to run,
-    // but the name-only hiding still applies (disabled primary sessions alike).
+    // as the fallback. With no state there is no trigger session or registry refresh to
+    // run, but the name-only hiding still applies (disabled primary sessions alike) and
+    // existing superseded registry entries still sync to this turn's toggle.
     const ghStackAvailable = isGhStackAvailable();
     if (state === null) {
       hideSupersededSkills(
         event.systemPromptOptions?.skills,
         event.systemPromptOptions,
         ghStackAvailable,
+        ctx.cwd,
       );
       return undefined;
     }
@@ -500,8 +556,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // leave the agent context and their hooks stop firing, matched by name regardless of
       // path. The host entry stays in the list marked `disableModelInvocation` instead of
       // being dropped: dropping it made Gentle Shell's effective-skills block re-advertise
-      // the on-disk copy as a skill Pi did not load. Child sessions skip the registry block
-      // below, so they get this separate filter (no registry refresh ever runs in a child);
+      // the on-disk copy as a skill Pi did not load. Child sessions skip the registry
+      // refresh below, so they get this separate filter (no registry refresh ever runs in
+      // a child, but existing superseded entries still sync inside it);
       // the primary path derives the same hidden set from the raw list captured here,
       // before any mutation, so `lastLoadedSkills` still replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
@@ -511,7 +568,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         ? hiddenSkillNames(rawSkills, { ghStackAvailable })
         : new Set<string>();
       if (isChildSession()) {
-        hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable);
+        hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable, ctx.cwd);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
@@ -526,28 +583,16 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // while it is the hidden one (our `chained-pr` skill loaded with `gh stack`
           // available), and restored to `enabled: true` when ours disappears or `gh stack`
           // is unavailable. Our own entry is never toggled here, so a manual disable of
-          // our skill survives. Other entries are never touched.
-          const supersededNames = new Set<string>(SUPERSEDED_SKILL_NAMES);
-          const registries: Array<{
-            file: string;
-            doc: typeof updated.global;
-          }> = [
-            { file: globalRegistryFile(), doc: updated.global },
-            { file: projectRegistryFile(ctx.cwd), doc: updated.project },
-          ];
-          for (const { file, doc } of registries) {
-            for (const raw of Object.values(doc ?? {})) {
-              if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
-              const entry = raw as Record<string, unknown>;
-              if (typeof entry.name !== "string" || !supersededNames.has(entry.name)) continue;
-              const wantedEnabled = !hiddenNames.has(entry.name);
-              if (typeof entry.enabled !== "boolean" || entry.enabled === wantedEnabled) continue;
-              if (typeof entry.path !== "string" || entry.path.length === 0) continue;
-              if (setSkillFlag(file, entry.path, "enabled", wantedEnabled)) {
-                entry.enabled = wantedEnabled;
-              }
-            }
-          }
+          // our skill survives. Other entries are never touched. Child and disabled
+          // sessions run the same sync over the on-disk documents (see
+          // hideSupersededSkills) without this registry refresh.
+          syncSupersededRegistryFlags(
+            [
+              { file: globalRegistryFile(), doc: updated.global },
+              { file: projectRegistryFile(ctx.cwd), doc: updated.project },
+            ],
+            hiddenNames,
+          );
           const entryForSkill = (filePath: string) =>
             entryForPath(updated.global, filePath) ?? entryForPath(updated.project, filePath);
           // (S4, S5) A skill effectively disabled for this cwd leaves the agent context but
