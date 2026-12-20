@@ -49,7 +49,7 @@ export function primaryCheckoutReason(branch: string): string {
 
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
 export const UNKNOWN_PRIMARY_BRANCH_REASON =
-  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree; the user can run /workspace-status.";
+  "Blocked: the primary checkout branch could not be read; writes to the primary checkout stay off. Work in a worktree.";
 
 /** Why the primary checkout may not host a write or a delegation, or null when its branch allows it. */
 export function primaryBranchRefusal(
@@ -62,8 +62,12 @@ export function primaryBranchRefusal(
   return current === principal ? primaryCheckoutReason(current) : null;
 }
 
+/**
+ * Kept for callers that name the missing-workspace situation. The guard no longer blocks on a
+ * missing workspace: the write route restores or recreates the workspace on demand instead.
+ */
 export const MISSING_WORKSPACE_REASON =
-  "Blocked: the recorded workspace is missing. Work in a worktree; the user can restore it from /workspace (check /workspace-status).";
+  "The recorded workspace is missing; it is restored or recreated automatically when you write.";
 
 /** Whether a tool can modify files and therefore needs a bound, leased workspace. */
 export function isWriteCapableTool(toolName: string): boolean {
@@ -235,7 +239,7 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
 }
 
 const MANAGED_NO_LEASE_REASON =
-  "Blocked: this session holds no writer lease for the workspace. Work in a worktree; the user can take over the lease in /workspace.";
+  "Blocked: this session holds no writer lease for the workspace. Work in a worktree.";
 
 function bashCommand(toolInput: unknown): string | null {
   if (!record(toolInput)) return null;
@@ -276,9 +280,10 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
       break;
     case "unmanaged":
     case "unavailable":
-      return null;
     case "missing":
-      break;
+      // A missing recorded workspace never blocks: the ODD route restores or recreates it on
+      // demand when the agent writes, and other writes simply land where they were addressed.
+      return null;
   }
   const command = bashCommand(input.toolInput);
   if (command === null || command.trim() === "") return null;
@@ -310,16 +315,17 @@ function evaluateBashWriteGuard(input: WriteGuardInput): PiToolCallResult | null
       if (canonicalTargets.every((target) => ignoredSet.has(target))) return null;
     }
   }
+  // Only primary and managed reach here: the fast path above already allowed missing,
+  // unmanaged and unavailable bindings.
   switch (input.binding.kind) {
     case "primary": {
       const refusal = primaryBranchRefusal(input.primaryBranch, input.principalBranch);
       return refusal === null ? null : { block: true, reason: refusal };
     }
-    case "missing":
-      return { block: true, reason: MISSING_WORKSPACE_REASON };
     case "managed":
       return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
   }
+  return null;
 }
 
 /**
@@ -354,7 +360,7 @@ export function evaluateWriteGuard(input: WriteGuardInput): PiToolCallResult | n
       return { block: true, reason: refusal };
     }
     case "missing":
-      return { block: true, reason: MISSING_WORKSPACE_REASON };
+      return null;
     case "managed":
       return input.hasLease ? null : { block: true, reason: MANAGED_NO_LEASE_REASON };
     case "unmanaged":

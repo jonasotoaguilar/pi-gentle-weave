@@ -253,7 +253,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     for (const lost of result.lost) {
       notifyOnce(ctx, `lease-lost:${lost.lease.workspaceId}`, {
         kind: "error",
-        message: `pi-workspaces: the writer lease was lost or fenced (${lost.reason}). Write-capable tools are blocked; run /workspace-status before continuing.`,
+        message: `pi-workspaces: the writer lease was lost or fenced (${lost.reason}). Write-capable tools are blocked; another session may own this workspace.`,
       });
     }
   }

@@ -9,6 +9,7 @@ import {
   suspendWorkspace,
 } from "../../lib/lifecycle/index.ts";
 import { archivedRestoreCandidates } from "../../lib/restore.ts";
+import { restoreArchivedWorkspace } from "../../lib/session/index.ts";
 import type { WorkspaceRecord } from "../../lib/types.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createStubAdapter, runtimeState } from "./fake.ts";
@@ -181,6 +182,26 @@ describe("archived restore candidates", () => {
     const candidate = candidates.find((entry) => entry.workspace.id === workspace.id);
     expect(candidate?.branch).toBe(workspace.branch);
     expect(candidate?.revision).toBe(archived?.recoveryRevision);
+  });
+
+  it("restores a missing-lifecycle workspace whose directory is gone, from its recorded branch", async () => {
+    const workspace = await createWorkspace();
+    await rm(workspace.path, { recursive: true, force: true });
+    fixture.registry.workspaces.setLifecycle(workspace.id, "missing");
+
+    const result = await restoreArchivedWorkspace({
+      workspaceId: workspace.id,
+      repoPath: fixture.repo,
+      registry: fixture.registry,
+      config: fixture.config,
+      lockDir: fixture.stateDir,
+    });
+
+    expect(result.restored).toBe(true);
+    if (!result.restored) throw new Error("missing workspace was not restored");
+    expect(result.workspace.lifecycle).toBe("active");
+    expect(result.workspace.path).toBe(workspace.path);
+    expect(result.workspace.branch).toBe(workspace.branch);
   });
 
   it("reports nothing to restore instead of failing", async () => {

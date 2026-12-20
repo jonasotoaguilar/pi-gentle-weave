@@ -142,7 +142,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     } catch (error) {
       notices.push({
         kind: "warning",
-        message: `pi-workspaces: startup reconciliation failed: ${errorMessage(error)}. The session continues without recovery results; run /workspace-status for the recorded state.`,
+        message: `pi-workspaces: startup reconciliation failed: ${errorMessage(error)}. The session continues without recovery results.`,
       });
     }
   } catch (error) {

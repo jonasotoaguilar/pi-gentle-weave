@@ -528,7 +528,7 @@ describe("/workspace end to end", () => {
     ).toEqual([
       {
         kind: "error",
-        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Take the workspace over from /workspace before writing, or write an ODD under odd/tasks/ to get a separate workspace.`,
+        message: `pi-workspaces: target-work is held by session contender (pid ${process.pid}), so writes are blocked there. Write an ODD under odd/tasks/ to get a separate workspace.`,
       },
     ]);
     const file = pi.live.sessionManager.getSessionFile();

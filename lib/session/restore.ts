@@ -152,7 +152,9 @@ export async function restoreArchivedWorkspace(
     );
   }
 
-  // Idempotent: an active workspace that still holds its worktree is already restored.
+  // Idempotent: an active workspace that still holds its worktree is already restored. An
+  // active workspace whose directory is gone falls through to the same restore flow as an
+  // archived or missing one, so on-demand recovery recreates it from its recorded state.
   if (workspace.lifecycle === "active") {
     const state = await directoryState(git, repository, workspace);
     if (state.kind === "own") {
@@ -161,14 +163,14 @@ export async function restoreArchivedWorkspace(
         : workspace;
       return { restored: true, workspace: cleared };
     }
-    const detail = state.kind === "foreign" ? state.detail : "the directory is missing";
-    return refuse(
-      "unknown-state",
-      `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${detail}`,
-      true,
-    );
-  }
-  if (workspace.lifecycle !== "archived") {
+    if (state.kind === "foreign") {
+      return refuse(
+        "unknown-state",
+        `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${state.detail}`,
+        true,
+      );
+    }
+  } else if (workspace.lifecycle !== "archived" && workspace.lifecycle !== "missing") {
     return refuse(
       "not-archived",
       `workspace ${workspace.id} is ${workspace.lifecycle}, not archived; resume it instead of restoring it`,
@@ -243,8 +245,22 @@ async function restoreLocked(
   // Re-read under the lock: another process may have restored the workspace meanwhile.
   const current = input.registry.workspaces.get(workspace.id);
   if (current === null) throw new WorkspaceNotFoundError(workspace.id);
-  if (current.lifecycle === "active") return { restored: true, workspace: current };
-  if (current.lifecycle !== "archived") {
+  if (current.lifecycle === "active" && directory.kind === "own")
+    return { restored: true, workspace: current };
+  if (current.lifecycle === "active" && directory.kind === "foreign") {
+    return {
+      restored: false,
+      code: "unknown-state",
+      reason: `workspace ${workspace.id} is active but ${workspace.path} does not hold its worktree: ${directory.detail}`,
+      recoverable: true,
+      continueElsewhere: null,
+    };
+  }
+  if (
+    current.lifecycle !== "archived" &&
+    current.lifecycle !== "missing" &&
+    current.lifecycle !== "active"
+  ) {
     return {
       restored: false,
       code: "not-archived",
@@ -335,6 +351,12 @@ async function materialize(
   workspace: WorkspaceRecord,
   source: RestoreSource,
 ): Promise<string> {
+  // A directory deleted outside Git leaves a stale registration at this path that makes
+  // `worktree add` refuse it. This path's directory is absent (checked by the caller), so
+  // dropping its registration is safe; when no registration remains the remove simply fails.
+  await git
+    .removeWorktree(repository.primaryPath, workspace.path, { force: true })
+    .catch(() => undefined);
   const branch = source.branch;
   if (branch === null) {
     await git.createWorktree({

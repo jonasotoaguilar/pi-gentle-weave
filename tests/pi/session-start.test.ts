@@ -188,7 +188,7 @@ describe("session_start classification", () => {
     expect(oddInput.path).toBe(join(workspace.path, "odd/tasks/other.md"));
   });
 
-  it("blocks a closed workspace's session with a restore-first notice, and binds after restore", async () => {
+  it("notices a closed workspace's session without blocking it, and binds after restore", async () => {
     const record = await managedWorkspace();
     fixture.registry.sessions.upsert({
       id: "session-1",
@@ -222,7 +222,7 @@ describe("session_start classification", () => {
       { type: "tool_call", toolName: "write", toolCallId: "call-closed", input: {} },
       ctx,
     )) as { block?: boolean } | undefined;
-    expect(blocked?.block).toBe(true);
+    expect(blocked?.block).not.toBe(true);
 
     await installed?.close();
     installed = null;
@@ -242,7 +242,7 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(record.id);
   });
 
-  it("reports the missing-workspace recovery notice and refuses to write", async () => {
+  it("reports the missing-workspace recovery notice without blocking or naming a slash command", async () => {
     const record = await managedWorkspace();
     await rm(record.path, { recursive: true, force: true });
     expect(existsSync(record.path)).toBe(false);
@@ -255,9 +255,9 @@ describe("session_start classification", () => {
     const state = extension.state();
     expect(state?.binding.kind).toBe("missing");
     const notice = ctx.notifications.find((entry) => entry.message.includes("is missing"));
-    expect(notice?.kind).toBe("warning");
-    expect(notice?.message).toContain("/workspace");
-    expect(notice?.message).toContain("/workspace-status");
+    expect(notice?.kind).toBe("info");
+    expect(notice?.message).not.toMatch(/\/workspace/);
+    expect(notice?.message).not.toContain("blocked");
     expect(notice?.message).not.toContain("press V");
 
     const blocked = (await pi.fire(
@@ -265,7 +265,35 @@ describe("session_start classification", () => {
       { type: "tool_call", toolName: "edit", toolCallId: "call-1", input: {} },
       ctx,
     )) as { block?: boolean } | undefined;
-    expect(blocked?.block).toBe(true);
+    expect(blocked?.block).not.toBe(true);
+  });
+
+  it("auto-recovers a missing-workspace session when it writes an ODD", async () => {
+    const record = await managedWorkspace();
+    await rm(record.path, { recursive: true, force: true });
+
+    const { extension, pi } = installWith();
+    const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, ctx);
+    expect(extension.state()?.binding.kind).toBe("missing");
+
+    const oddInput: Record<string, unknown> = {
+      path: "odd/tasks/recovered.md",
+      content: "# Recovered\n",
+    };
+    const routed = (await pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "write", toolCallId: "call-auto", input: oddInput },
+      ctx,
+    )) as { block?: boolean } | undefined;
+    expect(routed?.block).not.toBe(true);
+    const created = fixture.registry.workspaces
+      .list()
+      .find((workspace) => workspace.id !== record.id);
+    if (!created) throw new Error("auto-recovery created no workspace");
+    expect(created.primaryOdd).toEqual({ path: "odd/tasks/recovered.md", aliases: [] });
+    expect(oddInput.path).toBe(join(created.path, "odd/tasks/recovered.md"));
+    expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBe(created.id);
   });
 
   it("keeps one lease across reloads and records association history", async () => {

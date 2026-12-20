@@ -23,6 +23,7 @@ import { canonicalOddPath, isOddTaskPath } from "./odd/index.ts";
 import { getLease } from "./registry/index.ts";
 import type { PendingMoveKind, RuntimeState } from "./runtime.ts";
 import { bindOdd, findOddOwner } from "./session/bind.ts";
+import { restoreArchivedWorkspace } from "./session/restore.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host the route needs: Gentle Shell session-worktree registration (S10). */
@@ -208,30 +209,75 @@ function leaseBlockReason(
   return (
     `pi-workspaces: ${subject} is being worked in another session ` +
     `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}; ${blocker.detail}), so this write is blocked. ` +
-    `Wait for that session to finish or open /workspace to choose another workspace. ` +
+    `Wait for that session to finish. ` +
     `Nothing was written; read-only tools keep working.`
   );
 }
 
 function unavailableReason(workspace: WorkspaceRecord, subject: string): string | null {
   const reasons = livenessReasons(workspace, () => directoryExistsSync(workspace.path));
-  if (reasons.length === 0) return null;
+  if (reasons.length === 0 && !workspace.closed) return null;
+  const detail = reasons.length === 0 ? "it is closed" : `it is not live (${reasons.join("; ")})`;
   return (
     `pi-workspaces: ${subject} belongs to workspace ${workspace.displayName} (${workspace.path}), ` +
-    `which is not live (${reasons.join("; ")}); it must be restored from /workspace before it can be written. ` +
-    `Retry the write once the workspace is restored. ` +
+    `which ${detail} and could not be restored automatically, so this write is blocked. ` +
     `Nothing was written; read-only tools keep working.`
   );
 }
 
-/** Verify the target workspace is live and this session holds its writer lease. */
-function writableBlockReason(
+/**
+ * Restore `workspace` on demand when it is archived, missing, closed or its directory is gone,
+ * and return the live record; null when it cannot be restored. A workspace that is already live
+ * is returned as recorded, without touching the restore locks. When the restored workspace is
+ * the one this session was recorded against, the session binding becomes managed again.
+ */
+async function restoreIfNeeded(
+  state: RuntimeState,
+  workspace: WorkspaceRecord,
+): Promise<WorkspaceRecord | null> {
+  const registry = state.registry;
+  if (registry === null || state.repository === null) return null;
+  const fresh = registry.workspaces.get(workspace.id) ?? workspace;
+  const reasons = livenessReasons(fresh, () => directoryExistsSync(fresh.path));
+  if (reasons.length === 0 && !fresh.closed) return fresh;
+  try {
+    const result = await restoreArchivedWorkspace({
+      workspaceId: fresh.id,
+      repoPath: state.repository.primaryPath,
+      registry,
+      config: state.config,
+      lockDir: state.stateDir,
+    });
+    if (!result.restored) return null;
+    const restored = registry.workspaces.get(result.workspace.id) ?? result.workspace;
+    if (state.binding.kind === "missing" && state.binding.workspace?.id === restored.id) {
+      state.binding = { kind: "managed", workspace: restored };
+    }
+    return restored;
+  } catch {
+    // A failed on-demand restore blocks below with the recorded cause; the handler never throws.
+    return null;
+  }
+}
+
+/**
+ * Verify the target workspace is live (restoring it on demand when it is not) and this session
+ * holds its writer lease.
+ */
+async function writableBlockReason(
   state: RuntimeState,
   workspace: WorkspaceRecord,
   subject: string,
-): string | null {
-  const unavailable = unavailableReason(workspace, subject);
-  if (unavailable !== null) return unavailable;
+): Promise<string | null> {
+  const live = await restoreIfNeeded(state, workspace);
+  if (live === null) {
+    const fresh = (state.registry?.workspaces.get(workspace.id) ?? workspace) as WorkspaceRecord;
+    return (
+      unavailableReason(fresh, subject) ??
+      `pi-workspaces: ${subject} belongs to workspace ${fresh.displayName} (${fresh.path}), which could not be restored automatically, so this write is blocked. Nothing was written; read-only tools keep working.`
+    );
+  }
+  workspace = live;
   const holder = leaseBlockReason(state, workspace, subject);
   if (holder !== null) return holder;
   const acquired = acquireExtraLease(state, workspace.id);
@@ -430,15 +476,15 @@ function blocked(reason: string): OddWriteRouteBlocked {
 }
 
 /** Redirect a handled write into `workspace` at `oddPath`: register first, then rewrite in place. */
-function redirectTo(
+async function redirectTo(
   input: RouteOddWriteInput,
   toolInput: Record<string, unknown>,
   workspace: WorkspaceRecord,
   oddPath: string,
   kind: PendingMoveKind,
-): OddWriteRouteResult {
+): Promise<OddWriteRouteResult> {
   const subject = oddPath;
-  const writable = writableBlockReason(input.state, workspace, subject);
+  const writable = await writableBlockReason(input.state, workspace, subject);
   if (writable !== null) return blocked(writable);
   const registrationErrors = registerWorktreeTarget(input.state, input.host, input.cwd, workspace);
   const targetPath = join(canonicalizeAbsolute(workspace.path), ...oddPath.split("/"));
@@ -476,6 +522,42 @@ export async function routeOddWrite(input: RouteOddWriteInput): Promise<OddWrite
   if (binding.kind === "managed") {
     return routeFromHome(input, record, located);
   }
+  if (binding.kind === "missing") {
+    return routeFromMissing(input, record, located);
+  }
+  return undefined;
+}
+
+/**
+ * A session whose recorded workspace is missing recovers on demand instead of blocking: an ODD
+ * write creates or reuses its workspace exactly as from the primary checkout (restoring the
+ * owner first when it is archived or missing), and a write into a managed root — above all the
+ * associated workspace itself — restores that workspace and continues there.
+ */
+async function routeFromMissing(
+  input: RouteOddWriteInput,
+  toolInput: Record<string, unknown>,
+  located: LocatedPath,
+): Promise<OddWriteRouteResult> {
+  const { state } = input;
+  if (located.oddPath !== null) {
+    const owner = findOddOwner(
+      state.registry as NonNullable<RuntimeState["registry"]>,
+      state.repository?.id ?? "",
+      located.oddPath,
+    );
+    if (owner !== null) {
+      return redirectTo(input, toolInput, owner, located.oddPath, "resume");
+    }
+    return createAndRedirect(input, toolInput, located.oddPath);
+  }
+  if (located.containing !== null) {
+    const workspace = located.containing;
+    const writable = await writableBlockReason(state, workspace, located.absolute);
+    if (writable !== null) return blocked(writable);
+    const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
+    return finishHandled(input, workspace, "enter", located.oddPath, registrationErrors);
+  }
   return undefined;
 }
 
@@ -505,7 +587,7 @@ async function routeFromPrimary(
   if (located.containing !== null) {
     const workspace = located.containing;
     const subject = located.oddPath ?? located.absolute;
-    const writable = writableBlockReason(state, workspace, subject);
+    const writable = await writableBlockReason(state, workspace, subject);
     if (writable !== null) return blocked(writable);
     const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, workspace);
     return finishHandled(input, workspace, "enter", located.oddPath, registrationErrors);
@@ -529,7 +611,7 @@ async function routeFromHome(
   if (located.containing !== null && located.containing.id !== home.id) {
     const owner = located.containing;
     const subject = located.oddPath ?? located.absolute;
-    const writable = writableBlockReason(state, owner, subject);
+    const writable = await writableBlockReason(state, owner, subject);
     if (writable !== null) return blocked(writable);
     const registrationErrors = registerWorktreeTarget(state, input.host, input.cwd, owner);
     recordSessionWorkspace(input, owner, located.oddPath, "confirmed_edit");
@@ -611,9 +693,13 @@ async function createAndRedirect(
     );
   }
   if (result.needsRestore) {
+    const restored = await restoreIfNeeded(state, result.workspace);
+    if (restored !== null) {
+      return redirectTo(input, toolInput, restored, oddPath, "resume");
+    }
     return blocked(
       unavailableReason(result.workspace, oddPath) ??
-        `pi-workspaces: ${oddPath} belongs to workspace ${result.workspace.displayName}, which must be restored from /workspace before it can be written.`,
+        `pi-workspaces: ${oddPath} belongs to workspace ${result.workspace.displayName}, which could not be restored automatically, so this write is blocked. Nothing was written; read-only tools keep working.`,
     );
   }
   if (!result.created) {

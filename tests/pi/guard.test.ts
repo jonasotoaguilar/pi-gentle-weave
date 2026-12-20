@@ -199,14 +199,14 @@ describe("evaluateWriteGuard", () => {
     });
     expect(result).toEqual({ block: true, reason: UNKNOWN_PRIMARY_BRANCH_REASON });
     expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain("could not be read");
-    expect(UNKNOWN_PRIMARY_BRANCH_REASON).toContain("/workspace-status");
+    expect(UNKNOWN_PRIMARY_BRANCH_REASON).not.toMatch(/\/workspace/);
     expect(UNKNOWN_PRIMARY_BRANCH_REASON).not.toContain(
       "Nothing was written; read-only tools keep working.",
     );
   });
 
   it("keeps decisions unchanged for the existing blocked cases", () => {
-    // Managed without the home lease: blocked, now naming /workspace-status.
+    // Managed without the home lease: blocked, without naming any slash command.
     const noLease = evaluateWriteGuard({
       enabled: true,
       toolName: "edit",
@@ -214,16 +214,17 @@ describe("evaluateWriteGuard", () => {
       hasLease: false,
     });
     expect(noLease?.block).toBe(true);
-    expect(noLease?.reason).toContain("/workspace");
+    expect(noLease?.reason).toContain("lease");
+    expect(noLease?.reason).not.toMatch(/\/workspace/);
     expect(noLease?.reason?.length).toBeLessThanOrEqual(160);
-    // Missing workspace: blocked as before.
+    // Missing workspace: never blocked; the ODD route auto-recovers on demand.
     const missing = evaluateWriteGuard({
       enabled: true,
       toolName: "write",
       binding: { kind: "missing", workspace: workspaceRecord(), path: "/tmp/gone", reasons: [] },
       hasLease: false,
     });
-    expect(missing).toEqual({ block: true, reason: MISSING_WORKSPACE_REASON });
+    expect(missing).toBeNull();
     // Unavailable (no protected checkout resolved): allowed, as before.
     expect(
       evaluateWriteGuard({
@@ -332,15 +333,15 @@ describe("evaluateWriteGuard", () => {
     expect(result?.reason).toContain("lease");
   });
 
-  it("blocks writes when the recorded workspace is missing", () => {
+  it("allows writes when the recorded workspace is missing", () => {
     const result = evaluateWriteGuard({
       enabled: true,
       toolName: "write_file",
       binding: { kind: "missing", workspace: workspaceRecord(), path: "/tmp/gone", reasons: [] },
       hasLease: false,
     });
-    expect(result?.block).toBe(true);
-    expect(result?.reason).toContain("missing");
+    expect(result).toBeNull();
+    expect(MISSING_WORKSPACE_REASON).not.toMatch(/\/workspace/);
   });
 
   it("is a no-op when the extension is disabled", () => {
@@ -370,8 +371,7 @@ describe("evaluateWriteGuard", () => {
     expect(primaryCheckoutReason("main").length).toBeLessThanOrEqual(160);
     expect(UNKNOWN_PRIMARY_BRANCH_REASON.length).toBeLessThanOrEqual(160);
     expect(MISSING_WORKSPACE_REASON.length).toBeLessThanOrEqual(160);
-    expect(MISSING_WORKSPACE_REASON).toContain("/workspace");
-    expect(MISSING_WORKSPACE_REASON).toContain("/workspace-status");
+    expect(MISSING_WORKSPACE_REASON).not.toMatch(/\/workspace/);
     expect(MISSING_WORKSPACE_REASON).not.toContain("press V");
   });
 
@@ -510,7 +510,7 @@ describe("bash writes in the primary-checkout guard (heuristic)", () => {
     };
     expect(
       evaluateWriteGuard({ ...missingBase, toolInput: { command: "touch file.txt" } }),
-    ).toEqual({ block: true, reason: MISSING_WORKSPACE_REASON });
+    ).toBeNull();
     expect(evaluateWriteGuard({ ...missingBase, toolInput: { command: "ls" } })).toBeNull();
   });
 

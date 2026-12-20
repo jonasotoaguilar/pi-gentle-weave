@@ -166,7 +166,8 @@ export interface ClassificationInput {
  * Classify a session start from the recorded cwd.
  *
  * Order matters: a conversation associated with a workspace that is gone, archived or missing
- * is a recovery case even when the cwd is the primary checkout; the guard then refuses writes.
+ * is a recovery case even when the cwd is the primary checkout; the write route then restores
+ * or recreates the workspace on demand instead of refusing the write.
  */
 export function classifySessionCwd(input: ClassificationInput): SessionBinding {
   const associated =
@@ -210,20 +211,23 @@ export function primaryNotice(associated: WorkspaceRecord | null): PiNotice {
       : ` This conversation was last associated with workspace ${associated.displayName} (${associated.path}).`;
   return {
     kind: "info",
-    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Write an ODD under odd/tasks/ and pi-workspaces creates or reuses its workspace and moves this conversation there, or run /workspace to browse existing workspaces and conversations.`,
+    message: `pi-workspaces: you are in the primary checkout, which stays read-only.${association} Write an ODD under odd/tasks/ and pi-workspaces creates or reuses its workspace and moves this conversation there.`,
   };
 }
 
+/**
+ * A missing or closed recorded workspace is recovered on demand (restored or recreated by the
+ * write route), so the notice is informational only: it neither warns nor blocks, and it names
+ * no human command for the agent to run.
+ */
 export function missingNotice(binding: Extract<SessionBinding, { kind: "missing" }>): PiNotice {
   const name = binding.workspace?.displayName ?? binding.path ?? "the recorded workspace";
   const reasons = binding.reasons.length === 0 ? "" : ` (${binding.reasons.join("; ")})`;
   const closed = binding.workspace?.closed === true;
   const situation = closed ? "is closed" : "is missing";
-  const restore =
-    "Run /workspace-status for the recorded state, then restore the workspace from /workspace, or write an ODD under odd/tasks/ to get a workspace. Nothing was written; read-only tools keep working.";
   return {
-    kind: "warning",
-    message: `pi-workspaces: the workspace recorded for this conversation ${situation}: ${name}${reasons}. Writes are blocked until it is restored; this session will not continue in another checkout. ${restore}`,
+    kind: "info",
+    message: `pi-workspaces: the workspace recorded for this conversation ${situation}: ${name}${reasons}. It is restored automatically when you write there; writing an ODD under odd/tasks/ creates or reuses a workspace for this session.`,
   };
 }
 
@@ -234,7 +238,7 @@ export function unmanagedNotice(path: string, associated: WorkspaceRecord | null
       : ` The conversation's workspace is ${associated.displayName} (${associated.path}).`;
   return {
     kind: "warning",
-    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Open /workspace to manage workspaces, or write an ODD under odd/tasks/ to get a workspace.`,
+    message: `pi-workspaces: ${path} is not a managed workspace, so writes are not isolated and no writer lease is held.${association} Write an ODD under odd/tasks/ to get a workspace.`,
   };
 }
 
@@ -264,7 +268,7 @@ export function blockedWritesMessage(
     holder === null
       ? `${displayName} has no writer lease`
       : `${displayName} is held by session ${holder.ownerSessionId} (pid ${holder.ownerPid})`;
-  return `pi-workspaces: ${who}, so writes are blocked there. Take the workspace over from /workspace before writing, or write an ODD under odd/tasks/ to get a separate workspace.`;
+  return `pi-workspaces: ${who}, so writes are blocked there. Write an ODD under odd/tasks/ to get a separate workspace.`;
 }
 
 export function leaseConflictNotice(
