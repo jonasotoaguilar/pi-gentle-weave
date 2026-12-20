@@ -21,7 +21,6 @@
  * - Unterminated strings/comments (common in edit fragments) run to end of input.
  */
 
-import { detectAnchor } from "./anchors.ts";
 import type { BlockCommentDef, LanguageProfile, StringDef } from "./languages.ts";
 import type {
   CommentForm,
@@ -418,13 +417,11 @@ class Scanner {
     multiline?: boolean;
     pythonDocstring: boolean;
   }): void {
-    const { text } = this.state;
     this.state.strings.push({
       text: fields.text,
       quoteKind: fields.quoteKind,
       multiline: fields.multiline ?? fields.text.includes("\n"),
       hasInterpolation: fields.hasInterpolation,
-      anchor: detectAnchor(text, fields.start),
       isDocstring: fields.pythonDocstring,
       startLine: this.lineAt(fields.start),
       endLine: this.lineAt(Math.max(fields.start, fields.end - 1)),

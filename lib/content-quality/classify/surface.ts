@@ -8,17 +8,13 @@
  * Attachment is lexical: a document-form comment immediately before a declaration
  * (no blank line between) is a docstring candidate; Python docstrings arrive as
  * triple-quoted strings at declaration-body start. Strings are classified only via
- * structural anchors, or name anchors for `ui.copy`/`cli.text` — never `docs` or
- * `agent.tool`. Markdown files yield one `docs` item per prose paragraph (code
- * fences excluded); headings and links stay available via `extract/docs.ts` for the
- * reference detectors. `siblingTexts` carries the other string items of this batch
- * (one classify call); cross-file siblings are the caller's job to merge.
+ * Only Python docstring strings become content items; every other string is
+ * lexical context (masked so comment tokens inside strings never count) and
+ * is never emitted as an item.
  */
 
-import { parseMarkdown } from "../extract/docs.ts";
 import type { LanguageFamily, LanguageProfile } from "../extract/languages.ts";
 import type {
-  AnchorKind,
   ContentItem,
   ContentItemContext,
   ExtractedComment,
@@ -59,34 +55,6 @@ function byteLength(text: string): number {
 
 function normalize(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-/**
- * Whether a string is linguistic content worth classifying (proposal section 4.3):
- * prose has letters and whitespace. Single tokens, identifiers, URLs, paths,
- * regex-shaped literals, SQL statements, and format-specifier-only strings are not.
- */
-export function isLingualContent(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed === "") return false;
-  if (!/\p{L}/u.test(trimmed)) return false;
-  if (/^(?:https?:\/\/|www\.)/i.test(trimmed)) return false;
-  if (/^\S+:\/\/\S+$/.test(trimmed)) return false;
-  if (/^[/~]?[\w.-]+(?:[/\\][\w.-]+)+$/.test(trimmed)) return false;
-  if (/^\/\S+\/[a-z]*$/i.test(trimmed)) return false;
-  if (
-    /\b(?:select\b[^;]*\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+table|alter\s+table|drop\s+table)\b/i.test(
-      trimmed,
-    )
-  ) {
-    return false;
-  }
-  const withoutFormats = trimmed
-    .replace(/\$\{[^}]*\}|\{[^}]*\}|%\{[^}]*\}|%\d*\$?[a-zA-Z%]/g, " ")
-    .trim();
-  if (!/\p{L}/u.test(withoutFormats)) return false;
-  if (!/\s/.test(withoutFormats)) return false;
-  return true;
 }
 
 interface DeclarationInfo {
@@ -275,28 +243,6 @@ export function classify(input: ClassifyInput): ContentItem[] {
     confidence,
   });
 
-  // Markdown: paragraphs are the docs items; fences/headings/links are structure.
-  if (language.markup === "markdown") {
-    const doc = parseMarkdown(file, text, () => false);
-    for (const paragraph of doc.paragraphs) {
-      if (!isLingualContent(paragraph.text)) continue;
-      tryAdd(
-        makeItem(
-          "docs",
-          doc.genre,
-          paragraph.text,
-          paragraph.startLine,
-          paragraph.endLine,
-          {
-            genre: doc.genre,
-          },
-          "structural",
-        ),
-      );
-    }
-    return collected;
-  }
-
   const commentLines = new Set<number>();
   for (const comment of items.comments) {
     for (let line = comment.startLine; line <= comment.endLine; line++) commentLines.add(line);
@@ -420,7 +366,6 @@ export function classify(input: ClassifyInput): ContentItem[] {
     tryAdd(makeItem("comment", subtype, body, unit.startLine, unit.endLine, context, "structural"));
   }
 
-  const stringItemsStart = collected.length;
   for (const stringItem of items.strings) {
     const body = stringItem.text.trim();
     if (stringItem.isDocstring === true) {
@@ -443,67 +388,10 @@ export function classify(input: ClassifyInput): ContentItem[] {
           "structural",
         ),
       );
-      continue;
     }
 
-    if (!isLingualContent(stringItem.text)) continue;
-    const anchor = stringItem.anchor;
-    if (anchor.kind === "unknown" || anchor.confidence === "none") continue;
-
-    let surface: Surface;
-    let subtype: string;
-    switch (anchor.kind) {
-      case "error":
-      case "stderr":
-        surface = "cli.text";
-        subtype = "error";
-        break;
-      case "help":
-        surface = "cli.text";
-        subtype = "help";
-        break;
-      case "log":
-        surface = "cli.text";
-        subtype = "log";
-        break;
-      case "ui":
-        surface = "ui.copy";
-        subtype = anchor.detail ?? "ui";
-        break;
-      case "tool-description":
-        surface = "agent.tool";
-        subtype = anchor.detail ?? "description";
-        break;
-      default:
-        continue;
-    }
-    // Name-based anchors may only decide ui.copy/cli.text (proposal section 4.3).
-    if (anchor.confidence === "name" && surface !== "ui.copy" && surface !== "cli.text") continue;
-
-    const context: ContentItemContext = { anchorKind: anchor.kind as AnchorKind };
-    const enclosing = declarationAbove(stringItem.startLine);
-    if (enclosing?.name) context.enclosingSymbol = enclosing.name;
-    const ownLine = (lines[stringItem.startLine - 1] ?? "").trim();
-    if (ownLine !== "") context.adjacentCode = ownLine;
-    tryAdd(
-      makeItem(
-        surface,
-        subtype,
-        body,
-        stringItem.startLine,
-        stringItem.endLine,
-        context,
-        anchor.confidence,
-      ),
-    );
+    // Non-docstring strings are context only; no string items are emitted.
   }
-
-  const stringItems = collected.slice(stringItemsStart);
-  stringItems.forEach((item, index) => {
-    item.context.siblingTexts = stringItems
-      .filter((_, other) => other !== index)
-      .map((other) => other.text);
-  });
 
   collected.sort((a, b) => a.location.startLine - b.location.startLine);
   return collected;

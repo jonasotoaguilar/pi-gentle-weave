@@ -28,7 +28,6 @@ export { resetContentQualityState } from "./feedback/state.ts";
 export interface ContentQualityDeps {
   fileExists(path: string): boolean;
   readFile(path: string): string | null;
-  otherDocs?: readonly { file: string; text: string }[];
 }
 
 export interface FeedbackPlan {
@@ -160,22 +159,12 @@ export function evaluateToolResult(
     isRecord(deps) && typeof deps.readFile === "function"
       ? deps.readFile
       : (): string | null => null;
-  // otherDocs scanning is only worthwhile for docs-surface items; never touch the getter
-  // otherwise (access it at most once, and only when a docs item exists).
-  const needsOtherDocs = items.some((item) => item.surface === "docs");
-  let otherDocs: ContentQualityDeps["otherDocs"];
-  if (needsOtherDocs && isRecord(deps)) {
-    const candidate = deps.otherDocs;
-    otherDocs = Array.isArray(candidate) ? candidate : undefined;
-  }
-
   const findings = detectFindings({
     items,
     hunks,
     profile,
     fileExists,
     readFile,
-    ...(otherDocs !== undefined ? { otherDocs } : {}),
   });
 
   // Deduplicate identical findings within this batch by suppression key before budgets, so

@@ -3,11 +3,10 @@
  * strategies): checks that relate an item to adjacent code, to sibling items, to the
  * file's other docstrings, to edit hunks, or to other documents. Every threshold and
  * vocabulary list lives in the catalog `detector.params`; a detector abstains whenever
- * the context it needs (`adjacentCode`, `readFile`, `otherDocs`, sibling docstrings)
+ * the context it needs (`adjacentCode`, `readFile`, sibling docstrings)
  * is absent or the pattern is ambiguous. Pure and synchronous: no I/O, no Pi imports.
  */
 
-import { parseMarkdown } from "../extract/docs.ts";
 import { profileForPath } from "../extract/languages.ts";
 import { scan } from "../extract/lexer.ts";
 import type { ContentItem } from "../extract/types.ts";
@@ -464,7 +463,7 @@ interface DocSpan {
 function docstringSpans(text: string, file: string): DocSpan[] {
   const profile = profileForPath(file);
   const spans: DocSpan[] = [];
-  if (profile === null || profile.markup === "markdown") {
+  if (profile === null) {
     for (const match of text.matchAll(/\/\*\*[\s\S]*?\*\//g)) {
       spans.push({
         raw: match[0],
@@ -497,7 +496,7 @@ function docstringSpans(text: string, file: string): DocSpan[] {
 
 function maskCommentsAndDocstrings(text: string, file: string): string {
   const profile = profileForPath(file);
-  if (profile === null || profile.markup === "markdown") return text;
+  if (profile === null) return text;
   const scanned = scan(profile, text);
   const chars = text.split("");
   const mask = (start: number, end: number): void => {
@@ -620,7 +619,7 @@ function siblingDocstringTexts(ctx: DetectContext, item: ContentItem): string[] 
     add(other.text);
   }
   const profile = profileForPath(item.location.file);
-  if (profile !== null && profile.markup !== "markdown") {
+  if (profile !== null) {
     for (const source of sourceTextsFor(ctx, item.location.file)) {
       const scanned = scan(profile, source);
       for (const comment of scanned.comments) {
@@ -709,276 +708,6 @@ export const dst003Detector: Detector = {
           firstPhrase(item.text),
           `adds no contract beyond the signature${name !== "" ? ` of "${name}"` : ""}; only signature and generic words remain`,
           phraseIndex(item),
-        ),
-      );
-    }
-    return findings;
-  },
-};
-
-// ---------------------------------------------------------------------------
-// CQ-UI-005 — variant term used beside the profile's declared term
-// Fires only when both the declared term and a variant appear across the changed
-// set's user-facing texts (items plus their siblingTexts). Off by default (preference).
-// ---------------------------------------------------------------------------
-
-export const ui005Detector: Detector = {
-  ruleId: "CQ-UI-005",
-  detect(ctx) {
-    const uiItems = itemsOn(ctx, ["ui.copy"]);
-    if (uiItems.length === 0) return [];
-    const pool: string[] = [];
-    for (const item of uiItems) {
-      pool.push(item.text);
-      for (const sibling of item.context.siblingTexts ?? []) pool.push(sibling);
-    }
-    const findings: ReturnType<typeof findingFromItem>[] = [];
-    for (const [term, variants] of Object.entries(ctx.profile.terminology)) {
-      if (term.trim() === "") continue;
-      const termPattern = new RegExp(`\\b${escapeRegExp(term)}\\b`, "i");
-      if (!pool.some((text) => termPattern.test(text))) continue;
-      for (const variant of variants) {
-        if (variant.trim() === "" || variant.toLowerCase() === term.toLowerCase()) continue;
-        const variantPattern = new RegExp(`\\b${escapeRegExp(variant)}\\b`, "i");
-        for (const item of uiItems) {
-          const hit = variantPattern.exec(item.text);
-          if (hit === null) continue;
-          findings.push(
-            findingFromItem(
-              "CQ-UI-005",
-              item,
-              hit[0],
-              `uses variant "${variant}" beside the declared term "${term}"`,
-              hit.index,
-            ),
-          );
-        }
-      }
-    }
-    return findings;
-  },
-};
-
-// ---------------------------------------------------------------------------
-// CQ-UI-006 — casing minority among sibling UI labels
-// Sentence case and title case are classified per multi-word label; single words and
-// labels with capitalized non-initial words are ambiguous and excluded. Abstains
-// below `minLabels` classifiable siblings and on a tie (no majority). Off by default.
-// ---------------------------------------------------------------------------
-
-type LabelCasing = "title case" | "sentence case";
-
-function classifyCasing(text: string): LabelCasing | null {
-  const words = text.trim().match(/[\p{L}][\p{L}\p{N}'’-]*/gu) ?? [];
-  if (words.length < 2) return null;
-  const isCapitalized = (word: string): boolean =>
-    /^[A-Z][a-z0-9'’-]*(?:-[A-Za-z][a-z0-9'’-]*)?$/u.test(word);
-  const isLower = (word: string): boolean => /^[a-z][a-z0-9'’-]*/u.test(word);
-  if (words.every((word) => isCapitalized(word))) return "title case";
-  if (isCapitalized(words[0] ?? "") && words.slice(1).every((word) => isLower(word))) {
-    return "sentence case";
-  }
-  return null;
-}
-
-export const ui006Detector: Detector = {
-  ruleId: "CQ-UI-006",
-  detect(ctx) {
-    const minLabels = paramNumber("CQ-UI-006", "minLabels", 3);
-    const byFile = new Map<string, ContentItem[]>();
-    for (const item of itemsOn(ctx, ["ui.copy"])) {
-      const list = byFile.get(item.location.file) ?? [];
-      list.push(item);
-      byFile.set(item.location.file, list);
-    }
-    const findings: ReturnType<typeof findingFromItem>[] = [];
-    for (const items of byFile.values()) {
-      const classified: { item: ContentItem; casing: LabelCasing }[] = [];
-      for (const item of items) {
-        const casing = classifyCasing(item.text);
-        if (casing !== null) classified.push({ item, casing });
-      }
-      if (classified.length < minLabels) continue;
-      const title = classified.filter((entry) => entry.casing === "title case").length;
-      const sentence = classified.length - title;
-      if (title === sentence) continue;
-      const majority: LabelCasing = title > sentence ? "title case" : "sentence case";
-      const majorityCount = Math.max(title, sentence);
-      for (const entry of classified) {
-        if (entry.casing === majority) continue;
-        findings.push(
-          findingFromItem(
-            "CQ-UI-006",
-            entry.item,
-            snippet(entry.item.text, 60),
-            `${entry.casing} differs from the sibling majority (${majority}, ${majorityCount} labels)`,
-            0,
-          ),
-        );
-      }
-    }
-    return findings;
-  },
-};
-
-// ---------------------------------------------------------------------------
-// CQ-DOC-002 — paragraph duplicated across docs (shingle similarity)
-// Skipped entirely when `otherDocs` is absent. Conservative catalog threshold:
-// word 3-shingles, Jaccard at or above the param, paragraphs of at least `minWords`.
-// ---------------------------------------------------------------------------
-
-function wordList(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-}
-
-function shingleSet(words: readonly string[], size: number): Set<string> {
-  const set = new Set<string>();
-  for (let idx = 0; idx + size <= words.length; idx++) {
-    set.add(words.slice(idx, idx + size).join(" "));
-  }
-  return set;
-}
-
-export const doc002Detector: Detector = {
-  ruleId: "CQ-DOC-002",
-  detect(ctx) {
-    const otherDocs = ctx.otherDocs;
-    if (otherDocs === undefined || otherDocs.length === 0) return [];
-    const shingleSize = Math.max(1, Math.floor(paramNumber("CQ-DOC-002", "shingleSize", 3)));
-    const threshold = paramNumber("CQ-DOC-002", "similarityThreshold", 0.6);
-    const minWords = paramNumber("CQ-DOC-002", "minWords", 8);
-    const others: { file: string; shingles: Set<string> }[] = [];
-    for (const doc of otherDocs) {
-      const structure = parseMarkdown(doc.file, doc.text, () => true);
-      for (const paragraph of structure.paragraphs) {
-        const words = wordList(paragraph.text);
-        if (words.length < minWords) continue;
-        others.push({ file: doc.file, shingles: shingleSet(words, shingleSize) });
-      }
-    }
-    if (others.length === 0) return [];
-    const findings: ReturnType<typeof findingFromItem>[] = [];
-    for (const item of itemsOn(ctx, ["docs"])) {
-      const words = wordList(item.text);
-      if (words.length < minWords) continue;
-      const mine = shingleSet(words, shingleSize);
-      if (mine.size === 0) continue;
-      let best: { file: string; similarity: number } | null = null;
-      for (const other of others) {
-        if (other.file === item.location.file) continue;
-        let shared = 0;
-        for (const shingle of mine) if (other.shingles.has(shingle)) shared++;
-        const union = mine.size + other.shingles.size - shared;
-        const similarity = union === 0 ? 0 : shared / union;
-        if (best === null || similarity > best.similarity) best = { file: other.file, similarity };
-      }
-      if (best === null || best.similarity < threshold) continue;
-      findings.push(
-        findingFromItem(
-          "CQ-DOC-002",
-          item,
-          firstPhrase(item.text),
-          `paragraph closely matches ${best.file} (shingle similarity ${best.similarity.toFixed(2)})`,
-          phraseIndex(item),
-        ),
-      );
-    }
-    return findings;
-  },
-};
-
-// ---------------------------------------------------------------------------
-// CQ-DOC-004 — accepted ADR edited in place
-// Requires `readFile` declaring an accepted status for an ADR file. Pure status,
-// formatting-only (whitespace-normalized equality), and additions consisting solely
-// of superseding lines never fire. Abstains without `readFile` or for proposed ADRs.
-// ---------------------------------------------------------------------------
-
-const STATUS_LINE = /^\s*(?:\*\*)?status(?:\*\*)?\s*[:-]\s*([A-Za-z]+)/i;
-const STATUS_SEARCH = /(?:\*\*)?\s*status\s*(?:\*\*)?\s*[:-]\s*([A-Za-z]+)/i;
-
-function normalizedBodyLines(text: string): string[] {
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    if (STATUS_LINE.test(line)) continue;
-    const normalized = line.trim().replace(/\s+/g, " ");
-    if (normalized !== "") out.push(normalized);
-  }
-  return out;
-}
-
-function multisetDiff(a: readonly string[], b: readonly string[]): string[] {
-  const counts = new Map<string, number>();
-  for (const entry of b) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  const out: string[] = [];
-  for (const entry of a) {
-    const left = counts.get(entry) ?? 0;
-    if (left > 0) counts.set(entry, left - 1);
-    else out.push(entry);
-  }
-  return out;
-}
-
-export const doc004Detector: Detector = {
-  ruleId: "CQ-DOC-004",
-  detect(ctx) {
-    if (ctx.readFile === undefined) return [];
-    const accepted = new Set(
-      paramStrings("CQ-DOC-004", "acceptedStatuses").map((s) => s.toLowerCase()),
-    );
-    const findings: Finding[] = [];
-    for (const hunk of ctx.hunks) {
-      const oldText = hunk.oldText;
-      const newText = hunk.newText ?? hunk.added;
-      if (oldText === undefined || newText === undefined) continue;
-      const fileText = ctx.readFile(hunk.file);
-      if (fileText === null || fileText === "") continue;
-      const statusMatch = fileText.match(STATUS_SEARCH);
-      if (statusMatch?.[1] === undefined || !accepted.has(statusMatch[1].toLowerCase())) continue;
-      const structure = parseMarkdown(hunk.file, fileText, () => true);
-      const base = hunk.file.split(/[\\/]/).pop() ?? hunk.file;
-      const isAdr =
-        structure.genre === "adr" ||
-        structure.adr !== undefined ||
-        /(?:^|\/)adrs?\//i.test(hunk.file) ||
-        /^\d{3,}/.test(base);
-      if (!isAdr) continue;
-
-      const oldLines = normalizedBodyLines(oldText);
-      const newLines = normalizedBodyLines(newText);
-      if (
-        oldLines.length === newLines.length &&
-        oldLines.every((line, idx) => line === newLines[idx])
-      ) {
-        continue;
-      }
-      const added = multisetDiff(newLines, oldLines);
-      const removed = multisetDiff(oldLines, newLines);
-      if (
-        removed.length === 0 &&
-        added.length > 0 &&
-        added.every((line) => /supersed/i.test(line))
-      ) {
-        continue;
-      }
-      if (added.length === 0 && removed.length === 0) continue;
-      const changedLine =
-        added.find((line) => !/supersed/i.test(line)) ?? removed[0] ?? newLines[0] ?? "ADR body";
-      const fileLines = fileText.split("\n");
-      let lineNo = fileLines.findIndex((line) => line.trim().replace(/\s+/g, " ") === changedLine);
-      if (lineNo < 0) {
-        const needle = changedLine.slice(0, 40);
-        lineNo = fileLines.findIndex((line) => line.includes(needle));
-      }
-      if (lineNo < 0) lineNo = 0;
-      findings.push(
-        finding(
-          "CQ-DOC-004",
-          "docs",
-          hunk.file,
-          lineNo + 1,
-          changedLine,
-          `accepted ADR (status: ${statusMatch[1]}) edited in place`,
         ),
       );
     }

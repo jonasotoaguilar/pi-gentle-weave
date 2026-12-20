@@ -89,8 +89,9 @@ aggregated with `aggregate.mjs`.
 | D2  | absent  | enabled        | corrective hooks only                |
 | D3  | present | enabled        | both mechanisms                      |
 
-**Tasks**: `tasks/` holds 7 representative implementation tasks — one per content surface
-(comments, docstrings, UI copy, CLI text, agent-tool text, docs) plus one mixed module task.
+**Tasks**: `tasks/` holds 4 representative implementation tasks — comments, docstrings, a
+stale-docstring beside changed identifiers (hunk), and one mixed module task (comments and
+docstrings only).
 Each task file gives the prompt, fixture/setup notes (an isolated copy of a small seed repo the
 runner materialises in a temp dir), the observable artifacts to inspect, and the criteria to
 score. Tasks are derived from proposal §9.3; nothing is copied from outside sources.
@@ -166,5 +167,5 @@ abstention/false-positive observation totals, and feedback-usefulness fractions.
   only on the same host, and never through the baseline.
 - At pilot N (≥2 runs per arm per task) medians and ranges describe the sample; they support no
   significance or generalisation claim.
-- Preference-rule precision is measured under the default profile (where those rules are off),
-  so it is reported as definable only for the enabled bad fixture; see `perRule` in the JSON.
+- Every rule in the catalog is covered by exactly one `bad/` fixture (CQ-DST-001 through the
+  `hunks/` runner); see `perRule` in the JSON for per-rule recall/precision.

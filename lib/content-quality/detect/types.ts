@@ -39,8 +39,6 @@ export interface DetectContext {
   profile: ContentQualityProfile;
   fileExists(path: string): boolean;
   readFile?(path: string): string | null;
-  /** Other project docs available for cross-doc duplicate checks; absent means abstain. */
-  otherDocs?: readonly { file: string; text: string }[];
 }
 
 export interface Detector {

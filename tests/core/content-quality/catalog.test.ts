@@ -20,31 +20,11 @@ const EXPECTED_IDS = [
   "CQ-DST-001",
   "CQ-DST-002",
   "CQ-DST-003",
-  "CQ-UI-001",
-  "CQ-UI-002",
-  "CQ-UI-003",
-  "CQ-UI-004",
-  "CQ-UI-005",
-  "CQ-UI-006",
-  "CQ-CLI-001",
-  "CQ-CLI-002",
-  "CQ-CLI-003",
-  "CQ-TOOL-001",
-  "CQ-TOOL-002",
-  "CQ-TOOL-003",
-  "CQ-DOC-001",
-  "CQ-DOC-002",
-  "CQ-DOC-003",
-  "CQ-DOC-004",
 ] as const;
 
 const SURFACE_PREFIX: Record<Surface, string> = {
   comment: "CQ-COM",
   docstring: "CQ-DST",
-  "ui.copy": "CQ-UI",
-  "cli.text": "CQ-CLI",
-  "agent.tool": "CQ-TOOL",
-  docs: "CQ-DOC",
 };
 
 const BLAME_WORDS = [
@@ -65,7 +45,7 @@ function expectWellFormed(rule: RuleDescriptor): void {
   expect(rule.rationale.trim(), rule.id).not.toBe("");
   expect(rule.fix.trim(), rule.id).not.toBe("");
   expect(rule.message.trim(), rule.id).not.toBe("");
-  expect(rule.message, rule.id).not.toMatch(/CQ-(COM|DST|UI|CLI|TOOL|DOC)-\d{3}/);
+  expect(rule.message, rule.id).not.toMatch(/CQ-(COM|DST)-\d{3}/);
   expect(rule.message, rule.id).toContain("{evidence}");
   expect(rule.message, rule.id).toContain("{fix}");
   const words = rule.message.toLowerCase().split(/[^a-z]+/);
@@ -75,12 +55,12 @@ function expectWellFormed(rule: RuleDescriptor): void {
 }
 
 describe("content quality rule catalog", () => {
-  it("ships exactly the 26 v1 rules with unique well-formed ids", () => {
+  it("ships exactly the 10 v3 rules with unique well-formed ids", () => {
     expect(CQ_RULE_IDS).toEqual([...EXPECTED_IDS]);
     expect(RULES.map((rule) => rule.id)).toEqual([...EXPECTED_IDS]);
-    expect(new Set(RULES.map((rule) => rule.id)).size).toBe(26);
+    expect(new Set(RULES.map((rule) => rule.id)).size).toBe(10);
     for (const rule of RULES) {
-      expect(rule.id).toMatch(/^CQ-(COM|DST|UI|CLI|TOOL|DOC)-\d{3}$/);
+      expect(rule.id).toMatch(/^CQ-(COM|DST)-\d{3}$/);
       expect(rule.id.startsWith(`${SURFACE_PREFIX[rule.surface]}-`), rule.id).toBe(true);
       expect(RULES_BY_ID[rule.id]).toBe(rule);
       expectWellFormed(rule);
@@ -88,14 +68,7 @@ describe("content quality rule catalog", () => {
   });
 
   it("uses only valid surfaces, kinds, levels, evidence tiers and detector strategies", () => {
-    const surfaces: Surface[] = [
-      "comment",
-      "docstring",
-      "ui.copy",
-      "cli.text",
-      "agent.tool",
-      "docs",
-    ];
+    const surfaces: Surface[] = ["comment", "docstring"];
     for (const rule of RULES) {
       expect(surfaces, rule.id).toContain(rule.surface);
       expect(["objective", "suspect", "preference"], rule.id).toContain(rule.kind);
@@ -115,10 +88,7 @@ describe("content quality rule catalog", () => {
       if (rule.kind === "preference") expect(rule.level, rule.id).toBe("off");
       else expect(rule.level, rule.id).toBe("review");
     }
-    expect(RULES.filter((rule) => rule.kind === "preference").map((rule) => rule.id)).toEqual([
-      "CQ-UI-005",
-      "CQ-UI-006",
-    ]);
+    expect(RULES.filter((rule) => rule.kind === "preference")).toEqual([]);
   });
 
   it("covers every expected surface set", () => {
@@ -126,10 +96,6 @@ describe("content quality rule catalog", () => {
       RULES.filter((rule) => rule.surface === surface).map((rule) => rule.id);
     expect(bySurface("comment")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-COM-")));
     expect(bySurface("docstring")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-DST-")));
-    expect(bySurface("ui.copy")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-UI-")));
-    expect(bySurface("cli.text")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-CLI-")));
-    expect(bySurface("agent.tool")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-TOOL-")));
-    expect(bySurface("docs")).toEqual(EXPECTED_IDS.filter((id) => id.startsWith("CQ-DOC-")));
   });
 
   it("ships the built-in structural exclusion data", () => {

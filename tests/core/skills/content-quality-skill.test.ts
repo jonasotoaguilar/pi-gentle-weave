@@ -1,42 +1,33 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  RULES,
-  type RuleDescriptor,
-  type Surface,
-} from "../../../lib/content-quality/policy/catalog.ts";
+import { RULES, type RuleDescriptor } from "../../../lib/content-quality/policy/catalog.ts";
 
 const SKILL_DIR = fileURLToPath(new URL("../../../skills/content-quality", import.meta.url));
 const SKILL_FILE = path.join(SKILL_DIR, "SKILL.md");
+const REFERENCE = "comments-and-docstrings.md";
+const REFERENCE_FILE = path.join(SKILL_DIR, "references", REFERENCE);
 
-/** Catalog surface → the progressive-disclosure reference that owns its rules. */
-const SURFACE_REFERENCE: Record<Surface, string> = {
-  comment: "references/comments-and-docstrings.md",
-  docstring: "references/comments-and-docstrings.md",
-  "ui.copy": "references/ui-copy.md",
-  "cli.text": "references/cli-text.md",
-  "agent.tool": "references/agent-tools.md",
-  docs: "references/docs.md",
-};
+/** Exact citation URLs required where a rule claims guidance/experimental evidence. */
+const REQUIRED_URLS = [
+  "https://doi.org/10.1007/s10664-023-10425-5",
+  "https://google.github.io/styleguide/pyguide.html#312-todo-comments",
+  "https://arxiv.org/abs/1806.04616",
+  "https://developers.google.com/style/timeless-documentation",
+  "https://google.github.io/styleguide/docguide/best_practices.html",
+  "https://arxiv.org/abs/2403.00251",
+  "https://developers.google.com/style/api-reference-comments",
+  "https://developers.google.com/tech-writing/two/sample-code",
+];
 
-const REFERENCE_FILES = [...new Set(Object.values(SURFACE_REFERENCE))];
-
-const PREFERENCE_RULE_IDS = ["CQ-UI-005", "CQ-UI-006"];
-
-/** Foundation sources (proposal §13) allowed to appear as cited origins. */
+/** Allowed source domains for citations appearing in the skill corpus. */
 const ALLOWED_SOURCE_DOMAINS = [
-  "gov.uk",
-  "nngroup.com",
-  "microsoft.com",
+  "doi.org",
+  "arxiv.org",
   "google.com",
-  "w3.org",
-  "diataxis.fr",
-  "clig.dev",
-  "anthropic.com",
-  "openai.com",
-  "martinfowler.com",
+  "github.io",
+  "googleapis.com",
 ];
 
 const SECTION_ORDER = [
@@ -48,7 +39,7 @@ const SECTION_ORDER = [
   "## References",
 ];
 
-const RULE_ID_PATTERN = /CQ-(?:COM|DST|UI|CLI|TOOL|DOC)-\d{3}/g;
+const RULE_ID_PATTERN = /CQ-(?:COM|DST|UI|CLI|TXT|TOOL|DOC|AGT)-\d{3}/g;
 
 function skillText(): string {
   return readFileSync(SKILL_FILE, "utf8");
@@ -58,18 +49,17 @@ function frontMatter(text: string): string {
   return /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
 }
 
-function referenceText(relative: string): string {
-  return readFileSync(path.join(SKILL_DIR, relative), "utf8");
+function referenceText(): string {
+  return readFileSync(REFERENCE_FILE, "utf8");
 }
 
-/** Ids of catalog rules whose surface maps to the given reference file. */
-function ownRuleIds(relative: string): string[] {
-  return RULES.filter((rule) => SURFACE_REFERENCE[rule.surface] === relative).map(
-    (rule) => rule.id,
-  );
+function ruleById(id: string): RuleDescriptor {
+  const rule = RULES.find((candidate) => candidate.id === id);
+  if (!rule) throw new Error(`unknown catalog rule ${id}`);
+  return rule;
 }
 
-/** The `## Surface checklist` section of a reference (to the next heading or EOF). */
+/** The `## Surface checklist` section of the reference (to the next heading or EOF). */
 function checklistSection(text: string): string {
   const start = text.indexOf("\n## Surface checklist");
   if (start === -1) return "";
@@ -78,10 +68,12 @@ function checklistSection(text: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-function ruleById(id: string): RuleDescriptor {
-  const rule = RULES.find((candidate) => candidate.id === id);
-  if (!rule) throw new Error(`unknown catalog rule ${id}`);
-  return rule;
+function sourcesSection(text: string): string {
+  const start = text.indexOf("\n## Sources and tiers");
+  if (start === -1) return "";
+  const rest = text.slice(start + 1);
+  const next = rest.indexOf("\n## ", 1);
+  return next === -1 ? rest : rest.slice(0, next);
 }
 
 describe("content-quality skill package", () => {
@@ -95,17 +87,12 @@ describe("content-quality skill package", () => {
     const description = /^description: "(.*)"$/m.exec(head)?.[1] ?? "";
     expect(description.length).toBeGreaterThan(40);
     expect(description).toMatch(/^Trigger:/);
-    for (const trigger of [
-      "comment",
-      "docstring",
-      "UI",
-      "TUI",
-      "CLI",
-      "tool description",
-      "README",
-      "ADR",
-    ]) {
-      expect(description.toLowerCase(), trigger).toContain(trigger.toLowerCase());
+    for (const trigger of ["comment", "docstring"]) {
+      expect(description.toLowerCase(), trigger).toContain(trigger);
+    }
+    // The comments-only scope keeps other surfaces out of the trigger description.
+    for (const outOfScope of ["UI", "CLI", "README", "ADR", "tool description"]) {
+      expect(description, outOfScope).not.toContain(outOfScope);
     }
   });
 
@@ -135,67 +122,76 @@ describe("content-quality skill package", () => {
     expect(text).toMatch(/before applying any generic default/i);
   });
 
-  it("links every reference from SKILL.md and every link resolves to a shipped file", () => {
+  it("states the out-of-scope list: docs, user-facing copy, CLI and agent-facing text", () => {
+    const text = skillText();
+    expect(text).toMatch(/architecture-docs/);
+    expect(text).toMatch(/user-facing/);
+    expect(text).toMatch(/CLI conventions/);
+    expect(text).toMatch(/agent-facing/);
+  });
+
+  it("links exactly one reference from SKILL.md and every link resolves to a shipped file", () => {
     const text = skillText();
     const links = [...text.matchAll(/\]\((references\/[^)\s]+)\)/g)].map((match) => match[1] ?? "");
-    expect(new Set(links)).toEqual(new Set(REFERENCE_FILES));
+    expect(new Set(links)).toEqual(new Set(["references/comments-and-docstrings.md"]));
     for (const link of links) {
       expect(existsSync(path.join(SKILL_DIR, link)), link).toBe(true);
     }
+    expect(readdirSync(path.join(SKILL_DIR, "references"))).toEqual([REFERENCE]);
   });
 
-  it("catalog parity: every one of the 26 rule ids appears in the reference of its own surface", () => {
-    expect(RULES).toHaveLength(26);
+  it("catalog parity: every one of the 10 rule ids appears in the one reference checklist", () => {
+    expect(RULES).toHaveLength(10);
+    const checklist = checklistSection(referenceText());
+    expect(checklist).not.toBe("");
     for (const rule of RULES) {
-      const text = referenceText(SURFACE_REFERENCE[rule.surface]);
-      expect(text, `${rule.id} in ${SURFACE_REFERENCE[rule.surface]}`).toContain(rule.id);
+      expect(checklist, `${rule.id} in checklist`).toContain(rule.id);
     }
   });
 
-  it("catalog parity: no unknown rule id appears, and ids stay in their own surface reference", () => {
+  it("catalog parity: no unknown or removed rule id appears in SKILL.md or the reference", () => {
     const known = new Set(RULES.map((rule) => rule.id));
-    const corpus = [skillText(), ...REFERENCE_FILES.map(referenceText)];
-    for (const text of corpus) {
+    for (const text of [skillText(), referenceText()]) {
       for (const id of text.match(RULE_ID_PATTERN) ?? []) {
         expect(known.has(id), id).toBe(true);
       }
     }
-    for (const relative of REFERENCE_FILES) {
-      const found = new Set(referenceText(relative).match(RULE_ID_PATTERN) ?? []);
-      expect([...found].sort(), relative).toEqual([...ownRuleIds(relative)].sort());
-    }
+    const found = new Set(referenceText().match(RULE_ID_PATTERN) ?? []);
+    expect([...found].sort()).toEqual(RULES.map((rule) => rule.id).sort());
   });
 
-  it("catalog parity: every default-on rule is listed in its reference surface checklist", () => {
-    for (const relative of REFERENCE_FILES) {
-      const checklist = checklistSection(referenceText(relative));
-      expect(checklist, `${relative} checklist heading`).not.toBe("");
-      for (const id of ownRuleIds(relative)) {
-        if (ruleById(id).level !== "off") {
-          expect(checklist, `${id} in ${relative} checklist`).toContain(id);
-        }
+  it("carries the audit-corrected tiers and exact citations in Sources and tiers", () => {
+    const sources = sourcesSection(referenceText());
+    expect(sources).not.toBe("");
+    for (const url of REQUIRED_URLS) {
+      expect(sources, url).toContain(url);
+    }
+    // Corrected tiers: CQ-DST-002 is editorial (sibling inference is our operationalization),
+    // CQ-COM-003 guidance without an owner alternative, CQ-COM-005 editorial.
+    expect(ruleById("CQ-DST-002").evidence).toBe("editorial");
+    expect(ruleById("CQ-COM-003").evidence).toBe("guidance");
+    expect(ruleById("CQ-COM-003").summary).not.toMatch(/owner/i);
+    expect(ruleById("CQ-COM-005").evidence).toBe("editorial");
+    for (const rule of RULES) {
+      const line = sources.split("\n").find((entry) => entry.includes(rule.id)) ?? "";
+      expect(line, `${rule.id} tier line`).toContain(rule.evidence);
+      if (rule.evidence === "guidance" || rule.evidence === "experimental") {
+        expect(line, `${rule.id} cites a URL`).toMatch(/https:\/\//);
       }
     }
+    // The reference states the tier policy itself.
+    expect(sources).toMatch(/editorial/);
+    expect(sources).toMatch(/never presented as sourced/);
   });
 
-  it("marks CQ-UI-005 and CQ-UI-006 as project preferences that stay off unless enabled", () => {
-    const text = referenceText(SURFACE_REFERENCE["ui.copy"]);
-    for (const id of PREFERENCE_RULE_IDS) {
-      expect(ruleById(id).level).toBe("off");
-      expect(ruleById(id).kind).toBe("preference");
-      const lines = text.split("\n").filter((line) => line.includes(id));
-      expect(lines.length, id).toBeGreaterThan(0);
-      expect(
-        lines.some((line) => /preference/i.test(line) && /off unless/i.test(line)),
-        `${id} marked as off-by-default preference`,
-      ).toBe(true);
-    }
-  });
-
-  it("cites only foundation sources: no upstream project names or repository links", () => {
-    const corpus = [skillText(), ...REFERENCE_FILES.map(referenceText)];
+  it("has no CLI-only, agent/guard, docs, or user-facing sections and no forbidden upstream names", () => {
+    const corpus = [skillText(), referenceText()];
     for (const text of corpus) {
       expect(text).not.toMatch(/github\.com/i);
+      expect(text).not.toMatch(
+        /clig\.dev|diataxis|anthropic|openai|martinfowler|pi-code-intelligence/i,
+      );
+      expect(text).not.toMatch(/^## .*(\bCLI\b|\bagent\b|\btool\b|\bguard\b|\bdocs\b|UI copy)/im);
       for (const match of text.matchAll(/https?:\/\/([^\s/)"]+)/gi)) {
         const domain = (match[1] ?? "").toLowerCase();
         expect(

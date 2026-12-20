@@ -19,10 +19,6 @@ describe("content quality profile defaults", () => {
       surfaces: {
         comment: "on",
         docstring: "on",
-        "ui.copy": "on",
-        "cli.text": "on",
-        "agent.tool": "on",
-        docs: "on",
       },
       rules: {},
       terminology: {},
@@ -37,39 +33,29 @@ describe("content quality profile defaults", () => {
   it("resolves catalog defaults with every surface on", () => {
     const profile = resolveProfile(config());
     expect(profile.enabled).toBe(true);
-    expect(profile.surfaces).toEqual([
-      "comment",
-      "docstring",
-      "ui.copy",
-      "cli.text",
-      "agent.tool",
-      "docs",
-    ]);
+    expect(profile.surfaces).toEqual(["comment", "docstring"]);
     for (const rule of RULES) {
       expect(profile.rules[rule.id], rule.id).toBe(rule.level);
     }
-    expect(profile.rules["CQ-UI-005"]).toBe("off");
-    expect(profile.rules["CQ-UI-006"]).toBe("off");
     expect(profile.exclusions).toEqual([...DEFAULT_EXCLUDED_PATH_GLOBS]);
     expect(profile.maxFindingsPerToolCall).toBe(3);
     expect(profile.maxFindingsPerSession).toBe(12);
     expect(profile.maxContentBytesPerCall).toBe(65536);
     expect(isRuleEnabled(profile, "CQ-COM-001")).toBe(true);
-    expect(isRuleEnabled(profile, "CQ-UI-005")).toBe(false);
     expect(isRuleEnabled(profile, "CQ-XXX-999")).toBe(false);
   });
 });
 
 describe("resolveProfile overrides", () => {
-  it("applies a per-rule override, including enabling a preference rule", () => {
+  it("applies a per-rule override", () => {
     const profile = resolveProfile(
-      config({ rules: { "CQ-COM-001": "note", "CQ-UI-005": "review", "CQ-DOC-001": "off" } }),
+      config({ rules: { "CQ-COM-001": "note", "CQ-DST-001": "review", "CQ-COM-002": "off" } }),
     );
     expect(profile.rules["CQ-COM-001"]).toBe("note");
-    expect(profile.rules["CQ-UI-005"]).toBe("review");
-    expect(profile.rules["CQ-DOC-001"]).toBe("off");
-    expect(isRuleEnabled(profile, "CQ-UI-005")).toBe(true);
-    expect(isRuleEnabled(profile, "CQ-DOC-001")).toBe(false);
+    expect(profile.rules["CQ-DST-001"]).toBe("review");
+    expect(profile.rules["CQ-COM-002"]).toBe("off");
+    expect(isRuleEnabled(profile, "CQ-DST-001")).toBe(true);
+    expect(isRuleEnabled(profile, "CQ-COM-002")).toBe(false);
   });
 
   it("forces every rule of a disabled surface off", () => {

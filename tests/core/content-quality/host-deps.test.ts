@@ -55,58 +55,17 @@ describe("contentQualityDeps", () => {
     expect(deps.fileExists("big.ts")).toBe(true);
   });
 
-  it("collects README and docs markdown lazily, bounded, skipping vendored trees", () => {
-    const deps = contentQualityDeps(root);
-    writeFileSync(join(root, "docs", "late.md"), "# Late\n\nAdded after construction.\n");
-    const docs = deps.otherDocs ?? [];
-    const files = docs.map((doc) => doc.file);
-    expect(files).toContain("README.md");
-    expect(files).toContain("docs/guide.md");
-    expect(files).toContain("docs/sub/deep.md");
-    expect(files).toContain("docs/late.md");
-    expect(files.some((file) => file.includes("node_modules"))).toBe(false);
-    expect(files.some((file) => file.startsWith(".git"))).toBe(false);
-    expect(docs.length).toBeLessThanOrEqual(40);
-    for (const doc of docs) expect(doc.text.length).toBeLessThanOrEqual(16 * 1024);
-  });
-
   it("rejects symlinked paths whose real target escapes the cwd", () => {
     const deps = contentQualityDeps(root);
     expect(deps.fileExists("linked.ts")).toBe(false);
     expect(deps.readFile("linked.ts")).toBeNull();
     expect(deps.fileExists(join(root, "docs", "escape-link", "escaped.md"))).toBe(false);
     expect(deps.readFile(join(root, "docs", "escape-link", "escaped.md"))).toBeNull();
-    const files = (deps.otherDocs ?? []).map((doc) => doc.file);
-    expect(files.some((file) => file.includes("escape-link"))).toBe(false);
-    expect(files).not.toContain("docs/linked-secret.md");
-    expect((deps.otherDocs ?? []).some((doc) => doc.text.includes("Escaped"))).toBe(false);
   });
 
-  it("bounds otherDocs directory traversal (visited entries and depth)", () => {
-    const hugeDir = join(root, "docs", "huge");
-    mkdirSync(hugeDir, { recursive: true });
-    for (let i = 0; i < 1200; i++) {
-      writeFileSync(join(hugeDir, `a${String(i).padStart(4, "0")}.txt`), "not markdown\n");
-    }
-    writeFileSync(join(hugeDir, "zzzz-late.md"), "# Late\n\nBeyond the traversal bound.\n");
-    let deep = join(root, "docs", "deep");
-    for (let i = 0; i < 12; i++) deep = join(deep, `level${i}`);
-    mkdirSync(deep, { recursive: true });
-    writeFileSync(join(deep, "too-deep.md"), "# Deep\n\nBeyond the depth bound.\n");
-
-    const deps = contentQualityDeps(root);
-    const files = (deps.otherDocs ?? []).map((doc) => doc.file);
-    // Directory entries are streamed, not enumerated in full and sorted: the huge directory's
-    // late file is only collected if the bounded window reached it, and the depth-9 file is
-    // always excluded. What stays bounded is total documents and recursion depth.
-    expect(files.some((file) => file.includes("too-deep"))).toBe(false);
-    expect(files.length).toBeLessThanOrEqual(40);
-  });
-
-  it("omits unreadable docs and tolerates a missing cwd", () => {
+  it("tolerates a missing cwd", () => {
     const deps = contentQualityDeps(join(root, "missing-dir"));
     expect(deps.fileExists("anything.md")).toBe(false);
     expect(deps.readFile("anything.md")).toBeNull();
-    expect(deps.otherDocs).toEqual([]);
   });
 });

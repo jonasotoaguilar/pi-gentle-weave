@@ -59,9 +59,9 @@ describe("composeFeedback", () => {
     expect(composeFeedback({ reported: [] }, undefined, RULES_BY_ID)).toBeNull();
   });
 
-  it("orders objective before suspect before preference, with CQ-DST-001 first among suspects", () => {
+  it("orders objective before suspect, with CQ-DST-001 first among suspects", () => {
     const findings = [
-      finding({ ruleId: "CQ-UI-005", surface: "ui.copy", file: "a.ts", startLine: 1 }),
+      finding({ ruleId: "CQ-COM-004", file: "a.ts", startLine: 1 }),
       finding({ ruleId: "CQ-COM-003", file: "a.ts", startLine: 2 }),
       finding({ ruleId: "CQ-DST-001", surface: "docstring", file: "z.ts", startLine: 99 }),
       finding({ ruleId: "CQ-COM-001", file: "m.ts", startLine: 50 }),
@@ -69,15 +69,15 @@ describe("composeFeedback", () => {
     expect(orderFindings(findings).map((f) => f.ruleId)).toEqual([
       "CQ-COM-001",
       "CQ-DST-001",
+      "CQ-COM-004",
       "CQ-COM-003",
-      "CQ-UI-005",
     ]);
     const message = composeFeedback({ reported: findings }, findings, RULES_BY_ID);
     expect(ruleIdsOf(message ?? "")).toEqual([
       "CQ-COM-001",
       "CQ-DST-001",
+      "CQ-COM-004",
       "CQ-COM-003",
-      "CQ-UI-005",
     ]);
   });
 
@@ -113,12 +113,11 @@ describe("composeFeedback", () => {
           'docstring is unchanged while code identifiers changed (added: "totalAttempts"; removed: "count")',
       }),
       finding({
-        ruleId: "CQ-DOC-002",
-        surface: "docs",
-        file: "docs/guide.md",
+        ruleId: "CQ-COM-004",
+        file: "src/retry.ts",
         startLine: 3,
-        match: "Retry policy paragraph that clients must follow after each failed attempt",
-        evidence: "paragraph is similar to docs/notes.md (similarity 0.82 over shared wording)",
+        match: "retry count value read from the current configuration store today",
+        evidence: "comment tokens restate the adjacent statement",
       }),
     ];
     const message = composeFeedback({ reported: findings }, findings, RULES_BY_ID);

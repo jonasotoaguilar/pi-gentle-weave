@@ -186,8 +186,8 @@ describe("run.mjs deterministic corpus", () => {
     expect(report.corpus.goodFindings).toBe(0);
     expect(report.corpus.scopeFindings).toBe(0);
     expect(report.corpus.ambiguousFindings).toBe(0);
-    expect(report.corpus.files.bad).toBe(26);
-    expect(report.corpus.perRule).toHaveLength(26);
+    expect(report.corpus.files.bad).toBe(10);
+    expect(report.corpus.perRule).toHaveLength(10);
     expect(report.corpus.perRule.every((rule) => rule.recall === 1)).toBe(true);
     expect(report.corpus.classification.itemsTotal).toBeGreaterThan(0);
     expect(report.corpus.abstention.coverage).toBe(1);

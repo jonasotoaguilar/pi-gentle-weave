@@ -202,33 +202,27 @@ describe("evaluateToolResult", () => {
     expect(plan.message).toContain("(CQ-DST-001)");
   });
 
-  it("keeps preference rules off by default and reports them only when enabled", () => {
-    const content = [
-      'export const labels = [{ label: "Sign in to continue" }, { label: "Log in to continue" }];',
-      "",
-    ].join("\n");
+  it("reports a rule only when enabled in the profile", () => {
+    const content = "// const retryCount = 3;\nexport const total = retryCount;\n";
     const offState = createContentQualityState();
+    const offProfile = profileWith({ rules: { "CQ-COM-001": "off" } });
     const offPlan = evaluateToolResult(
-      writeEvent(content, "src/labels.ts", "off-1"),
+      writeEvent(content, "src/retry.ts", "off-1"),
       offState,
+      offProfile,
+      deps,
+    );
+    expect(offPlan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(false);
+
+    const onState = createContentQualityState();
+    const onPlan = evaluateToolResult(
+      writeEvent(content, "src/retry.ts", "on-1"),
+      onState,
       defaultProfile,
       deps,
     );
-    expect(offPlan.reported.some((f) => f.ruleId === "CQ-UI-005")).toBe(false);
-
-    const profile = profileWith({
-      rules: { "CQ-UI-005": "review" },
-      terminology: { "Sign in": ["Log in"] },
-    });
-    const onState = createContentQualityState();
-    const onPlan = evaluateToolResult(
-      writeEvent(content, "src/labels.ts", "on-1"),
-      onState,
-      profile,
-      deps,
-    );
-    expect(onPlan.reported.some((f) => f.ruleId === "CQ-UI-005")).toBe(true);
-    expect(onPlan.message).toContain("(CQ-UI-005)");
+    expect(onPlan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(true);
+    expect(onPlan.message).toContain("(CQ-COM-001)");
   });
 
   it("re-enables reporting after a session reset", () => {
@@ -307,64 +301,20 @@ describe("evaluateToolResult", () => {
     expect(lines).toHaveLength(1);
   });
 
-  it("does not touch otherDocs on a source-only evaluation", () => {
-    let accesses = 0;
-    const countingDeps: ContentQualityDeps = {
-      fileExists: () => false,
-      readFile: () => null,
-      get otherDocs() {
-        accesses += 1;
-        return [];
-      },
-    };
+  it("reports nothing for Markdown files (docs are out of scope)", () => {
     const state = createContentQualityState();
     const plan = evaluateToolResult(
-      writeEvent("// const retryCount = 3;\nexport const total = retryCount;\n"),
+      writeEvent(
+        "# Guide\n\nChanged the parser to reject empty tokens.\n",
+        "docs/guide.md",
+        "docs-1",
+      ),
       state,
       defaultProfile,
-      countingDeps,
+      deps,
     );
-    expect(plan.message).not.toBeNull();
-    expect(accesses).toBe(0);
-  });
-
-  it("reads otherDocs exactly once on a docs evaluation", () => {
-    let accesses = 0;
-    const countingDeps: ContentQualityDeps = {
-      fileExists: () => false,
-      readFile: () => null,
-      get otherDocs() {
-        accesses += 1;
-        return [];
-      },
-    };
-    const state = createContentQualityState();
-    const plan = evaluateToolResult(
-      writeEvent("# Guide\n\nSome ordinary paragraph text here.\n", "docs/guide.md", "docs-1"),
-      state,
-      defaultProfile,
-      countingDeps,
-    );
-    void plan;
-    expect(accesses).toBe(1);
-  });
-
-  it("lets CQ-DOC-002 participate when otherDocs are supplied", () => {
-    const paragraph =
-      "Retry policy: clients must back off exponentially after each failed attempt and must stop after five tries so the server can recover cleanly during an outage window.";
-    const withDocs: ContentQualityDeps = {
-      ...deps,
-      otherDocs: [{ file: "docs/notes.md", text: `# Notes\n\n${paragraph}\n` }],
-    };
-    const state = createContentQualityState();
-    const plan = evaluateToolResult(
-      writeEvent(`# Guide\n\n${paragraph}\n`, "docs/guide.md", "doc-1"),
-      state,
-      defaultProfile,
-      withDocs,
-    );
-    expect(plan.reported.some((f) => f.ruleId === "CQ-DOC-002")).toBe(true);
-    expect(plan.message).toContain("(CQ-DOC-002)");
+    expect(plan.message).toBeNull();
+    expect(plan.reported).toEqual([]);
   });
 
   it("reports nothing for clean content", () => {

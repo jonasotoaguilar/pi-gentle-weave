@@ -239,9 +239,9 @@ layer's value survives.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `contentQuality.enabled` | boolean | `true` | Master switch for Content Quality feedback; `false` disables every rule |
-| `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on", "ui.copy": "on", "cli.text": "on", "agent.tool": "on", "docs": "on" }` | On/off switch per content surface (`comment`, `docstring`, `ui.copy`, `cli.text`, `agent.tool`, `docs`); a rule on an off surface never produces findings |
-| `contentQuality.rules` | record | `{}` | Per-rule level override (`"off"`, `"note"` or `"review"`) by rule id such as `CQ-COM-001`; objective and suspect rules default to `"review"`, preference rules to `"off"` |
-| `contentQuality.terminology` | record | `{}` | Declared terms mapped to the variants that stand for the same action, for example `{ "Delete": ["Remove"] }`; enables the terminology consistency rules |
+| `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on" }` | On/off switch per content surface (`comment`, `docstring`); a rule on an off surface never produces findings |
+| `contentQuality.rules` | record | `{}` | Per-rule level override (`"off"`, `"note"` or `"review"`) by rule id such as `CQ-COM-001`; all rules default to `"review"` |
+| `contentQuality.terminology` | record | `{}` | Declared terms mapped to their variants; kept for configuration compatibility (no current rule consumes it) |
 | `contentQuality.exclusions` | string[] | `[]` | Extra path globs excluded from Content Quality on top of the built-in structural allowlist (license headers, generated files, vendored trees, lockfiles, minified files, snapshots and fixtures, i18n catalogs); replaced wholesale per layer |
 | `contentQuality.maxFindingsPerToolCall` | number | `3` | Maximum findings reported for one tool call. Must be a positive integer |
 | `contentQuality.maxFindingsPerSession` | number | `12` | Maximum findings reported per session. Must be a positive integer |

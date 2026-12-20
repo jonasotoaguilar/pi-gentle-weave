@@ -1,39 +1,17 @@
 {
   "corpus": {
     "files": {
-      "bad": 26,
-      "good": 7,
+      "bad": 10,
+      "good": 1,
       "scope": 3,
-      "ambiguous": 4,
-      "hunks": 6
+      "ambiguous": 2,
+      "hunks": 3
     },
     "goodFindings": 0,
     "scopeFindings": 0,
     "ambiguousFindings": 0,
     "badMismatches": [],
     "hunkCases": [
-      {
-        "file": "doc-004-proposed.json",
-        "expected": [],
-        "actual": [],
-        "pass": true
-      },
-      {
-        "file": "doc-004-status-only.json",
-        "expected": [],
-        "actual": [],
-        "pass": true
-      },
-      {
-        "file": "doc-004.json",
-        "expected": [
-          "CQ-DOC-004"
-        ],
-        "actual": [
-          "CQ-DOC-004"
-        ],
-        "pass": true
-      },
       {
         "file": "dst-001-mentions-changed-name.json",
         "expected": [],
@@ -157,177 +135,13 @@
         "recall": 1,
         "falsePositiveFiles": 0,
         "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-001",
-        "surface": "ui.copy",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-002",
-        "surface": "ui.copy",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-003",
-        "surface": "ui.copy",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-004",
-        "surface": "ui.copy",
-        "kind": "suspect",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-005",
-        "surface": "ui.copy",
-        "kind": "preference",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-UI-006",
-        "surface": "ui.copy",
-        "kind": "preference",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-CLI-001",
-        "surface": "cli.text",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-CLI-002",
-        "surface": "cli.text",
-        "kind": "suspect",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-CLI-003",
-        "surface": "cli.text",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-TOOL-001",
-        "surface": "agent.tool",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-TOOL-002",
-        "surface": "agent.tool",
-        "kind": "suspect",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-TOOL-003",
-        "surface": "agent.tool",
-        "kind": "suspect",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-DOC-001",
-        "surface": "docs",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-DOC-002",
-        "surface": "docs",
-        "kind": "suspect",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-DOC-003",
-        "surface": "docs",
-        "kind": "objective",
-        "source": "bad",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
-      },
-      {
-        "ruleId": "CQ-DOC-004",
-        "surface": "docs",
-        "kind": "suspect",
-        "source": "hunks",
-        "badDetected": true,
-        "recall": 1,
-        "falsePositiveFiles": 0,
-        "precision": 1
       }
     ],
     "classification": {
-      "itemsTotal": 69,
+      "itemsTotal": 25,
       "itemsBySurface": {
-        "docs": 13,
-        "cli.text": 6,
         "comment": 17,
-        "docstring": 8,
-        "agent.tool": 7,
-        "ui.copy": 18
+        "docstring": 8
       }
     },
     "abstention": {
@@ -348,16 +162,16 @@
     }
   },
   "feedbackCost": {
-    "messages": 24,
+    "messages": 9,
     "words": {
-      "median": 49,
-      "min": 40,
-      "max": 77
+      "median": 54,
+      "min": 45,
+      "max": 87
     },
     "chars": {
-      "median": 365.5,
-      "min": 309,
-      "max": 646
+      "median": 396,
+      "min": 344,
+      "max": 722
     },
     "maxFindingLinesPerMessage": 2
   },

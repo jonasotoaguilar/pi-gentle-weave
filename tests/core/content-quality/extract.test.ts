@@ -37,7 +37,7 @@ describe("extract -> classify end to end", () => {
       "",
     ].join("\n");
     const items = run("app.ts", source);
-    expect(items.map((i) => i.surface)).toEqual(["docstring", "comment", "cli.text", "ui.copy"]);
+    expect(items.map((i) => i.surface)).toEqual(["docstring", "comment"]);
     expect(items[0]?.context).toMatchObject({
       enclosingSymbol: "saveWorkspace",
       declarationKind: "function",
@@ -58,8 +58,7 @@ describe("extract -> classify end to end", () => {
       "",
     ].join("\n");
     const items = run("helpers.py", source);
-    expect(items.map((i) => i.surface)).toEqual(["docstring", "docstring", "comment", "cli.text"]);
+    expect(items.map((i) => i.surface)).toEqual(["docstring", "docstring", "comment"]);
     expect(items[1]?.context.enclosingSymbol).toBe("load_workspace");
-    expect(items[3]?.subtype).toBe("error");
   });
 });

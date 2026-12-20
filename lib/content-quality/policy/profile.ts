@@ -46,10 +46,6 @@ export const defaultContentQualityConfig: ContentQualityConfig = {
   surfaces: {
     comment: "on",
     docstring: "on",
-    "ui.copy": "on",
-    "cli.text": "on",
-    "agent.tool": "on",
-    docs: "on",
   },
   rules: {},
   terminology: {},

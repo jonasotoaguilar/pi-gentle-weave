@@ -38,29 +38,12 @@ export interface ExtractedComment extends ExtractedSpan {
   delimiter?: string;
 }
 
-export type AnchorKind =
-  | "error"
-  | "stderr"
-  | "help"
-  | "log"
-  | "ui"
-  | "tool-description"
-  | "unknown";
-
-export interface StringAnchor {
-  kind: AnchorKind;
-  confidence: Confidence;
-  /** Specific cue that matched, e.g. `label`, `aria-label`, `toast`, `i18n`. */
-  detail?: string;
-}
-
 export interface ExtractedString extends ExtractedSpan {
   /** Inner string content (quotes removed; escapes and interpolations kept verbatim). */
   text: string;
   quoteKind: StringQuoteKind;
   multiline: boolean;
   hasInterpolation: boolean;
-  anchor: StringAnchor;
   /** True for a Python triple-quoted string at the start of a module/class/function body. */
   isDocstring?: boolean;
 }
@@ -74,11 +57,8 @@ export interface ContentItemContext {
   enclosingSymbol?: string;
   declarationKind?: string;
   isExported?: boolean;
-  anchorKind?: AnchorKind;
   adjacentCode?: string;
   docConvention?: string;
-  genre?: string;
-  siblingTexts?: string[];
 }
 
 export interface ContentItemLocation {

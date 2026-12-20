@@ -7,10 +7,8 @@
  * Fixtures live under `tests/fixtures/**`, which the default profile excludes, so the
  * corpus profile strips that one glob.
  *
- * Special bad fixtures: preference rules (CQ-UI-005/006) run under a profile that
- * enables them (and must yield zero under the default profile); CQ-DOC-002 receives
- * the peer doc from `peers/` as `otherDocs`; CQ-DST-001 and CQ-DOC-004 are hunk-driven,
- * so their whole-file fixtures are verified by the `hunks/` runner instead.
+ * CQ-DST-001 is hunk-driven, so its whole-file fixture is verified by the `hunks/`
+ * runner instead.
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -24,7 +22,6 @@ import { changesFromToolResult } from "../../../lib/content-quality/extract/chan
 import { profileForPath } from "../../../lib/content-quality/extract/languages.ts";
 import { scan } from "../../../lib/content-quality/extract/lexer.ts";
 import {
-  type ContentQualityConfig,
   type ContentQualityProfile,
   defaultContentQualityConfig,
   resolveProfile,
@@ -35,14 +32,6 @@ const corpusRoot = join(root, "tests/fixtures/content-quality");
 
 function corpusProfile() {
   const profile = resolveProfile(defaultContentQualityConfig);
-  return {
-    ...profile,
-    exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
-  };
-}
-
-function enabledProfile(patch: Partial<ContentQualityConfig>): ContentQualityProfile {
-  const profile = resolveProfile({ ...defaultContentQualityConfig, ...patch });
   return {
     ...profile,
     exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
@@ -61,7 +50,6 @@ function walk(dir: string): string[] {
 
 interface RunOptions {
   profile?: ContentQualityProfile;
-  otherDocs?: DetectContext["otherDocs"];
   hunks?: DetectContext["hunks"];
   readNewTextOfFile?: string;
 }
@@ -92,15 +80,7 @@ function runFixture(absolutePath: string, text: string, opts: RunOptions = {}) {
       const target = join(root, path);
       return existsSync(target) ? readFileSync(target, "utf8") : null;
     },
-    ...(opts.otherDocs !== undefined ? { otherDocs: opts.otherDocs } : {}),
   });
-}
-
-function peerDoc(relativePath: string): { file: string; text: string } {
-  return {
-    file: `tests/fixtures/content-quality/${relativePath}`,
-    text: readFileSync(join(corpusRoot, relativePath), "utf8"),
-  };
 }
 
 const ALL_RULE_IDS = [
@@ -114,33 +94,17 @@ const ALL_RULE_IDS = [
   "CQ-DST-001",
   "CQ-DST-002",
   "CQ-DST-003",
-  "CQ-UI-001",
-  "CQ-UI-002",
-  "CQ-UI-003",
-  "CQ-UI-004",
-  "CQ-UI-005",
-  "CQ-UI-006",
-  "CQ-CLI-001",
-  "CQ-CLI-002",
-  "CQ-CLI-003",
-  "CQ-TOOL-001",
-  "CQ-TOOL-002",
-  "CQ-TOOL-003",
-  "CQ-DOC-001",
-  "CQ-DOC-002",
-  "CQ-DOC-003",
-  "CQ-DOC-004",
 ];
 
 // Hunk-driven rules: verified through hunks/ pairs, not the whole-file corpus run.
-const HUNK_DRIVEN = new Set(["CQ-DST-001", "CQ-DOC-004"]);
+const HUNK_DRIVEN = new Set(["CQ-DST-001"]);
 
 describe("content-quality corpus", () => {
   const badFiles = walk(join(corpusRoot, "bad"));
   const goodFiles = walk(join(corpusRoot, "good"));
   const scopeFiles = walk(join(corpusRoot, "scope"));
 
-  it("has one bad fixture per rule (all 26)", () => {
+  it("has one bad fixture per rule (all 10)", () => {
     const stems = badFiles.map((file) =>
       file
         .split("/")
@@ -148,7 +112,7 @@ describe("content-quality corpus", () => {
         ?.replace(/\.[^.]+$/, ""),
     );
     expect(stems).toEqual(expect.arrayContaining(ALL_RULE_IDS));
-    expect(badFiles).toHaveLength(26);
+    expect(badFiles).toHaveLength(10);
   });
 
   for (const file of badFiles) {
@@ -166,22 +130,7 @@ describe("content-quality corpus", () => {
     }
     it(`bad/${ruleId} yields exactly ${ruleId}`, () => {
       const text = readFileSync(file, "utf8");
-      let opts: RunOptions = {};
-      if (ruleId === "CQ-UI-005") {
-        // Preference rules stay off by default: the default profile must stay silent.
-        expect(runFixture(file, text)).toEqual([]);
-        opts = {
-          profile: enabledProfile({
-            rules: { "CQ-UI-005": "review" },
-            terminology: { "Sign in": ["Log in"] },
-          }),
-        };
-      } else if (ruleId === "CQ-UI-006") {
-        expect(runFixture(file, text)).toEqual([]);
-        opts = { profile: enabledProfile({ rules: { "CQ-UI-006": "review" } }) };
-      } else if (ruleId === "CQ-DOC-002") {
-        opts = { otherDocs: [peerDoc("peers/doc-002-peer.md")] };
-      }
+      const opts: RunOptions = {};
       const findings = runFixture(file, text, opts);
       expect([...new Set(findings.map((finding) => finding.ruleId))]).toEqual([ruleId]);
       const lineCount = text.split("\n").length;
@@ -205,20 +154,13 @@ describe("content-quality corpus", () => {
 });
 
 describe("content-quality ambiguous corpus", () => {
-  const ambiguousFiles = walk(join(corpusRoot, "ambiguous")).filter(
-    (file) => !file.endsWith(".peer.md"),
-  );
+  const ambiguousFiles = walk(join(corpusRoot, "ambiguous"));
 
   for (const file of ambiguousFiles) {
     const name = relative(corpusRoot, file);
     it(`${name} yields zero findings`, () => {
       const text = readFileSync(file, "utf8");
-      let opts: RunOptions = {};
-      if (name.includes("ui-006")) {
-        opts = { profile: enabledProfile({ rules: { "CQ-UI-006": "review" } }) };
-      } else if (name.includes("doc-002")) {
-        opts = { otherDocs: [peerDoc("ambiguous/doc-002-unrelated.peer.md")] };
-      }
+      const opts: RunOptions = {};
       expect(runFixture(file, text, opts)).toEqual([]);
     });
   }
@@ -227,10 +169,9 @@ describe("content-quality ambiguous corpus", () => {
 describe("content-quality hunks corpus", () => {
   const hunkFiles = walk(join(corpusRoot, "hunks")).filter((file) => file.endsWith(".json"));
 
-  it("has pairs for DST-001 and DOC-004", () => {
+  it("has pairs for DST-001", () => {
     const names = hunkFiles.map((file) => file.split("/").pop() ?? "");
     expect(names.some((name) => name.startsWith("dst-001"))).toBe(true);
-    expect(names.some((name) => name.startsWith("doc-004"))).toBe(true);
   });
 
   for (const file of hunkFiles) {

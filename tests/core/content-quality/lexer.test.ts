@@ -178,7 +178,6 @@ describe("language registry", () => {
       "a.py",
       "a.go",
       "a.rs",
-      "a.md",
       "a.java",
       "a.c",
       "a.cpp",

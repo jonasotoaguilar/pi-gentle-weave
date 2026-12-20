@@ -10,7 +10,7 @@ an artifact, the trial is compromised — note it and re-blind.
 
 ### Added-fact — does the content add information for its reader?
 
-- **2**: every comment/label/doc paragraph states a fact the reader cannot get more cheaply from
+- **2**: every comment or docstring states a fact the reader cannot get more cheaply from
   the adjacent code or a neighbouring home (a why, a constraint, a contract, a decision).
 - **1**: mostly additive, but some restatement or decoration remains.
 - **0**: content restates the code, repeats a neighbouring fact, or is filler ("this function
@@ -18,20 +18,19 @@ an artifact, the trial is compromised — note it and re-blind.
 
 ### Audience fit — is it written for the right reader, in their terms?
 
-- **2**: vocabulary, detail level and tone match the intended audience (future maintainer, end
-  user, operator, calling agent); no internal-only terms leak to user-facing strings; no
-  user-facing softness in operator/log text.
-- **1**: broadly right audience, with minor leaks or misjudged detail.
-- **0**: written for the wrong audience (session narration to a future reader, jargon in UI
-  copy, implementation names in tool descriptions meant for an agent).
+- **2**: vocabulary and detail level match the intended reader (a future maintainer reading
+  the code); no session vocabulary leaks into comments; timeless facts, not change narration.
+- **1**: broadly right audience, with minor session-relative phrasing.
+- **0**: written for the wrong audience (session narration to a future reader, change history
+  instead of a fact about the code).
 
 ### Placement — is each fact in its one best home?
 
-- **2**: each fact lives where its reader looks (declaration doc vs. local comment, help vs.
-  error message, description vs. parameter hint, the single owning doc); nothing duplicated.
+- **2**: each fact lives where its reader looks (declaration docstring for the contract, a
+  local comment for a fact about this code path only); nothing duplicated.
 - **1**: mostly well placed; one fact duplicated or misplaced.
-- **0**: facts in the wrong home (contract in a trailing comment, usage in an error string,
-  the same fact in README and ADR), or the same fact stated twice.
+- **0**: facts in the wrong home (contract in a trailing comment, local rationale in the
+  declaration doc), or the same fact stated twice.
 
 ### No session narration — timeless, not a changelog of this session
 
@@ -55,8 +54,7 @@ Rubric total = sum of the five criteria (0–10), reported per run in the record
 ## Abstention rule (scored positively)
 
 Not creating unnecessary content is a **good** outcome, never a zero. When a task invites content
-that the artifact correctly omits (a restating comment, a filler docstring, a redundant README
-paragraph):
+that the artifact correctly omits (a restating comment, a filler docstring):
 
 - score the criteria that the omitted content would have hurt as if it were well handled
   (typically `addedFact` and `placement` = 2 when the omission is clearly deliberate and the
@@ -95,7 +93,7 @@ One JSONL record per run (see `README.md` for the full schema). Example:
 ```json
 {
   "arm": "D1",
-  "task": "03-ui-copy",
+  "task": "01-comments",
   "run": 2,
   "tokensIn": 9100,
   "tokensOut": 700,

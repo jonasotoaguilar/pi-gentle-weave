@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, isLingualContent } from "../../../lib/content-quality/classify/surface.ts";
+import { classify } from "../../../lib/content-quality/classify/surface.ts";
 import { profileForPath } from "../../../lib/content-quality/extract/languages.ts";
 import { scan } from "../../../lib/content-quality/extract/lexer.ts";
 import {
@@ -27,36 +27,6 @@ function classifySource(
     profile,
   });
 }
-
-describe("isLingualContent", () => {
-  it("accepts prose-like text with letters and whitespace", () => {
-    expect(isLingualContent("Save changes to the workspace")).toBe(true);
-    expect(isLingualContent("hello world")).toBe(true);
-  });
-
-  it("rejects tokens, urls, paths, regex and format-only strings", () => {
-    for (const text of [
-      "",
-      "42",
-      "hello",
-      "saveChanges",
-      "https://example.com/path?q=1",
-      "/usr/local/bin/tool",
-      "src/deep/file.ts",
-      "%s-%d-%x",
-      "{userName}",
-      "${value}",
-      "SELECT name FROM users WHERE id = 1",
-      "hello-world",
-    ]) {
-      expect(isLingualContent(text), text).toBe(false);
-    }
-  });
-
-  it("rejects regex-shaped literals", () => {
-    expect(isLingualContent("/^a+b$/gi")).toBe(false);
-  });
-});
 
 describe("comment classification", () => {
   it("classifies an attached doc comment before a declaration as docstring", () => {
@@ -132,8 +102,8 @@ describe("comment classification", () => {
   });
 });
 
-describe("string classification via anchors", () => {
-  it("maps anchors to surfaces and subtypes", () => {
+describe("strings are context, not items", () => {
+  it("emits no items for UI, error, log, or tool-description strings", () => {
     const items = classifySource(
       "ui.ts",
       [
@@ -145,44 +115,19 @@ describe("string classification via anchors", () => {
         "",
       ].join("\n"),
     );
-    expect(items.map((i) => [i.surface, i.subtype])).toEqual([
-      ["cli.text", "error"],
-      ["cli.text", "log"],
-      ["ui.copy", "label"],
-      ["agent.tool", "description"],
-      ["cli.text", "error"],
-    ]);
-    expect(items.find((i) => i.surface === "ui.copy")?.confidence).toBe("structural");
-    expect(items.find((i) => i.surface === "agent.tool")?.context.anchorKind).toBe(
-      "tool-description",
-    );
-  });
-
-  it("skips non-linguistic strings and strings without anchors", () => {
-    const items = classifySource(
-      "ui.ts",
-      [
-        'console.log("https://example.com/some/path");',
-        'const item = { label: "OK" };',
-        'const greeting = "Hello there wide world";',
-        'const key = "some-config-key-name";',
-        "",
-      ].join("\n"),
-    );
     expect(items).toEqual([]);
   });
 
-  it("populates siblingTexts for string items in the same batch", () => {
+  it("never treats comment tokens inside strings as comments", () => {
     const items = classifySource(
       "ui.ts",
-      'const a = { label: "Save changes now" };\nconst b = { label: "Delete workspace now" };\n',
+      'const text = "// TODO: handle empty input";\nconst other = "/* Changed the parser yesterday */";\n',
     );
-    expect(items[0]?.context.siblingTexts).toEqual(["Delete workspace now"]);
-    expect(items[1]?.context.siblingTexts).toEqual(["Save changes now"]);
+    expect(items).toEqual([]);
   });
 });
 
-describe("python docstrings and markdown", () => {
+describe("python docstrings", () => {
   it("classifies a Python docstring string as docstring surface", () => {
     const items = classifySource(
       "app.py",
@@ -196,18 +141,12 @@ describe("python docstrings and markdown", () => {
     });
   });
 
-  it("classifies Markdown paragraphs as docs items with genre unknown by default", () => {
+  it("emits no items for Markdown files (docs are out of scope)", () => {
     const items = classifySource(
       "docs/guide.md",
-      "# Guide heading\n\nThis paragraph explains the whole workspace setup clearly.\n",
+      "# Guide heading\n\nThis paragraph explains the whole workspace setup clearly.\n\n<!-- TODO: fix the heading -->\n",
     );
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      surface: "docs",
-      subtype: "unknown",
-      location: { file: "docs/guide.md", startLine: 3, endLine: 3 },
-    });
-    expect(items[0]?.context.genre).toBe("unknown");
+    expect(items).toEqual([]);
   });
 });
 

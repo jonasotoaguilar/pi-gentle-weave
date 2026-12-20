@@ -8,13 +8,9 @@ import {
   com004Detector,
   com006Detector,
   com007Detector,
-  doc002Detector,
-  doc004Detector,
   dst001Detector,
   dst002Detector,
   dst003Detector,
-  ui005Detector,
-  ui006Detector,
 } from "../../../lib/content-quality/detect/relational.ts";
 import type { DetectContext, Detector } from "../../../lib/content-quality/detect/types.ts";
 import type { ContentItem } from "../../../lib/content-quality/extract/types.ts";
@@ -48,7 +44,6 @@ function item(
 interface RunOptions {
   hunks?: DetectContext["hunks"];
   readFile?: DetectContext["readFile"];
-  otherDocs?: DetectContext["otherDocs"];
   profile?: ContentQualityProfile;
 }
 
@@ -63,7 +58,6 @@ function detect(
     profile: opts.profile ?? baseProfile,
     fileExists: () => false,
     ...(opts.readFile !== undefined ? { readFile: opts.readFile } : {}),
-    ...(opts.otherDocs !== undefined ? { otherDocs: opts.otherDocs } : {}),
   };
   return detector.detect(ctx);
 }
@@ -75,7 +69,6 @@ function fullCtx(items: ContentItem[], opts: RunOptions = {}): DetectContext {
     profile: opts.profile ?? baseProfile,
     fileExists: () => false,
     ...(opts.readFile !== undefined ? { readFile: opts.readFile } : {}),
-    ...(opts.otherDocs !== undefined ? { otherDocs: opts.otherDocs } : {}),
   };
 }
 
@@ -379,185 +372,6 @@ describe("CQ-DST-003 / others surface discipline", () => {
   });
 });
 
-describe("CQ-UI-005 terminology consistency", () => {
-  const profile = withConfig({
-    rules: { "CQ-UI-005": "review" },
-    terminology: { "Sign in": ["Log in", "Sign-in"] },
-  });
-  const labels = () => [
-    item("ui.copy", "Sign in to continue", {
-      location: { file: "a.ts", startLine: 1, endLine: 1 },
-    }),
-    item("ui.copy", "Log in to continue", { location: { file: "a.ts", startLine: 2, endLine: 2 } }),
-  ];
-
-  it("flags the variant when the declared term also appears", () => {
-    const findings = detect(ui005Detector, labels(), { profile });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.match).toBe("Log in");
-    expect(findings[0]?.evidence).toContain("Sign in");
-  });
-
-  it("requires both term and variant, and a declared terminology", () => {
-    expect(detect(ui005Detector, labels().slice(1), { profile })).toEqual([]);
-    expect(detect(ui005Detector, labels())).toEqual([]);
-    expect(detect(ui005Detector, labels(), { profile: withConfig({ terminology: {} }) })).toEqual(
-      [],
-    );
-  });
-
-  it("is off by default through the registry", () => {
-    expect(detectFindings(fullCtx(labels()))).toEqual([]);
-    const enabled = detectFindings(fullCtx(labels(), { profile }));
-    expect(enabled.map((f) => f.ruleId)).toEqual(["CQ-UI-005"]);
-  });
-});
-
-describe("CQ-UI-006 casing consistency", () => {
-  const profile = withConfig({ rules: { "CQ-UI-006": "review" } });
-  const label = (text: string, line: number) =>
-    item("ui.copy", text, { location: { file: "a.ts", startLine: line, endLine: line } });
-
-  it("flags the minority casing against the sibling majority", () => {
-    const findings = detect(
-      ui006Detector,
-      [
-        label("Save Changes", 1),
-        label("Delete Workspace", 2),
-        label("Create Project", 3),
-        label("Save your work", 4),
-      ],
-      { profile },
-    );
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.match).toBe("Save your work");
-    expect(findings[0]?.evidence).toContain("title case");
-  });
-
-  it("abstains with fewer than three labels, single-word labels, ties, or a uniform style", () => {
-    expect(
-      detect(ui006Detector, [label("Save Changes", 1), label("Save your work", 2)], { profile }),
-    ).toEqual([]);
-    expect(
-      detect(
-        ui006Detector,
-        [label("Save", 1), label("Delete", 2), label("Cancel", 3), label("Settings", 4)],
-        { profile },
-      ),
-    ).toEqual([]);
-    expect(
-      detect(
-        ui006Detector,
-        [
-          label("Save Changes", 1),
-          label("Delete Workspace", 2),
-          label("Save your work", 3),
-          label("Delete your draft", 4),
-        ],
-        { profile },
-      ),
-    ).toEqual([]);
-    expect(
-      detect(
-        ui006Detector,
-        [label("Save Changes", 1), label("Delete Workspace", 2), label("Create Project", 3)],
-        { profile },
-      ),
-    ).toEqual([]);
-  });
-});
-
-describe("CQ-DOC-002 near-duplicate paragraph", () => {
-  const paragraph =
-    "Retry policy: clients must back off exponentially after each failed attempt and must stop after five tries so the server can recover cleanly during an outage window.";
-  const docItem = () =>
-    item("docs", paragraph, {
-      location: { file: "docs/guide.md", startLine: 3, endLine: 5 },
-      subtype: "unknown",
-    });
-
-  it("flags a paragraph duplicated in another doc, naming that file", () => {
-    const findings = detect(doc002Detector, [docItem()], {
-      otherDocs: [{ file: "docs/notes.md", text: `# Notes\n\n${paragraph}\n` }],
-    });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.evidence).toContain("docs/notes.md");
-    expect(findings[0]?.evidence).toContain("similar");
-  });
-
-  it("abstains without otherDocs, for unrelated docs, and for short paragraphs", () => {
-    expect(detect(doc002Detector, [docItem()])).toEqual([]);
-    expect(
-      detect(doc002Detector, [docItem()], {
-        otherDocs: [
-          {
-            file: "docs/billing.md",
-            text: "# Billing\n\nInvoices are issued monthly and list every charge with tax.\n",
-          },
-        ],
-      }),
-    ).toEqual([]);
-    const short = item("docs", "Short paragraph here.", {
-      location: { file: "docs/short.md", startLine: 1, endLine: 1 },
-    });
-    expect(
-      detect(doc002Detector, [short], {
-        otherDocs: [{ file: "docs/notes.md", text: "# Notes\n\nShort paragraph here.\n" }],
-      }),
-    ).toEqual([]);
-  });
-});
-
-describe("CQ-DOC-004 accepted ADR edited in place", () => {
-  const oldText =
-    "# ADR: Use Redis\n\nStatus: Accepted\n\n## Decision\n\nUse in-memory maps for the session cache.\n";
-  const newText =
-    "# ADR: Use Redis\n\nStatus: Accepted\n\n## Decision\n\nUse Redis for the session cache.\n";
-  const hunk = (o: string, n: string) => [
-    { file: "docs/adr/0002-use-redis.md", added: n, oldText: o, newText: n },
-  ];
-
-  it("flags a body edit to an accepted ADR", () => {
-    const findings = detect(doc004Detector, [], {
-      hunks: hunk(oldText, newText),
-      readFile: () => newText,
-    });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.match).toContain("Use Redis for the session cache");
-    expect(findings[0]?.evidence).toContain("Accepted");
-    expect(findings[0]?.startLine).toBeGreaterThanOrEqual(1);
-  });
-
-  it("abstains without readFile, for proposed ADRs, status-only edits, and superseding additions", () => {
-    expect(detect(doc004Detector, [], { hunks: hunk(oldText, newText) })).toEqual([]);
-    expect(
-      detect(doc004Detector, [], {
-        hunks: hunk(oldText, newText),
-        readFile: () => newText.replace("Accepted", "Proposed"),
-      }),
-    ).toEqual([]);
-    const statusOnlyOld = oldText.replace("Accepted", "Proposed");
-    expect(
-      detect(doc004Detector, [], { hunks: hunk(statusOnlyOld, oldText), readFile: () => oldText }),
-    ).toEqual([]);
-    const superseding = `${oldText}\nThis decision is superseded by ADR 0003.\n`;
-    expect(
-      detect(doc004Detector, [], {
-        hunks: hunk(oldText, superseding),
-        readFile: () => superseding,
-      }),
-    ).toEqual([]);
-    // Formatting-only: trailing whitespace on every line.
-    const formatted = oldText.replace(/\n/g, "  \n");
-    expect(
-      detect(doc004Detector, [], {
-        hunks: hunk(`${oldText}  \n`, formatted),
-        readFile: () => formatted,
-      }),
-    ).toEqual([]);
-  });
-});
-
 describe("registry integration with relational rules", () => {
   it("orders relational findings in catalog order alongside T3 rules", () => {
     const items = [
@@ -574,33 +388,24 @@ describe("registry integration with relational rules", () => {
   });
 
   it("honors rule disable through the profile", () => {
-    const items = [item("ui.copy", "Sign in to continue"), item("ui.copy", "Log in to continue")];
-    const enabled = withConfig({
-      rules: { "CQ-UI-005": "review" },
-      terminology: { "Sign in": ["Log in"] },
-    });
-    expect(detectFindings(fullCtx(items, { profile: enabled })).map((f) => f.ruleId)).toEqual([
-      "CQ-UI-005",
-    ]);
-    const disabled = withConfig({
-      rules: { "CQ-UI-005": "off" },
-      terminology: { "Sign in": ["Log in"] },
-    });
+    const items = [
+      item("comment", "retry count value", {
+        context: { adjacentCode: "const retryCountValue = lookupRetryCountValue();" },
+      }),
+    ];
+    expect(detectFindings(fullCtx(items)).map((f) => f.ruleId)).toEqual(["CQ-COM-004"]);
+    const disabled = withConfig({ rules: { "CQ-COM-004": "off" } });
     expect(detectFindings(fullCtx(items, { profile: disabled }))).toEqual([]);
   });
 
   it("keeps match and evidence non-empty for every relational finding", () => {
     const items = [
-      item("ui.copy", "Sign in to continue"),
-      item("ui.copy", "Log in to continue"),
+      item("comment", "TODO: handle empty input"),
       item("comment", "retry count value", {
         context: { adjacentCode: "const retryCountValue = lookupRetryCountValue();" },
       }),
     ];
-    const profile = withConfig({
-      rules: { "CQ-UI-005": "review" },
-      terminology: { "Sign in": ["Log in"] },
-    });
+    const profile = baseProfile;
     for (const finding of detectFindings(fullCtx(items, { profile }))) {
       expect(finding.match.trim()).not.toBe("");
       expect(finding.evidence.trim()).not.toBe("");

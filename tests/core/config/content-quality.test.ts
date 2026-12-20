@@ -19,8 +19,8 @@ describe("contentQuality configuration layer", () => {
       layer({
         contentQuality: {
           enabled: false,
-          surfaces: { comment: "off", docs: "off" },
-          rules: { "CQ-UI-006": "note", "CQ-COM-003": "review" },
+          surfaces: { comment: "off", docstring: "off" },
+          rules: { "CQ-DST-001": "note", "CQ-COM-003": "review" },
           terminology: { Delete: ["Remove"] },
           exclusions: ["docs/generated/**"],
           maxFindingsPerToolCall: 5,
@@ -33,13 +33,9 @@ describe("contentQuality configuration layer", () => {
       enabled: false,
       surfaces: {
         comment: "off",
-        docstring: "on",
-        "ui.copy": "on",
-        "cli.text": "on",
-        "agent.tool": "on",
-        docs: "off",
+        docstring: "off",
       },
-      rules: { "CQ-UI-006": "note", "CQ-COM-003": "review" },
+      rules: { "CQ-DST-001": "note", "CQ-COM-003": "review" },
       terminology: { Delete: ["Remove"] },
       exclusions: ["docs/generated/**"],
       maxFindingsPerToolCall: 5,
@@ -53,7 +49,7 @@ describe("contentQuality configuration layer", () => {
       layer({
         contentQuality: {
           enabled: "off",
-          surfaces: { comment: "loud", "ui.copy": 1, bogus: "off" },
+          surfaces: { comment: "loud", docstring: 1, bogus: "off" },
           rules: { "CQ-COM-001": "loud", "CQ-XXX-999": "review" },
           terminology: { Delete: "Remove", Keep: ["Stay", 42] },
           exclusions: "docs/**",
@@ -84,16 +80,15 @@ describe("contentQuality configuration layer", () => {
       }),
       layer({
         contentQuality: {
-          surfaces: { docs: "off" },
-          rules: { "CQ-DOC-001": "off" },
+          surfaces: { docstring: "off" },
+          rules: { "CQ-DST-001": "off" },
           terminology: { Archive: ["Box"] },
         },
       }),
     );
     expect(config.contentQuality.surfaces.comment).toBe("off");
-    expect(config.contentQuality.surfaces.docs).toBe("off");
-    expect(config.contentQuality.surfaces.docstring).toBe("on");
-    expect(config.contentQuality.rules).toEqual({ "CQ-COM-001": "note", "CQ-DOC-001": "off" });
+    expect(config.contentQuality.surfaces.docstring).toBe("off");
+    expect(config.contentQuality.rules).toEqual({ "CQ-COM-001": "note", "CQ-DST-001": "off" });
     expect(config.contentQuality.terminology).toEqual({ Delete: ["Remove"], Archive: ["Box"] });
   });
 

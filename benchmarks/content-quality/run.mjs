@@ -141,7 +141,7 @@ function parseArgs(argv) {
 // --- corpus driving --------------------------------------------------------------
 
 const LOGICAL_ROOT = "tests/fixtures/content-quality";
-const HUNK_DRIVEN = new Set(["CQ-DST-001", "CQ-DOC-004"]);
+const HUNK_DRIVEN = new Set(["CQ-DST-001"]);
 const LATENCY_ITERATIONS = 100;
 
 function walk(dir) {
@@ -190,14 +190,6 @@ async function main() {
       exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
     };
   }
-  function enabledProfile(patch) {
-    const profile = resolveProfile({ ...defaultContentQualityConfig, ...patch });
-    return {
-      ...profile,
-      exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
-    };
-  }
-
   const logical = (relativePath) => `${LOGICAL_ROOT}/${relativePath}`;
 
   /** Resolve a logical corpus path to a real file (repo checkout first, corpus copy second). */
@@ -217,13 +209,6 @@ async function main() {
         return target !== null && existsSync(target) ? readFileSync(target, "utf8") : null;
       },
     };
-  }
-
-  function peerDoc(relativePath) {
-    const full = join(corpusDir, relativePath);
-    return existsSync(full)
-      ? [{ file: logical(relativePath), text: readFileSync(full, "utf8") }]
-      : [];
   }
 
   /** Classify + detect one whole-file fixture (mirrors tests detect-corpus). */
@@ -251,38 +236,15 @@ async function main() {
             hunks: [{ file, added: text, wholeFile: true }],
             profile,
             ...corpusDeps(file, text),
-            ...(opts.otherDocs !== undefined ? { otherDocs: opts.otherDocs } : {}),
           });
     return { items, findings };
   }
 
-  function wholeFileOptions(relativePath) {
-    const stem = relativePath
-      .split("/")
-      .pop()
-      .replace(/\.[^.]+$/, "");
-    if (stem === "CQ-UI-005") {
-      return {
-        profile: enabledProfile({
-          rules: { "CQ-UI-005": "review" },
-          terminology: { "Sign in": ["Log in"] },
-        }),
-      };
-    }
-    if (stem === "CQ-UI-006") {
-      return { profile: enabledProfile({ rules: { "CQ-UI-006": "review" } }) };
-    }
-    if (stem === "CQ-DOC-002") return { otherDocs: peerDoc("peers/doc-002-peer.md") };
+  function wholeFileOptions() {
     return {};
   }
 
-  function ambiguousOptions(relativePath) {
-    if (relativePath.includes("ui-006")) {
-      return { profile: enabledProfile({ rules: { "CQ-UI-006": "review" } }) };
-    }
-    if (relativePath.includes("doc-002")) {
-      return { otherDocs: peerDoc("ambiguous/doc-002-unrelated.peer.md") };
-    }
+  function ambiguousOptions() {
     return {};
   }
 
@@ -491,7 +453,6 @@ async function main() {
       opts.profile ?? benchProfile,
       {
         ...corpusDeps(logical(rel), text),
-        ...(opts.otherDocs !== undefined ? { otherDocs: opts.otherDocs } : {}),
       },
     );
     if (plan.message !== null) messages.push(plan.message);

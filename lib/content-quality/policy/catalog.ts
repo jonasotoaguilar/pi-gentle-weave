@@ -9,7 +9,7 @@
  * `off`.
  */
 
-export type Surface = "comment" | "docstring" | "ui.copy" | "cli.text" | "agent.tool" | "docs";
+export type Surface = "comment" | "docstring";
 
 export type RuleKind = "objective" | "suspect" | "preference";
 
@@ -44,14 +44,7 @@ export interface RuleDescriptor {
   message: string;
 }
 
-export const SURFACES: readonly Surface[] = [
-  "comment",
-  "docstring",
-  "ui.copy",
-  "cli.text",
-  "agent.tool",
-  "docs",
-];
+export const SURFACES: readonly Surface[] = ["comment", "docstring"];
 
 /**
  * Built-in structural allowlist (proposal section 3.2): paths whose content is not authored
@@ -118,7 +111,7 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "experimental",
     summary: "A comment must not contain commented-out code.",
-    rationale: "EMSE 2023 comment-smell taxonomy",
+    rationale: "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5",
     detector: { strategy: "lexical", params: { shapes: ["assignment", "call", "block-braces"] } },
     excludes: ["code examples"],
     fix: "Remove the commented-out code; version history keeps the old code.",
@@ -131,13 +124,13 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "experimental",
     summary: "A comment must not be a decorative banner or an author attribution.",
-    rationale: "EMSE 2023 comment-smell taxonomy",
+    rationale: "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5",
     detector: {
       strategy: "lexical",
       params: { shapes: ["banner-separator", "author-attribution"] },
     },
     excludes: ["license headers"],
-    fix: "Remove the banner or attribution tag; the surrounding code carries the meaning.",
+    fix: "Remove the banner or attribution tag — usually removable; history keeps attribution, and separators can ease reading.",
     message: "This comment is a decorative banner or attribution ('{match}') ({evidence}). {fix}",
   },
   {
@@ -146,15 +139,16 @@ export const RULES: readonly RuleDescriptor[] = [
     kind: "suspect",
     level: "review",
     evidence: "guidance",
-    summary: "A TODO-style marker needs an owner or an issue reference.",
-    rationale: "Google eng-practices review lens",
+    summary: "A TODO-style marker needs an issue or bug reference.",
+    rationale:
+      "Google Python Style Guide §3.12 TODO bug reference https://google.github.io/styleguide/pyguide.html#312-todo-comments",
     detector: {
       strategy: "lexical",
-      params: { markers: ["TODO", "FIXME", "XXX"], requiresAny: ["owner", "issue-reference"] },
+      params: { markers: ["TODO", "FIXME", "XXX"], requiresAny: ["issue-reference"] },
     },
     excludes: [],
-    fix: "Add an owner or issue reference, or remove the marker with the unfinished work.",
-    message: "This marker may lack an owner or issue reference ({evidence}). {fix}",
+    fix: "Add an issue or bug reference, or remove the marker with the unfinished work.",
+    message: "This marker may lack an issue reference ({evidence}). {fix}",
   },
   {
     id: "CQ-COM-004",
@@ -163,7 +157,8 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "experimental",
     summary: "A comment must add a fact beyond restating the adjacent code.",
-    rationale: "EMSE 2023 comment-smell taxonomy",
+    rationale:
+      "EMSE 2023 comment-smell taxonomy https://doi.org/10.1007/s10664-023-10425-5 + CRAIC https://arxiv.org/abs/1806.04616",
     detector: {
       strategy: "relational",
       params: {
@@ -278,7 +273,8 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "editorial",
     summary: "A comment must describe the artifact, not the change or the session.",
-    rationale: "Google technical writing and style guide",
+    rationale:
+      "Google style timeless documentation https://developers.google.com/style/timeless-documentation",
     detector: {
       strategy: "lexical",
       params: {
@@ -322,7 +318,7 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "experimental",
     summary: "A comment should reference symbols in its enclosing scope.",
-    rationale: "arXiv:2010.01625 (just-in-time inconsistency detection)",
+    rationale: "EMSE 2023 Non-Local comment smell https://doi.org/10.1007/s10664-023-10425-5",
     detector: {
       strategy: "relational",
       params: {
@@ -360,7 +356,8 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "editorial",
     summary: "One fact lives in one place, not in both a docstring and its inline comment.",
-    rationale: "Diátaxis",
+    rationale:
+      "Google docguide API-contract-vs-why split and Duplication is Evil https://google.github.io/styleguide/docguide/best_practices.html",
     detector: {
       strategy: "relational",
       params: {
@@ -460,7 +457,7 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "experimental",
     summary: "A docstring must stay in step with identifiers changed beside it.",
-    rationale: "arXiv:2403.00251 (outdated comment detection)",
+    rationale: "Outdated comment detection https://arxiv.org/abs/2403.00251",
     detector: {
       strategy: "relational",
       params: {
@@ -519,9 +516,10 @@ export const RULES: readonly RuleDescriptor[] = [
     surface: "docstring",
     kind: "suspect",
     level: "review",
-    evidence: "guidance",
+    evidence: "editorial",
     summary: "A docstring should keep the sections sibling declarations use.",
-    rationale: "Google documentation best practices",
+    rationale:
+      "Google API reference comments https://developers.google.com/style/api-reference-comments require params/returns/exceptions universally; sibling inference and minSiblings: 2 are our editorial operationalization",
     detector: {
       strategy: "consistency",
       params: {
@@ -542,7 +540,8 @@ export const RULES: readonly RuleDescriptor[] = [
     level: "review",
     evidence: "editorial",
     summary: "A docstring must add contract information beyond the signature.",
-    rationale: "Google technical writing and style guide",
+    rationale:
+      "CRAIC https://arxiv.org/abs/1806.04616 Javadoc-tags-more-predictable finding + Google tech writing sample code https://developers.google.com/tech-writing/two/sample-code",
     detector: {
       strategy: "structural",
       params: {
@@ -661,338 +660,6 @@ export const RULES: readonly RuleDescriptor[] = [
     excludes: [],
     fix: "State the contract the signature cannot carry, or shorten it to that fact.",
     message: "This docstring may only restate the signature ({evidence}). {fix}",
-  },
-  // UI copy — CQ-UI
-  {
-    id: "CQ-UI-001",
-    surface: "ui.copy",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "User-facing copy must not name internal identifiers, states, or codes.",
-    rationale: "GOV.UK writing for user interfaces",
-    detector: {
-      strategy: "lexical",
-      params: {
-        shapes: [
-          "identifier-casing",
-          "null-literal",
-          "exception-class",
-          "file-path",
-          "http-status-code",
-          "stack-token",
-        ],
-      },
-    },
-    excludes: ["code examples", "i18n catalogs"],
-    fix: "Replace the internal name with a plain name a reader recognizes.",
-    message: "This text exposes an internal name ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-UI-002",
-    surface: "ui.copy",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "A user-visible string must not interpolate a raw error or stack.",
-    rationale: "NN/g error-message guidelines",
-    detector: {
-      strategy: "lexical",
-      params: { shapes: ["error-interpolation", "stack-property"] },
-    },
-    excludes: ["code examples"],
-    fix: "Map the error to a plain message with a cause and a next step.",
-    message: "This string interpolates a raw error ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-UI-003",
-    surface: "ui.copy",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "A shipped literal must not contain an unfilled placeholder.",
-    rationale: "Microsoft writing style and text UI",
-    detector: {
-      strategy: "lexical",
-      params: { shapes: ["numbered-placeholder", "percent-placeholder", "todo-marker"] },
-    },
-    excludes: ["code examples"],
-    fix: "Fill the placeholder or remove the literal.",
-    message: "This literal still contains a placeholder ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-UI-004",
-    surface: "ui.copy",
-    kind: "suspect",
-    level: "review",
-    evidence: "guidance",
-    summary: "A failure message should state a cause or a next step.",
-    rationale: "NN/g error-message guidelines",
-    detector: {
-      strategy: "lexical",
-      params: {
-        phrases: ["something went wrong", "an error occurred", "unexpected error", "invalid input"],
-        requiresAny: ["cause", "next-step"],
-      },
-    },
-    excludes: [],
-    fix: "Name the cause, or give the reader a concrete next step.",
-    message:
-      "This failure message may state neither a cause nor a next step ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-UI-005",
-    surface: "ui.copy",
-    kind: "preference",
-    level: "off",
-    evidence: "editorial",
-    summary: "Labels for one action share the project's declared term.",
-    rationale: "GOV.UK writing for user interfaces",
-    detector: {
-      strategy: "consistency",
-      params: { requires: "project terminology declared", bothPresent: true },
-    },
-    excludes: [],
-    fix: "Use the declared term for this action.",
-    message: "This label may use a term beside the declared one ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-UI-006",
-    surface: "ui.copy",
-    kind: "preference",
-    level: "off",
-    evidence: "editorial",
-    summary: "Sibling labels share the project's declared casing.",
-    rationale: "Microsoft writing style and text UI",
-    detector: {
-      strategy: "consistency",
-      params: {
-        requires: "project casing convention declared",
-        // At least three classifiable sibling labels are needed before a majority exists.
-        minLabels: 3,
-      },
-    },
-    excludes: [],
-    fix: "Match the casing of the sibling labels.",
-    message: "This label may use casing beside its siblings ({evidence}). {fix}",
-  },
-  // CLI text — CQ-CLI
-  {
-    id: "CQ-CLI-001",
-    surface: "cli.text",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "CLI help, error, and status text must not name internal identifiers.",
-    rationale: "clig.dev",
-    detector: {
-      strategy: "lexical",
-      params: {
-        shapes: [
-          "identifier-casing",
-          "null-literal",
-          "exception-class",
-          "file-path",
-          "http-status-code",
-          "stack-token",
-        ],
-      },
-    },
-    excludes: ["code examples"],
-    fix: "Replace the internal name with a plain name a user recognizes.",
-    message: "This CLI text exposes an internal name ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-CLI-002",
-    surface: "cli.text",
-    kind: "suspect",
-    level: "review",
-    evidence: "guidance",
-    summary: "A CLI error should state a cause or the correction to run.",
-    rationale: "clig.dev",
-    detector: {
-      strategy: "lexical",
-      params: {
-        requiresAny: ["cause", "next-command"],
-        causeCues: ["because", "due to", "caused by", "since"],
-        nextStepCues: [
-          "try",
-          "use",
-          "run",
-          "check",
-          "verify",
-          "see",
-          "pass",
-          "visit",
-          "contact",
-          "retry",
-          "ensure",
-          "specify",
-          "set",
-        ],
-      },
-    },
-    excludes: [],
-    fix: "State the cause, or show the command that corrects it.",
-    message: "This error may state neither a cause nor a next command ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-CLI-003",
-    surface: "cli.text",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "A usage block must list every flag declared in the same file.",
-    rationale: "clig.dev",
-    detector: {
-      strategy: "structural",
-      params: { scope: "flag and command names declared in the same file" },
-    },
-    excludes: [],
-    fix: "Add the missing entry to the usage block.",
-    message: "Help text appears to miss an entry for '{match}' ({evidence}). {fix}",
-  },
-  // Agent tool text — CQ-TOOL
-  {
-    id: "CQ-TOOL-001",
-    surface: "agent.tool",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "A tool or parameter schema needs a non-empty description.",
-    rationale: "Anthropic writing tools for agents",
-    detector: {
-      strategy: "structural",
-      params: { requires: "non-empty description in the changed schema" },
-    },
-    excludes: [],
-    fix: "Add a description that says what the tool or parameter does.",
-    message: "This schema entry has no description ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-TOOL-002",
-    surface: "agent.tool",
-    kind: "suspect",
-    level: "review",
-    evidence: "guidance",
-    summary: "A description must add purpose, boundary, side effect, or input meaning.",
-    rationale: "OpenAI function calling",
-    detector: {
-      strategy: "lexical",
-      params: {
-        requiresAny: ["purpose", "boundary", "side-effect", "input-semantics"],
-        genericWords: [
-          "the",
-          "a",
-          "an",
-          "to",
-          "for",
-          "of",
-          "by",
-          "with",
-          "from",
-          "this",
-          "that",
-          "tool",
-          "function",
-          "parameter",
-          "input",
-          "value",
-          "values",
-          "data",
-        ],
-      },
-    },
-    excludes: [],
-    fix: "Add the purpose, a boundary, a side effect, or what the input means.",
-    message: "This description may only restate the identifier ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-TOOL-003",
-    surface: "agent.tool",
-    kind: "suspect",
-    level: "review",
-    evidence: "editorial",
-    summary: "A result should use semantic names where they exist.",
-    rationale: "Anthropic writing tools for agents",
-    detector: { strategy: "lexical", params: { shapes: ["raw-internal-id", "status-enum"] } },
-    excludes: [],
-    fix: "Return the semantic name a reader can act on.",
-    message: "This result may return a raw internal value ('{match}') ({evidence}). {fix}",
-  },
-  // Docs — CQ-DOC
-  {
-    id: "CQ-DOC-001",
-    surface: "docs",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "A changed doc must not introduce a broken relative link or path.",
-    rationale: "Diátaxis",
-    detector: {
-      strategy: "reference",
-      params: { scope: "relative links and path references in the changed doc" },
-    },
-    excludes: ["code examples"],
-    fix: "Fix the link target or remove the reference.",
-    message: "This doc reference points at a missing target ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-DOC-002",
-    surface: "docs",
-    kind: "suspect",
-    level: "review",
-    evidence: "editorial",
-    summary: "One fact should have one home across project docs.",
-    rationale: "Diátaxis",
-    detector: {
-      strategy: "relational",
-      params: {
-        method: "shingle similarity between paragraphs",
-        // Conservative near-duplicate bar: at least eight words and 3-word shingle
-        // Jaccard similarity of 0.60 or higher against another doc's paragraph.
-        shingleSize: 3,
-        similarityThreshold: 0.6,
-        minWords: 8,
-      },
-    },
-    excludes: ["code examples"],
-    fix: "Keep the paragraph in one doc and link to it from the other.",
-    message: "This paragraph may duplicate another doc ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-DOC-003",
-    surface: "docs",
-    kind: "objective",
-    level: "review",
-    evidence: "guidance",
-    summary: "An ADR needs a status, one decision, and a monotonic number.",
-    rationale: "Fowler ADR",
-    detector: {
-      strategy: "structural",
-      params: {
-        checks: ["status present", "one decision per file", "numbered filename monotonic"],
-      },
-    },
-    excludes: [],
-    fix: "Restore the missing ADR structure: status, one decision, monotonic numbering.",
-    message: "This ADR appears to miss a structural element ('{match}') ({evidence}). {fix}",
-  },
-  {
-    id: "CQ-DOC-004",
-    surface: "docs",
-    kind: "suspect",
-    level: "review",
-    evidence: "guidance",
-    summary: "An accepted ADR changes through a superseding record.",
-    rationale: "Fowler ADR",
-    detector: {
-      strategy: "structural",
-      params: { scope: "body of an accepted ADR", acceptedStatuses: ["accepted"] },
-    },
-    excludes: [],
-    fix: "Record the change as a superseding ADR instead of editing the accepted body.",
-    message: "This edit may change an accepted ADR in place ({evidence}). {fix}",
   },
 ];
 

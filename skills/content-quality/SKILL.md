@@ -1,6 +1,6 @@
 ---
 name: content-quality
-description: "Trigger: write or edit a comment, docstring, UI/TUI copy, CLI help/error/status text, agent tool description/result, README, docs or ADR; also paraphrases about redacting a comment, writing help text or reviewing an error message. Load before writing prose a reader meets."
+description: "Trigger: write or edit a code comment, inline or block comment, docstring or doc comment in any language; also paraphrases about adding, fixing or removing a comment. Load before writing a comment a reader meets in code."
 license: Apache-2.0
 metadata:
   author: jonasotoaguilar
@@ -11,45 +11,41 @@ metadata:
 
 ## Activation Contract
 
-Load before writing or editing comments, docstrings, UI/TUI copy, CLI text, agent tool descriptions/results, README/docs/ADRs. Read only the reference for the surface in hand.
+Load before writing or editing a code comment or docstring. Out of scope: documentation
+(README, ADR, guides — owned by the repository's `architecture-docs` skill), user-facing
+copy and error text, CLI conventions, and agent-facing text; those are project-specific or
+owned elsewhere and this skill does not cover them.
 
 ## Hard Rules
 
-- Added-fact test: only what the reader cannot recover from the artifact — why, constraint, unit, edge case, consequence.
+- Added-fact test (editorial synthesis): keep only what the reader cannot recover from the
+  adjacent code — why, constraint, unit, invariant, ordering, edge case, consequence.
 - Correct beats present: never guess; absent beats invented.
-- One home per fact: contract at the declaration, rationale at the local operation, user behavior in user docs.
-- Audience language: user surfaces name things users recognize; never session vocabulary.
-- Project convention beats house style: match the repository's existing conventions and nearby text before applying any generic default; project files win.
-- Timeless artifact: describe the artifact as it is, not the change.
-- Never narrate the session: no "now that", "as requested", step/phase/ticket talk.
-- Feedback is a finding, not an order: the keep decision belongs to the writer.
-- Abstain by default: no comment or paragraph is fine when the artifact already says it.
+- One home per fact (editorial): contract at the declaration, rationale at the local operation.
+- Project convention beats house style: match the repository's existing conventions and
+  nearby text before applying any generic default; project files win.
+- Timeless artifact: describe the code as it is, not the change or the session.
+- Abstain, unless the code is non-obvious: no comment is fine when the code already says it,
+  but a non-obvious fact still deserves one.
+- Feedback is a finding, not an order (editorial policy): the keep decision belongs to the writer.
 
 ## Decision Gates
 
 | What am I about to write? | Read first |
 | --- | --- |
-| Comment or docstring | [comments-and-docstrings.md](references/comments-and-docstrings.md) |
-| UI/TUI label, button, error, empty state | [ui-copy.md](references/ui-copy.md) |
-| CLI help, error or status text | [cli-text.md](references/cli-text.md) |
-| Agent tool description, parameter or result | [agent-tools.md](references/agent-tools.md) |
-| README, doc or ADR | [docs.md](references/docs.md) |
+| Code comment or docstring (any language) | [comments-and-docstrings.md](references/comments-and-docstrings.md) |
 
 ## Execution Steps
 
-1. Name the surface and reader; open only that reference.
-2. Draft against the added-fact test; delete restatements.
-3. Place each fact in its one home; link, don't copy.
-4. Re-read for internal leaks, session narration, placeholders.
+1. Name the reader; open the one reference.
+2. Draft against the added-fact test; delete restatements; keep a comment where the fact is non-obvious.
+3. Place each fact in its one home; state the contract in the docstring, the local why beside the code.
+4. Re-read for commented-out code, session narration, and stale names beside changed code.
 
 ## Output Contract
 
-The artifact is the output. Report only a judgement the artifact and project conventions cannot settle; silence when clean.
+The artifact is the output. Report only a judgement the code and project conventions cannot settle; silence when clean.
 
 ## References
 
-- [comments-and-docstrings.md](references/comments-and-docstrings.md) — when writing any comment or docstring.
-- [ui-copy.md](references/ui-copy.md) — when writing GUI/TUI text a user reads.
-- [cli-text.md](references/cli-text.md) — when writing `--help`, error or status text.
-- [agent-tools.md](references/agent-tools.md) — when describing a tool, parameter or result.
-- [docs.md](references/docs.md) — when writing or editing a README, doc or ADR.
+- [comments-and-docstrings.md](references/comments-and-docstrings.md) — when writing any code comment or docstring.

@@ -7,14 +7,7 @@
 
 import type { StringQuoteKind } from "./types.ts";
 
-export type LanguageFamily =
-  | "typescript"
-  | "python"
-  | "go"
-  | "rust"
-  | "c-like"
-  | "shell"
-  | "markdown";
+export type LanguageFamily = "typescript" | "python" | "go" | "rust" | "c-like" | "shell";
 
 export interface BlockCommentDef {
   open: string;
@@ -47,7 +40,6 @@ export interface LanguageProfile {
   regexLiteral?: boolean;
   /** True when a plain leading line-comment group is the doc convention (Go). */
   attachedLineCommentsAreDoc?: boolean;
-  markup?: "markdown";
 }
 
 const TS_JS: LanguageProfile = {
@@ -141,17 +133,6 @@ const SHELL: LanguageProfile = {
   ],
 };
 
-const MARKDOWN: LanguageProfile = {
-  id: "markdown",
-  family: "markdown",
-  extensions: ["md", "markdown", "mdx"],
-  lineCommentPrefixes: [],
-  blockComments: [{ open: "<!--", close: "-->", nestable: false }],
-  docComments: [],
-  strings: [],
-  markup: "markdown",
-};
-
 export const LANGUAGE_PROFILES: readonly LanguageProfile[] = [
   TS_JS,
   PYTHON,
@@ -159,7 +140,6 @@ export const LANGUAGE_PROFILES: readonly LanguageProfile[] = [
   RUST,
   C_LIKE,
   SHELL,
-  MARKDOWN,
 ];
 
 /** Look up a profile by file extension (with or without the leading dot, any case). */
