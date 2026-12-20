@@ -89,16 +89,9 @@ function configLayer(layer: unknown): Json | null {
 
 const RULE_LEVELS: readonly RuleLevel[] = ["off", "note", "review"];
 
-/** Finding budgets are bounded: a layer can tune them, never remove the bound. */
-const MAX_CONTENT_QUALITY_BUDGET = 1_000_000;
-
+/** Finding budgets: a layer may tune any positive integer; anything else keeps the lower layer. */
 function budget(value: unknown, fallback: number): number {
-  return typeof value === "number" &&
-    Number.isInteger(value) &&
-    value > 0 &&
-    value <= MAX_CONTENT_QUALITY_BUDGET
-    ? value
-    : fallback;
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
 /**
@@ -121,7 +114,7 @@ function contentQuality(value: unknown, base: ContentQualityConfig): ContentQual
   const rulesSource = section(source.rules);
   const rules = { ...base.rules };
   for (const [ruleId, level] of Object.entries(rulesSource)) {
-    if (RULES_BY_ID[ruleId] === undefined) continue;
+    if (!Object.hasOwn(RULES_BY_ID, ruleId)) continue;
     if (typeof level === "string" && (RULE_LEVELS as readonly string[]).includes(level)) {
       rules[ruleId] = level as RuleLevel;
     }

@@ -118,7 +118,7 @@ export function resolveProfile(config: ContentQualityConfig): ContentQualityProf
 /** Whether a rule currently produces findings: module on and its resolved level not `off`. */
 export function isRuleEnabled(profile: ContentQualityProfile, ruleId: string): boolean {
   if (!profile.enabled) return false;
-  const rule = RULES_BY_ID[ruleId];
-  if (rule === undefined) return false;
-  return profile.rules[ruleId] !== undefined && profile.rules[ruleId] !== "off";
+  if (!Object.hasOwn(RULES_BY_ID, ruleId)) return false;
+  if (!Object.hasOwn(profile.rules, ruleId)) return false;
+  return profile.rules[ruleId] !== "off";
 }
