@@ -6,7 +6,7 @@ sources:
   - extensions/pi-workspaces.ts
   - skills/content-quality/**
   - benchmarks/content-quality/**
-verified: 2f9d042
+verified: ad37ee9
 status: current
 ---
 

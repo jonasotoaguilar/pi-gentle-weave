@@ -4,7 +4,7 @@ owner: TBD
 sources:
   - lib/content-quality/policy/catalog.ts
   - skills/content-quality/**
-verified: 2f9d042
+verified: ad37ee9
 status: current
 ---
 
