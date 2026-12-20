@@ -129,4 +129,22 @@ describe("composeFeedback", () => {
       expect(line).toContain("(");
     }
   });
+
+  it("clamps a very long match/evidence to a 60-word line, keeping id, location, fix and an ellipsis", () => {
+    const longMatch = Array.from({ length: 40 }, (_, i) => `element${i}`).join(" ");
+    const longEvidence = Array.from({ length: 25 }, (_, i) => `detail${i}`).join(" ");
+    const message = composeFeedback(
+      { reported: [finding({ match: longMatch, evidence: longEvidence })] },
+      [finding({ match: longMatch, evidence: longEvidence })],
+      RULES_BY_ID,
+    );
+    const lines = (message ?? "").split("\n").filter((line) => line.startsWith("- "));
+    expect(lines).toHaveLength(1);
+    const line = lines[0] ?? "";
+    expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
+    expect(line).toContain("- src/retry.ts:L12 (CQ-COM-001):");
+    expect(line).toContain(RULES_BY_ID["CQ-COM-001"]?.fix ?? "");
+    expect(line).toContain("…");
+    expect(line).toContain("element0");
+  });
 });

@@ -5,8 +5,10 @@
  * sorted within each rule by file/line. Pure: no I/O, no Pi imports.
  */
 
+import type { ContentItem } from "../extract/types.ts";
 import { RULES } from "../policy/catalog.ts";
 import { isRuleEnabled } from "../policy/profile.ts";
+import { itemIdOf } from "./helpers.ts";
 import {
   cli001Detector,
   cli002Detector,
@@ -74,8 +76,36 @@ function compareFindings(a: Finding, b: Finding): number {
 }
 
 /**
+ * Normalized source text for a finding that does not carry one: the item it names when it
+ * has an item id, else the item on the same surface/file whose lines contain the finding,
+ * else the first item in the file. Central population keeps session suppression sensitive
+ * to the actual source content for every detector, including manually built findings.
+ */
+function sourceTextFor(finding: Finding, items: readonly ContentItem[]): string | undefined {
+  const textOf = (item: ContentItem): string =>
+    item.normalized !== "" ? item.normalized : item.text;
+  if (finding.itemId !== undefined) {
+    for (const item of items) {
+      if (itemIdOf(item) === finding.itemId) return textOf(item);
+    }
+  }
+  const containing = items.filter(
+    (item) =>
+      item.location.file === finding.file &&
+      finding.startLine >= item.location.startLine &&
+      finding.startLine <= item.location.endLine,
+  );
+  const sameSurface = containing.find((item) => item.surface === finding.surface);
+  if (sameSurface !== undefined) return textOf(sameSurface);
+  if (containing.length > 0) return textOf(containing[0] as ContentItem);
+  const inFile = items.find((item) => item.location.file === finding.file);
+  return inFile === undefined ? undefined : textOf(inFile);
+}
+
+/**
  * Run every enabled, registered detector in catalog rule order. Returns `[]` when the
  * module is disabled. Duplicate findings (same rule/file/line/match) collapse to one.
+ * Findings without source text gain the normalized text of their content item centrally.
  */
 export function detectFindings(ctx: DetectContext): Finding[] {
   if (!ctx.profile.enabled) return [];
@@ -86,11 +116,12 @@ export function detectFindings(ctx: DetectContext): Finding[] {
     if (detector === undefined) continue;
     if (!isRuleEnabled(ctx.profile, rule.id)) continue;
     const ruleFindings = [...detector.detect(ctx)].sort(compareFindings);
-    for (const finding of ruleFindings) {
-      const key = `${finding.ruleId}\n${finding.file}\n${finding.startLine}\n${finding.endLine}\n${finding.match}`;
+    for (const rawFinding of ruleFindings) {
+      const key = `${rawFinding.ruleId}\n${rawFinding.file}\n${rawFinding.startLine}\n${rawFinding.endLine}\n${rawFinding.match}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      findings.push(finding);
+      const text = rawFinding.text ?? sourceTextFor(rawFinding, ctx.items);
+      findings.push(text === undefined ? rawFinding : { ...rawFinding, text });
     }
   }
   return findings;

@@ -1284,9 +1284,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   // A compaction resets the commit-size reminder and the skill-trigger session, so both can fire
   // again afterwards: a compacted session re-reads its skills.
   onExecutionEnd("session_compact", async () => {
+    // Content Quality suppression resets on every compaction, including delegated child
+    // sessions whose workspace state is null, so later findings are not silently dropped.
+    resetContentQualityState(contentQualityState);
     if (state !== null) {
       commitReminderFired = false;
-      resetContentQualityState(contentQualityState);
       triggerSession = createTriggerSession();
     }
     return undefined;

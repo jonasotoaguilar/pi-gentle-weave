@@ -117,6 +117,48 @@ describe("changesFromToolResult", () => {
     ]);
   });
 
+  it("parses the patch tool's Begin Patch input like apply_patch", () => {
+    const patch = [
+      "*** Begin Patch",
+      "*** Update File: src/a.ts",
+      "@@",
+      " const kept = 1;",
+      "-// removed comment line here",
+      "+// added comment line here",
+      "*** End Patch",
+      "",
+    ].join("\n");
+    expect(changesFromToolResult({ ...base, toolName: "patch", input: { patch } })).toEqual([
+      {
+        file: "src/a.ts",
+        added: "// added comment line here",
+        oldText: "// removed comment line here",
+        newText: "// added comment line here",
+      },
+    ]);
+  });
+
+  it("parses the patch tool's unified-diff input like apply_patch", () => {
+    const patch = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,1 +1,2 @@",
+      " const kept = 1;",
+      "+// added comment line here",
+      "",
+    ].join("\n");
+    const hunks = changesFromToolResult({ ...base, toolName: "patch", input: { patch } });
+    expect(hunks).toEqual([
+      {
+        file: "src/a.ts",
+        added: "// added comment line here",
+        oldText: "",
+        newText: "// added comment line here",
+      },
+    ]);
+  });
+
   it("fails open with [] for errors, unknown tools, codemode and unparseable patches", () => {
     expect(
       changesFromToolResult({

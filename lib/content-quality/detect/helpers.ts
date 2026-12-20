@@ -49,6 +49,7 @@ export function findingFromItem(
     match: cleanMatch === "" ? "…" : cleanMatch,
     evidence: cleanEvidence === "" ? "matched text" : cleanEvidence,
     itemId: itemIdOf(item),
+    text: item.normalized !== "" ? item.normalized : item.text,
   };
 }
 

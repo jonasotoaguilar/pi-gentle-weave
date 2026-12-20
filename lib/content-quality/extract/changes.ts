@@ -168,7 +168,8 @@ export function changesFromToolResult(event: ToolResultEventLike): ChangedHunk[]
     case "multiedit":
     case "str_replace":
       return editHunks(input);
-    case "apply_patch": {
+    case "apply_patch":
+    case "patch": {
       const patch = asString(input.patch) ?? asString(input.content);
       if (patch === null || patch === "") return [];
       try {

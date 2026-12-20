@@ -55,6 +55,30 @@ describe("content quality session state", () => {
     expect(suppressionKey(finding({ evidence: "call statement in a comment" }))).not.toBe(key);
   });
 
+  it("keys on the normalized source text: same flagged phrase in different content differs", () => {
+    const a = finding({
+      ruleId: "CQ-COM-005",
+      match: "Now that",
+      evidence: 'session phrase "Now that" narrates the session instead of describing the code',
+      text: "now that retries are capped, the loop stays bounded.",
+    });
+    const b = finding({
+      ruleId: "CQ-COM-005",
+      match: "Now that",
+      evidence: 'session phrase "Now that" narrates the session instead of describing the code',
+      text: "now that caching exists, repeated reads stay cheap.",
+    });
+    expect(suppressionKey(a)).not.toBe(suppressionKey(b));
+    // Case/whitespace normalization of the source text (and of match) keeps the key stable.
+    expect(
+      suppressionKey({
+        ...a,
+        text: "  NOW   THAT retries are capped, the loop stays bounded. ",
+        match: "  NOW   THAT ",
+      }),
+    ).toBe(suppressionKey(a));
+  });
+
   it("records reported keys and counts them, then reset clears keys and count", () => {
     const state = createContentQualityState();
     const key = suppressionKey(finding());

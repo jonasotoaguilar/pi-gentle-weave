@@ -160,7 +160,14 @@ export function evaluateToolResult(
     isRecord(deps) && typeof deps.readFile === "function"
       ? deps.readFile
       : (): string | null => null;
-  const otherDocs = isRecord(deps) && Array.isArray(deps.otherDocs) ? deps.otherDocs : undefined;
+  // otherDocs scanning is only worthwhile for docs-surface items; never touch the getter
+  // otherwise (access it at most once, and only when a docs item exists).
+  const needsOtherDocs = items.some((item) => item.surface === "docs");
+  let otherDocs: ContentQualityDeps["otherDocs"];
+  if (needsOtherDocs && isRecord(deps)) {
+    const candidate = deps.otherDocs;
+    otherDocs = Array.isArray(candidate) ? candidate : undefined;
+  }
 
   const findings = detectFindings({
     items,
@@ -171,7 +178,17 @@ export function evaluateToolResult(
     ...(otherDocs !== undefined ? { otherDocs } : {}),
   });
 
-  const fresh = findings.filter((finding) => !state.suppressedKeys.has(suppressionKey(finding)));
+  // Deduplicate identical findings within this batch by suppression key before budgets, so
+  // the same content twice in one call is reported (and counted) only once; then drop
+  // findings already suppressed earlier in the session.
+  const seenKeys = new Set<string>();
+  const fresh: Finding[] = [];
+  for (const finding of findings) {
+    const key = suppressionKey(finding);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    if (!state.suppressedKeys.has(key)) fresh.push(finding);
+  }
   const ordered = orderFindings(fresh, RULES_BY_ID);
 
   const perCall = positiveInt(profile.maxFindingsPerToolCall, FALLBACK_MAX_FINDINGS_PER_TOOL_CALL);

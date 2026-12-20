@@ -258,6 +258,97 @@ describe("evaluateToolResult", () => {
     expect(again.message).toContain("(CQ-COM-001)");
   });
 
+  it("reports changed wording that shares the same flagged phrase a second time", () => {
+    const state = createContentQualityState();
+    const first = evaluateToolResult(
+      writeEvent(
+        "// Now that retries are capped, the loop stays bounded.\nexport const done = true;\n",
+        "src/retry.ts",
+        "phrase-1",
+      ),
+      state,
+      defaultProfile,
+      deps,
+    );
+    expect(first.reported.some((f) => f.ruleId === "CQ-COM-005")).toBe(true);
+
+    const second = evaluateToolResult(
+      writeEvent(
+        "// Now that caching exists, repeated reads stay cheap.\nexport const done = true;\n",
+        "src/retry.ts",
+        "phrase-2",
+      ),
+      state,
+      defaultProfile,
+      deps,
+    );
+    expect(second.reported.some((f) => f.ruleId === "CQ-COM-005")).toBe(true);
+    expect(second.message).toContain("(CQ-COM-005)");
+  });
+
+  it("reports an identical finding twice in one call only once", () => {
+    const state = createContentQualityState();
+    const content = [
+      "// const retryCount = 3;",
+      "export const a = retryCount;",
+      "// const retryCount = 3;",
+      "export const b = retryCount;",
+      "",
+    ].join("\n");
+    const plan = evaluateToolResult(
+      writeEvent(content, "src/retry.ts", "dup-1"),
+      state,
+      defaultProfile,
+      deps,
+    );
+    const matching = plan.reported.filter((f) => f.ruleId === "CQ-COM-001");
+    expect(matching).toHaveLength(1);
+    const lines = (plan.message ?? "").split("\n").filter((l) => l.includes("(CQ-COM-001)"));
+    expect(lines).toHaveLength(1);
+  });
+
+  it("does not touch otherDocs on a source-only evaluation", () => {
+    let accesses = 0;
+    const countingDeps: ContentQualityDeps = {
+      fileExists: () => false,
+      readFile: () => null,
+      get otherDocs() {
+        accesses += 1;
+        return [];
+      },
+    };
+    const state = createContentQualityState();
+    const plan = evaluateToolResult(
+      writeEvent("// const retryCount = 3;\nexport const total = retryCount;\n"),
+      state,
+      defaultProfile,
+      countingDeps,
+    );
+    expect(plan.message).not.toBeNull();
+    expect(accesses).toBe(0);
+  });
+
+  it("reads otherDocs exactly once on a docs evaluation", () => {
+    let accesses = 0;
+    const countingDeps: ContentQualityDeps = {
+      fileExists: () => false,
+      readFile: () => null,
+      get otherDocs() {
+        accesses += 1;
+        return [];
+      },
+    };
+    const state = createContentQualityState();
+    const plan = evaluateToolResult(
+      writeEvent("# Guide\n\nSome ordinary paragraph text here.\n", "docs/guide.md", "docs-1"),
+      state,
+      defaultProfile,
+      countingDeps,
+    );
+    void plan;
+    expect(accesses).toBe(1);
+  });
+
   it("lets CQ-DOC-002 participate when otherDocs are supplied", () => {
     const paragraph =
       "Retry policy: clients must back off exponentially after each failed attempt and must stop after five tries so the server can recover cleanly during an outage window.";

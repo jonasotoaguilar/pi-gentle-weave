@@ -1,15 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { contentQualityDeps } from "../../../lib/content-quality/host-deps.ts";
 
 let root = "";
+let outside = "";
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "cq-host-deps-"));
+  outside = mkdtempSync(join(tmpdir(), "cq-host-deps-outside-"));
+  writeFileSync(join(outside, "secret.ts"), "export const secret = 1;\n");
+  mkdirSync(join(outside, "docs"), { recursive: true });
+  writeFileSync(join(outside, "docs", "escaped.md"), "# Escaped\n\nOutside the cwd.\n");
+  symlinkSync(join(outside, "secret.ts"), join(root, "linked.ts"));
   writeFileSync(join(root, "README.md"), "# Project\n\nOverview text for readers.\n");
   mkdirSync(join(root, "docs", "sub"), { recursive: true });
+  symlinkSync(join(outside, "docs"), join(root, "docs", "escape-link"), "dir");
+  symlinkSync(join(outside, "docs", "escaped.md"), join(root, "docs", "linked-secret.md"));
   writeFileSync(join(root, "docs", "guide.md"), "# Guide\n\nHow to run the tool safely.\n");
   writeFileSync(join(root, "docs", "sub", "deep.md"), "# Deep\n\nNested reference details here.\n");
   mkdirSync(join(root, "docs", "node_modules"), { recursive: true });
@@ -22,6 +30,7 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
+  rmSync(outside, { recursive: true, force: true });
 });
 
 describe("contentQualityDeps", () => {
@@ -59,6 +68,37 @@ describe("contentQualityDeps", () => {
     expect(files.some((file) => file.startsWith(".git"))).toBe(false);
     expect(docs.length).toBeLessThanOrEqual(40);
     for (const doc of docs) expect(doc.text.length).toBeLessThanOrEqual(16 * 1024);
+  });
+
+  it("rejects symlinked paths whose real target escapes the cwd", () => {
+    const deps = contentQualityDeps(root);
+    expect(deps.fileExists("linked.ts")).toBe(false);
+    expect(deps.readFile("linked.ts")).toBeNull();
+    expect(deps.fileExists(join(root, "docs", "escape-link", "escaped.md"))).toBe(false);
+    expect(deps.readFile(join(root, "docs", "escape-link", "escaped.md"))).toBeNull();
+    const files = (deps.otherDocs ?? []).map((doc) => doc.file);
+    expect(files.some((file) => file.includes("escape-link"))).toBe(false);
+    expect(files).not.toContain("docs/linked-secret.md");
+    expect((deps.otherDocs ?? []).some((doc) => doc.text.includes("Escaped"))).toBe(false);
+  });
+
+  it("bounds otherDocs directory traversal (visited entries and depth)", () => {
+    const hugeDir = join(root, "docs", "huge");
+    mkdirSync(hugeDir, { recursive: true });
+    for (let i = 0; i < 1200; i++) {
+      writeFileSync(join(hugeDir, `a${String(i).padStart(4, "0")}.txt`), "not markdown\n");
+    }
+    writeFileSync(join(hugeDir, "zzzz-late.md"), "# Late\n\nBeyond the traversal bound.\n");
+    let deep = join(root, "docs", "deep");
+    for (let i = 0; i < 12; i++) deep = join(deep, `level${i}`);
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, "too-deep.md"), "# Deep\n\nBeyond the depth bound.\n");
+
+    const deps = contentQualityDeps(root);
+    const files = (deps.otherDocs ?? []).map((doc) => doc.file);
+    expect(files).not.toContain("docs/huge/zzzz-late.md");
+    expect(files.some((file) => file.includes("too-deep"))).toBe(false);
+    expect(files.length).toBeLessThanOrEqual(40);
   });
 
   it("omits unreadable docs and tolerates a missing cwd", () => {

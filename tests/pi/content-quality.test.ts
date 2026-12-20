@@ -126,6 +126,51 @@ describe("content quality tool_result feedback", () => {
     expect(contentQualityMessages(pi)).toHaveLength(2);
   });
 
+  it("resets content quality suppression on session_compact in a child session", async () => {
+    process.env.GENTLE_PI_AGENTS_CHILD = "1";
+    try {
+      const { pi, ctx } = await startSession();
+      await fireWrite(pi, ctx, "cq-child-before");
+      await fireWrite(pi, ctx, "cq-child-suppressed");
+      expect(contentQualityMessages(pi)).toHaveLength(1);
+
+      await pi.fire("session_compact", { type: "session_compact" }, ctx);
+      await fireWrite(pi, ctx, "cq-child-after");
+      expect(contentQualityMessages(pi)).toHaveLength(2);
+    } finally {
+      delete process.env.GENTLE_PI_AGENTS_CHILD;
+    }
+  });
+
+  it("steers one message for a successful patch tool call", async () => {
+    const { pi, ctx } = await startSession();
+    const patch = [
+      "*** Begin Patch",
+      "*** Update File: src/retry.ts",
+      "@@",
+      "-// old comment text here",
+      "+// const retryCount = 3;",
+      "*** End Patch",
+      "",
+    ].join("\n");
+    const result = await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "patch",
+        toolCallId: "cq-patch-1",
+        input: { patch },
+        content: [],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    const messages = contentQualityMessages(pi);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toContain("(CQ-COM-001)");
+  });
+
   it("produces no message when contentQuality is disabled", async () => {
     const { pi, ctx } = await startSession({
       piWorkspaces: { contentQuality: { enabled: false } },

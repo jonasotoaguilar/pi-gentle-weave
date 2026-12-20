@@ -25,6 +25,12 @@ export interface Finding {
   evidence: string;
   /** Stable per-item id when the finding comes from a content item. */
   itemId?: string;
+  /**
+   * Normalized source text of the content item this finding came from, when available.
+   * Session suppression keys on this so different content that merely shares the flagged
+   * phrase is not silently suppressed as identical.
+   */
+  text?: string;
 }
 
 export interface DetectContext {

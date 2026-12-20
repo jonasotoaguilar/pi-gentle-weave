@@ -51,12 +51,92 @@ export function orderFindings(
   });
 }
 
-function renderMessage(finding: Finding, rule: RuleDescriptor): string {
+/** Maximum words allowed on any rendered finding line. */
+export const MAX_FINDING_LINE_WORDS = 60;
+
+function wordsOf(text: string): string[] {
+  const trimmed = text.trim();
+  return trimmed === "" ? [] : trimmed.split(/\s+/);
+}
+
+/** Truncate to `maxWords` words, marking any elision with a trailing ellipsis on the last kept word. */
+function clampWords(text: string, maxWords: number): string {
+  const words = wordsOf(text);
+  if (words.length <= maxWords) return text;
+  if (maxWords <= 0) return "";
+  return `${words.slice(0, maxWords).join(" ")}…`;
+}
+
+function renderMessage(
+  finding: Finding,
+  rule: RuleDescriptor,
+  match: string = finding.match,
+  evidence: string = finding.evidence,
+): string {
   return rule.message.replace(/\{(match|evidence|fix)\}/g, (_placeholder, name: string) => {
-    if (name === "match") return finding.match;
-    if (name === "evidence") return finding.evidence;
+    if (name === "match") return match;
+    if (name === "evidence") return evidence;
     return rule.fix;
   });
+}
+
+/**
+ * Render one finding line, clamping `match`/`evidence` when the full line would exceed the
+ * word limit. The rule id, location, catalog wording, and `fix` direction are never cut;
+ * only the substituted snippets shrink (with an ellipsis marking the elided part).
+ */
+function renderLine(finding: Finding, rule: RuleDescriptor): string {
+  const prefix = `- ${finding.file}:L${finding.startLine} (${finding.ruleId}): `;
+  const build = (match: string, evidence: string): string =>
+    `${prefix}${renderMessage(finding, rule, match, evidence)}`;
+  const full = build(finding.match, finding.evidence);
+  if (wordsOf(full).length <= MAX_FINDING_LINE_WORDS) return full;
+
+  const hasMatch = rule.message.includes("{match}");
+  const hasEvidence = rule.message.includes("{evidence}");
+  const fixedWords = wordsOf(build("", "")).length;
+  const budget = Math.max(0, MAX_FINDING_LINE_WORDS - fixedWords);
+  const matchWords = wordsOf(finding.match).length;
+  const evidenceWords = wordsOf(finding.evidence).length;
+  const presentWords = (hasMatch ? matchWords : 0) + (hasEvidence ? evidenceWords : 0);
+
+  let matchBudget = matchWords;
+  let evidenceBudget = evidenceWords;
+  if (presentWords > budget) {
+    if (hasMatch && hasEvidence) {
+      const minEach = budget >= 2 ? 1 : 0;
+      matchBudget = Math.max(minEach, Math.floor((budget * matchWords) / presentWords));
+      evidenceBudget = budget - matchBudget;
+      if (evidenceBudget < minEach) {
+        evidenceBudget = minEach;
+        matchBudget = Math.max(0, budget - evidenceBudget);
+      }
+    } else if (hasMatch) {
+      matchBudget = budget;
+    } else if (hasEvidence) {
+      evidenceBudget = budget;
+    }
+  }
+
+  let match = clampWords(finding.match, hasMatch ? matchBudget : matchWords);
+  let evidence = clampWords(finding.evidence, hasEvidence ? evidenceBudget : evidenceWords);
+  // Guarantee the limit even if a placeholder repeats in the template: keep trimming the
+  // longer rendered snippet (ellipsis kept) until the line fits.
+  while (wordsOf(build(match, evidence)).length > MAX_FINDING_LINE_WORDS) {
+    const mWords = wordsOf(match).length;
+    const eWords = wordsOf(evidence).length;
+    if (mWords === 0 && eWords === 0) break;
+    if (hasMatch && mWords > 0 && (!hasEvidence || mWords >= eWords)) {
+      match = clampWords(match, mWords - 1);
+    } else if (hasEvidence && eWords > 0) {
+      evidence = clampWords(evidence, eWords - 1);
+    } else if (mWords > 0) {
+      match = clampWords(match, mWords - 1);
+    } else {
+      break;
+    }
+  }
+  return build(match, evidence);
 }
 
 /**
@@ -77,9 +157,7 @@ export function composeFeedback(
   for (const finding of ordered) {
     const rule = rules[finding.ruleId];
     if (rule === undefined) continue;
-    lines.push(
-      `- ${finding.file}:L${finding.startLine} (${finding.ruleId}): ${renderMessage(finding, rule)}`,
-    );
+    lines.push(renderLine(finding, rule));
   }
   if (lines.length === 0) return null;
   return [CONTENT_QUALITY_HEADER, "", ...lines, "", CONTENT_QUALITY_FOOTER].join("\n");

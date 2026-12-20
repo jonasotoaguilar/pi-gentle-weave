@@ -1,20 +1,26 @@
 /**
  * Filesystem-backed `ContentQualityDeps` for the extension wiring: the only Content Quality
- * module that touches disk, and only inside the session cwd. Lexical confinement rejects any
- * path resolving outside `cwd` (including `..` escapes); reads are bounded (256 KiB, `null`
+ * module that touches disk, and only inside the session cwd. Confinement is both lexical
+ * (rejecting `..` escapes) and realpath-based: the cwd is resolved through symlinks once,
+ * and any path whose real target escapes the real cwd (a symlinked file, or a symlinked
+ * directory inside the cwd pointing outside) is rejected. Reads are bounded (256 KiB, `null`
  * when missing, unreadable, not a regular file, or oversized). `otherDocs` is lazy — nothing
- * is read until first access — and bounded: `README.md` plus all markdown under `docs/`, at most 40 files
- * of 16 KiB each, skipping `node_modules`, `.git`, and worktree trees; a doc that cannot be
- * read is omitted. Uses `node:fs`/`node:path` only.
+ * is read until first access — and bounded: `README.md` plus markdown under `docs/`, at most
+ * 40 files of 16 KiB each, traversal itself capped at a fixed number of visited entries and
+ * depth (so a huge tree with few qualifying docs cannot cost unbounded work), skipping
+ * `node_modules`, `.git`, and worktree trees; a doc that cannot be read is omitted.
+ * Uses `node:fs`/`node:path` only.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ContentQualityDeps } from "./run.ts";
 
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_OTHER_DOC_BYTES = 16 * 1024;
 const MAX_OTHER_DOCS = 40;
+const MAX_OTHER_DOC_TRAVERSAL_ENTRIES = 1000;
+const MAX_OTHER_DOC_TRAVERSAL_DEPTH = 8;
 
 const SKIPPED_DIRS: ReadonlySet<string> = new Set([
   ".git",
@@ -23,13 +29,31 @@ const SKIPPED_DIRS: ReadonlySet<string> = new Set([
   ".pi-worktrees",
 ]);
 
+function isOutside(rel: string): boolean {
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
 /** Resolve `path` against `root`, or null when it escapes the root or is not a usable string. */
 function resolveInside(root: string, path: unknown): string | null {
   if (typeof path !== "string" || path === "") return null;
   const target = isAbsolute(path) ? resolve(path) : resolve(root, path);
-  const rel = relative(root, target);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  if (isOutside(relative(root, target))) return null;
   return target;
+}
+
+/**
+ * The real path of `target` when it exists and stays inside `realRoot`, else null. Resolving
+ * the full real path rejects symlinked files and symlinked intermediate directories that
+ * escape the cwd, while still allowing links that stay inside it.
+ */
+function realPathInside(realRoot: string, target: string): string | null {
+  try {
+    const real = realpathSync(target);
+    if (isOutside(relative(realRoot, real))) return null;
+    return real;
+  } catch {
+    return null;
+  }
 }
 
 function readBounded(target: string, maxBytes: number): string | null {
@@ -46,41 +70,66 @@ function toSlashes(path: string): string {
   return path.split(sep).join("/");
 }
 
-/** Collect `README.md` plus every markdown file under `docs/`: bounded, sorted, failures omitted. */
-function collectOtherDocs(root: string): { file: string; text: string }[] {
+/**
+ * Collect `README.md` plus every markdown file under `docs/`: bounded, sorted, failures
+ * omitted. The traversal stops after `MAX_OTHER_DOC_TRAVERSAL_ENTRIES` visited directory
+ * entries or beyond `MAX_OTHER_DOC_TRAVERSAL_DEPTH` levels under `docs/`, whichever comes
+ * first, so skipping a huge tree costs bounded work even when few docs qualify.
+ */
+function collectOtherDocs(root: string, realRoot: string): { file: string; text: string }[] {
   const docs: { file: string; text: string }[] = [];
   const add = (target: string): void => {
     if (docs.length >= MAX_OTHER_DOCS) return;
-    const text = readBounded(target, MAX_OTHER_DOC_BYTES);
+    const real = realPathInside(realRoot, target);
+    if (real === null) return;
+    const text = readBounded(real, MAX_OTHER_DOC_BYTES);
     if (text === null) return;
     docs.push({ file: toSlashes(relative(root, target)), text });
   };
 
   add(join(root, "README.md"));
 
-  const pending: string[] = [join(root, "docs")];
+  const docsDir = join(root, "docs");
+  if (realPathInside(realRoot, docsDir) === null) return docs;
+
+  let visitedEntries = 0;
+  const pending: { dir: string; depth: number }[] = [{ dir: docsDir, depth: 0 }];
   while (pending.length > 0 && docs.length < MAX_OTHER_DOCS) {
-    const dir = pending.pop() ?? "";
+    const current = pending.pop();
+    if (current === undefined) break;
+    const { dir, depth } = current;
     let entries: string[];
     try {
       entries = readdirSync(dir).sort();
     } catch {
       continue;
     }
-    const subdirs: string[] = [];
+    const subdirs: { dir: string; depth: number }[] = [];
+    let stopped = false;
     for (const entry of entries) {
+      visitedEntries += 1;
+      if (visitedEntries > MAX_OTHER_DOC_TRAVERSAL_ENTRIES) {
+        stopped = true;
+        break;
+      }
       if (docs.length >= MAX_OTHER_DOCS) break;
       if (SKIPPED_DIRS.has(entry)) continue;
       const full = join(dir, entry);
+      const real = realPathInside(realRoot, full);
+      if (real === null) continue;
       let isDir = false;
       try {
-        isDir = statSync(full).isDirectory();
+        isDir = statSync(real).isDirectory();
       } catch {
         continue;
       }
-      if (isDir) subdirs.push(full);
-      else if (entry.toLowerCase().endsWith(".md")) add(full);
+      if (isDir) {
+        if (depth < MAX_OTHER_DOC_TRAVERSAL_DEPTH) subdirs.push({ dir: full, depth: depth + 1 });
+      } else if (entry.toLowerCase().endsWith(".md")) {
+        add(full);
+      }
     }
+    if (stopped) break;
     // Visit subdirectories in sorted order after this directory's own files.
     pending.push(...subdirs.reverse());
   }
@@ -90,24 +139,28 @@ function collectOtherDocs(root: string): { file: string; text: string }[] {
 /** Build the fs-backed deps for one session cwd; construction itself performs no I/O. */
 export function contentQualityDeps(cwd: string): ContentQualityDeps {
   const root = resolve(typeof cwd === "string" && cwd !== "" ? cwd : ".");
+  let realRoot = root;
+  try {
+    realRoot = realpathSync(root);
+  } catch {
+    // A missing cwd keeps its lexical root; every realpath lookup then fails closed.
+  }
   let cachedOtherDocs: { file: string; text: string }[] | undefined;
   return {
     fileExists(path: string): boolean {
       const target = resolveInside(root, path);
       if (target === null) return false;
-      try {
-        return existsSync(target);
-      } catch {
-        return false;
-      }
+      return realPathInside(realRoot, target) !== null;
     },
     readFile(path: string): string | null {
       const target = resolveInside(root, path);
       if (target === null) return null;
-      return readBounded(target, MAX_READ_BYTES);
+      const real = realPathInside(realRoot, target);
+      if (real === null) return null;
+      return readBounded(real, MAX_READ_BYTES);
     },
     get otherDocs() {
-      if (cachedOtherDocs === undefined) cachedOtherDocs = collectOtherDocs(root);
+      if (cachedOtherDocs === undefined) cachedOtherDocs = collectOtherDocs(root, realRoot);
       return cachedOtherDocs;
     },
   };
