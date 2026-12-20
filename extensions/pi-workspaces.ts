@@ -410,6 +410,18 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       current.processedIdleCompletions.add(entry.id);
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
+      // An active-run completion handled by `message_end` delivered the block as its own
+      // integration message; never correlate that persisted result entry again.
+      const entryTimestamp = (entry as { timestamp?: unknown }).timestamp;
+      const entryMs =
+        typeof entryTimestamp === "number"
+          ? entryTimestamp
+          : typeof entryTimestamp === "string"
+            ? Date.parse(entryTimestamp)
+            : Number.NaN;
+      if (Number.isFinite(entryMs) && current.handledEvents?.has(`message:${entryMs}`) === true) {
+        continue;
+      }
       const report = await correlateCompletion({
         state: current,
         toolName: "subagent_run",
@@ -968,6 +980,24 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       },
     });
     if (report === null) return undefined;
+    // Active-run completion: deliver the integration block as its own displayed custom message
+    // (the same customType the idle path uses) so the TUI paints it and the model receives it
+    // once; fall back to embedding it in the result message when the host cannot send messages.
+    if (typeof host.sendMessage === "function") {
+      try {
+        host.sendMessage(
+          {
+            customType: "pi-workspaces.integration",
+            content: report.block,
+            display: true,
+          },
+          { deliverAs: "steer" },
+        );
+        return undefined;
+      } catch {
+        // Fall through to embedding the block in the result message.
+      }
+    }
     return {
       message: { ...event.message, content: messageContent(event.message.content, report.block) },
     };

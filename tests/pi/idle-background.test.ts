@@ -186,10 +186,11 @@ describe("idle background completion", () => {
     expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
   });
 
-  it("does not duplicate an active-run message_end completion during before_agent_start", async () => {
+  it("delivers an active-run completion as its own integration message and never duplicates it on before_agent_start", async () => {
     await start();
     const started = await startBackgroundWorker("task-active-1");
     const timestamp = 1_700_000_000_700;
+    const sentBefore = pi.sentMessages.length;
     const active = await pi.fire(
       "message_end",
       {
@@ -205,19 +206,27 @@ describe("idle background completion", () => {
       },
       ctx,
     );
-    const activeContent = messageText(active);
+    expect(active).toBeUndefined();
+    const sent = pi.sentMessages
+      .slice(sentBefore)
+      .filter((message) => message.customType === "pi-workspaces.integration");
+    expect(sent).toHaveLength(1);
+    const activeContent = String(sent[0]?.content ?? "");
     expect(activeContent.split(INTEGRATION_BLOCK).length - 1).toBe(1);
+    expect(activeContent).toContain(started.childPath);
     const integrations = h.registry.integrations.listForWorkspace(started.childId);
     expect(integrations).toHaveLength(1);
     const integration = integrations[0];
     if (integration === undefined) throw new Error("expected retained integration");
+    expect(activeContent).toContain(integration.id);
 
-    // Pi persists the replacement message active run produced, block included.
+    // Pi persists the result message unchanged (no embedded block); the separate integration
+    // message is the one visible delivery.
     ctx.sessionEntries.push({
       type: "custom_message",
       id: "active-result-1",
       customType: BACKGROUND_RESULT,
-      content: activeContent,
+      content: "Subagent worker finished.",
       display: true,
       details: { gentleAgents: { taskId: started.taskId, status: "completed" } },
       timestamp: new Date(timestamp).toISOString(),
@@ -229,21 +238,14 @@ describe("idle background completion", () => {
       ctx,
     )) as { message?: unknown } | undefined;
     expect(woke?.message).toBeUndefined();
+    expect(
+      pi.sentMessages
+        .slice(sentBefore)
+        .filter((message) => message.customType === "pi-workspaces.integration"),
+    ).toHaveLength(1);
     expect(h.registry.integrations.listForWorkspace(started.childId)).toHaveLength(1);
     expect(h.registry.integrations.get(integration.id)?.status).toBe("pending");
     expect(h.registry.delegations.get(started.delegationId)?.integrationStatus).toBe("pending");
     expect(existsSync(started.childPath)).toBe(true);
-
-    const original: PiContextMessage = {
-      role: "custom",
-      customType: BACKGROUND_RESULT,
-      content: activeContent,
-      details: { gentleAgents: { taskId: started.taskId, status: "completed" } },
-      timestamp,
-    };
-    const context = await pi.fire("context", { type: "context", messages: [original] }, ctx);
-    const visible = contextMessages(context) ?? [original];
-    const visibleContent = String(visible[0]?.content ?? "");
-    expect(visibleContent.split(INTEGRATION_BLOCK).length - 1).toBe(1);
   });
 });

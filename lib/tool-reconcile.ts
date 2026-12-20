@@ -22,6 +22,7 @@ import {
   discardRetained,
   integrateRetained,
   type RetainedDecisionResult,
+  type SafePointBlocker,
 } from "./reconcile/index.ts";
 import { loadChangesetRecord } from "./reconcile/store.ts";
 import type { RuntimeState } from "./runtime.ts";
@@ -236,6 +237,22 @@ async function retainedDecisionMeta(
   }
 }
 
+function blockerText(blocker: SafePointBlocker): string {
+  const id = blocker.id ?? "unknown";
+  switch (blocker.kind) {
+    case "in_flight_writer":
+      return `writer still running (${id})`;
+    case "live_writer_lease":
+      return `writer lease still live (${id})`;
+    case "parent_mid_turn":
+      return "the parent session is mid-turn";
+    case "parent_missing":
+      return `the parent workspace (${id}) is missing`;
+    default:
+      return String(blocker.kind);
+  }
+}
+
 function decisionReport(decision: RetainedDecisionResult, meta: DecisionMeta): string {
   // A refused decision touched nothing: the reason is the whole report.
   if (decision.refusedReason !== null) return decision.refusedReason;
@@ -263,6 +280,11 @@ function decisionReport(decision: RetainedDecisionResult, meta: DecisionMeta): s
     lines.push(`Changed files applied: ${pathList(decision.changedPaths, "none")}.`);
     if (decision.conflictPaths.length > 0) {
       lines.push(`Conflicting paths: ${pathList(decision.conflictPaths, "none")}.`);
+    }
+    const blockers = decision.outcome?.safePointBlockers ?? [];
+    if (blockers.length > 0) {
+      lines.push(`Waiting at a safe point: ${blockers.map(blockerText).join("; ")}.`);
+      lines.push("Nothing was applied yet; retry candidate_changes once that writer settles.");
     }
   } else {
     lines.push("The retained change was discarded and nothing was applied to the parent worktree.");
@@ -346,6 +368,9 @@ export function candidateChangesToolDefinition(deps: ReconcileToolDeps): PiToolD
         status: decision.status,
         applied: decision.applied,
         ...(decision.refusedReason === null ? {} : { refused: decision.refusedReason }),
+        ...(decision.outcome?.safePointBlockers === undefined
+          ? {}
+          : { safePointBlockers: decision.outcome.safePointBlockers }),
       });
     },
   };

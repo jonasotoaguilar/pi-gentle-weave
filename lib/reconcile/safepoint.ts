@@ -13,19 +13,13 @@ import {
   type Registry,
 } from "../registry/index.ts";
 import type { IntegrationId, WorkspaceId } from "../types.ts";
-import { InvalidIntegrationStateError } from "./types.ts";
+import {
+  InvalidIntegrationStateError,
+  type SafePointBlocker,
+  type SafePointBlockerKind,
+} from "./types.ts";
 
-export type SafePointBlockerKind =
-  | "parent_missing"
-  | "parent_mid_turn"
-  | "in_flight_writer"
-  | "live_writer_lease";
-
-export interface SafePointBlocker {
-  kind: SafePointBlockerKind;
-  /** Delegation or workspace the blocker refers to. */
-  id: string | null;
-}
+export type { SafePointBlocker, SafePointBlockerKind } from "./types.ts";
 
 export interface SafePointQuery {
   registry: Registry;

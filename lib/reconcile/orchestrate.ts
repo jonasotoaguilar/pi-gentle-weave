@@ -13,7 +13,7 @@ import { defaultStateDir, type IntegrationRecord, type Registry } from "../regis
 import type { DelegationId, WorkspaceId } from "../types.ts";
 import { deltaPathsOf, integrateChangeset } from "./integrate.ts";
 import { verifyRoleProtection } from "./roles.ts";
-import { isSafeIntegrationPoint } from "./safepoint.ts";
+import { safePointBlockers } from "./safepoint.ts";
 import {
   type ChangesetRecord,
   changesetDirectory,
@@ -86,6 +86,9 @@ function makeOutcome(
     unexpectedChanges: patch.unexpectedChanges ?? [],
     recoveryActions: patch.recoveryActions ?? [],
     queued: patch.queued ?? false,
+    ...(patch.safePointBlockers === undefined
+      ? {}
+      : { safePointBlockers: patch.safePointBlockers }),
     failure: patch.failure ?? null,
     journalId: patch.journalId ?? null,
     parentRevision: patch.parentRevision ?? null,
@@ -170,16 +173,17 @@ export async function integrateResult(
     return outcome;
   }
 
-  const safe = await isSafeIntegrationPoint({
+  const blockers = await safePointBlockers({
     registry,
     parentWorkspaceId: options.parentWorkspaceId,
     ...(options.parentMidTurn === undefined ? {} : { parentMidTurn: options.parentMidTurn }),
   });
-  if (!safe) {
+  if (blockers.length > 0) {
     setStatus(registry, integration, "pending");
     const outcome = makeOutcome(context, {
       status: "pending",
       queued: true,
+      safePointBlockers: blockers,
       recoveryActions: ["inspect"],
     });
     await saveIntegrationOutcome(stateDir, outcome);

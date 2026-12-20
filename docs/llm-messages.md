@@ -118,8 +118,10 @@ and never prescribes or changes how verification runs. Do not add a separate rev
 changes with ordinary tools (`git diff`, `git status`), so a separate review action is redundant.
 
 Mode difference is delivery only: sync appends this as an extra text item after the worker content
-in the `subagent_run` tool result; background attaches it to the `gentle-agents.result` Agent answer
-(active) or injects it once as the separate displayed `pi-workspaces.integration` message (idle).
+in the `subagent_run` tool result; background delivers it once as the separate displayed
+`pi-workspaces.integration` message, sent from `message_end` during an active run (`sendMessage` steer)
+or injected at `before_agent_start` when the completion arrived while idle; the
+`gentle-agents.result` message itself stays unmodified.
 
 Tool description (`candidate_changes`, codemode exposure):
 
