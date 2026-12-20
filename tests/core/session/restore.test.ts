@@ -265,7 +265,7 @@ describe("restoreArchivedWorkspace", () => {
 
     const result = await restoreArchivedWorkspace({
       ...options(workspace.id),
-      ownSessionId: "caller-session",
+      ownLease: { sessionId: "caller-session", generation: lease.generation },
     });
 
     expect(result.restored).toBe(true);
@@ -290,10 +290,10 @@ describe("restoreArchivedWorkspace", () => {
       { dbPath: fixture.registry.dbPath },
     );
 
-    for (const ownSessionId of [undefined, "caller-session"] as const) {
+    for (const ownLease of [undefined, { sessionId: "caller-session", generation: 1 }] as const) {
       const result = await restoreArchivedWorkspace({
         ...options(workspace.id),
-        ...(ownSessionId === undefined ? {} : { ownSessionId }),
+        ...(ownLease === undefined ? {} : { ownLease }),
       });
       expect(result.restored).toBe(false);
       if (result.restored) throw new Error("the restore should have been refused");
@@ -307,6 +307,46 @@ describe("restoreArchivedWorkspace", () => {
     expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })?.ownerSessionId).toBe(
       "other-session",
     );
+  });
+
+  it("refuses a live lease with the caller's session id but a different generation, and the exact proof still restores and keeps the lease", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    await remove(workspace.id, false);
+    const foreign = acquireLease(
+      workspace.id,
+      {
+        sessionId: "session-1",
+        pid: 1,
+        startMarker: processStartMarker(1),
+      },
+      { dbPath: fixture.registry.dbPath },
+    );
+    const rowBefore = fixture.registry.workspaces.get(workspace.id);
+    const restoreCount = () =>
+      fixture.registry.journal.list({ operation: "workspace_restore" }).length;
+    expect(restoreCount()).toBe(0);
+
+    const refused = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      ownLease: { sessionId: "session-1", generation: foreign.generation + 999 },
+    });
+
+    expect(refused.restored).toBe(false);
+    if (refused.restored) throw new Error("the restore should have been refused");
+    expect(refused.code).toBe("blocked");
+    expect(refused.reason).toContain("session-1");
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(fixture.registry.workspaces.get(workspace.id)).toEqual(rowBefore);
+    expect(restoreCount()).toBe(0);
+    expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })).toEqual(foreign);
+
+    const restored = await restoreArchivedWorkspace({
+      ...options(workspace.id),
+      ownLease: { sessionId: "session-1", generation: foreign.generation },
+    });
+    expect(restored.restored).toBe(true);
+    expect(existsSync(workspace.path)).toBe(true);
+    expect(getLease(workspace.id, { dbPath: fixture.registry.dbPath })).toEqual(foreign);
   });
 
   it("refuses a workspace that is not archived", async () => {

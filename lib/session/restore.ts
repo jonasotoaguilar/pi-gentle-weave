@@ -70,6 +70,16 @@ export interface RestoreSuccess {
 
 export type RestoreResult = RestoreSuccess | RestoreRefusal;
 
+/**
+ * Proof of the exact writer lease this caller already holds on a workspace: the lease's
+ * generation fencing token together with its owner session id. A session id alone never
+ * proves ownership — another live process may carry the same saved session id.
+ */
+export interface OwnLeaseProof {
+  sessionId: string;
+  generation: number;
+}
+
 export interface RestoreArchivedWorkspaceInput {
   workspaceId: WorkspaceId;
   /** Path whose Git identity must be the repository that owns the workspace. */
@@ -82,12 +92,13 @@ export interface RestoreArchivedWorkspaceInput {
   /** Per-operation Git overrides (adapters, tests). */
   git?: Partial<GitOps>;
   /**
-   * Session id of a live writer lease the CALLER itself already holds on this
+   * Proof of a live writer lease the CALLER itself already holds on this
    * workspace. Such a lease does not block the caller's own restore (it is the
-   * gate that excludes every other writer); another session's live lease, and
-   * any unverifiable lease, still refuse exactly as without this field.
+   * gate that excludes every other writer); another session's live lease, a
+   * same-session-id lease at a different generation, and any unverifiable
+   * lease, still refuse exactly as without this field.
    */
-  ownSessionId?: string;
+  ownLease?: OwnLeaseProof;
 }
 
 /** Journal scope of an operation bound to one workspace (the lifecycle scope convention). */
@@ -219,7 +230,7 @@ export async function restoreArchivedWorkspace(
       true,
     );
   }
-  const lease = leaseRefusal(input.registry, workspace.id, input.ownSessionId);
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownLease);
   if (lease !== null) return refuse("blocked", lease, true);
   const unfinished = input.registry.journal
     .listIncomplete(workspaceScope(workspace.id))
@@ -280,8 +291,8 @@ async function restoreLocked(
   // Re-check the lease under the lock, before any journal entry or materialization:
   // a writer who took the lease between the pre-lock check and lock acquisition
   // must still refuse the restore instead of racing it. The caller's own live
-  // lease (when `ownSessionId` names it) remains the one permitted holder.
-  const lease = leaseRefusal(input.registry, workspace.id, input.ownSessionId);
+  // lease (when `ownLease` proves its exact generation) remains the one permitted holder.
+  const lease = leaseRefusal(input.registry, workspace.id, input.ownLease);
   if (lease !== null) {
     return {
       restored: false,
@@ -589,13 +600,14 @@ async function acquireRestoreLocks(
 
 /**
  * A live or unverifiable lease owner means the workspace is still in use —
- * except a live lease owned by `ownSessionId` itself, which proves no other
- * writer can take the workspace while the caller restores it.
+ * except a live lease the caller proves it holds by session id AND generation,
+ * which proves no other writer can take the workspace while the caller restores it.
+ * A session-id-only match never exempts: another live process can carry the same id.
  */
 function leaseRefusal(
   registry: Registry,
   workspaceId: WorkspaceId,
-  ownSessionId?: string,
+  ownLease?: OwnLeaseProof,
 ): string | null {
   let lease: ReturnType<typeof getLease>;
   try {
@@ -606,7 +618,13 @@ function leaseRefusal(
   if (lease === null) return null;
   const alive = isOwnerAlive({ pid: lease.ownerPid, startMarker: lease.ownerStartMarker });
   if (alive) {
-    if (ownSessionId !== undefined && lease.ownerSessionId === ownSessionId) return null;
+    if (
+      ownLease !== undefined &&
+      lease.ownerSessionId === ownLease.sessionId &&
+      lease.generation === ownLease.generation
+    ) {
+      return null;
+    }
     return `workspace ${workspaceId} is leased by session ${lease.ownerSessionId} (pid ${lease.ownerPid})`;
   }
   if (lease.ownerPid > 0 && isProcessAlive(lease.ownerPid)) {

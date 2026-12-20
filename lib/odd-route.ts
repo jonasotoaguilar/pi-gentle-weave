@@ -26,7 +26,7 @@ import { canonicalOddPath, isOddTaskPath } from "./odd/index.ts";
 import { getLease } from "./registry/index.ts";
 import type { PendingMoveKind, RuntimeState } from "./runtime.ts";
 import { bindOdd, findOddOwner } from "./session/bind.ts";
-import { restoreArchivedWorkspace } from "./session/restore.ts";
+import { type OwnLeaseProof, restoreArchivedWorkspace } from "./session/restore.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host the route needs: Gentle Shell session-worktree registration (S10). */
@@ -203,7 +203,15 @@ function leaseBlockReason(
   const registry = state.registry;
   if (registry === null) return null;
   const lease = getLease(workspace.id, { dbPath: registry.dbPath });
-  if (lease === null || lease.ownerSessionId === state.sessionId) return null;
+  if (lease === null) return null;
+  // A session-id-only match never exempts: another live process can carry the same saved
+  // session id. Only the exact generation this process holds in `state.leases` proves it.
+  if (
+    lease.ownerSessionId === state.sessionId &&
+    state.leases.get(workspace.id) === lease.generation
+  ) {
+    return null;
+  }
   const blocker = leaseBlocker(
     lifecycleEnv({ registry, config: state.config, lockDir: state.stateDir }),
     workspace.id,
@@ -269,7 +277,7 @@ function bashAddressedBlockReason(
 async function restoreIfNeeded(
   state: RuntimeState,
   workspace: WorkspaceRecord,
-  options: { flipBinding?: boolean } = {},
+  options: { flipBinding?: boolean; ownLease?: OwnLeaseProof } = {},
 ): Promise<WorkspaceRecord | null> {
   const registry = state.registry;
   if (registry === null || state.repository === null) return null;
@@ -283,9 +291,11 @@ async function restoreIfNeeded(
       registry,
       config: state.config,
       lockDir: state.stateDir,
-      // This session restoring its own workspace: a live lease it already holds
-      // on the workspace is its gate against other writers, not a blocker.
-      ownSessionId: state.sessionId,
+      // Only a caller that actually holds the gate lease for this workspace passes a
+      // proof of its exact generation (the bash gate path); every other restore passes
+      // none, so any live lease — including a same-session-id lease from another
+      // process — refuses here, before anything is materialized or flipped.
+      ...(options.ownLease === undefined ? {} : { ownLease: options.ownLease }),
     });
     if (!result.restored) return null;
     const restored = registry.workspaces.get(result.workspace.id) ?? result.workspace;
@@ -679,8 +689,8 @@ async function routeBashFromMissing(
   }
   // Every lease passed the gate above, so no other session held an addressed workspace when
   // this attempt was decided. Restore the non-live ones without flipping the binding yet,
-  // KEEPING each gate lease held throughout its restore: `restoreIfNeeded` passes this
-  // session's own id through, so the restore flow treats our live lease as the gate it is
+  // KEEPING each gate lease held throughout its restore: `restoreIfNeeded` receives proof
+  // of the exact gate lease generation held here, so the restore flow treats our live lease as the gate it is
   // (excluding every other writer for the whole restore) rather than a blocker. No
   // release/re-acquire window exists for a concurrent writer to slip into — with two
   // missing targets it cannot take the second target's lease while that restore runs.
@@ -695,7 +705,13 @@ async function routeBashFromMissing(
       restored.push(fresh);
       continue;
     }
-    const live = await restoreIfNeeded(state, entry.workspace, { flipBinding: false });
+    const gateGeneration = state.leases.get(entry.workspace.id);
+    const live = await restoreIfNeeded(state, entry.workspace, {
+      flipBinding: false,
+      ...(gateGeneration === undefined
+        ? {}
+        : { ownLease: { sessionId: state.sessionId, generation: gateGeneration } }),
+    });
     if (live === null) {
       const reason =
         leaseBlockReason(state, entry.workspace, entry.target) ??

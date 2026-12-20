@@ -890,6 +890,110 @@ describe("routeOddWrite from a missing binding (auto-recovery)", () => {
     }
   });
 
+  it("missing binding + absolute ODD write blocked by a live same-session-id lease from another process leaves everything unchanged and retries identically", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const foreign = acquireLease(
+      gone.workspace.id,
+      { sessionId: "session-1", pid: 1, startMarker: processStartMarker(1) },
+      { dbPath: h.registry.dbPath },
+    );
+    const state = await missingState(gone.workspace);
+    const before = h.registry.workspaces.list();
+    const target = join(gone.workspace.path, "odd/tasks/new-feature.md");
+    const route = (toolCallId: string) =>
+      routeOddWrite({
+        state,
+        toolName: "write",
+        toolInput: { path: target, content: "# New\n" },
+        toolCallId,
+        cwd: h.repo,
+        host: host(),
+      });
+
+    const first = await route("call-missing-foreign-lease-1");
+    expect(first).toMatchObject({ handled: true, block: true });
+    const retry = await route("call-missing-foreign-lease-2");
+    expect(retry).toEqual(first);
+    expect(existsSync(gone.workspace.path)).toBe(false);
+    expect(h.registry.workspaces.list()).toEqual(before);
+    expect(h.registry.workspaces.list()).toHaveLength(1);
+    expect(h.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(0);
+    expect(state.binding.kind).toBe("missing");
+    expect(state.leases.size).toBe(0);
+    expect(getLease(gone.workspace.id, { dbPath: h.registry.dbPath })).toEqual(foreign);
+  });
+
+  it("does not restore or flip binding for the same saved session leased by a different process", async () => {
+    const workspace = await createRootWorkspace(h.context({ name: "recorded" }));
+    await rm(workspace.path, { recursive: true, force: true });
+    const state = await missingState(workspace);
+    const pid = process.ppid;
+    expect(pid).not.toBe(process.pid);
+    const db = { dbPath: h.registry.dbPath };
+    const holder = acquireLease(
+      workspace.id,
+      { sessionId: state.sessionId, pid, startMarker: processStartMarker(pid) },
+      db,
+    );
+    const rows = h.registry.workspaces.list();
+    const journal = h.registry.journal.list({ operation: "workspace_restore" });
+    const target = join(workspace.path, "odd/tasks/new-probe.md");
+    const route = (toolCallId: string) =>
+      routeOddWrite({
+        state,
+        host: host(),
+        cwd: h.repo,
+        toolName: "write",
+        toolCallId,
+        toolInput: { path: target, content: "# Probe\n" },
+      });
+    const refused = await route("first");
+    expect(refused).toMatchObject({ handled: true, block: true });
+    expect(state.binding.kind).toBe("missing");
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(await route("retry")).toEqual(refused);
+    expect(state.binding.kind).toBe("missing");
+    expect(state.leases.size).toBe(0);
+    expect(existsSync(workspace.path)).toBe(false);
+    expect(h.registry.workspaces.list()).toEqual(rows);
+    expect(h.registry.journal.list({ operation: "workspace_restore" })).toEqual(journal);
+    expect(getLease(workspace.id, db)).toEqual(holder);
+  });
+
+  it("missing binding + bash write blocked at the gate by a live same-session-id lease from another process mutates nothing", async () => {
+    const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
+    await rm(gone.workspace.path, { recursive: true, force: true });
+    const foreign = acquireLease(
+      gone.workspace.id,
+      { sessionId: "session-1", pid: 1, startMarker: processStartMarker(1) },
+      { dbPath: h.registry.dbPath },
+    );
+    const state = await missingState(gone.workspace);
+    const before = h.registry.workspaces.list();
+    const command = `touch "${join(gone.workspace.path, "notes.txt")}"`;
+    const route = (toolCallId: string) =>
+      routeOddWrite({
+        state,
+        toolName: "bash",
+        toolInput: { command },
+        toolCallId,
+        cwd: h.repo,
+        host: host(),
+      });
+
+    const first = await route("call-missing-bash-foreign-lease-1");
+    expect(first).toMatchObject({ handled: true, block: true });
+    const retry = await route("call-missing-bash-foreign-lease-2");
+    expect(retry).toEqual(first);
+    expect(existsSync(gone.workspace.path)).toBe(false);
+    expect(h.registry.workspaces.list()).toEqual(before);
+    expect(h.registry.journal.list({ operation: "workspace_restore" })).toHaveLength(0);
+    expect(state.binding.kind).toBe("missing");
+    expect(state.leases.size).toBe(0);
+    expect(getLease(gone.workspace.id, { dbPath: h.registry.dbPath })).toEqual(foreign);
+  });
+
   it("missing binding + bash write spanning three addressed workspaces restores all of them", async () => {
     const gone = await createOrReuseOddWorkspace(h.context({ oddPath: "odd/tasks/gone-odd.md" }));
     const liveA = await createRootWorkspace({ ...h.context(), name: "first-live-sibling" });
