@@ -15,10 +15,11 @@ Feature branch `feat/primary-checkout-claim`; ODD workflow, inline implementatio
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | Registry v6 `primary_claims` table, atomic claim/release/store module and migrations | S1, S2, S4 | inline | 4eff641 |
-| T2 | Guard + extension: claim on primary writes/branch switches, worktree-only refusal for non-owner, release on worktree routing | S1, S2 | inline | e44b6d3 |
-| T3 | Lifecycle: automatic return to main on session close/leave with dirty-tree fallback notice, stale-claim reconciliation on resume/manual return | S3, S4 | inline | 25c558d |
+| T2 | Guard + extension: claim on primary writes/branch switches, worktree-only refusal for non-owner, release on worktree routing | S1, S2 | inline | e44b6d3, 63a1e99 |
+| T3 | Lifecycle: automatic return to main on session close/leave with dirty-tree fallback notice, stale-claim reconciliation on resume/manual return | S3, S4 | inline | 25c558d, 63a1e99 |
 | T4 | Workspace panel: distinguish exploring vs implementing primary sessions and show claim owner | S5 | inline | a2fd60c |
 | T5 | Docs, prompt text consistency, focused and full verification | S1-S5 | inline | 219adfc |
+| T6 | Refresh claim branch after owner branch switch (verifier S5 advisory) | S5 | inline | 63a1e99 |
 
 ## Log
 
@@ -33,3 +34,5 @@ Asi que diria que la regla es que si hay mas de una sesion en checkout principal
 - **L5** (evidence/verification): T1 commit `4eff641` (schema v6 + primary-claim module; RED 6 failed → GREEN 12 passed, typecheck OK). T2 commit `e44b6d3` (guard/extension claim + branch-switch detection; RED 7 failed → GREEN 93 passed across guard, primary-checkout-claim, session-start, bash-writes; typecheck OK). Slice boundary recorded: T1 = 484 authored lines, T2 = 704 authored lines; delivery shape to choose at publishing (>2 commits and >400 lines).
 - **L6** (evidence/verification): T3 commit `25c558d` (lifecycle release/return/reconciliation; RED load failure → GREEN 90 passed across lifecycle, guard, primary-checkout-claim, session-start, odd-route; typecheck OK). T4 commit `a2fd60c` (panel claim/implementing/exploring; RED 4 failed → GREEN 125 passed across tests/pi/tui; typecheck OK). Slice boundaries: T3 = 608 lines, T4 = 218 lines.
 - **L7** (evidence/verification): T5 commit `219adfc` (docs, prompt block and formatting): `env -u GENTLE_PI_AGENTS_CHILD npx vitest run tests/core/prompt/prompt.test.ts tests/core/prompt-host.test.ts` 28 passed; full `env -u GENTLE_PI_AGENTS_CHILD npm test` 172 files / 2037 tests passed; `npm run typecheck` OK; `npm run lint` exit 0 (110 pre-existing warnings, 1 info, 0 errors).
+- **L8** (verifier pass 1, candidate `7ab89f6`): S2, S4, S5 met; S1 unmet (git checkout <ref> -- <path> misclassified as branch switch, bypassing principal refusal); S3 unmet (detached HEAD abandoned silently on owner shutdown); Risk item 3 not satisfied. S5 advisory: stored claim branch stale after owner branch switch.
+- **L9** (evidence/verification, fix `63a1e99`): T2/T3 reopened, T6 added. Fixed restore classification/guard refusal without claiming, detached-HEAD normal switch to principal with notice on failure, and owner claim branch refresh after successful bash branch switch. RED 4 failed → GREEN 85 passed across 5 focused files; full `env -u GENTLE_PI_AGENTS_CHILD npm test` 172 files / 2041 tests passed; typecheck OK; lint exit 0.
