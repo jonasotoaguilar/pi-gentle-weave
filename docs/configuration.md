@@ -228,6 +228,25 @@ bounded (16 KiB each by default).
 | `retention.keepChangesets` | boolean | `true` | Keep captured changesets instead of discarding them after integration |
 | `retention.maxConcurrentChildren` | number | `4` | Bound on concurrently active child workspaces per parent; creating one beyond the bound fails |
 
+### `contentQuality`
+
+Policy for the Content Quality module: which content surfaces and rules are evaluated and how
+much feedback a tool call or a session may produce. The `surfaces`, `rules` and `terminology`
+maps merge per key over the layer below, while `exclusions` is replaced as a whole like the
+other lists. Unknown surfaces, unknown rule ids and invalid values are ignored, so the lower
+layer's value survives.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `contentQuality.enabled` | boolean | `true` | Master switch for Content Quality feedback; `false` disables every rule |
+| `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on", "ui.copy": "on", "cli.text": "on", "agent.tool": "on", "docs": "on" }` | On/off switch per content surface (`comment`, `docstring`, `ui.copy`, `cli.text`, `agent.tool`, `docs`); a rule on an off surface never produces findings |
+| `contentQuality.rules` | record | `{}` | Per-rule level override (`"off"`, `"note"` or `"review"`) by rule id such as `CQ-COM-001`; objective and suspect rules default to `"review"`, preference rules to `"off"` |
+| `contentQuality.terminology` | record | `{}` | Declared terms mapped to the variants that stand for the same action, for example `{ "Delete": ["Remove"] }`; enables the terminology consistency rules |
+| `contentQuality.exclusions` | string[] | `[]` | Extra path globs excluded from Content Quality on top of the built-in structural allowlist (license headers, generated files, vendored trees, lockfiles, minified files, snapshots and fixtures, i18n catalogs); replaced wholesale per layer |
+| `contentQuality.maxFindingsPerToolCall` | number | `3` | Maximum findings reported for one tool call. Must be a positive integer |
+| `contentQuality.maxFindingsPerSession` | number | `12` | Maximum findings reported per session. Must be a positive integer |
+| `contentQuality.maxContentBytesPerCall` | number | `65536` | Maximum content bytes evaluated per tool call (64 KiB). Must be a positive integer |
+
 ## State directory
 
 The durable state directory (registry database and lock files) defaults to `~/.pi/workspaces` and
