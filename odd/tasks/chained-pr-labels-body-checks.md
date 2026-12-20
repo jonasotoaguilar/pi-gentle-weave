@@ -15,12 +15,12 @@ Feature: `chained-pr-labels-body-checks`. Branch `feat/workspace-autorecover-cha
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Labels module mapping + silent tool output (remove skipped labels from output/details/suffix) | S1 | inline | |
-| T2 | Chain Context `#PR` tags + second pass using `layer.prNumber` in publish and refresh | S2 | inline | |
-| T3 | Body composition: checklists at end after generated block, Type auto-mark, drop undesigned sections, tracker Layers | S3 | inline | |
-| T4 | Mandatory `checks` preflight validation and no-checks acceptance rules | S4 | inline | |
-| T5 | `skills/chained-pr/SKILL.md` update (mandatory checks wording, <=4000 bytes) | S5 | inline | |
-| T6 | Tests for labels, body render/order, publish/refresh, tool output, smoke fixture | S6 | inline | |
+| T1 | Labels module mapping + silent tool output (remove skipped labels from output/details/suffix) | S1 | inline | ebebec8 |
+| T2 | Chain Context `#PR` tags + second pass using `layer.prNumber` in publish and refresh | S2 | inline | ebebec8 |
+| T3 | Body composition: checklists at end after generated block, Type auto-mark, drop undesigned sections, tracker Layers | S3 | inline | ebebec8 |
+| T4 | Mandatory `checks` preflight validation and no-checks acceptance rules | S4 | inline | ebebec8 |
+| T5 | `skills/chained-pr/SKILL.md` update (mandatory checks wording, <=4000 bytes) | S5 | inline | ebebec8 |
+| T6 | Tests for labels, body render/order, publish/refresh, tool output, smoke fixture | S6 | inline | ebebec8 |
 
 ## Log
 
@@ -33,3 +33,4 @@ Feature: `chained-pr-labels-body-checks`. Branch `feat/workspace-autorecover-cha
 - Tests: update/add tests in tests/core/chained-pr/{labels,body,publish,refresh,labels}.test.ts, tests/pi/chained-pr-tool.test.ts, plus workspace tests (guard/runtime/odd-route/hidden/prompt). MUST verify actual rendered PR body order/marked boxes and tool output string via tests/real smoke fixture; previous verification missed these.
 Known useful context: temp clone /tmp/pi-fixes had only 2 partial edits (labels.ts enhancement added; publish.ts format output skipped labels removed) — ignore/recreate. No pushes for this fix."
 - **L2** (user): "Start a new ODD/worktree here and implement ALL fixes below; user asked for real verification before delivery."
+- **L3** (evidence, T1-T6): commit `ebebec8`. Labels: `feat`/`perf` fall back to `enhancement` (existing candidates keep precedence), `fix` already `bug`, `docs` already `documentation`; `SkippedLabel`/`skippedLabels`/`ChainPrSummary.label` removed, `formatChainOutcome` prints only status + `#N branch [draft] title`; label failures silent. Body: `assembleBody` orders base What/How → `<!-- chained-pr:generated -->` (Chain Context with `#PR` Depends on/Follow-up from `layer.prNumber`, Chain Overview) → repository checklist sections at the very end; `Type` auto-marked via `markTypeCheckbox`; `## This layer`, `## Scope`, `## Review notes`, tracker `## Layers` removed. Preflight fails when checklist sections exist and `checks` is omitted (`checks: []` accepted), rejects checks with no checklist sections and unknown items. SKILL.md 3986 bytes; skill wording tests updated; smoke tests in publish/refresh/tool render through the real pipeline with a realistic Type/Test plan template and assert exact order, marked boxes, `#PR` tags and exact tool output string. Verification: typecheck clean; full suite 168 files / 1924 tests passed; biome error-level clean. RED: 9 failed / 38 passed in labels+body first run.
