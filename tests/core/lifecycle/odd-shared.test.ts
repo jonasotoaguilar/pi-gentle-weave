@@ -557,6 +557,18 @@ describe("shared odd (T2): branch association, panel helpers and workstate", () 
     expect(state.notBackedUp.some((path) => path === "odd" || path.startsWith("odd/"))).toBe(false);
   });
 
+  it("F4: a user odd/tasks symlink to somewhere else stays a reportable ignored path", async () => {
+    await ignoreOddRepo("*.log\n");
+    const workspace = await createRootWorkspace(h.context({ name: "Manual Work" }));
+    const elsewhere = join(h.root, "elsewhere-tasks");
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, "user.md"), "# User notes\n");
+    await rm(join(workspace.path, "odd", "tasks"), { recursive: true, force: true });
+    await symlink(elsewhere, join(workspace.path, "odd", "tasks"));
+    const state = await collectWorkState(defaultGitOps, workspace.path, workspace.baseRevision);
+    expect(state.notBackedUp.some((path) => path.startsWith("odd/tasks"))).toBe(true);
+  });
+
   it("versioned odd: ignored local ODD files are still reported as not backed up", async () => {
     await writeFileAt(h.repo, "odd/tasks/versioned.md", "# Versioned\n");
     await writeFileAt(h.repo, ".gitignore", "odd/tasks/local.md\n");

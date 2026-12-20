@@ -24,7 +24,7 @@
 import { captureSnapshot } from "../git/index.ts";
 import { newId, shortId } from "../ids.ts";
 import { childPath, resolveWorkspaceName, sanitizeBranchName, slugify } from "../naming/index.ts";
-import { provisionWorkspace } from "../provision/index.ts";
+import { provisionWorkspace, writeProvisionManifest } from "../provision/index.ts";
 import type { AgentRole, RepositoryRecord, WorkspaceRecord } from "../types.ts";
 import { childCapacity } from "./create.ts";
 import {
@@ -196,12 +196,14 @@ async function createSubLocked(
     await env.git.writeIdentityMarker(adminDir, id);
     // Tracked and eligible untracked source is already in the snapshot, so provisioning adds only
     // the allowlisted local files and the dependencies; `materialize` is deliberately not passed.
-    await provisionWorkspace({
+    const provisioned = await provisionWorkspace({
       sourcePath: parent.path,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
+      dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
+    await writeProvisionManifest(adminDir, provisioned.manifest, parent.path);
     env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch,

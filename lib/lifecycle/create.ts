@@ -7,7 +7,7 @@ import {
   sanitizeBranchName,
   slugify,
 } from "../naming/index.ts";
-import { provisionWorkspace } from "../provision/index.ts";
+import { provisionWorkspace, writeProvisionManifest } from "../provision/index.ts";
 import type {
   Lifecycle,
   Provenance,
@@ -162,13 +162,14 @@ async function createRootLocked(
     await env.git.writeIdentityMarker(adminDir, id);
     // Root workspaces are provisioned from the primary checkout before they are reported
     // created: allowlisted local files and dependency reuse are ready for the first agent.
-    await provisionWorkspace({
+    const provisioned = await provisionWorkspace({
       sourcePath: repository.primaryPath,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
       dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
+    await writeProvisionManifest(adminDir, provisioned.manifest, repository.primaryPath);
     // Unversioned `odd/` is shared from the primary checkout (real `odd/` dir plus an
     // `odd/tasks` symlink, hidden via the local exclude); versioned `odd/` is untouched.
     await ensureSharedOdd({
@@ -352,13 +353,14 @@ async function createChildLocked(
     await env.git.writeIdentityMarker(adminDir, id);
     // Tracked and eligible untracked source is already in the snapshot, so provisioning adds only
     // the allowlisted local files and the dependencies; `materialize` is deliberately not passed.
-    await provisionWorkspace({
+    const provisioned = await provisionWorkspace({
       sourcePath: parent.path,
       workspacePath: path,
       allowlist: env.config.provisioning.allowlist,
       dependencyDirs: env.config.provisioning.dependencyDirs,
       nodeModules: env.config.provisioning.nodeModules,
     });
+    await writeProvisionManifest(adminDir, provisioned.manifest, parent.path);
     const created = env.registry.workspaces.markCreated(id, {
       gitAdminDir: adminDir,
       branch: null,

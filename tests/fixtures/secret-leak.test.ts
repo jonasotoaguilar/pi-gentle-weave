@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmod, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,7 +73,12 @@ describe("provisioning never leaks allowlisted local configuration", () => {
     expect((await stat(copied)).mode & 0o777).toBe(0o600);
     expect(await readFile(copied, "utf8")).toBe(ENV_CONTENT);
     expect(result.manifest).toEqual([
-      { strategy: "copy", path: ".env", bytes: Buffer.byteLength(ENV_CONTENT) },
+      {
+        strategy: "copy",
+        path: ".env",
+        bytes: Buffer.byteLength(ENV_CONTENT),
+        digest: createHash("sha256").update(ENV_CONTENT).digest("hex"),
+      },
     ]);
     expect(JSON.stringify(result.manifest)).not.toContain(DUMMY);
 

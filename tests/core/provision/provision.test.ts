@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   access,
   chmod,
@@ -16,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  computeTreeDigest,
   DEFAULT_PROVISIONING_ALLOWLIST,
   DEFAULT_PROVISIONING_DEPENDENCY_DIRS,
   PLATFORM_MARKER_FILE,
@@ -36,6 +38,15 @@ async function tempDir(prefix = "pi-ws-prov-"): Promise<string> {
 afterEach(async () => {
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
+
+/** The marker record provisioning should have written for a materialized dependency dir. */
+async function markerRecordFor(workspaceDir: string, relativeDir: string) {
+  const bytes = await readFile(join(workspaceDir, relativeDir, PLATFORM_MARKER_FILE));
+  return {
+    path: `${relativeDir}/${PLATFORM_MARKER_FILE}`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
 
 async function writeAt(root: string, relativePath: string, content: string, mode?: number) {
   const target = join(root, relativePath);
@@ -90,11 +101,17 @@ describe("allowlisted local configuration", () => {
     expect(await exists(join(workspace, "config/app.json"))).toBe(false);
 
     expect(result.manifest).toEqual([
-      { strategy: "copy", path: ".env", bytes: Buffer.byteLength("TOP-SECRET-VALUE\n") },
+      {
+        strategy: "copy",
+        path: ".env",
+        bytes: Buffer.byteLength("TOP-SECRET-VALUE\n"),
+        digest: createHash("sha256").update("TOP-SECRET-VALUE\n").digest("hex"),
+      },
       {
         strategy: "copy",
         path: "config/app.local.json",
         bytes: Buffer.byteLength("{}\n"),
+        digest: createHash("sha256").update("{}\n").digest("hex"),
       },
     ]);
     expect(result.bytesCopied).toBe(
@@ -369,7 +386,14 @@ describe("multi-language dependency directories", () => {
     expect(await exists(join(source, "packages/app/node_modules", PLATFORM_MARKER_FILE))).toBe(
       false,
     );
-    expect(result.manifest).toEqual([{ strategy: "symlink", path: "packages/app/node_modules" }]);
+    expect(result.manifest).toEqual([
+      {
+        strategy: "symlink",
+        path: "packages/app/node_modules",
+        digest: await computeTreeDigest(dir, "symlink"),
+        marker: await markerRecordFor(workspace, "packages/app/node_modules"),
+      },
+    ]);
   });
 
   it("falls back to a private copy for a non-node dependency dir when validation fails", async () => {
@@ -461,10 +485,17 @@ describe("node_modules strategies", () => {
     expect(copiedStat.ino).not.toBe(sourceStat.ino);
     expect(copiedStat.nlink).toBe(1);
 
+    const recordedDigest = await computeTreeDigest(join(workspace, "node_modules"), "private");
     await writeFile(copiedFile, "mutated\n");
     expect(await readFile(sourceFile, "utf8")).toBe("module.exports=1\n");
     expect(result.manifest).toEqual([
-      { strategy: "private", path: "node_modules", bytes: Buffer.byteLength("module.exports=1\n") },
+      {
+        strategy: "private",
+        path: "node_modules",
+        bytes: Buffer.byteLength("module.exports=1\n"),
+        digest: recordedDigest,
+        marker: await markerRecordFor(workspace, "node_modules"),
+      },
     ]);
     expect(await exists(join(source, "node_modules", PLATFORM_MARKER_FILE))).toBe(false);
     const marker = JSON.parse(
@@ -574,7 +605,14 @@ describe("node_modules strategies", () => {
       source?: string;
     };
     expect(marker).toEqual({ signature: platformSignature(), source: await realpath(source) });
-    expect(result.manifest).toEqual([{ strategy: "symlink", path: "node_modules" }]);
+    expect(result.manifest).toEqual([
+      {
+        strategy: "symlink",
+        path: "node_modules",
+        digest: await computeTreeDigest(modules, "symlink"),
+        marker: await markerRecordFor(workspace, "node_modules"),
+      },
+    ]);
   });
 
   it("maps reused relative dependencies through the new dependency tree", async () => {

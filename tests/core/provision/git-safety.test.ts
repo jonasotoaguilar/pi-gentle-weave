@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   access,
   lstat,
@@ -15,6 +16,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  computeTreeDigest,
   ensureProvisionedPathsExcluded,
   provisionWorkspace,
 } from "../../../lib/provision/index.ts";
@@ -337,8 +339,18 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
       workspacePath: ws,
       nodeModules: "private",
     });
+    const markerBytes = await readFile(join(ws, "node_modules", ".pi-workspaces-platform.json"));
     expect(result.manifest).toEqual([
-      { strategy: "private", path: "node_modules", bytes: Buffer.byteLength("module.exports=1\n") },
+      {
+        strategy: "private",
+        path: "node_modules",
+        bytes: Buffer.byteLength("module.exports=1\n"),
+        digest: await computeTreeDigest(join(ws, "node_modules"), "private"),
+        marker: {
+          path: "node_modules/.pi-workspaces-platform.json",
+          sha256: createHash("sha256").update(markerBytes).digest("hex"),
+        },
+      },
     ]);
     expect(await readFile(join(ws, "node_modules/dep/index.js"), "utf8")).toBe(
       "module.exports=1\n",
@@ -414,7 +426,12 @@ describe("provisioned dependency symlinks are never untracked or staged (S1/S2)"
       dependencyDirs: [],
     });
     expect(result.manifest).toEqual([
-      { strategy: "copy", path: ".env", bytes: Buffer.byteLength("SECRET=1\n") },
+      {
+        strategy: "copy",
+        path: ".env",
+        bytes: Buffer.byteLength("SECRET=1\n"),
+        digest: createHash("sha256").update("SECRET=1\n").digest("hex"),
+      },
     ]);
     const copied = join(ws, ".env");
     expect((await lstat(copied)).isSymbolicLink()).toBe(false);

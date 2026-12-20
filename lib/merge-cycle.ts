@@ -12,14 +12,18 @@
  *    registered project's primary
  *    checkout is never moved — those projects are proven against fresh origin refs read-only.
  * 3. Every active root workspace of every registered project is considered for auto-close only
- *    when all hold: its associated ODD exists and every task is done by commit-SHA evidence
- *    (`lib/odd/parse.ts`), its HEAD work already landed in the principal branch (the branch
- *    tip, which is the worktree HEAD, is reachable from the freshest principal ref, or the
- *    actual worktree HEAD is equivalent by ancestry or merge-tree tree equality for
- *    squash/rebase merges; ODD-listed SHAs alone never close a workspace), and
- *    every safety guard passes (not bound/current, no live lease or agent-status, clean tree and no
- *    unbacked ignored artifacts, no active children, no pending/integrating/conflict/failed
- *    integrations, no pending move or reconciliation, provenance not external/unmanaged/primary).
+ *    when all hold: its associated ODD is finished by commit-SHA evidence (`lib/odd/parse.ts`)
+ *    — or it carries no ODD association at all (adopted root) — its HEAD work already landed
+ *    in the principal branch (the branch tip, which is the worktree HEAD, is reachable from
+ *    the freshest principal ref, or the actual worktree HEAD is equivalent by ancestry or
+ *    merge-tree tree equality for squash/rebase merges; ODD-listed SHAs alone never close a
+ *    workspace), and every safety guard passes (not bound/current, no live lease or
+ *    agent-status, clean tree and no ignored content provisioning did not put there, no active
+ *    children, no pending/integrating/conflict/failed integrations, no pending move or
+ *    reconciliation, provenance not external/unmanaged/primary). A root whose directory is
+ *    already gone retires through the absent-directory removal path on the same merged proof
+ *    (branch tip covered by the principal ref); ignored provisioned artifacts are decided by
+ *    the recorded provisioning footprint (`lib/provision/artifacts.ts`).
  *
  * Nothing here guesses: elapsed time is never evidence, and a close keeps the branch, the ODD
  * record and all session associations.
@@ -33,11 +37,12 @@ import {
 } from "./git/default-branch.ts";
 import { runGit } from "./git/runner.ts";
 import { isActiveChild, UNSETTLED_INTEGRATION_STATUSES } from "./lifecycle/blockers.ts";
-import { canonicalPath } from "./lifecycle/env.ts";
+import { canonicalPath, directoryExists } from "./lifecycle/env.ts";
 import { defaultGitOps } from "./lifecycle/gitops.ts";
 import { removeWorkspace } from "./lifecycle/removal.ts";
 import { collectWorkState } from "./lifecycle/workstate.ts";
-import { progressAllTasksDone, readWorkspaceOdd } from "./odd/index.ts";
+import { progressAllTasksDone, readWorkspaceOdd, workspaceOddPath } from "./odd/index.ts";
+import { nonProvisionedIgnoredPaths } from "./provision/index.ts";
 import { getLease, isOwnerAlive, isProcessAlive } from "./registry/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 
@@ -216,11 +221,13 @@ async function runMergeCycleForRepository(
       : Array.isArray(injectedStatus)
         ? injectedStatus
         : [...injectedStatus.values()];
-  const roots = registry.workspaces
-    .list({ repositoryId: repository.id, kind: "root" })
-    .filter(
-      (workspace) => workspace.creationState === "created" && workspace.lifecycle === "active",
-    );
+  const roots = registry.workspaces.list({ repositoryId: repository.id, kind: "root" }).filter(
+    (workspace) =>
+      workspace.creationState === "created" &&
+      // A root reconciliation marked `missing` (its directory vanished before the session
+      // started) still retires through the absent-directory path on branch proof alone.
+      (workspace.lifecycle === "active" || workspace.lifecycle === "missing"),
+  );
 
   // The read-only probes run a few at a time: one git process after another added up to a
   // visible pause on a project with many worktrees. Removals stay serial, because each takes the
@@ -236,30 +243,86 @@ async function runMergeCycleForRepository(
       return null;
     }
     if (hasOutstandingIntegrations(registry, workspace)) return null;
-    // A worktree born from the base and never worked in has its tip at the base commit: it is
-    // trivially an ancestor of main and has no work to retire. Skip it.
-    const head = await runGit(workspace.path, ["rev-parse", "HEAD"], { allowFailure: true });
-    if (head.code !== 0) return null;
-    if (workspace.baseRevision !== null && head.stdout.trim() === workspace.baseRevision)
-      return null;
+    let directoryPresent: boolean;
     try {
-      const facts = await collectWorkState(defaultGitOps, workspace.path, workspace.baseRevision);
-      if (facts.dirty || facts.untracked || facts.conflicted || facts.notBackedUp.length > 0) {
-        return null;
-      }
+      directoryPresent = await directoryExists(workspace.path);
     } catch {
       return null;
     }
-    const parsed = await readWorkspaceOdd(workspace, { repositoryPath: primary });
-    if (parsed === null || !progressAllTasksDone(parsed.progress)) return null;
+    let headRevision: string | null = null;
+    if (directoryPresent) {
+      // A worktree born from the base and never worked in has its tip at the base commit: it is
+      // trivially an ancestor of main and has no work to retire. Skip it.
+      const head = await runGit(workspace.path, ["rev-parse", "HEAD"], { allowFailure: true });
+      if (head.code !== 0) return null;
+      headRevision = head.stdout.trim();
+      // Born-from-the-base skip: only for workspaces carrying an ODD association. A root with
+      // no ODD association (adopted: its base was recorded at adoption, after its work landed)
+      // retires on clean + merged proof even when head equals the recorded base.
+      if (
+        workspaceOddPath(workspace) !== null &&
+        workspace.baseRevision !== null &&
+        headRevision === workspace.baseRevision
+      ) {
+        return null;
+      }
+      try {
+        const facts = await collectWorkState(
+          defaultGitOps,
+          workspace.path,
+          workspace.baseRevision,
+          primary,
+        );
+        if (facts.dirty || facts.untracked || facts.conflicted) return null;
+        // Ignored files provisioning put there (dependency dirs, allowlisted copies, platform
+        // markers) never block; ignored user content provisioning did not create still does.
+        if (
+          (
+            await nonProvisionedIgnoredPaths(facts.notBackedUp, workspace, state.config, {
+              primaryPath: primary,
+            })
+          ).length > 0
+        ) {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+    } else if (
+      workspaceOddPath(workspace) !== null &&
+      workspace.baseRevision !== null &&
+      workspace.branch !== null
+    ) {
+      // The directory is already gone, so no HEAD probe is possible: a branch still sitting at
+      // its birth base never held work to retire. Scoped exactly like the present-directory
+      // probe above: only ODD-associated workspaces are skipped this way, so an eligible
+      // absent adopted root (no ODD association; its base was recorded at adoption, after its
+      // work landed) retires on the branch proof even when tip equals the recorded base.
+      const tip = await runGit(
+        primary,
+        ["rev-parse", "--verify", "--quiet", `refs/heads/${workspace.branch}^{commit}`],
+        { allowFailure: true },
+      );
+      if (tip.code === 0 && tip.stdout.trim() === workspace.baseRevision) return null;
+    }
+    // An ODD association whose document is missing, unreadable or pending keeps blocking
+    // (fail closed). A workspace with no ODD association at all (adopted root) needs no ODD
+    // proof: cleanliness and the merged proof below decide.
+    if (workspaceOddPath(workspace) !== null) {
+      const parsed = await readWorkspaceOdd(workspace, { repositoryPath: primary });
+      if (parsed === null || !progressAllTasksDone(parsed.progress)) return null;
+    }
     // The ODD-listed commit SHAs are never sufficient on their own: a later unmerged commit
     // on the workspace branch must keep it open. Closing requires the worktree's HEAD work
     // itself to be integrated (branch tip checked against HEAD, or HEAD ancestry/tree equality).
+    // With no directory left, only the branch tip can carry that proof.
     let merged = false;
     for (const proofRef of proofRefs) {
       merged =
-        (await branchCommitsInLocalMain(workspace.branch, head.stdout.trim(), proofRef, primary)) ||
-        (await worktreeInLocalMain(workspace.path, proofRef, primary));
+        headRevision !== null
+          ? (await branchCommitsInLocalMain(workspace.branch, headRevision, proofRef, primary)) ||
+            (await worktreeInLocalMain(workspace.path, proofRef, primary))
+          : await branchCommitsCoveredByProof(workspace.branch, proofRef, primary);
       if (merged) break;
     }
     if (!merged) return null;
@@ -350,6 +413,31 @@ function hasOutstandingIntegrations(
   );
 }
 
+/**
+ * Whether every commit of the branch is reachable from the principal ref, without a worktree
+ * HEAD to tie the tip to. Used only when the worktree directory is already absent, so the
+ * branch is the only remaining proof of where its work landed; a missing branch proves nothing.
+ */
+async function branchCommitsCoveredByProof(
+  branch: string | null,
+  proofRef: string,
+  primaryPath: string,
+): Promise<boolean> {
+  if (branch === null || branch.trim() === "") return false;
+  // Fully qualified: a same-name tag must never supply branch proof.
+  const branchRef = `refs/heads/${branch}`;
+  const tip = await runGit(
+    primaryPath,
+    ["rev-parse", "--verify", "--quiet", `${branchRef}^{commit}`],
+    { allowFailure: true },
+  );
+  if (tip.code !== 0 || tip.stdout.trim() === "") return false;
+  const result = await runGit(primaryPath, ["rev-list", branchRef, "--not", proofRef], {
+    allowFailure: true,
+  });
+  return result.code === 0 && result.stdout.trim() === "";
+}
+
 /** Whether a live session's agent-status entry names this workspace directory. */
 async function agentStatusIsLive(
   workspacePath: string,
@@ -383,15 +471,17 @@ async function branchCommitsInLocalMain(
   primaryPath: string,
 ): Promise<boolean> {
   if (branch === null || branch.trim() === "" || headRevision === "") return false;
+  // Fully qualified: a same-name tag must never supply branch proof.
+  const branchRef = `refs/heads/${branch}`;
   const tip = await runGit(
     primaryPath,
-    ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`],
+    ["rev-parse", "--verify", "--quiet", `${branchRef}^{commit}`],
     {
       allowFailure: true,
     },
   );
   if (tip.code !== 0 || tip.stdout.trim() !== headRevision) return false;
-  const result = await runGit(primaryPath, ["rev-list", branch, "--not", proofRef], {
+  const result = await runGit(primaryPath, ["rev-list", branchRef, "--not", proofRef], {
     allowFailure: true,
   });
   return result.code === 0 && result.stdout.trim() === "";
