@@ -158,8 +158,49 @@ describe("commitGuardViolations message validation", () => {
 
   it("states in the same block reason how the message must be passed, not only after content violations are fixed", () => {
     const reason = commitGuardBlockReason(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
-    expect(reason).toMatch(/pass the message with -m \(or -F <path>/);
-    expect(reason).toContain("-F -");
+    expect(reason).toMatch(/pass the message with -m, -F <path>, or -F -/);
+    expect(reason).toContain("<<'EOF'");
+  });
+
+  it("allows a quoted-heredoc -F - commit message and validates its content", () => {
+    const command = [
+      "git commit -F - <<'EOF'",
+      "feat(core): add the core",
+      "",
+      "What and why:",
+      "Add the core module.",
+      "",
+      "How it was tested:",
+      "Ran core tests.",
+      "",
+      "Risk: medium",
+      "EOF",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+    const missing = command.replace("Ran core tests.", "");
+    expect(commitGuardViolations(missing, dir).join("\n")).toMatch(/How it was tested/);
+  });
+
+  it("blocks -F - without a readable heredoc body", () => {
+    const violations = commitGuardViolations("git commit -F -", dir);
+    expect(violations.join("\n")).toMatch(/-F - reads the commit message from stdin/);
+  });
+
+  it("blocks prose hard-wrapped across lines in a description section", () => {
+    const wrapped = [
+      "feat(core): add the core",
+      "",
+      "What and why:",
+      "Add the core module and keep the wrapper",
+      "narrow like a commit body.",
+      "",
+      "How it was tested:",
+      "Ran core tests.",
+      "",
+      "Risk: none",
+    ].join("\n");
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(wrapped)}`, dir);
+    expect(violations.join("\n")).toMatch(/hard-wrap prose across lines/);
   });
 
   it("states the blank-line trailer-block rule for Risk in the violation and in the final format", () => {
