@@ -146,26 +146,131 @@ export function parseDescriptionSections(body: string): DescriptionSections {
 }
 
 /** Lines that carry their own markdown block shape and are never joined. */
-const BLOCK_LINE_RE = /^(?:\s*(?:[-*+]|\d+[.)])\s|\s{2,}|\t|\||>|#{1,6}\s)/;
+const BLOCK_LINE_RE = /^(?:\s*(?:[-*+]|\d+[.)])\s|\s{2,}|\t|\||>|#{1,6}(?:\s|$))/;
+
+/** Opening code-fence run (three or more backticks or tildes), or null. */
+function fenceRun(trimmed: string): string | null {
+  const match = /^(`{3,}|~{3,})/.exec(trimmed);
+  return match?.[1] ?? null;
+}
+
+/** Whether `trimmed` closes a fence opened by `fence`: same character, at least as long, nothing after. */
+function closesFence(trimmed: string, fence: string): boolean {
+  const char = fence[0] as string;
+  let length = 0;
+  while (trimmed[length] === char) length += 1;
+  return length >= fence.length && trimmed.slice(length).trim() === "";
+}
+
+const TABLE_DELIMITER_CELL_RE = /^:?-+:?$/;
+/** Column width of the leading whitespace, with tab stops every four columns. */
+function indentColumns(line: string): number {
+  let columns = 0;
+  for (const char of line) {
+    if (char === " ") columns += 1;
+    else if (char === "\t") columns += 4 - (columns % 4);
+    else break;
+  }
+  return columns;
+}
+
+/**
+ * Whether a line starts a block-level construct that ends or forbids a GFM
+ * table: headings, lists, quotes, fences, thematic breaks and indented code.
+ */
+function startsBlockConstruct(line: string): boolean {
+  return (
+    indentColumns(line) >= 4 ||
+    /^\s{0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|>|```|~~~|(?:[-*_]\s*){3,}$)/.test(line)
+  );
+}
+
+/**
+ * Cells of a pipe-delimited table row, or null when the row has fewer than two
+ * cells. Only unescaped pipes separate cells, so `\|` stays inside a cell.
+ */
+function tableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  const cells: string[] = [];
+  let current = "";
+  let escaped = false;
+  for (const char of trimmed) {
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      current += char;
+      escaped = true;
+      continue;
+    }
+    if (char === "|") {
+      cells.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current);
+  if (cells.length > 1 && (cells[0] as string).trim() === "") cells.shift();
+  if (cells.length > 1 && (cells[cells.length - 1] as string).trim() === "") cells.pop();
+  return cells.length > 1 ? cells : null;
+}
+
+/**
+ * Mark the lines of each GFM table (header, delimiter row, body rows). GFM
+ * tables need no outer pipes, but the header and delimiter rows must have the
+ * same number of cells; prose that merely contains a pipe is not a table.
+ */
+function tableLineMask(lines: readonly string[]): boolean[] {
+  const mask = lines.map(() => false);
+  for (let index = 0; index + 1 < lines.length; index += 1) {
+    if (mask[index]) continue;
+    const header = lines[index] as string;
+    if (startsBlockConstruct(header)) continue;
+    const headerCells = tableCells(header);
+    if (headerCells === null) continue;
+    const delimiterCells = tableCells(lines[index + 1] as string);
+    if (
+      delimiterCells === null ||
+      delimiterCells.length !== headerCells.length ||
+      !delimiterCells.every((cell) => TABLE_DELIMITER_CELL_RE.test(cell.trim()))
+    )
+      continue;
+    mask[index] = true;
+    let row = index + 1;
+    while (row < lines.length) {
+      const line = lines[row] as string;
+      if (line.trim() === "" || startsBlockConstruct(line)) break;
+      mask[row] = true;
+      row += 1;
+    }
+    index = row - 1;
+  }
+  return mask;
+}
 
 /** Whether a section's lines contain prose hard-wrapped across consecutive lines. */
 function hasHardWrappedParagraphs(lines: readonly string[]): boolean {
+  const tables = tableLineMask(lines);
   let fence: string | null = null;
   let previousPlain: string | null = null;
-  for (const raw of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index] as string;
     const trimmed = raw.trim();
-    const fenceMatch = /^(```|~~~)/.exec(trimmed);
     if (fence !== null) {
-      if (trimmed.startsWith(fence)) fence = null;
+      if (closesFence(trimmed, fence)) fence = null;
       previousPlain = null;
       continue;
     }
-    if (fenceMatch) {
-      fence = fenceMatch[1] ?? null;
+    const opening = fenceRun(trimmed);
+    if (opening !== null) {
+      fence = opening;
       previousPlain = null;
       continue;
     }
-    if (trimmed === "" || BLOCK_LINE_RE.test(raw)) {
+    if (trimmed === "" || BLOCK_LINE_RE.test(raw) || tables[index]) {
       previousPlain = null;
       continue;
     }
@@ -197,6 +302,7 @@ export function wrappedParagraphSections(body: string): string[] {
  */
 export function reflowParagraphs(text: string): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const tables = tableLineMask(lines);
   const out: string[] = [];
   let fence: string | null = null;
   let buffer: string[] = [];
@@ -207,27 +313,28 @@ export function reflowParagraphs(text: string): string {
       const previous = buffer[index - 1] as string;
       const current = (buffer[index] as string).trim();
       if (/ {2,}$/.test(previous)) merged += `  \n${current}`;
-      else if (previous.endsWith("\\")) merged += `\\\n${current}`;
+      else if (previous.endsWith("\\")) merged += `\n${current}`;
       else merged += ` ${current}`;
     }
     out.push(merged);
     buffer = [];
   };
-  for (const raw of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index] as string;
     const trimmed = raw.trim();
-    const fenceMatch = /^(```|~~~)/.exec(trimmed);
     if (fence !== null) {
       out.push(raw);
-      if (trimmed.startsWith(fence)) fence = null;
+      if (closesFence(trimmed, fence)) fence = null;
       continue;
     }
-    if (fenceMatch) {
+    const opening = fenceRun(trimmed);
+    if (opening !== null) {
       flush();
-      fence = fenceMatch[1] ?? null;
+      fence = opening;
       out.push(raw);
       continue;
     }
-    if (trimmed === "" || BLOCK_LINE_RE.test(raw)) {
+    if (trimmed === "" || BLOCK_LINE_RE.test(raw) || tables[index]) {
       flush();
       out.push(raw);
       continue;

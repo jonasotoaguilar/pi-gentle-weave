@@ -186,6 +186,99 @@ describe("commitGuardViolations message validation", () => {
     expect(violations.join("\n")).toMatch(/-F - reads the commit message from stdin/);
   });
 
+  it("reads the heredoc on descriptor 0 when another descriptor also has one", () => {
+    const command = [
+      "git commit -F - <<'REAL' 3<<'OTHER'",
+      "feat(core): only a subject",
+      "REAL",
+      VALID_MESSAGE,
+      "OTHER",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir).join("\n")).toMatch(/What and why/);
+  });
+
+  it("rejects an unquoted heredoc the shell could expand", () => {
+    const command = [
+      "git commit -F - <<EOF",
+      "feat(core): add the core",
+      "",
+      "What and why:",
+      "$WHY",
+      "",
+      "How it was tested:",
+      "Ran core tests.",
+      "",
+      "Risk: none",
+      "EOF",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir).join("\n")).toMatch(/unquoted heredoc/);
+  });
+
+  it("allows an unquoted heredoc with nothing for the shell to expand", () => {
+    const command = [
+      "git commit -F - <<EOF",
+      "feat(core): add the core",
+      "",
+      "What and why:",
+      "Add the core module.",
+      "",
+      "How it was tested:",
+      "Ran core tests.",
+      "",
+      "Risk: none",
+      "EOF",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("rejects -F - when a later input redirection replaces the heredoc on stdin", () => {
+    const command = [
+      "git commit -F - <<'EOF' < msg.txt",
+      "feat(core): add the core",
+      "",
+      "What and why:",
+      "Add the core module.",
+      "",
+      "How it was tested:",
+      "Ran core tests.",
+      "",
+      "Risk: none",
+      "EOF",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir).join("\n")).toMatch(
+      /-F - reads the commit message from stdin/,
+    );
+  });
+
+  it("treats a quoted numeric pathspec as an argument, not a heredoc descriptor", () => {
+    const command = ["git commit -F - -- '3'<<'MSG'", VALID_MESSAGE, "MSG"].join("\n");
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("treats an escaped numeric pathspec as an argument, not a descriptor", () => {
+    const command = ["git commit -F - -- \\3<<'MSG'", VALID_MESSAGE, "MSG"].join("\n");
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it("preserves stdin when a continued redirect targets descriptor 3", () => {
+    const command = ["git commit -F - 0<<'MSG' 3\\", "< /dev/null", VALID_MESSAGE, "MSG"].join(
+      "\n",
+    );
+    expect(commitGuardViolations(command, dir)).toEqual([]);
+  });
+
+  it.each(["0", '"3"', "\\3"])("rejects a continued redirect that replaces stdin: %s", (prefix) => {
+    const command = [
+      "git commit -F - 0<<'MSG' " + prefix + "\\",
+      "< /dev/null",
+      VALID_MESSAGE,
+      "MSG",
+    ].join("\n");
+    expect(commitGuardViolations(command, dir).join("\n")).toContain(
+      "-F - reads the commit message from stdin without a heredoc the guard can read",
+    );
+  });
+
   it("blocks prose hard-wrapped across lines in a description section", () => {
     const wrapped = [
       "feat(core): add the core",

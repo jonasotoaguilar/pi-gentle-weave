@@ -36,6 +36,10 @@ import {
 interface Heredoc {
   delimiter: string;
   stripTabs: boolean;
+  /** File descriptor the heredoc feeds (0 when no descriptor number is given). */
+  fd: number;
+  /** Whether the delimiter was quoted or escaped, disabling shell expansion. */
+  quoted: boolean;
   /** Body lines captured for the heredoc (empty until the body is read). */
   body: string;
 }
@@ -43,6 +47,8 @@ interface Heredoc {
 interface ShellSegment {
   tokens: string[];
   heredocs: Heredoc[];
+  /** Heredoc that feeds descriptor 0 in this segment after redirection order. */
+  stdinHeredoc: Heredoc | null;
 }
 
 function expandTilde(path: string): string {
@@ -64,23 +70,31 @@ function tokenizeShell(command: string): ShellSegment[] {
   const segments: ShellSegment[] = [];
   let tokens: string[] = [];
   let token: string[] | null = null;
+  let tokenPlain = false;
   const heredocs: Heredoc[] = [];
   let segmentHeredocs: Heredoc[] = [];
+  let segmentStdinHeredoc: Heredoc | null = null;
 
   const flushToken = (): void => {
     if (token !== null) {
       tokens.push(token.join(""));
       token = null;
+      tokenPlain = false;
     }
   };
   const flushSegment = (): void => {
     flushToken();
-    if (tokens.length > 0) segments.push({ tokens, heredocs: segmentHeredocs });
+    if (tokens.length > 0)
+      segments.push({ tokens, heredocs: segmentHeredocs, stdinHeredoc: segmentStdinHeredoc });
     tokens = [];
     segmentHeredocs = [];
+    segmentStdinHeredoc = null;
   };
   const startToken = (): void => {
-    if (token === null) token = [];
+    if (token === null) {
+      token = [];
+      tokenPlain = true;
+    }
   };
   const pushChar = (c: string): void => {
     if (token === null) token = [];
@@ -94,6 +108,7 @@ function tokenizeShell(command: string): ShellSegment[] {
 
     if (ch === "'") {
       startToken();
+      tokenPlain = false;
       i += 1;
       while (i < n && command[i] !== "'") {
         pushChar(command[i] as string);
@@ -104,6 +119,7 @@ function tokenizeShell(command: string): ShellSegment[] {
     }
     if (ch === '"') {
       startToken();
+      tokenPlain = false;
       i += 1;
       while (i < n && command[i] !== '"') {
         const c = command[i] as string;
@@ -128,6 +144,7 @@ function tokenizeShell(command: string): ShellSegment[] {
         continue;
       }
       startToken();
+      tokenPlain = false;
       if (i + 1 < n) {
         pushChar(command[i + 1] as string);
         i += 2;
@@ -192,6 +209,11 @@ function tokenizeShell(command: string): ShellSegment[] {
       continue;
     }
     if (ch === ">" || ch === "<") {
+      const descriptorToken = token === null ? null : (token as string[]).join("");
+      const descriptor =
+        tokenPlain && descriptorToken !== null && /^\d+$/.test(descriptorToken)
+          ? Number(descriptorToken)
+          : null;
       flushToken();
       let op = ch;
       i += 1;
@@ -216,9 +238,11 @@ function tokenizeShell(command: string): ShellSegment[] {
         while (i < n && (command[i] === " " || command[i] === "\t")) i += 1;
         // Parse the delimiter word (quotes removed, as the shell does).
         const parts: string[] = [];
+        let quoted = false;
         while (i < n) {
           const c = command[i] as string;
           if (c === "'" || c === '"') {
+            quoted = true;
             i += 1;
             while (i < n && command[i] !== c) {
               parts.push(command[i] as string);
@@ -228,6 +252,7 @@ function tokenizeShell(command: string): ShellSegment[] {
             continue;
           }
           if (c === "\\" && i + 1 < n) {
+            quoted = true;
             parts.push(command[i + 1] as string);
             i += 2;
             continue;
@@ -239,11 +264,16 @@ function tokenizeShell(command: string): ShellSegment[] {
         const delimiter = parts.join("");
         if (delimiter) {
           tokens.push(delimiter);
-          const heredoc: Heredoc = { delimiter, stripTabs, body: "" };
+          const heredoc: Heredoc = { delimiter, stripTabs, fd: descriptor ?? 0, quoted, body: "" };
           heredocs.push(heredoc);
           segmentHeredocs.push(heredoc);
+          if (heredoc.fd === 0) segmentStdinHeredoc = heredoc;
         }
         continue;
+      }
+      if (ch === "<" && (descriptor === null || descriptor === 0)) {
+        // A later input redirection (`<`, `<<<`, `<>`, `<&`) replaces descriptor 0.
+        segmentStdinHeredoc = null;
       }
       tokens.push(op);
       continue;
@@ -563,7 +593,7 @@ function validateInvocation(
   invocation: CommitInvocation,
   effectiveCwd: string,
   label: string,
-  stdin: string | null = null,
+  stdin: Heredoc | null = null,
 ): string[] {
   const violations: string[] = [];
 
@@ -580,8 +610,15 @@ function validateInvocation(
   for (const file of invocation.files) {
     hasMessageSource = true;
     if (file === "-") {
-      if (stdin !== null && stdin.trim() !== "") {
-        parts.push(stdin);
+      if (stdin !== null && stdin.body.trim() !== "") {
+        if (!stdin.quoted && /[$`\\]/.test(stdin.body)) {
+          unverifiable = true;
+          violations.push(
+            `${label}: -F - uses an unquoted heredoc delimiter, so the shell can expand its body before git reads it; quote the delimiter (git commit -F - <<'EOF' ... EOF) or use -m / -F <path>`,
+          );
+          continue;
+        }
+        parts.push(stdin.body);
         continue;
       }
       unverifiable = true;
@@ -887,8 +924,7 @@ function collectViolations(
       invocationCwd = isAbsolute(target) ? target : resolve(effectiveCwd, target);
     }
     const invocation = parseCommitArgs(parsed.rest);
-    const heredoc = segment.heredocs[segment.heredocs.length - 1];
-    const stdin = heredoc?.body ?? null;
+    const stdin = segment.stdinHeredoc;
     violations.push(...validateInvocation(invocation, invocationCwd, label, stdin));
   }
   return { violations, prViolations, commitIndex, prIndex };
