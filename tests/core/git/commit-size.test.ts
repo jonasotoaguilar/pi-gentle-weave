@@ -3,6 +3,7 @@ import {
   COMMIT_HARD_LIMIT,
   COMMIT_REMINDER_THRESHOLD,
   commitReminderText,
+  commitRepoDir,
   commitSizeReminder,
   isGitCommitCommand,
   LOCK_FILE_BASENAMES,
@@ -107,7 +108,7 @@ describe("threshold and reminder text", () => {
 
   it("uses the exact reminder sentence naming the count and the threshold", () => {
     expect(commitReminderText(401)).toBe(
-      "Commit size reminder: this commit changed 401 authored lines. Split the next commit so each stays at most 400 authored lines.",
+      "Commit size reminder: this commit changed 401 authored lines. Split the next commit so each stays at most 400 authored lines (hard maximum 800).",
     );
     expect(commitReminderText(1234)).toContain("1234 authored lines");
   });
@@ -115,6 +116,23 @@ describe("threshold and reminder text", () => {
   it("returns null at or below the threshold", () => {
     expect(commitSizeReminder(400)).toBeNull();
     expect(commitSizeReminder(401)).toBe(commitReminderText(401));
+  });
+});
+
+describe("commitRepoDir", () => {
+  it("keeps the session cwd for a plain commit", () => {
+    expect(commitRepoDir("git commit -m x", "/repo")).toBe("/repo");
+  });
+
+  it("follows cd before the commit", () => {
+    expect(commitRepoDir("cd /other && git commit -m x", "/repo")).toBe("/other");
+    expect(commitRepoDir("cd sub && git commit -m x", "/repo")).toBe("/repo/sub");
+  });
+
+  it("honours git -C before the commit, chained with earlier cds", () => {
+    expect(commitRepoDir("git -C sub commit -m x", "/repo")).toBe("/repo/sub");
+    expect(commitRepoDir("git -C/sub commit -m x", "/repo")).toBe("/sub");
+    expect(commitRepoDir("cd /a && git -C b commit -m x", "/repo")).toBe("/a/b");
   });
 });
 

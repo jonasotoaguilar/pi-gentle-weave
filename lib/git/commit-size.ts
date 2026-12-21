@@ -3,6 +3,8 @@
  * authored changed lines of HEAD, excluding lock files. Pure and Pi-independent.
  */
 
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import type { RunGitOptions } from "./runner.ts";
 import { runGit } from "./runner.ts";
 
@@ -249,7 +251,64 @@ export function shouldRemindCommit(lines: number): boolean {
 
 /** The exact LLM-facing commit-size reminder sentence. */
 export function commitReminderText(lines: number): string {
-  return `Commit size reminder: this commit changed ${lines} authored lines. Split the next commit so each stays at most ${COMMIT_REMINDER_THRESHOLD} authored lines.`;
+  return `Commit size reminder: this commit changed ${lines} authored lines. Split the next commit so each stays at most ${COMMIT_REMINDER_THRESHOLD} authored lines (hard maximum ${COMMIT_HARD_LIMIT}).`;
+}
+
+function expandHome(path: string): string {
+  if (path === "~") return homedir();
+  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
+  return path;
+}
+
+/**
+ * Directory whose HEAD the first `git commit` of `command` measured: follows `cd <dir>` segments
+ * and git's `-C <dir>` global options, so a commit run with `git -C` or after `cd` reads the
+ * repository it actually committed in. Falls back to `cwd` when no commit is recognized.
+ */
+export function commitRepoDir(command: string, cwd: string): string {
+  try {
+    if (typeof command !== "string" || command.trim().length === 0) return cwd;
+    let dir = cwd;
+    for (const segment of splitSegments(command)) {
+      const tokens = tokenizeSegment(segment);
+      let start = 0;
+      while (start < tokens.length && ENV_ASSIGNMENT.test(tokens[start] as string)) start += 1;
+      const head = tokens[start];
+      if (head === undefined) continue;
+      if (head === "cd" && tokens[start + 1] !== undefined && !tokens[start + 1]?.startsWith("-")) {
+        dir = resolve(dir, expandHome(tokens[start + 1] as string));
+        continue;
+      }
+      if (!isGitToken(head)) continue;
+      let i = start + 1;
+      let candidate = dir;
+      while (i < tokens.length) {
+        const token = tokens[i] as string;
+        if (token === "--") break;
+        if (!token.startsWith("-") || token === "-") break;
+        if (token === "-C") {
+          const value = tokens[i + 1];
+          if (value !== undefined) candidate = resolve(candidate, expandHome(value));
+          i += 2;
+          continue;
+        }
+        if (token.startsWith("-C") && token.length > 2) {
+          candidate = resolve(candidate, expandHome(token.slice(2)));
+          i += 1;
+          continue;
+        }
+        if (VALUE_GLOBAL_OPTIONS.has(token)) {
+          i += 2;
+          continue;
+        }
+        i += 1;
+      }
+      if (tokens[i] === "commit") return candidate;
+    }
+    return cwd;
+  } catch {
+    return cwd;
+  }
 }
 
 /** The reminder text when the threshold is exceeded, else null. */

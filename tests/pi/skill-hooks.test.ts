@@ -1164,7 +1164,7 @@ describe("skill registry wiring", () => {
 
 describe("commit-size reminder wiring", () => {
   const reminder = (lines: number) =>
-    `Commit size reminder: this commit changed ${lines} authored lines. Split the next commit so each stays at most 400 authored lines.`;
+    `Commit size reminder: this commit changed ${lines} authored lines. Split the next commit so each stays at most 400 authored lines (hard maximum 800).`;
 
   async function commitLines(repo: string, file: string, lines: number, message: string) {
     await writeFileAt(
