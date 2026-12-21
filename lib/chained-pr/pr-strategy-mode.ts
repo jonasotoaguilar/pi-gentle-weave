@@ -4,14 +4,18 @@
  * Four modes — `ask` (default), `single-pr`, `stacked-main`, `feature-main` —
  * persisted durably per repository as a small JSON file in the repository's
  * git common dir (`pi-workspaces-pr-strategy.json`), so every worktree of
- * the same repository shares the choice. Reads never throw: an absent,
- * unreadable, or malformed file (or a cwd that is not a git repository)
- * yields the default `ask`. Writes throw only when the repository cannot be
- * resolved or the file cannot be written, so the command can report it.
+ * the same repository shares the choice. A repository with no override
+ * inherits the user-wide default stored in `<agent dir>/pi-workspaces-pr-strategy.json`
+ * (`PI_WORKSPACES_PR_STRATEGY_FILE` overrides that path), and a missing or
+ * malformed global file leaves the built-in default `ask`. Reads never throw:
+ * an absent, unreadable, or malformed file (or a cwd that is not a git
+ * repository) yields the layer below. Writes throw only when the repository
+ * cannot be resolved or the file cannot be written, so the command can report it.
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { ChainStrategy } from "./body.ts";
 
@@ -19,9 +23,22 @@ export const PR_STRATEGY_MODES = ["ask", "single-pr", "stacked-main", "feature-m
 
 export type PrStrategyMode = (typeof PR_STRATEGY_MODES)[number];
 
+/** Where the effective mode came from: the repo override, the user-wide default, or the built-in mean. */
+export type PrStrategyModeSource = "project" | "global" | "default";
+
+/** Effective mode plus the layers it was resolved from. */
+export interface PrStrategyState {
+  mode: PrStrategyMode;
+  source: PrStrategyModeSource;
+  globalMode: PrStrategyMode;
+  projectMode: PrStrategyMode | null;
+}
+
 export const DEFAULT_PR_STRATEGY_MODE: PrStrategyMode = "ask";
 
 const MODE_FILE_NAME = "pi-workspaces-pr-strategy.json";
+const GLOBAL_FILE_ENV = "PI_WORKSPACES_PR_STRATEGY_FILE";
+const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** Whether `value` names one of the four pr-strategy modes. */
 export function isPrStrategyMode(value: unknown): value is PrStrategyMode {
@@ -57,22 +74,60 @@ export function prStrategyModeFile(cwd: string): string | null {
   return commonDir === null ? null : join(commonDir, MODE_FILE_NAME);
 }
 
-/** The active mode for `cwd`; `ask` when absent, unreadable, or malformed. Never throws. */
-export function getPrStrategyMode(cwd: string): PrStrategyMode {
+/** Absolute path of the user-wide default mode file: explicit env override, else Pi's agent dir. */
+export function globalPrStrategyModeFile(): string {
+  const explicit = process.env[GLOBAL_FILE_ENV];
+  if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
+  const agentDir = process.env[AGENT_DIR_ENV];
+  const dir =
+    typeof agentDir === "string" && agentDir.trim().length > 0
+      ? agentDir.trim()
+      : join(homedir(), ".pi", "agent");
+  return join(dir, MODE_FILE_NAME);
+}
+
+function readModeFile(file: string | null): PrStrategyMode | null {
+  if (file === null) return null;
   try {
-    const file = prStrategyModeFile(cwd);
-    if (file === null) return DEFAULT_PR_STRATEGY_MODE;
     const parsed = JSON.parse(readFileSync(file, "utf8")) as { mode?: unknown } | null;
-    return isPrStrategyMode(parsed?.mode) ? parsed.mode : DEFAULT_PR_STRATEGY_MODE;
+    return isPrStrategyMode(parsed?.mode) ? parsed.mode : null;
   } catch {
-    return DEFAULT_PR_STRATEGY_MODE;
+    return null;
   }
 }
 
+/** The user-wide default mode, `ask` when no valid global file exists. Never throws. */
+export function getGlobalPrStrategyMode(): PrStrategyMode {
+  return readModeFile(globalPrStrategyModeFile()) ?? DEFAULT_PR_STRATEGY_MODE;
+}
+
+/** Effective mode and its layers: project override, else global default, else built-in `ask`. Never throws. */
+export function prStrategyState(cwd: string): PrStrategyState {
+  const projectMode = readModeFile(prStrategyModeFile(cwd));
+  const globalStored = readModeFile(globalPrStrategyModeFile());
+  const globalMode = globalStored ?? DEFAULT_PR_STRATEGY_MODE;
+  if (projectMode !== null) {
+    return { mode: projectMode, source: "project", globalMode, projectMode };
+  }
+  if (globalStored !== null) {
+    return { mode: globalStored, source: "global", globalMode, projectMode: null };
+  }
+  return {
+    mode: DEFAULT_PR_STRATEGY_MODE,
+    source: "default",
+    globalMode,
+    projectMode: null,
+  };
+}
+
+/** The active mode for `cwd`; project override, else global default, else `ask`. Never throws. */
+export function getPrStrategyMode(cwd: string): PrStrategyMode {
+  return prStrategyState(cwd).mode;
+}
+
 /**
- * Persist `mode` for the repository containing `cwd` and return the stored
- * mode. Throws when `cwd` is not inside a git repository or the file cannot
- * be written.
+ * Persist `mode` for the repository containing `cwd` (its project override) and return the stored
+ * mode. Throws when `cwd` is not inside a git repository or the file cannot be written.
  */
 export function setPrStrategyMode(cwd: string, mode: PrStrategyMode): PrStrategyMode {
   if (!isPrStrategyMode(mode)) {
@@ -87,6 +142,36 @@ export function setPrStrategyMode(cwd: string, mode: PrStrategyMode): PrStrategy
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify({ mode })}\n`, "utf8");
   return mode;
+}
+
+/**
+ * Persist the user-wide default mode and return it. Throws on an unknown mode or a write failure.
+ * Repositories with their own override keep it; the rest inherit this default.
+ */
+export function setGlobalPrStrategyMode(mode: PrStrategyMode): PrStrategyMode {
+  if (!isPrStrategyMode(mode)) {
+    throw new Error(
+      `pr-strategy: unknown mode "${String(mode)}". Valid modes: ${PR_STRATEGY_MODES.join(", ")}`,
+    );
+  }
+  const file = globalPrStrategyModeFile();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ mode })}\n`, "utf8");
+  return mode;
+}
+
+/**
+ * Remove the repository's project override so it inherits the global default again. Returns
+ * whether an override existed; throws outside a git repository or when the file cannot be removed.
+ */
+export function clearPrStrategyMode(cwd: string): boolean {
+  const file = prStrategyModeFile(cwd);
+  if (file === null) {
+    throw new Error("pr-strategy: not a git repository; the project override was not cleared");
+  }
+  if (!existsSync(file)) return false;
+  rmSync(file);
+  return true;
 }
 
 /**
