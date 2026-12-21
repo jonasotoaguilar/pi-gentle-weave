@@ -7,11 +7,11 @@
  * is absent or the pattern is ambiguous. Pure and synchronous: no I/O, no Pi imports.
  */
 
+import { isDirectiveComment } from "../classify/exclusions.ts";
 import { LANGUAGE_PROFILES, profileForPath } from "../extract/languages.ts";
 import { scan } from "../extract/lexer.ts";
 import { scanSymbols } from "../extract/symbols.ts";
 import type { ContentItem } from "../extract/types.ts";
-import { isDirectiveComment } from "../classify/exclusions.ts";
 import { DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES, RULES_BY_ID } from "../policy/catalog.ts";
 import {
   escapeRegExp,

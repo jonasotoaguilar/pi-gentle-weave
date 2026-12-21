@@ -254,10 +254,7 @@ describe("CQ-COM-005 session narration", () => {
       run(com005Detector, [
         item("comment", "Data flow: input -> parse -> output."),
         item("comment", "The pipeline runs parse -> render on every request."),
-        item(
-          "comment",
-          'The vocabulary names "Renamed parseInput -> parseTokens" here.',
-        ),
+        item("comment", 'The vocabulary names "Renamed parseInput -> parseTokens" here.'),
         item("comment", "The flow changed via `parseInput -> parseTokens` for callers."),
         item(
           "comment",
@@ -408,14 +405,20 @@ describe("CQ-COM-010 future-intent placeholders", () => {
     ];
     for (const [text, expected] of cases) {
       const findings = run(com010Detector, [item("comment", text)]);
-      expect(findings.map((f) => f.match), text).toEqual([expected]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
       expect(findings[0]?.evidence, text).toContain(expected);
     }
   });
 
   it("flags docstring placeholders too, once per item", () => {
     const findings = run(com010Detector, [
-      item("docstring", "Handles retries; more validation will be added later and errors are not yet handled."),
+      item(
+        "docstring",
+        "Handles retries; more validation will be added later and errors are not yet handled.",
+      ),
     ]);
     expect(findings).toHaveLength(1);
   });
@@ -426,7 +429,10 @@ describe("CQ-COM-010 future-intent placeholders", () => {
         item("comment", "The retry runs later when the connection resets."),
         item("comment", "Timeouts are handled later by the scheduler at runtime."),
         item("comment", "The cache is updated whenever the file changes on disk."),
-        item("comment", 'The vocabulary names "will be added later" and "future enhancement" here.'),
+        item(
+          "comment",
+          'The vocabulary names "will be added later" and "future enhancement" here.',
+        ),
         item("comment", "Placeholders like `not yet implemented` are vocabulary here."),
       ]),
     ).toEqual([]);
@@ -442,8 +448,7 @@ describe("CQ-COM-010 future-intent placeholders", () => {
 });
 
 describe("CQ-COM-011 check suppression without a reason", () => {
-  const directive = (text: string) =>
-    item("comment", text, { subtype: "directive" });
+  const directive = (text: string) => item("comment", text, { subtype: "directive" });
 
   it("flags suppressions that carry only codes or nothing", () => {
     const cases = [
@@ -462,7 +467,10 @@ describe("CQ-COM-011 check suppression without a reason", () => {
     ];
     for (const text of cases) {
       const findings = run(com011Detector, [directive(text)]);
-      expect(findings.map((f) => f.match), text).toEqual([text]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([text]);
       expect(findings[0]?.ruleId, text).toBe("CQ-COM-011");
     }
   });
@@ -495,12 +503,8 @@ describe("CQ-COM-011 check suppression without a reason", () => {
     const todo = directive("eslint-disable TODO: handle empty input");
     expect(run(com003Detector, [todo])).toEqual([]);
     expect(run(com002Detector, [directive("Author: Jane Doe")])).toEqual([]);
-    expect(
-      run(com009Detector, [directive("eslint-disable (S5)")]),
-    ).toEqual([]);
-    expect(
-      run(com005Detector, [directive("Changed the parser to reject tokens")]),
-    ).toEqual([]);
+    expect(run(com009Detector, [directive("eslint-disable (S5)")])).toEqual([]);
+    expect(run(com005Detector, [directive("Changed the parser to reject tokens")])).toEqual([]);
     expect(
       run(com001Detector, [item("comment", "const x = compute(y);", { subtype: "directive" })]),
     ).toEqual([]);

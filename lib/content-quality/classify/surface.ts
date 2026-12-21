@@ -290,7 +290,9 @@ export function classify(input: ClassifyInput): ContentItem[] {
     // every other detector ignores subtype `directive`, so machine-handled
     // text stays out of authored-prose rules.
     if (candidates.some((c) => isDirectiveComment(c, DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES))) {
-      tryAdd(makeItem("comment", "directive", body, unit.startLine, unit.endLine, {}, "structural"));
+      tryAdd(
+        makeItem("comment", "directive", body, unit.startLine, unit.endLine, {}, "structural"),
+      );
       continue;
     }
 

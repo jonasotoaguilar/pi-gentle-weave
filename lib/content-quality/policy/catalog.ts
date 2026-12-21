@@ -369,9 +369,7 @@ export const RULES: readonly RuleDescriptor[] = [
         references: ["task", "phase", "ticket"],
         // Identifier-arrow change narration: a change verb within 60 chars before
         // `a -> b` / `a \u2192 b` / `a => b` with identifier sides (detector boundary).
-        arrowPatterns: [
-          "[A-Za-z_$][\\w$]*\\s*(?:->|\u2192|=>)\\s*[A-Za-z_$][\\w$]*",
-        ],
+        arrowPatterns: ["[A-Za-z_$][\\w$]*\\s*(?:->|\u2192|=>)\\s*[A-Za-z_$][\\w$]*"],
       },
     },
     excludes: [],

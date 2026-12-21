@@ -268,7 +268,9 @@ export const com005Detector: Detector = {
       }
       // Identifier-arrow narration: a change verb in the 60 chars before the arrow.
       const verbPattern =
-        verbs.length > 0 ? new RegExp(`\\b(?:${verbs.map(escapeRegExp).join("|")})\\b`, "gi") : null;
+        verbs.length > 0
+          ? new RegExp(`\\b(?:${verbs.map(escapeRegExp).join("|")})\\b`, "gi")
+          : null;
       if (verbPattern !== null) {
         const quotedArrows = quotedRanges(item.text);
         for (const pattern of arrowPatterns) {
@@ -277,11 +279,12 @@ export const com005Detector: Detector = {
             const windowStart = Math.max(0, arrow.index - 60);
             const windowText = item.text.slice(windowStart, arrow.index);
             verbPattern.lastIndex = 0;
-            let verb: RegExpExecArray | null;
+            let verb = verbPattern.exec(windowText);
             let lastVerb: { text: string; index: number } | null = null;
-            while ((verb = verbPattern.exec(windowText)) !== null) {
+            while (verb !== null) {
               lastVerb = { text: verb[0], index: windowStart + (verb.index ?? 0) };
               if (verb[0] === "") verbPattern.lastIndex++;
+              verb = verbPattern.exec(windowText);
             }
             if (lastVerb === null) continue;
             if (quotedArrows.some((r) => lastVerb.index >= r.start && lastVerb.index < r.end)) {
@@ -426,8 +429,7 @@ export const com010Detector: Detector = {
 // never fires. One finding per directive item.
 // ---------------------------------------------------------------------------
 
-const RULE_CODE_TOKEN =
-  /^(?:[@\w]+(?:[/-][\w-]+)+|[A-Z]+\d+|[A-Z][A-Z0-9_]+|[a-z_]+\d+)$/;
+const RULE_CODE_TOKEN = /^(?:[@\w]+(?:[/-][\w-]+)+|[A-Z]+\d+|[A-Z][A-Z0-9_]+|[a-z_]+\d+)$/;
 
 function directiveHasReason(remainder: string): boolean {
   const withoutBrackets = remainder.replace(/\[[^\]]*\]/g, " ");
