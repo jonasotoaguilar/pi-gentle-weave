@@ -13,7 +13,7 @@ metadata:
 
 Load for a single PR, a possible chain, or merge/fix/rebase.
 
-Call `await tools.pr_publish({...})` in codemode. Every turn carries a `mode active: <mode>` line; the Decision Gates table is the only place the mode rule is stated.
+Call `await tools.pr_publish({...})` in codemode. Reading this file appends the active mode as a `mode active: <mode>` line at the end of the read result; that line is the only source of the mode. The Decision Gates table is the only place the mode rule is stated.
 
 ## Hard Rules
 
