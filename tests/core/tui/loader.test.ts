@@ -73,7 +73,7 @@ function makeWorkspace(opts: WsOpts) {
   return registry.workspaces.get(created.id) ?? created;
 }
 
-/** Give a workspace a started associated session so its row is listed (S5). */
+/** Give a workspace a started associated session so its row is listed. */
 function associateNamedSession(workspaceId: string, sessionId: string) {
   registry.sessions.upsert({ id: sessionId, repositoryId, name: `chat ${sessionId}` });
   registry.associations.append({

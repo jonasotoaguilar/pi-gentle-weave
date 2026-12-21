@@ -1,5 +1,5 @@
 /**
- * Loads everything the manager renders, once per open and once after each mutation (PRD 4.6).
+ * Loads everything the manager renders, once per open and once after each mutation.
  *
  * The registry is read synchronously; ODD documents and Git state are read once here, never from
  * `render()`. Every unavailable fact becomes an explicit `null`/message so the view can say
@@ -78,9 +78,9 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
     );
   }
 
-  // The panel is grouped by project (S11): every repository in the registry contributes its
+  // The panel is grouped by project: every repository in the registry contributes its
   // root workspaces, the current project first. Delegated sub-workspaces are not rows; the
-  // loader counts them under their parent instead (S6).
+  // loader counts them under their parent instead.
   const statuses =
     input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
   // Sessions live in their own files: keying by cwd would drop a second session on the same cwd.
@@ -214,7 +214,7 @@ async function loadPrimaryCheckout(
   const current = input.currentWorkspaceId === null && repository.id === input.repositoryId;
   const candidates = registry.sessions
     .list({ repositoryId: repository.id })
-    // Sessions with no workspace/ODD association belong to the primary checkout (S13).
+    // Sessions with no workspace/ODD association belong to the primary checkout.
     .filter((session) => registry.associations.currentWorkspaceForSession(session.id) === null);
   for (const { session, facts } of await sessionFactsFor(candidates)) {
     // The live session this panel runs in is listed immediately even before its transcript has a
@@ -237,7 +237,7 @@ async function loadPrimaryCheckout(
     });
   }
   sortSessions(sessions);
-  // The primary-checkout write claim (S5): which session claimed this checkout for writing, if
+  // The primary-checkout write claim: which session claimed this checkout for writing, if
   // any. Read fail-open like every other load fact, so a missing claim never breaks the panel.
   let primaryClaim: WorkspaceRow["primaryClaim"] = null;
   try {
@@ -525,10 +525,10 @@ function historyOddNames(
 }
 
 /**
- * One managed root worktree expands into one row PER ODD document (S2): the union of its
+ * One managed root worktree expands into one row PER ODD document: the union of its
  * registered ODD paths and the documents scanned on disk. A worktree with no ODD document
  * keeps a single row with `oddPath: null`. Rows are derived from ODD documents, never from
- * sessions (S5 inverted): a row with zero attributed sessions is NOT listed at all, so
+ * sessions: a row with zero attributed sessions is NOT listed at all, so
  * deleting a worktree/ODD's last session removes its row (the registry record stays).
  * The primary checkout is not a managed row and is always listed, even empty; unmanaged
  * worktrees carry zero sessions, so the S4 filter in `loadManagerData` omits them.
@@ -656,7 +656,7 @@ async function loadWorkspaceRows(
     isCurrent: rowIsCurrent,
   });
 
-  // No ODD document: today's single row, hidden while it has zero sessions (S5).
+  // No ODD document: today's single row, hidden while it has zero sessions.
   if (oddPaths.length === 0) {
     const sessions = startedSessions
       .map((started) =>
@@ -683,7 +683,7 @@ async function loadWorkspaceRows(
       loadOddDocInfo(workspace, path, { repositoryPath: repository.primaryPath }),
     ),
   );
-  // Phantom ODDs (S2): a REGISTERED path with no readable document anywhere (worktree
+  // Phantom ODDs: a REGISTERED path with no readable document anywhere (worktree
   // file, kept-branch `git show`, or primary checkout) is dropped — never a standalone
   // `tasks unknown` row pointing at a nonexistent file. If the workspace had registered
   // paths and NONE resolve, it emits no rows at all (no fallback to the no-ODD row).

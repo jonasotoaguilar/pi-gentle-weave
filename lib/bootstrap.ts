@@ -1,5 +1,5 @@
 /**
- * Session bootstrap (PRD 4.1 and 4.2).
+ * Session bootstrap.
  *
  * Resolves the repository from the process cwd, opens the registry, reconciles it with Git,
  * classifies the session's recorded cwd and binds the workspace writer lease. Nothing is created
@@ -47,7 +47,7 @@ export interface BootstrapInput {
   /** Durable state directory; defaults to `PI_WORKSPACES_STATE_DIR` or the user state dir. */
   stateDir?: string;
   /**
-   * Host probed for the Gentle Shell surfaces (I9). The extension passes its Pi host;
+   * Host probed for the Gentle Shell surfaces. The extension passes its Pi host;
    * without one no probe runs and the verdict is available/not-degraded.
    */
   host?: RequirementsHost;
@@ -72,7 +72,7 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Baseline of worktree realpaths seen at session start (I6): adoption later treats only
+ * Baseline of worktree realpaths seen at session start: adoption later treats only
  * worktrees absent from this set as new. A failed listing leaves an empty baseline rather
  * than failing the session; the scan then relies on the registry to skip managed workspaces.
  */
@@ -106,7 +106,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
   // A session this process just routed inherits its workspace from the route: the association and
   // the writer lease were recorded before the switch, so its start repeats neither.
   const routed = consumeRoutedSession(sessionId);
-  // Gentle Shell requirement (I9): probed once here and recorded on both state paths below;
+  // Gentle Shell requirement: probed once here and recorded on both state paths below;
   // a disabled config short-circuits inside checkRequirements without touching the host.
   const requirements =
     input.host === undefined
@@ -198,7 +198,7 @@ export async function bootstrapSession(input: BootstrapInput): Promise<Bootstrap
     return { state, notices };
   }
 
-  // Startup session discovery (PRD 4.2): import what Pi already recorded for this repository,
+  // Startup session discovery: import what Pi already recorded for this repository,
   // once per session start, and report a single coalesced notice only when something changed.
   // An absent or unreadable session directory never blocks the session; the /workspace panel (V) may.
   let discovery: RuntimeState["discovery"] = {

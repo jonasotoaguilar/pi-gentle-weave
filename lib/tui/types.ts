@@ -1,5 +1,5 @@
 /**
- * Structural types for the `/workspace` manager TUI (PRD 4.6).
+ * Structural types for the `/workspace` manager TUI.
  *
  * These are the public Pi TUI contracts the manager uses: a component renders lines for a width,
  * receives terminal input and is told to invalidate cached output. Keeping them structural lets the
@@ -73,15 +73,15 @@ export interface WorkspaceRow {
    */
   isPrimaryCheckout?: boolean;
   /**
-   * Primary-checkout write claim (S5): the session that claimed the checkout for writing and the
+   * Primary-checkout write claim: the session that claimed the checkout for writing and the
    * branch it moved to, if any. Null when unclaimed; absent on rows that never carried one.
    */
   primaryClaim?: { sessionId: string; branch: string | null } | null;
-  /** Repository (project) the workspace belongs to; grouped by the panel (S11). */
+  /** Repository (project) the workspace belongs to; grouped by the panel. */
   repositoryId?: string;
   /** ODD title the row is labelled with, or null when the workspace owns no ODD. */
   oddTitle?: string | null;
-  /** Isolated worker worktrees summarised under this row instead of listed (S6). */
+  /** Isolated worker worktrees summarised under this row instead of listed. */
   delegationCount?: number;
   /** A live Pi has this workspace open (any state): the row's dot says so, and nothing else. */
   open?: boolean;
@@ -100,7 +100,7 @@ export interface WorkspaceRow {
   /** Closed workspace: worktree path removed, record/ODD/sessions kept; Enter restores it. */
   closed?: boolean;
   /**
-   * Tag state computed by the core (S14). The panel derives three buckets from it: `finished`
+   * Tag state computed by the core. The panel derives three buckets from it: `finished`
    * when the ODD is done (open or closed), `unfinished` when the worktree is closed and the
    * ODD is not finished, otherwise `in progress`. The primary checkout carries no tag.
    */
@@ -122,7 +122,7 @@ export interface WorkspaceRow {
 }
 
 /**
- * A retained worker result still waiting for the parent's decision (S12). Integrating and
+ * A retained worker result still waiting for the parent's decision. Integrating and
  * discarding are the same two actions the `candidate_changes` tool exposes.
  */
 export interface PendingIntegrationRow {

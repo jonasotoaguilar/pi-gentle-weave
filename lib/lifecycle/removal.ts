@@ -31,7 +31,7 @@ import type {
 } from "./types.ts";
 import { collectWorkState, discardWorktreeState, type WorkState } from "./workstate.ts";
 
-/** Loss report of closing or force-closing one workspace (S4/S14). */
+/** Loss report of closing or force-closing one workspace. */
 export interface WorkspaceLossReport {
   workspaceId: WorkspaceId;
   displayName: string;

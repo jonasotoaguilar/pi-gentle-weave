@@ -1,6 +1,6 @@
 // The file picker as its own extension: the `/files` command and the `alt+p` key that runs it.
 //
-// Ported from `pi-odd-workspace/extensions/files.ts`. Pi loads each entry as an independent module
+// Pi loads each entry as an independent module
 // instance, so this entry owns the panel surface and reaches the pure modules under `lib/files/`
 // directly. The Git reads go through this package's own async runner and repository/worktree
 // helpers instead of the source package's `libRequire` seam.

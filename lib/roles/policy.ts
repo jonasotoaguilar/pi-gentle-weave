@@ -1,5 +1,5 @@
 /**
- * Isolation policy resolution (PRD section 2).
+ * Isolation policy resolution.
  *
  * The plugin manages only `worker` launches: a worker is isolated into its own child workspace.
  * Every other agent — `verify`, `explore`, review and judge agents, and any agent that is not

@@ -12,8 +12,7 @@
 // window re-anchors on its new position, and the footer names both the key and
 // the ACTIVE order.
 //
-// The host component contract Pi asks for (the same shape the customize
-// panel uses in extensions/gentle-worktree-tools.ts): the factory returns
+// The host component contract Pi asks for: the factory returns
 // { render(width), handleInput(data), invalidate(), handleMouse(event) }.
 // Selection and scroll are LOCAL state: no key writes, notifies or reloads,
 // and `esc` finishes through done(null). Nothing here reads or writes
@@ -30,7 +29,7 @@
 // owns the model — it hands over `groups`, one entry per checkout carrying the
 // documents that checkout holds, already elected so an ODD NAME appears once —
 // and this view never runs git: it flattens the model through
-// lib/odd/odd-listing.ts, the module the degraded menu reads too, so a row's label and
+// lib/odd-panel/odd-listing.ts, the module the degraded menu reads too, so a row's label and
 // the listing's order are decided once for both surfaces. Each row carries only
 // the document's name; where its copy lives (`main` or the worktree's own name)
 // rides the focused document's preview header instead — and the rows are ordered
@@ -113,7 +112,7 @@ const CONTENT_KEYS = [
 ];
 
 // The two list orders and the ONE key that alternates them. `recent` is
-// the loader's own sequence (lib/odd/odd-docs.ts already sorts by modification
+// the loader's own sequence (lib/odd-panel/odd-docs.ts already sorts by modification
 // time, newest first), so this view never re-sorts it; `name` is a sorted COPY
 // of the same documents. `s` is free — no other binding in this view uses it —
 // and a single token keeps the one-row legend cheap.
@@ -152,7 +151,7 @@ const SEARCH_KEYS = [
 const SHIFTED_TWINS = new Set(["j", "k"]);
 
 // Raw terminal bytes per key id, mirroring the installed pi-tui keys.js
-// legacy sequences — the same convention lib/worktree/warp-create-picker.ts uses.
+// legacy sequences.
 // Bounded to the keys this view binds, so the preview stays drivable when
 // the host helper module is absent (a scroll key that reads as frozen is
 // worse than a redundant fallback). The preview scroll keys are not here:
@@ -355,7 +354,7 @@ function compareByName(left, right) {
 }
 
 // The grouped model's own vocabulary. A document names its absolute
-// location `docPath` (the shape lib/odd/odd-group.ts returns) or `path` (the shape
+// location `docPath` (the shape lib/odd-panel/odd-group.ts returns) or `path` (the shape
 // every existing caller and this view already used), so ONE accessor reads
 // either and identity is always that location — only two same-named documents
 // from different checkouts are told apart by it.
@@ -483,7 +482,7 @@ function createOddView(options: OddViewOptions = {}) {
   // flight. `requestedAll` is the mode the reader asked for — every `a` press
   // flips it, so the second press returns to where the first started, and a press
   // whose load FAILS returns it to the value it held before that press — while
-  // `allMode` is the mode of the data last APPLIED, which is the only thing the
+  // the mode of the data last APPLIED is the only thing the
   // footer may name: while a git read is pending the frame still draws the older
   // listing, so a hint describing the request would describe the wrong rows.
   // The request is also readable (`requestedAll()` on the returned
@@ -545,7 +544,7 @@ function createOddView(options: OddViewOptions = {}) {
   }
 
   // The ONE flat listing the panel draws, or null without a grouped model.
-  // The caller's elected groups are handed to `lib/odd/odd-listing.ts` — the same module
+  // The caller's elected groups are handed to `lib/odd-panel/odd-listing.ts` — the same module
   // the degraded `/odd` menu reads — so every row keeps the label it derives, tells
   // which checkout holds it (`checkout`) and is ordered by the module's ONE
   // comparator: the most recently created or modified document first, then the name,
@@ -619,7 +618,7 @@ function createOddView(options: OddViewOptions = {}) {
 
   // What a document's row paints. It reads the name without extension or
   // path, exactly as the flat listing always has — unless the listing handed a LABEL
-  // over with it, in which case that label is what the row reads. `lib/odd/odd-listing.ts`
+  // over with it, in which case that label is what the row reads. `lib/odd-panel/odd-listing.ts`
   // derives those labels once, for the panel and the menu alike, so the two surfaces
   // can never disagree about what a document is called.
   function rowLabel(docEntry) {
@@ -1357,7 +1356,7 @@ function createOddView(options: OddViewOptions = {}) {
   }
 
   // Select one document once it is present in the listing; the workspace panel
-  // opens `/odd` focused on a specific ODD path (S12). A path not listed yet is
+  // opens `/odd` focused on a specific ODD path. A path not listed yet is
   // remembered as the pending target for the next asynchronous apply.
   function focusDocument(request) {
     if (typeof request !== "string" || request.length === 0) return false;

@@ -1,5 +1,5 @@
 /**
- * Slugs and branch sanitizing (PRD 4.3).
+ * Slugs and branch sanitizing.
  * Pure string work: no filesystem or Git access, and no LLM involvement.
  */
 

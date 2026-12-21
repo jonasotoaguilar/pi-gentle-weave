@@ -8,9 +8,9 @@ import { createSkillsPanel } from "../../lib/skills/skills-panel.ts";
 import { helpers, stripAnsi, theme } from "../files/helpers.ts";
 import { createFakeContext, createFakePi, type FakePi } from "./fake.ts";
 
-// The `/skills` panel (T3, S9/S10): an interactive card over both registries.
+// The `/skills` panel: an interactive card over both registries.
 // Global entries live in the file PI_WORKSPACES_SKILLS_FILE points at; project
-// entries live in `<cwd>/.pi/skills/skills.json` (S8). The fake custom host
+// entries live in `<cwd>/.pi/skills/skills.json`. The fake custom host
 // captures the factory and drives the component with raw keys, like the
 // `/files` tests do.
 
@@ -252,7 +252,7 @@ describe("/skills list (S9, S8)", () => {
     const text = textOf(mount.component);
     expect(text).toContain("Skills");
     expect(text).not.toContain("gone-skill");
-    // Totals ride above the list, and scope is a separate bracketed badge per row (S2).
+    // Totals ride above the list, and scope is a separate bracketed badge per row.
     expect(text).toContain("total: 3 skills");
     expect(text).toContain("enabled: 2");
     expect(text).toContain("disabled: 1");
@@ -270,7 +270,7 @@ describe("/skills list (S9, S8)", () => {
     expect(alphaAt).toBeGreaterThanOrEqual(0);
     expect(betaAt).toBeGreaterThan(alphaAt);
     expect(midAt).toBeGreaterThan(betaAt);
-    // Disabled state is visible so the skill can be re-enabled (S9).
+    // Disabled state is visible so the skill can be re-enabled.
     const midLine = text.split("\n").find((line) => line.includes("mid-skill")) ?? "";
     expect(midLine).toContain("disabled");
     expect(midLine).toContain("hooks off");

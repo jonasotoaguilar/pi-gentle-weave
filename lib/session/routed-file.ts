@@ -1,5 +1,5 @@
 /**
- * Routed session files (PRD 4.1, 4.2).
+ * Routed session files.
  *
  * A session switch adopts an existing Pi session file, so routing a conversation to a workspace
  * needs a file whose header already carries the workspace cwd. The header is written with the

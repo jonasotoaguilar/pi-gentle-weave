@@ -12,7 +12,7 @@
 //
 // Checkouts (reuse, not duplication): this module owns the ONE enumeration — a single
 // `git worktree list --porcelain -z` read over the package's `runAsync(bin, argv, cwd)`
-// seam, parsed by lib/worktree/worktree-registry.ts's own porcelain parser, the main row
+// seam, parsed by lib/odd-panel/worktree-registry.ts's own porcelain parser, the main row
 // first and then the checkouts this package owns,
 // i.e. the ones under `<repo-parent>/<repo-name>-worktrees` in worktree-name
 // order. A worktree is a path, not a document, so there is nothing
@@ -44,7 +44,7 @@
 // never throws.
 //
 // The MAIN group's candidate list is EVERY document of `<main>/odd/tasks`,
-// scanned by lib/odd/odd-docs.ts's `listOddDocsLocal` — the `<root>/odd/tasks/*.md`
+// scanned by lib/odd-panel/odd-docs.ts's `listOddDocsLocal` — the `<root>/odd/tasks/*.md`
 // rule (non-recursive, regular files only, dotfiles skipped, absent directory =
 // empty) stays stated in exactly one place — and no document carries a `status`,
 // because against itself nothing is new or modified. Main's copy can still lose the
@@ -56,9 +56,9 @@
 //
 //   (a) THE BRANCH'S OWN WORK, against the MERGE BASE. A plain working-tree diff
 //       is not enough: once the worktree commits, its tree matches its own HEAD
-//       and the ordinary diff finds nothing. The shape borrowed from
-//       lib/worktree/worktree-changes.ts (`resolveMergeBase`, `git merge-base HEAD <sha>`)
-//       and lib/files/files-index.ts (the three-dot comparison against the merge base)
+//       and the ordinary diff finds nothing. The shape used here (`mergeBaseOf`,
+//       `git merge-base HEAD <sha>`), as in lib/files/files-index.ts (the three-dot
+//       comparison against the merge base),
 //       is: resolve main's HEAD once, then ask the WORKTREE for
 //       `git merge-base HEAD <mainHead>`, and name the documents of that branch
 //       with one `git diff --name-status -z --no-renames <base>` — a diff against
@@ -572,7 +572,7 @@ async function deltaOf({ checkout, mainRoot, mainByRel, head, opts }) {
 }
 
 // (a), base half: the merge base of the worktree's branch with main, resolved the
-// way lib/worktree/worktree-changes.ts resolves it — main's HEAD first, then
+// way it is resolved here — main's HEAD first, then
 // `git merge-base HEAD <sha>` INSIDE the worktree — and memoized for the whole
 // call, so one `rev-parse` answers every worktree. Null when either read cannot
 // answer, which leaves the group empty rather than comparing against something

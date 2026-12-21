@@ -1,5 +1,5 @@
 /**
- * Debug log (PRD 12): opt-in, bounded, rotating and payload-free.
+ * Debug log: opt-in, bounded, rotating and payload-free.
  *
  * The log is a single append-only line format under the durable state directory. It records
  * timings, statuses and paths of lifecycle operations and never file contents, credentials, hook

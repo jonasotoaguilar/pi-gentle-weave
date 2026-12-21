@@ -6,7 +6,7 @@ import { createOddTrackedPanel, type OddTrackedPanelOutcome } from "../../lib/od
 import { commitAll, createHarness, git, writeFileAt } from "../core/git/helpers.ts";
 import { helpers, theme as plainTheme, stripAnsi } from "../files/helpers.ts";
 
-// Panel component tests (S5): skills-panel palette, status rows, focus keys,
+// Panel component tests: skills-panel palette, status rows, focus keys,
 // enter applies/closes/notifies, esc/ctrl+c cancels without git writes, plus
 // the /odd-tracked -> ctx.ui.custom wiring against a real repo.
 

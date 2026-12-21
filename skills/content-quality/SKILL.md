@@ -24,8 +24,9 @@ comment audit. Automatic edit feedback is opt-in (`/content-quality on` per repo
   a non-self-explanatory fact — why, constraint, or invariant, not what.
 - Code and tests outrank comments: never fix code to match a comment; a stale or
   unverifiable comment is a defect — update or delete it in the same change (vendor).
-- No rot in prose: no TODO/FIXME/XXX/HACK markers (tracked issue instead) and no fragile
-  path or symbol references.
+- No rot in prose: no TODO/FIXME/XXX/HACK markers (tracked issue instead), no planning ids
+  or PRD section references (the feature document or PRD already explains them), and no
+  fragile path or symbol references.
 - One home per fact (editorial): contract at the declaration, rationale at the local operation.
 - Public-API exception (narrow): a one-line purpose doc is welcome; no `@param` repeating types.
 - Project convention beats house style: match the repository's existing conventions and

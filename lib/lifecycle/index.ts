@@ -1,5 +1,5 @@
 /**
- * Workspace lifecycle engine (PRD 4.1, 4.3, 4.4, 4.5, 4.5.1).
+ * Workspace lifecycle engine.
  *
  * Creation persists its intent before any mutating Git operation, reconciliation never adopts or
  * removes an unmanaged checkout automatically, relocation is journalled and reversible, removal is

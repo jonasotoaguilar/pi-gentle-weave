@@ -1,5 +1,5 @@
 /**
- * The `/pr-strategy` mode (S10/S11): which strategy `pr_publish` may use.
+ * The `/pr-strategy` mode: which strategy `pr_publish` may use.
  *
  * Four modes — `ask` (default), `single-pr`, `stacked-main`, `feature-main` —
  * persisted durably per repository as a small JSON file in the repository's
@@ -28,7 +28,7 @@ export function isPrStrategyMode(value: unknown): value is PrStrategyMode {
   return typeof value === "string" && (PR_STRATEGY_MODES as readonly string[]).includes(value);
 }
 
-/** The one-line active-mode surface: exactly `mode active: <mode>` (S11 round 7 — the mode name only; the pr-strategy skill holds the decision rule). */
+/** The one-line active-mode surface: exactly `mode active: <mode>` — the mode name only; the pr-strategy skill holds the decision rule. */
 export function prStrategyModeLine(mode: PrStrategyMode): string {
   return `mode active: ${mode}`;
 }

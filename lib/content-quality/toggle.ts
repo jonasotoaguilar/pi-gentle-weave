@@ -1,5 +1,5 @@
 /**
- * Toggle engine for the Content Quality hooks (T13, S1/S11): the per-repository
+ * Toggle engine for the Content Quality hooks: the per-repository
  * marker that turns automatic edit/write feedback on or off, stored as ONE
  * managed comment line in the repository's common git `info/exclude` (resolved
  * through Git, so linked worktrees share it; never a tracked `.gitignore`,

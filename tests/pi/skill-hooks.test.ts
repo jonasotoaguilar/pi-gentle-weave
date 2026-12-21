@@ -35,7 +35,7 @@ beforeAll(() => {
   delete process.env.GENTLE_PI_AGENTS_CHILD;
   scratch = mkdtempSync(join(tmpdir(), "pi-ws-skill-hooks-"));
   // Isolate HOME so registry discovery and the legacy migration never read a real
-  // ~/.pi or ~/.agents, and point the global registry at the scratch file (S1).
+  // ~/.pi or ~/.agents, and point the global registry at the scratch file.
   homeDir = join(scratch, "home");
   mkdirSync(homeDir, { recursive: true });
   process.env.HOME = homeDir;
@@ -214,7 +214,7 @@ describe("skill registry wiring", () => {
     expect(messages[0]?.display).toBe(true);
     expect(deliverAs(messages[0] as FakePi["sentMessages"][number])).toBe("steer");
 
-    // The detector runs on every host-supplied list (S5): deleting the file and firing again
+    // The detector runs on every host-supplied list: deleting the file and firing again
     // with the same skills recreates it, with no second reminder for the settled skill.
     rmSync(registryFile, { force: true });
     await beforeStart(pi, ctx, [alpha, beta], "unrelated words");
@@ -266,7 +266,7 @@ describe("skill registry wiring", () => {
       enabled: true,
       hooks: { enabled: false },
     });
-    // hooks.enabled:false keeps the skill in the agent context (S6).
+    // hooks.enabled:false keeps the skill in the agent context.
     const contextSkills = event.systemPromptOptions.skills as unknown[];
     expect(contextSkills).toHaveLength(2);
     expect(contextSkills[1]).toBe(hooksOff);
@@ -846,7 +846,7 @@ describe("skill registry wiring", () => {
       const { pi, ctx } = await startSession();
       const event = makeBeforeStartEvent([pre, post, reader], "hello");
       await pi.fire("before_agent_start", event, ctx);
-      // No registry refresh or file creation in a child (S11).
+      // No registry refresh or file creation in a child.
       expect(existsSync(registryFile)).toBe(false);
       expect((event.systemPromptOptions.skills as unknown[])[0]).toBe(pre);
       expect(skillHookMessages(pi)).toHaveLength(0);

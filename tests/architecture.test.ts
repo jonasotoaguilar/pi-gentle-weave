@@ -1,5 +1,5 @@
 /**
- * Package layout rules (S25): one Pi entry point plus a single `lib/`, with the pure modules kept
+ * Package layout rules: one Pi entry point plus a single `lib/`, with the pure modules kept
  * free of Pi by an import rule instead of by a `core/` versus `pi/` directory split.
  */
 

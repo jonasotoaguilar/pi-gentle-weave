@@ -1,5 +1,5 @@
 /**
- * Gentle Shell requirement probe (I9, S7).
+ * Gentle Shell requirement probe.
  *
  * This plugin's design depends on Gentle Shell: the session-worktree registry that lets a
  * session write into a registered worktree, the `agent-status` panel feed, and the
@@ -11,7 +11,7 @@
  * tool, that the host exposes each surface the plugin actually uses:
  *
  * - `appendEntry`: the ODD route and adoption register a worktree with Gentle Shell by
- *   appending a `gentle-pi.session-worktree/v1` session entry (S10), so without it a
+ *   appending a `gentle-pi.session-worktree/v1` session entry, so without it a
  *   redirected write would hit the outside-root safety policy.
  * - `getAllTools`: the delegation adapter discovers Gentle Shell's `subagent_run` /
  *   `subagent_continue` tools from the host's tool inventory at `session_start` (and the

@@ -1,5 +1,5 @@
 /**
- * Workspace status shown by the manager (PRD 4.6).
+ * Workspace status shown by the manager.
  *
  * Active means a managed work item that is not paused, including manually created workspaces and
  * the temporary children of a delegation. Suspended, archived and missing are the ones the panel

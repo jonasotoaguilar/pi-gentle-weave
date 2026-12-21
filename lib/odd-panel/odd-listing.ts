@@ -35,7 +35,7 @@
 //
 // Order is ONE comparator, `compareEntries`, exported for any consumer that needs
 // it: `mtimeMs` DESCENDING, then `name` ascending, then the CHECKOUT that holds the
-// copy, then `path` — the rule lib/odd/odd-docs.ts's `orderDocs` and lib/odd/odd-group.ts's
+// copy, then `path` — the rule lib/odd-panel/odd-docs.ts's `orderDocs` and lib/odd-panel/odd-group.ts's
 // `compareDocs` already apply, spelled in code units (never `localeCompare`, so every
 // host and every run agree). The panel draws its rows in exactly that order over the
 // WHOLE listing, newest document first, and every entry carries the
@@ -47,7 +47,7 @@
 // A caller may ALSO hand this module the order it already has: an entry
 // carrying a finite `order` uses it as the PRIMARY sort key, ascending. That is
 // what keeps 53ae2b2's degraded-menu sequence — main's documents in the order
-// lib/odd/odd-docs.ts ranks them (commit recency, then name), which is NOT their mtime
+// lib/odd-panel/odd-docs.ts ranks them (commit recency, then name), which is NOT their mtime
 // order in a fresh clone or in two documents of the same commit — so the listing
 // preserves a rank instead of re-deriving one (it never runs git itself).
 // `compareEntries` stays the TIE-BREAK among entries of equal `order` and the whole
@@ -60,7 +60,7 @@
 // registered worktree with no delta never draws an empty section.
 //
 // Pure and total: no fs, no git, no clock, no state between calls, no mutation of
-// the input. `groups` is what lib/odd/odd-group.ts's `groupOddDocs` answers; the entry
+// the input. `groups` is what lib/odd-panel/odd-group.ts's `groupOddDocs` answers; the entry
 // fields this module reads (`path`/`name`/`mtimeMs`) are the ones it writes, so a
 // listing handed back in is the same listing.
 
