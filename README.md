@@ -1,5 +1,9 @@
 <!-- Gentle Hub listing icon: <img src="docs/public/brand/icon-256.png" alt="pi-gentle-weave"> -->
-<h1><img src="docs/public/brand/icon-256.png" alt="pi-gentle-weave" width="64" height="64" valign="middle"> pi-gentle-weave</h1>
+<p align="center">
+  <img src="docs/public/brand/icon-256.png" alt="pi-gentle-weave" width="96" height="96">
+</p>
+
+# pi-gentle-weave
 
 The automatic development workflow for [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell)
 and Pi: it weaves the whole loop — route and isolate work, run parallel workers in private
