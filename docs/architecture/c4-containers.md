@@ -7,7 +7,7 @@ sources:
   - extensions/files.ts
   - extensions/odd.ts
   - lib/**
-verified: f060f31
+verified: 8387412
 status: current
 ---
 

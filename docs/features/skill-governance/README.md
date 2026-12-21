@@ -6,7 +6,7 @@ sources:
   - extensions/pi-workspaces.ts
   - skills/content-quality/hooks/triggers.json
   - skills/pr-strategy/hooks/triggers.json
-verified: a0ecf87
+verified: 8387412
 status: current
 ---
 
