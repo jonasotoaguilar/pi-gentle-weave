@@ -134,6 +134,12 @@ describe("commitRepoDir", () => {
     expect(commitRepoDir("git -C/sub commit -m x", "/repo")).toBe("/sub");
     expect(commitRepoDir("cd /a && git -C b commit -m x", "/repo")).toBe("/a/b");
   });
+
+  it("measures the last commit's repository, which is HEAD once the command finishes", () => {
+    expect(commitRepoDir("cd /a && git commit -m x && cd /b && git commit -m y", "/repo")).toBe(
+      "/b",
+    );
+  });
 });
 
 describe("readHeadCommitLines", () => {
