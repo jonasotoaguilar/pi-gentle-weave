@@ -10,7 +10,7 @@ import {
 } from "../../lib/odd-tracked.ts";
 import { commitAll, createHarness, git, tryGit, writeFileAt } from "../core/git/helpers.ts";
 
-// Real-git engine cases (S5): the local exclude lives in the common info/exclude,
+// Real-git engine cases: the local exclude lives in the common info/exclude,
 // project/global policy is never touched, symlinks are never staged/exposed.
 const harness = createHarness();
 let repo = "";

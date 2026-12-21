@@ -1,5 +1,5 @@
 /**
- * Complete project session discovery (PRD 4.2).
+ * Complete project session discovery.
  *
  * Pi stores a conversation as one JSONL file whose first line is a `session` header carrying the
  * immutable session id and the cwd the session was recorded in (docs/session-format.md). Discovery

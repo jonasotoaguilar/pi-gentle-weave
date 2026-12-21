@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 // never added twice.
 const SECTION_MARKER = "## ODD worktrees";
 
-// The section text lives in its own Markdown file when the package ships one
-// (`assets/prompts/worktree/odd-worktrees.md`). The fallback carries the same
+// The section text lives in its own Markdown file when the package ships one.
+// The fallback carries the same
 // prose so a package without `assets/` still injects the complete block.
 const PROMPT_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),

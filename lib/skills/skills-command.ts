@@ -1,13 +1,13 @@
 /**
- * The `/skills` command (T3, S9, S10): opens the skills panel over both
+ * The `/skills` command: opens the skills panel over both
  * registries — the global file (`globalRegistryFile()`, S1) and the project's
  * own file (`projectRegistryFile(cwd)`, S8) — and registers on the commands
  * host next to `/workspace`.
  *
  * The panel mounts in Pi's input slot exactly like `/image-generation`:
  * `ctx.ui.custom(factory)` with NO options object, so the editor is replaced
- * while it is open instead of a centered overlay being composited over it
- * (S1). Without a custom UI there is no panel to paint, so the command says
+ * while it is open instead of a centered overlay being composited over it.
+ * Without a custom UI there is no panel to paint, so the command says
  * exactly that in one info line and returns, the same pattern `/files` uses.
  * The TUI helpers are loaded lazily through a test-replaceable seam
  * (`setSkillsTuiLoader`), falling back to the lazy Pi TUI import; the
@@ -55,12 +55,12 @@ type SkillsCustomFactory = (
 
 export interface SkillsUi {
   notify?: SkillsNotify;
-  // No options object: the panel mounts in the input slot, like `/image-generation` (S1).
+  // No options object: the panel mounts in the input slot, like `/image-generation`.
   custom?: (factory: SkillsCustomFactory) => Promise<unknown>;
 }
 
 export interface SkillsCommandOptions {
-  /** Refresh both registries from the host-loaded skills before the panel loads (S4). */
+  /** Refresh both registries from the host-loaded skills before the panel loads. */
   refresh?: (cwd: string) => void;
 }
 
@@ -132,7 +132,7 @@ function collectEntries(doc: SkillRegistryDocument | null): Map<string, Collecte
 }
 
 /**
- * The skills of both scopes for `cwd`, composed so each skill appears once (S5): the owning
+ * The skills of both scopes for `cwd`, composed so each skill appears once: the owning
  * entry keeps its scope/file and governs `available`/hook rules, while the raw global/project
  * `enabled` and `hooks.enabled` booleans and their effective values (project wins) ride along
  * for the panel's `g`/`p`/`o` toggles. A bare project override for a global skill never becomes a second row and
@@ -219,7 +219,7 @@ function terminalRows(hostTui: unknown): number | null {
 /**
  * The rows the panel may draw on this terminal: the local copy of
  * `panelRowsFor` the `/image-generation` picker uses. A host that does not
- * answer keeps the panel's cap; a tiny terminal still gets one row (S1).
+ * answer keeps the panel's cap; a tiny terminal still gets one row.
  */
 function panelRowsForTerminal(hostTui: unknown): number {
   const rows = terminalRows(hostTui);
@@ -233,7 +233,7 @@ function panelRowsForTerminal(hostTui: unknown): number {
 /**
  * Wrap the host's `done` so closing the panel forces one full repaint: `done`
  * runs first, then `tui.requestRender(true)` rewrites every cell the panel
- * painted over. Failures are swallowed either way (S1).
+ * painted over. Failures are swallowed either way.
  */
 function repaintOnClose(hostTui: unknown, done: SkillsDone): SkillsDone {
   return (value?: unknown) => {

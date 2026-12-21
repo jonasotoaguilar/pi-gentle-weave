@@ -1,5 +1,5 @@
 /**
- * User-facing wiring of the archived-workspace restore (PRD 4.5).
+ * User-facing wiring of the archived-workspace restore.
  *
  * The restore itself is the core `restoreArchivedWorkspace`: it revives the recorded branch and
  * recovery revision, never "latest main", refuses every unsafe state with a code and a reason,

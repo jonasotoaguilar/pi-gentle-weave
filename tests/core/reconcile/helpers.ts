@@ -56,7 +56,7 @@ export interface ReconcileFixture {
   statusV2(): Promise<string>;
   /** Stage-0 entries of the parent index: path -> "mode hash". */
   indexEntries(): Promise<Map<string, string>>;
-  /** Capture the worker delta as a changeset descriptor. */
+  /** Capture the delta against the base snapshot tree; role defaults to this handle's role. */
   capture(role?: AgentRole): Promise<ChangesetDescriptor>;
   /** Fork an additional worker worktree from the same base snapshot. */
   addWorker(label?: string): Promise<WorkerHandle>;
@@ -68,7 +68,7 @@ export interface WorkerHandle {
   workspaceId: string;
   delegationId: string;
   integrationId: string;
-  /** Capture this worker's delta as a changeset descriptor. */
+  /** Capture the delta against the base snapshot tree; role defaults to this handle's role. */
   capture(role?: AgentRole): Promise<ChangesetDescriptor>;
 }
 

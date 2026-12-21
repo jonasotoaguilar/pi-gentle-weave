@@ -1,5 +1,5 @@
 /**
- * Deterministic prompt anchors (PRD section 11).
+ * Deterministic prompt anchors.
  *
  * Anchors are versioned compatibility data, not universal guarantees. They are matched
  * exactly (a whole line), never by fuzzy search or replace of similarly named content.

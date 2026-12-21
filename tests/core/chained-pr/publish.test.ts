@@ -301,7 +301,7 @@ describe("publishChain stacked-to-main", () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.mainPr?.branch).toBe("docs/document-the-guide");
 
-    // Layer branches at cumulative SHAs, rewritten without the Risk trailer (S6):
+    // Layer branches at cumulative SHAs, rewritten without the Risk trailer:
     // different SHAs than the source commits, same trees.
     expect(branchSha(dir, "feat/add-the-core")).not.toBe(shas[0]);
     expect(branchSha(dir, "feat/add-the-api")).not.toBe(shas[1]);
@@ -503,7 +503,7 @@ describe("publishChain feature-branch-chain", () => {
       "feat/add-the-api",
       "docs/document-the-guide",
     ]);
-    // Layer branches point at the Risk-stripped rewrite, same tree (S6).
+    // Layer branches point at the Risk-stripped rewrite, same tree.
     expect(branchSha(dir, "feat/add-the-core")).not.toBe(shas[0]);
     expect(git(dir, "rev-parse", "feat/add-the-core^{tree}").trim()).toBe(
       git(dir, "rev-parse", `${shas[0]}^{tree}`).trim(),

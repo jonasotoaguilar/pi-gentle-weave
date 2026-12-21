@@ -120,7 +120,7 @@ export function classify(input: ClassifyInput): ContentItem[] {
     if (text[idx] === "\n") lineStarts.push(idx + 1);
   }
 
-  // Symbol ownership (T10): reuse the symbol index instead of duplicating attachment
+  // Symbol ownership: reuse the symbol index instead of duplicating attachment
   // detection here; every emitted item gains `context.owner` from it where known.
   const symbolIndex = buildSymbolIndex(language, text, items);
   const ownerByStartLine = new Map<number, ContentItemContext["owner"]>();

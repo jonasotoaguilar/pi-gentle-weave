@@ -3,6 +3,7 @@ import {
   com002Detector,
   com003Detector,
   com005Detector,
+  com009Detector,
 } from "../../../lib/content-quality/detect/lexical.ts";
 import type { DetectContext, Detector } from "../../../lib/content-quality/detect/types.ts";
 import type { ContentItem } from "../../../lib/content-quality/extract/types.ts";
@@ -215,12 +216,144 @@ describe("CQ-COM-005 session narration", () => {
     expect(bare[0]?.match.toLowerCase()).toContain("previously");
   });
 
+  it("no longer flags an ODD T# reference (CQ-COM-009 owns planning references)", () => {
+    expect(
+      run(com005Detector, [item("comment", "Enabled under ODD T3 for legacy hosts.")]),
+    ).toEqual([]);
+    const owned = run(com009Detector, [item("comment", "Enabled under ODD T3 for legacy hosts.")]);
+    expect(owned.map((f) => f.match)).toEqual(["ODD T3"]);
+    expect(owned[0]).toMatchObject({ ruleId: "CQ-COM-009" });
+  });
+
+  it("still flags step/phase/task references after the ODD move", () => {
+    expect(
+      run(com005Detector, [item("comment", "Keep this ordering (phase 2 of the rollout).")]),
+    ).toHaveLength(1);
+    expect(
+      run(com005Detector, [item("comment", "Keep this ordering (task 7 of the rollout).")]),
+    ).toHaveLength(1);
+  });
+
   it("does not flag timeless phrasing or fixed-point arithmetic", () => {
     expect(
       run(com005Detector, [
         item("comment", "The cache is updated whenever the file changes on disk."),
         item("comment", "Fixed-point arithmetic keeps the rounding deterministic."),
         item("comment", "Retries are capped because the server resets idle connections."),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("CQ-COM-009 planning references", () => {
+  it("flags every parenthesised ODD id shape as the whole group", () => {
+    const cases: [string, string][] = [
+      ["Handle the empty case (S5) before returning.", "(S5)"],
+      ["Retry once (T4) when the store is cold.", "(T4)"],
+      ["The toggle hides stale rows (I9).", "(I9)"],
+      ["The log note is inherited (L2).", "(L2)"],
+      ["Both gates apply (S8/S10) here.", "(S8/S10)"],
+      ["Both gates apply (S10/S11) here.", "(S10/S11)"],
+      ["The figures come from (S1, S5, S7) above.", "(S1, S5, S7)"],
+      ["Spaced group ( S5 ) still counts.", "( S5 )"],
+    ];
+    for (const [text, expected] of cases) {
+      const findings = run(com009Detector, [item("comment", text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+      expect(findings[0]?.evidence, text).toContain(expected);
+    }
+  });
+
+  it("flags ODD-prefixed ids anywhere", () => {
+    const cases: [string, string][] = [
+      ["Enabled under ODD T3 for legacy hosts.", "ODD T3"],
+      ["Implements ODD S5 for the empty case.", "ODD S5"],
+      ["Tracked as ODD I3 in the plan.", "ODD I3"],
+      ["Noted in ODD L2 alongside the gate.", "ODD L2"],
+    ];
+    for (const [text, expected] of cases) {
+      expect(
+        run(com009Detector, [item("comment", text)]).map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+    }
+  });
+
+  it("flags PRD section references in every shape", () => {
+    const cases: [string, string][] = [
+      ["Follows PRD 4.5.1 for the retry cap.", "PRD 4.5.1"],
+      ["Follows PRD 4.5 for the retry cap.", "PRD 4.5"],
+      ["Follows (PRD 4.5.1) for the retry cap.", "(PRD 4.5.1)"],
+      ["Follows PRD section 4.5.1 for the retry cap.", "PRD section 4.5.1"],
+      ["Follows PRD section 4.5 for the retry cap.", "PRD section 4.5"],
+    ];
+    for (const [text, expected] of cases) {
+      expect(
+        run(com009Detector, [item("comment", text)]).map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+    }
+  });
+
+  it("flags a parenthesised note that opens with an id list and continues with text as one hit", () => {
+    const cases: [string, string][] = [
+      ["Adoption by effect (I6; specs S4, S7, S10).", "(I6; specs S4, S7, S10)"],
+      ["Whether a scan is due (I6 cheap check): only on activity.", "(I6 cheap check)"],
+      [
+        "Surface (S11 round 7 \u2014 the mode name only; the skill holds the rule).",
+        "(S11 round 7 \u2014 the mode name only; the skill holds the rule)",
+      ],
+      ["Repo audit (T12, pure core): runs the pipeline.", "(T12, pure core)"],
+      ["Directives (T9 matrix) are excluded.", "(T9 matrix)"],
+      ["Rows derive from documents (S5 inverted): empty rows drop.", "(S5 inverted)"],
+      ["Rows shown under them (S8/C5).", "(S8/C5)"],
+      ["Write route (I3; specs S2, S3, S4, S10).", "(I3; specs S2, S3, S4, S10)"],
+      ["Worktrees seen at start (I6 baseline).", "(I6 baseline)"],
+      ["Shared list does not carry it (S11 round 7).", "(S11 round 7)"],
+      ["The rule is stated once (S11/S12 dedupe).", "(S11/S12 dedupe)"],
+      ["The title (S1 path now via the tool).", "(S1 path now via the tool)"],
+    ];
+    for (const [text, expected] of cases) {
+      const findings = run(com009Detector, [item("comment", text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+      expect(findings[0]?.evidence, text).toContain(expected.slice(0, 30));
+    }
+  });
+
+  it("fires on docstrings as well as comments, once per distinct hit", () => {
+    const findings = run(com009Detector, [
+      item("docstring", "Handles the empty case (S5); see PRD 4.5.1."),
+    ]);
+    expect(findings.map((f) => f.match)).toEqual(["(S5)", "PRD 4.5.1"]);
+  });
+
+  it("does not flag bare ids, lowercase forms, spaced ids, or a bare PRD mention", () => {
+    expect(
+      run(com009Detector, [
+        item("comment", "The S1 slot and T1 worker drain into I6 and L3 queues."),
+        item("comment", "Lowercase (s5), odd t3 and prd 4.5.1 never count."),
+        item("comment", "A spaced (S 5) group is not an id."),
+        item("comment", "See the PRD for the details of this section."),
+        item("comment", "Retries are capped because the server resets idle connections."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag a spaced or word-like id, a section word, or an over-long trailing note", () => {
+    const longNote = `(S5 ${"word ".repeat(30).trim()})`;
+    expect(
+      run(com009Detector, [
+        item("comment", "A spaced (S 5) group is not an id."),
+        item("comment", "See (section 5) for the layout."),
+        item("comment", "The bare S1 slot drains into the queue."),
+        item("comment", "Glued tokens (xS5) and (S5x) and wordS5 stay prose."),
+        item("comment", `A long note ${longNote} never becomes one hit.`),
       ]),
     ).toEqual([]);
   });

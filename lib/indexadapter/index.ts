@@ -1,5 +1,5 @@
 /**
- * Optional code-index adapter contract and preparation policy (PRD section 9).
+ * Optional code-index adapter contract and preparation policy.
  *
  * There is no hard dependency on an indexing tool: the default registry is empty and callers pass a
  * concrete adapter. A live mutable database is never copied blindly; the adapter must export a

@@ -1,5 +1,5 @@
 /**
- * Gentle Shell delegation adapter (PRD section 5).
+ * Gentle Shell delegation adapter.
  *
  * Classification is deterministic and metadata-driven: the pinned agent table and the role tokens
  * the adapter declares classify a launch, never a substring of its name. The plugin manages only

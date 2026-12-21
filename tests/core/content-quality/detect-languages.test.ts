@@ -17,6 +17,7 @@ import {
   com002Detector,
   com003Detector,
   com005Detector,
+  com009Detector,
 } from "../../../lib/content-quality/detect/lexical.ts";
 import { com004Detector, com006Detector } from "../../../lib/content-quality/detect/relational.ts";
 import { com001Detector } from "../../../lib/content-quality/detect/structural.ts";
@@ -351,6 +352,84 @@ describe("CQ-COM-002/003/005/006 behave the same across comment syntaxes", () =>
     ).toEqual([]);
     const toolCall = "# a merge run through a codemode `tools.bash(...)` call\n";
     expect(run(com006Detector, "a.py", toolCall, { fileTexts: { "a.py": toolCall } })).toEqual([]);
+  });
+
+  it("CQ-COM-009: planning references fire in every language's comment syntax; plain prose does not", () => {
+    const hit = "Handle the empty case (S5); see PRD 4.5.1.";
+    const cases: [string, string][] = [
+      ["a.ts", `// ${hit}\n`],
+      ["a.ts", `/* ${hit} */\n`],
+      ["a.js", `/* ${hit} */\n`],
+      ["a.py", `# ${hit}\n`],
+      ["a.py", `"""${hit}"""\n`],
+      ["a.rb", `# ${hit}\n`],
+      ["a.rs", `/// ${hit}\n`],
+      ["a.go", `// ${hit}\n`],
+      ["a.java", `/** ${hit} */\n`],
+      ["a.cs", `/// ${hit}\n`],
+      ["a.c", `// ${hit}\n`],
+      ["a.cpp", `/** ${hit} */\n`],
+      ["a.php", `<?php\n// ${hit}\n`],
+      ["a.lua", `-- ${hit}\n`],
+      ["a.lua", `--[[ ${hit} ]]\n`],
+      ["a.hs", `-- ${hit}\n`],
+      ["a.hs", `{- ${hit} -}\n`],
+      ["a.sh", `# ${hit}\n`],
+      ["a.sql", `-- ${hit}\n`],
+      ["a.yaml", `# ${hit}\n`],
+      ["a.toml", `# ${hit}\n`],
+    ];
+    for (const [file, source] of cases) {
+      const findings = run(com009Detector, file, source);
+      expect(
+        findings.map((f) => f.match),
+        `${file}: ${source.trim()}`,
+      ).toEqual(["(S5)", "PRD 4.5.1"]);
+    }
+    const prose = "Retries are capped because the server resets idle connections.";
+    for (const [file, source] of [
+      ["a.ts", `// ${prose}\n`],
+      ["a.py", `# ${prose}\n`],
+      ["a.rb", `# ${prose}\n`],
+      ["a.lua", `-- ${prose}\n`],
+      ["a.hs", `{- ${prose} -}\n`],
+      ["a.sql", `-- ${prose}\n`],
+      ["a.yaml", `# ${prose}\n`],
+    ] as [string, string][]) {
+      expect(run(com009Detector, file, source), file).toEqual([]);
+    }
+  });
+
+  it("CQ-COM-009: a parenthesised note opening with an id list fires in every comment syntax family", () => {
+    const cases: [string, string, string][] = [
+      ["a.ts", "// Rows (S5 inverted): empty rows drop.\n", "(S5 inverted)"],
+      ["a.js", "/* Rows (S8/C5) \u2014 shown under them. */\n", "(S8/C5)"],
+      ["a.ts", "/* Audit (T12, pure core) runs here. */\n", "(T12, pure core)"],
+      ["a.py", "# Adoption (I6; specs S4, S7, S10) runs.\n", "(I6; specs S4, S7, S10)"],
+      ["a.rb", "# Cheap check (I6 cheap check) gates the scan.\n", "(I6 cheap check)"],
+      ["a.sh", "# Directives (T9 matrix) are excluded.\n", "(T9 matrix)"],
+      ["a.sql", "-- The rule is stated once (S11/S12 dedupe).\n", "(S11/S12 dedupe)"],
+      ["a.lua", "--[[ Baseline (I6 baseline) stays. ]]\n", "(I6 baseline)"],
+      ["a.hs", "{- Route (I3; specs S2, S3, S4, S10). -}\n", "(I3; specs S2, S3, S4, S10)"],
+    ];
+    for (const [file, source, expected] of cases) {
+      const findings = run(com009Detector, file, source);
+      expect(
+        findings.map((f) => f.match),
+        `${file}: ${source.trim()}`,
+      ).toEqual([expected]);
+    }
+  });
+
+  it("CQ-COM-009: ODD-prefixed ids fire per language and CQ-COM-005 no longer claims ODD T3", () => {
+    expect(run(com009Detector, "a.ts", "// Enabled under ODD T3 for legacy hosts.\n")).toHaveLength(
+      1,
+    );
+    expect(run(com009Detector, "a.py", "# Enabled under ODD T3 for legacy hosts.\n")).toHaveLength(
+      1,
+    );
+    expect(run(com005Detector, "a.ts", "// Enabled under ODD T3 for legacy hosts.\n")).toEqual([]);
+    expect(run(com005Detector, "a.py", "# Enabled under ODD T3 for legacy hosts.\n")).toEqual([]);
   });
 
   it("CQ-COM-006: the symbol check abstains without fileTexts in any syntax", () => {

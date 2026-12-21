@@ -48,7 +48,7 @@ import {
  * One skill paired with the scope/file of its owning entry, so a toggle writes that file.
  * `entry` is the owning entry (its `available`/hook rules govern); the optional `*Enabled` fields
  * carry the raw global/project booleans composed by `loadScopedSkills` — `null` when that scope
- * holds no boolean for the path — and the effective value with the project override winning (S5).
+ * holds no boolean for the path — and the effective value with the project override winning.
  * The `*HooksEnabled` fields do the same for `hooks.enabled`: the `o` toggle flips the effective
  * hooks value through the project file only. When absent the panel derives them from
  * `entry`/`scope` alone.
@@ -126,7 +126,7 @@ const FRAME_ROLE = "border";
 const FRAME_SIDE = "│";
 // The shortest frame worth drawing, matching the picker view's minimum width.
 const MIN_WIDTH = 24;
-// Per-view total-row caps (S2/S3): the list spends 6 chrome rows (top rule,
+// Per-view total-row caps: the list spends 6 chrome rows (top rule,
 // two header rows, one blank row, legend, bottom rule) so a 12-row cap leaves
 // room for 5 skill rows plus the `↓ n more` hint; the detail and hooks views
 // may use up to 16 rows so their content stays legible.
@@ -315,7 +315,7 @@ function onOffOrDefault(value: boolean | null): string {
   return value === null ? "default" : onOff(value);
 }
 
-/** The effective enabled for this cwd (S5): composed value when present, else the owning entry. */
+/** The effective enabled for this cwd: composed value when present, else the owning entry. */
 function effectiveEnabledOf(scoped: ScopedSkillEntry): boolean {
   return typeof scoped.effectiveEnabled === "boolean"
     ? scoped.effectiveEnabled
@@ -610,7 +610,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
 
   // One framed body row: plain text measured, clipped and padded to the inner
   // width, then painted — a focused row keeps its token colours inside the
-  // selected-background band (S2).
+  // selected-background band.
   function composedRow(
     segments: readonly RowSegment[],
     inner: number,
@@ -825,7 +825,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   }
 
   // The detail body: the three header fact rows, a blank row, then the `hooks`
-  // subsection with aligned totals only — never the rules themselves (S3).
+  // subsection with aligned totals only — never the rules themselves.
   function detailBody(inner: number, bodyBudget: number, scoped: ScopedSkillEntry): string[] {
     const totals = hooksTotalsOf(scoped);
     const segmentRows: RowSegment[][] = [
@@ -851,7 +851,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
     return rows.slice(0, Math.max(0, bodyBudget));
   }
 
-  // The hooks view body rows (S3): phase groups with a blank separator between
+  // The hooks view body rows: phase groups with a blank separator between
   // them, empty phases/tools omitted, one `no hooks configured` row when empty.
   function hooksViewRows(scoped: ScopedSkillEntry): RowSegment[][] {
     const hooks = safeHooks(scoped.entry);
@@ -1217,7 +1217,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       return;
     }
     // Flipping the effective value: with no project boolean it writes the opposite of the
-    // effective (global/default) state; with one it flips that boolean. The project wins (S5).
+    // effective (global/default) state; with one it flips that boolean. The project wins.
     const next = !effectiveEnabledOf(current);
     let ok = false;
     try {

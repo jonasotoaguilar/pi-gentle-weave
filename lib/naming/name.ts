@@ -1,5 +1,5 @@
 /**
- * Workspace naming precedence (PRD 4.3).
+ * Workspace naming precedence.
  *
  * Manual names always win and are never replaced automatically. A workspace is named at
  * creation, manually or from its ODD, and is never renamed automatically afterwards.

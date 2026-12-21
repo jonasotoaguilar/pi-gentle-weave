@@ -191,8 +191,8 @@ describe("content-quality skill package", () => {
     expect(readdirSync(path.join(SKILL_DIR, "references"))).toEqual([REFERENCE]);
   });
 
-  it("catalog parity: every one of the 10 rule ids appears in the one reference checklist", () => {
-    expect(RULES).toHaveLength(10);
+  it("catalog parity: every one of the 11 rule ids appears in the one reference checklist", () => {
+    expect(RULES).toHaveLength(11);
     const checklist = checklistSection(referenceText());
     expect(checklist).not.toBe("");
     for (const rule of RULES) {
@@ -225,6 +225,8 @@ describe("content-quality skill package", () => {
     expect(ruleById("CQ-COM-005").evidence).toBe("editorial");
     expect(ruleById("CQ-COM-008").evidence).toBe("editorial");
     expect(ruleById("CQ-COM-008").severity).toBe("info");
+    expect(ruleById("CQ-COM-009").evidence).toBe("editorial");
+    expect(ruleById("CQ-COM-009").severity).toBe("warning");
     for (const rule of RULES) {
       const line = sources.split("\n").find((entry) => entry.includes(rule.id)) ?? "";
       expect(line, `${rule.id} tier line`).toContain(rule.evidence);

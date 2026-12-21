@@ -1,5 +1,5 @@
 /**
- * The user-facing commands wired into Pi (PRD 4.6, S6).
+ * The user-facing commands wired into Pi.
  *
  * `/workspace` (also `alt+e`) opens the manager seam: every workspace and conversation action is a
  * key in that panel. `/workspace-status` prints the read-only diagnostics report; it is the
@@ -302,7 +302,7 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
 }
 
 // ---------------------------------------------------------------------------
-// `/pr-strategy` (S10): select the strategy mode `pr_publish` honours. With
+// `/pr-strategy`: select the strategy mode `pr_publish` honours. With
 // a `ask|single-pr|stacked-main|feature-main` argument the mode applies
 // directly and persists per repository; with no argument the selector panel
 // opens in the input slot like `/odd-tracked`; without a custom UI the
@@ -429,7 +429,7 @@ async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<strin
   }
 }
 
-// `/content-quality` (T13): toggles the automatic comment-feedback hooks for
+// `/content-quality`: toggles the automatic comment-feedback hooks for
 // this repository via the per-repo marker in the common git `info/exclude`
 // (`lib/content-quality/toggle.ts`), mirroring `/odd-tracked` conventions —
 // result-object messages, never a throw for expected failures, and the running
@@ -678,7 +678,11 @@ const COMMANDS: Readonly<
   },
 };
 
-/** Register the workspace command on a Pi host. */
+/**
+ * Register every workspace command (and the `alt+e` shortcut) on a Pi host. The deps are
+ * captured once here and shared by every handler this call registers; registering again
+ * on the same host registers the full set again.
+ */
 export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void {
   const resolved: CommandDeps = {
     state: deps.state,

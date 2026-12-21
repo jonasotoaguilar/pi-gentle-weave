@@ -1,5 +1,5 @@
 /**
- * Skill trigger manifests and the in-session trigger state (S1, S5, S7).
+ * Skill trigger manifests and the in-session trigger state.
  *
  * Pure and Pi-independent: a skill may ship `hooks/triggers.json` next to its `SKILL.md`; the
  * manifest declares rules that fire when the user prompt, a bash command, or a read/write/edit

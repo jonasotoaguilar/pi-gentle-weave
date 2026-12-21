@@ -1,12 +1,12 @@
 // The ODD attribution of the CURRENT session, behind ONE process-wide slot.
 //
 // Three values belong to a session's ODD work: the RECORD of the documents this session wrote or
-// edited (`lib/odd/odd-session.ts`), the NAMES it is associated with — the one scope the rail draws
-// (`lib/odd/odd-rail-model.ts`) — and the rail's immediate-REFRESH request, which a touch asks for so
+// edited (`lib/odd-panel/odd-session.ts`), the NAMES it is associated with — the one scope the rail draws
+// (`lib/odd-panel/odd-rail-model.ts`) — and the rail's immediate-REFRESH request, which a touch asks for so
 // the document it just wrote shows first. The attribution writes all three from the `tool_result` and
 // `session_start` observations, and the ODD rail reads them every time it draws.
 //
-// Pi loads every entry with its own module instances (jiti `moduleCache: false`), so a `let` in a
+// Pi loads every entry with its own module instances (jiti with its module cache disabled), so a `let` in a
 // module is one record per ENTRY: the touches one file recorded would be invisible to a rail loaded
 // from another, and a refresh a touch asked for would never reach the section. `processSlot` makes
 // them one per process.

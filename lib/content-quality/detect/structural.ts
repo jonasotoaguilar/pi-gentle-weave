@@ -17,8 +17,8 @@ function itemsOn(ctx: DetectContext, surfaces: readonly string[]): ContentItem[]
 // Boundary: only `comment` items are considered, so code examples inside docstrings/other
 // surfaces never fire. Matching is language-agnostic: item text arrives with the comment
 // syntax already stripped by the lexer, and the per-language profile
-// (`extract/languages.ts`) supplies only the family facts a shape needs — whether the
-// family is brace-structured (`symbolEndStrategy: "braces"`), a bare command line is a
+// (`lib/content-quality/extract/languages.ts`) supplies only the family facts a shape
+// needs — whether the family is brace-structured (`symbolEndStrategy: "braces"`), a bare command line is a
 // statement (shell profile), or the file is a data format whose comments are config
 // prose, not statements (a `line`-strategy profile with no declaration keywords, e.g.
 // YAML/TOML, abstains entirely). No shape is keyed to one language's punctuation: a

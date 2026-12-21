@@ -1,6 +1,5 @@
 /**
- * Session workspace classification and the single runtime object of one Pi session
- * (PRD 4.1 and 4.2).
+ * Session workspace classification and the single runtime object of one Pi session.
  *
  * Classification never guesses: a session is bound only when its recorded cwd is a registered
  * managed workspace that still exists. The primary checkout stays unbound and protected, and a
@@ -46,7 +45,7 @@ export interface LeaseBinding {
 export type PendingMoveKind = "created" | "resume" | "enter";
 
 /**
- * Plain-data intent recorded by the ODD write route (I3) and consumed by the move (I4):
+ * Plain-data intent recorded by the ODD write route and consumed by the move:
  * which workspace, which ODD, and the tool call that caused it. Nothing switches the
  * session while this is only recorded.
  */
@@ -60,7 +59,7 @@ export interface PendingMove {
   at: number;
 }
 
-/** Where the session directory Pi uses was derived from (PRD 4.2). */
+/** Where the session directory Pi uses was derived from. */
 export type SessionDirSource = "session-file" | "environment" | "settings";
 
 /** Outcome of the one startup session-discovery run. */
@@ -91,7 +90,7 @@ export interface RuntimeState {
   /** Result of the startup session-discovery run; never null, so diagnostics can report it. */
   readonly discovery: DiscoveryState;
   /**
-   * Gentle Shell requirement verdict (I9), recorded by bootstrap on both state paths and
+   * Gentle Shell requirement verdict, recorded by bootstrap on both state paths and
    * refreshed at `before_agent_start`. Optional only because test-constructed states never
    * probe; absent means "not probed", which consumers treat as available.
    */
@@ -107,13 +106,13 @@ export interface RuntimeState {
   registeredRoots: Set<string>;
   /** One-shot notices already emitted to the user or model. */
   readonly notified: Set<string>;
-  /** Delegation results already reported; notification coalescing (PRD section 8). */
+  /** Delegation results already reported; notification coalescing. */
   readonly completed: Set<string>;
-  /** Realpaths of the worktrees seen at session start and after each adoption scan (I6 baseline). */
+  /** Realpaths of the worktrees seen at session start and after each adoption scan. */
   knownWorktrees?: Set<string>;
-  /** A `bash` tool call ran since the last settled turn; gates the adoption scan (I6). */
+  /** A `bash` tool call ran since the last settled turn; gates the adoption scan. */
   bashTouched?: boolean;
-  /** Any tool call ran since the last settled turn; gates the adoption scan for primary sessions (I6). */
+  /** Any tool call ran since the last settled turn; gates the adoption scan for primary sessions. */
   toolTouched?: boolean;
   /**
    * Completion events already handled, by their own identity (the tool call id of a result, or the

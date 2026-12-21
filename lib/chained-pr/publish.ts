@@ -40,7 +40,7 @@ import { type ChainRunner, defaultChainRunner, type RunResult } from "./runner.t
 export interface PublishChainInput {
   cwd: string;
   /**
-   * Optional worktree path where the branch lives (S17). When provided,
+   * Optional worktree path where the branch lives. When provided,
    * every git/gh operation runs from that path after validating it is a
    * worktree of the same repository as `cwd`. When omitted, operations
    * run from `cwd` exactly as before.
@@ -288,7 +288,7 @@ interface CommitRewriteMeta {
 }
 
 /**
- * Rewrite branch commits without the transient `Risk:` trailer (S6):
+ * Rewrite branch commits without the transient `Risk:` trailer:
  * each commit is recreated with `git commit-tree` over its original tree
  * with the previous rewritten commit as parent, preserving author and
  * committer identity and dates, the subject, and every body section.
@@ -437,7 +437,7 @@ async function gitCommonDirAbsolute(runner: ChainRunner, dir: string): Promise<s
 
 /**
  * Validate `workspace` as a worktree of the same repository as the session
- * `cwd` (S17) and return the effective working directory. Throws with a
+ * `cwd` and return the effective working directory. Throws with a
  * clear error before any mutation when the path does not exist, is not a
  * git worktree, or belongs to a different repository (git common dirs are
  * compared as absolute paths).
@@ -730,7 +730,7 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
         : String(error);
     return fail(message, /single PR/.test(message) ? { recommendation: "single-pr" } : {});
   }
-  // Description preflight (S7): every commit in the chain must carry both
+  // Description preflight: every commit in the chain must carry both
   // sections in its body and a Risk trailer, checked after parsing into layers
   // and before any branch creation or push, so a commit that slipped past the
   // bash guard (or was made by a human) fails here with nothing mutated.
@@ -773,7 +773,7 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     return fail(`planned branch(es) already exist: ${existing.join(", ")}`);
   }
 
-  // Risk stripping (S6) runs last in preflight, after every validation and
+  // Risk stripping runs last in preflight, after every validation and
   // before any branch/PR mutation: layers (or the single PR head) publish
   // the rewritten SHAs, while the input commits above were required to
   // carry a valid Risk trailer. The source branch ref itself is untouched.

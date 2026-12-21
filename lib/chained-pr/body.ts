@@ -461,7 +461,7 @@ export function normalizeChainBody(body: unknown): [string, string] | undefined 
   return [body[0], body[1]];
 }
 
-/** Tracker description sections from the whole-chain body (S2). */
+/** Tracker description sections from the whole-chain body. */
 function chainDescriptionSections(body: readonly [string, string]): string {
   return [`## What and why\n\n${body[0]}`, `## How it was tested\n\n${body[1]}`].join("\n\n");
 }

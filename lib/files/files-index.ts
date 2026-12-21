@@ -6,9 +6,9 @@
 //
 // Read-only by construction: every Git read is ONE fixed argv array —
 // never a shell string — handed to the injected async runner
-// `run(args, opts) -> { status, stdout, stderr }`, the exact shape
-// lib/worktree/worktree-git.ts `runArgvAsync` resolves, with a bounded timeout on every
-// call. Nothing here stages, writes, opens a socket or prunes a worktree, and
+// `run(args, opts) -> { status, stdout, stderr }` — the shape the package's
+// async Git runner (`lib/git/runner.ts` `runGit`, adapted by the extension)
+// resolves, with a bounded timeout on every call. Nothing here stages, writes, opens a socket or prunes a worktree, and
 // `git status` runs with `--no-optional-locks` so even the stat-cache refresh
 // it would normally write back is skipped. The preview half spawns nothing at
 // all: it is one `open` and a chunked read of the WHOLE file, stopped early
@@ -158,9 +158,8 @@ function notRepositoryMessage(cwd) {
   return sentence(`Not a Git repository: ${where}`);
 }
 
-// The first line Git said, then a spawn error, then the exit status: the same
-// priority as lib/worktree/worktree-git.ts `gitFailureReason`, so the sentence names the
-// real cause instead of "exit 128".
+// The first line Git said, then a spawn error, then the exit status, so the
+// sentence names the real cause instead of "exit 128".
 function failureReason(result) {
   const stderr = result && typeof result.stderr === "string" ? result.stderr.trim() : "";
   if (stderr.length > 0) return stderr.split("\n")[0];

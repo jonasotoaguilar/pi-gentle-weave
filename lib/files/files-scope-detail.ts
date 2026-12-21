@@ -6,7 +6,7 @@
 // `±n files` cell and composes the detail line, and it reads Git only through
 // the injected runner. No child process is spawned here and nothing is written.
 //
-// Ported from the read-only reference (`lib/file-scope-detail.ts`): the
+// Ported from the read-only reference: the
 // `main`-first ordering, the `±`/`↑`/`↓` glyphs, the subject-first field order
 // and the one rule that shapes the line — a field that is zero or absent is not
 // painted at all. Every Git failure degrades to an absent field, so a repository

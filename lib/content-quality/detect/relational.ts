@@ -798,7 +798,7 @@ export const dst001Detector: Detector = {
         );
       }
     }
-    // Symbol-aware pass (T10): the hunk edits code identifiers inside a symbol whose
+    // Symbol-aware pass: the hunk edits code identifiers inside a symbol whose
     // attached docstring (from the post-edit file) lies outside the hunk and mentions
     // none of the changed names. Post-edit text arrives via `fileTexts` (selection) or
     // `readFile`; without a locatable fragment this pass abstains and the hunk-based

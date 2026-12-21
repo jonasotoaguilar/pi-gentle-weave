@@ -20,8 +20,8 @@ function legendLine(component: { render(width: number): string[] }, width = 200)
   return line;
 }
 
-// The framed footer row starts `│ `; the first painted token follows it (S2),
-// and that token is exactly `⇄ altern` with no select/deselect suffix (S1).
+// The framed footer row starts `│ `; the first painted token follows it,
+// and that token is exactly `⇄ altern` with no select/deselect suffix.
 function expectAlternFirst(line: string): void {
   const content = line.replace(/^│\s*/, "").trimStart();
   expect(content.startsWith("⇄ altern")).toBe(true);

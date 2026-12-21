@@ -1,14 +1,13 @@
 /**
- * `candidate_changes`: the parent's decision surface for a finished worker's retained changes
- * (PRD 7 and 8, S20, S22, S26).
+ * `candidate_changes`: the parent's decision surface for a finished worker's retained changes.
  *
  * A managed worker's changes are captured and retained in its own isolated child worktree;
  * nothing is ever applied on its own. This codemode-only tool is the one place the parent decides:
  * `integrate` applies retained changes at a safe boundary; `discard` permanently deletes them and
  * is only for work that is unwanted, obsolete or no longer applicable (fix useful candidates in
  * their own worktree, then integrate). Neither
- * action commits: staging and committing stay the parent's own Git work (S15). Both remove the
- * isolated child worktree once the changeset is settled (S16, S21). The parent reviews the
+ * action commits: staging and committing stay the parent's own Git work. Both remove the
+ * isolated child worktree once the changeset is settled. The parent reviews the
  * worktree path directly with ordinary tools.
  *
  * Root parent only: a session working in a worker or verify worktree is refused, and a managed

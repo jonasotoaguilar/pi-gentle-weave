@@ -1,5 +1,5 @@
 /**
- * First ODD binding and one-time naming (PRD 4.3).
+ * First ODD binding and one-time naming.
  *
  * `classifyOddEvent` is the only gate: reading, listing, an inherited document and an unconfirmed
  * edit never bind. The first qualifying event establishes the primary ODD exactly once and derives

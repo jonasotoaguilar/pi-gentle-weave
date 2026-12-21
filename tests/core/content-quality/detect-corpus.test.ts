@@ -92,6 +92,7 @@ const ALL_RULE_IDS = [
   "CQ-COM-006",
   "CQ-COM-007",
   "CQ-COM-008",
+  "CQ-COM-009",
   "CQ-DST-001",
   "CQ-DST-003",
 ];
@@ -104,7 +105,7 @@ describe("content-quality corpus", () => {
   const goodFiles = walk(join(corpusRoot, "good"));
   const scopeFiles = walk(join(corpusRoot, "scope"));
 
-  it("has one bad fixture per rule (all 10)", () => {
+  it("has one bad fixture per rule (all 11)", () => {
     const stems = badFiles.map((file) =>
       file
         .split("/")
@@ -112,7 +113,7 @@ describe("content-quality corpus", () => {
         ?.replace(/\.[^.]+$/, ""),
     );
     expect(stems).toEqual(expect.arrayContaining(ALL_RULE_IDS));
-    expect(badFiles).toHaveLength(10);
+    expect(badFiles).toHaveLength(11);
   });
 
   for (const file of badFiles) {

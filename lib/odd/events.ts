@@ -1,5 +1,5 @@
 /**
- * ODD event classification (PRD 4.3).
+ * ODD event classification.
  *
  * Only a creation, an explicit selection for execution, or an edit confirmed to belong to
  * active ODD work establishes ownership/identity. Reading, listing, an existing document or

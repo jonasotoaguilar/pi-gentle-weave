@@ -68,7 +68,7 @@ export interface StartConversationOutcome {
 }
 
 /**
- * Start a new conversation in a managed workspace (PRD 4.6, S5; switch defects S1-S5).
+ * Start a new conversation in a managed workspace.
  *
  * Two rules decide this function. Before Pi is asked, a workspace leased by another live session is
  * refused, so no conversation is created somewhere it cannot write. After Pi switched, the routed
@@ -224,7 +224,7 @@ export async function startConversationInWorkspace(
  *
  * Pi opens a session file that does not exist as a fresh session in `process.cwd()`, so a deleted
  * conversation would silently start somewhere else. The file is checked before Pi is asked: a
- * missing one is a refusal that switches nothing (S2).
+ * missing one is a refusal that switches nothing.
  */
 export async function resumeConversation(input: {
   ctx: PiCommandContext;

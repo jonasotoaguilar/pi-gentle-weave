@@ -1,5 +1,5 @@
 /**
- * Session routing (PRD 4.2).
+ * Session routing.
  *
  * A conversation is routed before any tool executes: an existing association wins while its
  * workspace still exists, a moved or missing workspace is rebound to the next safe target, a

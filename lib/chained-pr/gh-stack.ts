@@ -1,5 +1,5 @@
 /**
- * `gh stack` availability probe (S11).
+ * `gh stack` availability probe.
  *
  * The `pr_publish` tool and this plugin's `chained-pr` skill require the
  * `gh stack` capability; when it is absent they must never load or be

@@ -1,5 +1,5 @@
 /**
- * Delegation adapter (PRD section 5). Gentle Shell is the only implemented adapter; the contract
+ * Delegation adapter. Gentle Shell is the only implemented adapter; the contract
  * stays modular so another delegation system can be added without touching the callers.
  */
 

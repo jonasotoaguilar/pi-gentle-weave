@@ -1,5 +1,5 @@
 /**
- * Diagnostics (PRD section 12): a read-only report of what is wrong or waiting on a decision.
+ * Diagnostics: a read-only report of what is wrong or waiting on a decision.
  * It covers the writer lease of the session's workspace, retained results awaiting a decision,
  * operations that never finished, and an explicit list of what is unavailable with its reason.
  * Configuration, the capability matrix and state paths are not reported: they say nothing about

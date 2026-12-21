@@ -1,5 +1,5 @@
 /**
- * Role classification from adapter metadata (PRD section 2).
+ * Role classification from adapter metadata.
  *
  * Classification is deterministic: the adapter-declared role token is matched exactly
  * against the declared role set, or through an explicit capability mapping supplied by the

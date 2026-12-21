@@ -47,6 +47,7 @@ comment (CQ-COM-007).
 | `// See handleLegacyImport in the old parser module`, `// See src/old.ts` | Names a symbol outside scope, or a path that no longer exists (CQ-COM-006) | Name an in-scope symbol or existing path, or state the fact without the distant reference |
 | Docstring and inline comment both say "timeout is 30 s" | Same fact, two homes (CQ-COM-007) | Keep it in one place; the other omits it |
 | Inline comment left unchanged while the code beside it changes | May now be stale (CQ-COM-008, info) | Verify it still matches; update or remove it in the same change |
+| `// handle the empty case (S5)` | Planning id cited inline; it only means something beside its document (CQ-COM-009) | `// Handle the empty case before returning: a missing entry dereferences nothing` |
 
 ## Docstring contracts
 
@@ -129,6 +130,7 @@ Feedback covers the comments of the symbols whose code changed, comments edited 
 - CQ-COM-006 — Symbols named are in scope and paths named exist.
 - CQ-COM-007 — One fact lives in one place, not docstring and comment both.
 - CQ-COM-008 — (info) A comment beside changed code is verified, updated, or removed.
+- CQ-COM-009 — No planning ids or PRD section references inline; the feature document or the PRD already explains them.
 - CQ-DST-001 — Docstring updated when identifiers beside it change.
 - CQ-DST-003 — Docstring adds contract beyond the signature.
 
@@ -147,6 +149,7 @@ editorial. Thresholds in the catalog are calibrated own values, never presented 
 - CQ-COM-006 (suspect, experimental): EMSE 2023 Non-Local comment smell https://doi.org/10.1007/s10664-023-10425-5 + practitioner path-rot (a stale path reference is read as fact by the next reader)
 - CQ-COM-007 (suspect, editorial): Google docguide API-contract-vs-why split and "Duplication is Evil" https://google.github.io/styleguide/docguide/best_practices.html
 - CQ-COM-008 (suspect, editorial): fresh editorial operationalization of stale-comment risk backed by ASE 2026 "When Comments Mislead" (experimental) https://doi.org/10.1145/3832783.3834359 and outdated-comment detection https://arxiv.org/abs/2403.00251; delivered as an info reminder only
+- CQ-COM-009 (suspect, editorial): Google style timeless documentation https://developers.google.com/style/timeless-documentation — a planning id only means something beside the feature document or PRD that defines it, so it is not durable inline
 - CQ-DST-001 (suspect, experimental): outdated comment detection https://arxiv.org/abs/2403.00251 + ASE 2026 "When Comments Mislead" https://doi.org/10.1145/3832783.3834359 + Kang 2024 (experimental) https://arxiv.org/abs/2406.14836 (~1/5 of generated comments demonstrably inaccurate)
 - CQ-DST-003 (suspect, editorial): CRAIC https://arxiv.org/abs/1806.04616 Javadoc-tags-more-predictable finding + Google tech writing sample code https://developers.google.com/tech-writing/two/sample-code
 
