@@ -29,12 +29,20 @@ import {
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const corpusRoot = join(root, "tests/fixtures/content-quality");
+const CORPUS_STRIPPED_GLOBS = new Set([
+  "**/fixtures/**",
+  "**/tests/**",
+  "**/test/**",
+  "**/__tests__/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+]);
 
 function corpusProfile() {
   const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
   return {
     ...profile,
-    exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
+    exclusions: profile.exclusions.filter((glob) => !CORPUS_STRIPPED_GLOBS.has(glob)),
   };
 }
 

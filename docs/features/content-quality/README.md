@@ -80,7 +80,8 @@ In feedback the label means: `error` = a concrete defect to fix, `warning` = a p
 issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
 their own operationalization without presenting thresholds as sourced values. Excluded paths
-(licenses, generated, vendored, lockfiles, minified, snapshots, i18n catalogs) and directive
+(licenses, generated, vendored, lockfiles, minified, snapshots, fixtures, test files and test
+roots, build/coverage/tool output dirs, i18n catalogs) and directive
 comments are built-in data merged with `contentQuality.exclusions`.
 
 Research notes (T11b): CQ-COM-004 adds Tsvetkov & Kipnis 2026 (generated comments
@@ -202,7 +203,9 @@ verify it still matches, unless CQ-DST-001 already flagged that location.
 `exposure: "codemode"`, definition in `lib/content-quality/audit-tool.ts:commentsAuditToolDefinition`)
 sweeps every code file in the workspace and writes a dated Markdown report
 (default `.pi/comments/audit.md`, gitignored; optional `path`/`out` parameters,
-both confined inside the workspace root). It is advisory only: it never edits
+both confined inside the workspace root). Inside a git repository the walk leaves out files
+`.gitignore` excludes (a tracked file matching the ignore rules stays listed, as in git) and
+fails open to the unfiltered walk outside git. It is advisory only: it never edits
 code, never blocks, and never throws — an escaping `path`/`out` or any internal error returns
 a short text instead. It is not gated by `piWorkspaces.contentQuality.enabled` (T13): the
 toggle silences only the automatic hooks, so the audit runs (active profile; see
