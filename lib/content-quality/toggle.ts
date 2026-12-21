@@ -11,7 +11,9 @@
  * write best-effort restores the pre-write snapshot of the exclude file.
  */
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type LocalExcludeGitRunner,
@@ -175,16 +177,56 @@ export async function readContentQualityToggle(
 
 /**
  * The effective hooks state: a per-repository marker wins in both directions;
- * with no marker the resolved config decides (built-in default off, so a
- * global/project `contentQuality.enabled` is what turns it on).
+ * with no marker the user-wide default (when set) decides, and with neither
+ * the resolved config decides (built-in default off, so a global/project
+ * `contentQuality.enabled` is what turns it on).
  */
 export function effectiveHooksEnabled(input: {
   marker: ContentQualityToggleState;
   configEnabled: boolean;
+  globalDefault?: boolean | null;
 }): boolean {
   if (input.marker === "on") return true;
   if (input.marker === "off") return false;
+  if (typeof input.globalDefault === "boolean") return input.globalDefault;
   return input.configEnabled === true;
+}
+
+const CONTENT_QUALITY_GLOBAL_FILE_NAME = "pi-workspaces-content-quality.json";
+const CONTENT_QUALITY_GLOBAL_FILE_ENV = "PI_WORKSPACES_CONTENT_QUALITY_FILE";
+const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
+
+/** Absolute path of the user-wide default file: explicit env override, else Pi's agent dir. */
+export function contentQualityGlobalFile(): string {
+  const explicit = process.env[CONTENT_QUALITY_GLOBAL_FILE_ENV];
+  if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
+  const agentDir = process.env[PI_AGENT_DIR_ENV];
+  const dir =
+    typeof agentDir === "string" && agentDir.trim().length > 0
+      ? agentDir.trim()
+      : join(homedir(), ".pi", "agent");
+  return join(dir, CONTENT_QUALITY_GLOBAL_FILE_NAME);
+}
+
+/** The user-wide default, or null when no valid global file exists. Never throws. */
+export function readGlobalContentQualityDefault(): boolean | null {
+  try {
+    const parsed = JSON.parse(readFileSync(contentQualityGlobalFile(), "utf8")) as {
+      enabled?: unknown;
+    } | null;
+    return typeof parsed?.enabled === "boolean" ? parsed.enabled : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the user-wide default hooks state and return it. Throws on a write failure. */
+export function setGlobalContentQualityDefault(enabled: boolean): boolean {
+  const file = contentQualityGlobalFile();
+  mkdirSync(dirname(file), { recursive: true });
+  const value = enabled === true;
+  writeFileSync(file, `${JSON.stringify({ enabled: value })}\n`, "utf8");
+  return value;
 }
 
 async function writeMarkerContent(excludePath: string, content: string): Promise<void> {

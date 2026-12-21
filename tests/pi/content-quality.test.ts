@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
-import { setContentQualityToggle } from "../../lib/content-quality/toggle.ts";
+import {
+  setContentQualityToggle,
+  setGlobalContentQualityDefault,
+} from "../../lib/content-quality/toggle.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -15,17 +18,20 @@ let fixture: LifecycleFixture;
 let installed: InstalledExtension | null = null;
 let previousHome: string | undefined;
 let previousChildEnv: string | undefined;
+let previousGlobalFile: string | undefined;
 
 const BAD_CONTENT = "// const retryCount = 3;\nexport const total = retryCount;\n";
 
 beforeAll(() => {
   previousHome = process.env.HOME;
   previousChildEnv = process.env.GENTLE_PI_AGENTS_CHILD;
+  previousGlobalFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
   delete process.env.GENTLE_PI_AGENTS_CHILD;
   scratch = mkdtempSync(join(tmpdir(), "pi-ws-content-quality-"));
   homeDir = join(scratch, "home");
   mkdirSync(homeDir, { recursive: true });
   process.env.HOME = homeDir;
+  process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = join(scratch, "content-quality-global.json");
 });
 
 afterAll(() => {
@@ -33,6 +39,8 @@ afterAll(() => {
   else process.env.HOME = previousHome;
   if (previousChildEnv === undefined) delete process.env.GENTLE_PI_AGENTS_CHILD;
   else process.env.GENTLE_PI_AGENTS_CHILD = previousChildEnv;
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousGlobalFile;
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -220,6 +228,21 @@ describe("content quality tool_result feedback", () => {
     expect(contentQualityMessages(pi)).toHaveLength(1);
   });
 
+  it("the user-wide default on enables hooks without a marker, and a per-repo marker off overrides it", async () => {
+    setGlobalContentQualityDefault(true);
+    try {
+      const first = await startSession({});
+      await fireWrite(first.pi, first.ctx, "cq-global-on");
+      expect(contentQualityMessages(first.pi)).toHaveLength(1);
+      expect((await setContentQualityToggle(fixture.repo, "off")).ok).toBe(true);
+      const second = await startSession({});
+      await fireWrite(second.pi, second.ctx, "cq-global-on-marker-off");
+      expect(contentQualityMessages(second.pi)).toHaveLength(0);
+    } finally {
+      rmSync(process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE as string, { force: true });
+    }
+  });
+
   it("a per-repo marker off overrides enabled:true config", async () => {
     expect((await setContentQualityToggle(fixture.repo, "off")).ok).toBe(true);
     const { pi, ctx } = await startSession();
@@ -289,7 +312,8 @@ describe("content quality tool_result feedback", () => {
     const command = pi.commands.get("content-quality");
     if (command === undefined) throw new Error("content-quality command is not registered");
     await command.handler("status", ctx);
-    expect(ctx.notifications.at(-1)?.message).toContain("hooks on (source: per-repo marker on)");
+    expect(ctx.notifications.at(-1)?.message).toContain("source: per-repo marker on");
+    expect(ctx.notifications.at(-1)?.message).toContain("global: off");
     await fireWrite(pi, ctx, "after-marker-refresh");
     expect(contentQualityMessages(pi)).toHaveLength(1);
   });

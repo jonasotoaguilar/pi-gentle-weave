@@ -1,15 +1,19 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   CONTENT_QUALITY_EXCLUDE_MARKER_OFF,
   CONTENT_QUALITY_EXCLUDE_MARKER_ON,
   clearContentQualityToggle,
+  contentQualityGlobalFile,
   effectiveHooksEnabled,
   readContentQualityToggle,
+  readGlobalContentQualityDefault,
   resolveCommonExcludePath,
   setContentQualityToggle,
+  setGlobalContentQualityDefault,
 } from "../../../lib/content-quality/toggle.ts";
 import { commitAll, createHarness, git, writeFileAt } from "../git/helpers.ts";
 
@@ -18,6 +22,8 @@ let repo = "";
 let root = "";
 let prevGlobal: string | undefined;
 let prevNoSystem: string | undefined;
+let previousGlobalFile: string | undefined;
+let globalDir: string;
 
 beforeAll(() => {
   prevGlobal = process.env.GIT_CONFIG_GLOBAL;
@@ -32,12 +38,18 @@ afterAll(() => {
   else process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
 });
 beforeEach(async () => {
+  previousGlobalFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "content-quality-global-toggle-"));
+  process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = join(globalDir, "global.json");
   const fixture = await harness.repo();
   repo = fixture.repo;
   root = fixture.root;
 });
 afterEach(async () => {
   await harness.cleanup();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousGlobalFile;
 });
 
 async function excludePath(cwd: string): Promise<string> {
@@ -172,5 +184,45 @@ describe("effectiveHooksEnabled precedence", () => {
     expect(effectiveHooksEnabled({ marker: "off", configEnabled: true })).toBe(false);
     expect(effectiveHooksEnabled({ marker: "on", configEnabled: true })).toBe(true);
     expect(effectiveHooksEnabled({ marker: "off", configEnabled: false })).toBe(false);
+  });
+
+  it("resolves marker, then the user-wide default, then config", () => {
+    expect(
+      effectiveHooksEnabled({ marker: "never", configEnabled: false, globalDefault: true }),
+    ).toBe(true);
+    expect(
+      effectiveHooksEnabled({ marker: "never", configEnabled: true, globalDefault: false }),
+    ).toBe(false);
+    expect(
+      effectiveHooksEnabled({ marker: "on", configEnabled: false, globalDefault: false }),
+    ).toBe(true);
+    expect(effectiveHooksEnabled({ marker: "off", configEnabled: true, globalDefault: true })).toBe(
+      false,
+    );
+    expect(
+      effectiveHooksEnabled({ marker: "never", configEnabled: true, globalDefault: null }),
+    ).toBe(true);
+  });
+});
+
+describe("content-quality global default", () => {
+  it("points at the env override and has no file by default (off)", () => {
+    expect(contentQualityGlobalFile()).toBe(process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE);
+    expect(readGlobalContentQualityDefault()).toBeNull();
+  });
+
+  it("stores the user-wide default and reads it back", () => {
+    expect(setGlobalContentQualityDefault(true)).toBe(true);
+    expect(readGlobalContentQualityDefault()).toBe(true);
+    expect(setGlobalContentQualityDefault(false)).toBe(false);
+    expect(readGlobalContentQualityDefault()).toBe(false);
+  });
+
+  it("ignores a malformed global file", () => {
+    const file = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE as string;
+    writeFileSync(file, "not json", "utf8");
+    expect(readGlobalContentQualityDefault()).toBeNull();
+    writeFileSync(file, JSON.stringify({ enabled: "yes" }), "utf8");
+    expect(readGlobalContentQualityDefault()).toBeNull();
   });
 });

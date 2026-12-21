@@ -29,7 +29,9 @@ import {
   clearContentQualityToggle,
   effectiveHooksEnabled,
   readContentQualityToggle,
+  readGlobalContentQualityDefault,
   setContentQualityToggle,
+  setGlobalContentQualityDefault,
 } from "./content-quality/toggle.ts";
 import {
   type ContentQualityPanelComponent,
@@ -509,7 +511,7 @@ async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<strin
 // ---------------------------------------------------------------------------
 
 const CONTENT_QUALITY_USAGE =
-  "Use /content-quality, /content-quality on, /content-quality off or /content-quality reset.";
+  "Use /content-quality, /content-quality on, /content-quality off, /content-quality reset, /content-quality global on|off or /content-quality status.";
 
 function contentQualityInfoFor(
   deps: CommandDeps,
@@ -543,9 +545,12 @@ function projectTrustedOf(ctx: PiCommandContext | undefined): boolean | undefine
 function contentQualitySourceLabel(
   marker: ContentQualityToggleState,
   info: ContentQualityCommandInfo,
+  globalDefault: boolean | null = null,
 ): string {
-  if (marker === "on") return "per-repo marker on";
-  if (marker === "off") return "per-repo marker off";
+  const globalOn = globalDefault !== null ? globalDefault : info.configEnabled;
+  if (marker === "on") return `per-repo marker on · global: ${globalOn ? "on" : "off"}`;
+  if (marker === "off") return `per-repo marker off · global: ${globalOn ? "on" : "off"}`;
+  if (globalDefault !== null) return `global default ${globalDefault ? "on" : "off"}`;
   return info.configSource;
 }
 
@@ -556,6 +561,32 @@ async function runContentQuality(
 ): Promise<void> {
   const cwd = typeof ctx.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : process.cwd();
   const raw = args.trim().toLowerCase();
+  const tokens = raw.split(/\s+/).filter((token) => token.length > 0);
+  if (tokens[0] === "global") {
+    const value = tokens[1];
+    if (tokens.length !== 2 || (value !== "on" && value !== "off")) {
+      oddTrackedNotify(ctx, "content-quality: usage: /content-quality global on|off.", "error");
+      return;
+    }
+    try {
+      setGlobalContentQualityDefault(value === "on");
+      try {
+        const read = await readContentQualityToggle(cwd);
+        await deps.onContentQualityToggle?.(cwd, read.state);
+      } catch {
+        // The global default is written; a failing session refresh must not undo it.
+      }
+      oddTrackedNotify(ctx, `content-quality: global default ${value}`, "info");
+    } catch (err) {
+      const message = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+      oddTrackedNotify(
+        ctx,
+        `content-quality: the global default could not be changed: ${message}`,
+        "error",
+      );
+    }
+    return;
+  }
   if (raw === "on" || raw === "off" || raw === "reset") {
     try {
       const result =
@@ -573,13 +604,15 @@ async function runContentQuality(
       }
       if (raw === "reset") {
         const info = contentQualityInfoFor(deps, cwd, ctx);
+        const globalDefault = readGlobalContentQualityDefault();
         const effective = effectiveHooksEnabled({
           marker: result.state,
           configEnabled: info.configEnabled,
+          globalDefault,
         });
         oddTrackedNotify(
           ctx,
-          `${result.message} — hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(result.state, info)})`,
+          `${result.message} — hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(result.state, info, globalDefault)})`,
           "info",
         );
         return;
@@ -619,12 +652,14 @@ async function runContentQuality(
       // The marker was read; a failing session callback must not hide status.
     }
     const info = contentQualityInfoFor(deps, cwd, ctx);
+    const globalDefault = readGlobalContentQualityDefault();
     const effective = effectiveHooksEnabled({
       marker: read.state,
       configEnabled: info.configEnabled,
+      globalDefault,
     });
-    const sourceLabel = contentQualitySourceLabel(read.state, info);
-    const textNotice = `content-quality: hooks ${effective ? "on" : "off"} (source: ${sourceLabel}). Usage: /content-quality on|off|reset`;
+    const sourceLabel = contentQualitySourceLabel(read.state, info, globalDefault);
+    const textNotice = `content-quality: hooks ${effective ? "on" : "off"} (source: ${sourceLabel}). Usage: /content-quality on|off|reset|global on|off`;
     // `status` (and a host without a custom UI) keeps today's text notice;
     // with no arguments the selector panel opens in the input slot, like
     // `/odd-tracked`.
@@ -682,6 +717,65 @@ async function runContentQuality(
                 return {
                   ok: false,
                   message: `content-quality: the toggle could not be changed: ${message}`,
+                  kind: "error" as const,
+                };
+              }
+            },
+            applyGlobalAction: async (action) => {
+              try {
+                setGlobalContentQualityDefault(action === "on");
+                try {
+                  const read = await readContentQualityToggle(cwd);
+                  await deps.onContentQualityToggle?.(cwd, read.state);
+                } catch {
+                  // The global default is written; a failing session refresh must not undo it.
+                }
+                return {
+                  ok: true,
+                  message: `content-quality: global default ${action}`,
+                  kind: "info" as const,
+                };
+              } catch (err) {
+                const message = String(
+                  (err && (err as { message?: unknown }).message) || err,
+                ).split("\n")[0];
+                return {
+                  ok: false,
+                  message: `content-quality: the global default could not be changed: ${message}`,
+                  kind: "error" as const,
+                };
+              }
+            },
+            clearOverride: async () => {
+              try {
+                const result = await clearContentQualityToggle(cwd);
+                if (!result.ok) {
+                  return { ok: false, message: result.message, kind: "error" as const };
+                }
+                try {
+                  await deps.onContentQualityToggle?.(cwd, result.state);
+                } catch {
+                  // The marker is gone; a failing session callback must not undo it.
+                }
+                const info = contentQualityInfoFor(deps, cwd, ctx);
+                const globalDefault = readGlobalContentQualityDefault();
+                const effective = effectiveHooksEnabled({
+                  marker: result.state,
+                  configEnabled: info.configEnabled,
+                  globalDefault,
+                });
+                return {
+                  ok: true,
+                  message: `${result.message} — hooks ${effective ? "on" : "off"} (source: ${contentQualitySourceLabel(result.state, info, globalDefault)})`,
+                  kind: "info" as const,
+                };
+              } catch (err) {
+                const message = String(
+                  (err && (err as { message?: unknown }).message) || err,
+                ).split("\n")[0];
+                return {
+                  ok: false,
+                  message: `content-quality: the override could not be cleared: ${message}`,
                   kind: "error" as const,
                 };
               }

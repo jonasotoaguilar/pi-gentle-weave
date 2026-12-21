@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "vitest";
+import { afterAll, beforeAll, test } from "vitest";
 import { install } from "../../extensions/pi-workspaces.ts";
 import { changesFromToolResult } from "../../lib/content-quality/extract/changes.ts";
 import { setupLifecycle } from "../core/lifecycle/helpers.ts";
@@ -11,6 +12,18 @@ import { createFakeContext, createFakePi } from "./fake.ts";
 const file = "src/limits.ts";
 const before = "// Previous prose.";
 const after = "// const delay = 3;";
+
+let previousGlobalFile: string | undefined;
+let absentGlobalFile = "";
+beforeAll(() => {
+  previousGlobalFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  absentGlobalFile = join(tmpdir(), `s8-content-quality-global-${process.pid}.json`);
+  process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = absentGlobalFile;
+});
+afterAll(() => {
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousGlobalFile;
+});
 const begin = ["*** Begin Patch", `*** Update File: ${file}`, "@@", `-${before}`, `+${after}`];
 const unified = [
   `diff --git a/${file} b/${file}`,

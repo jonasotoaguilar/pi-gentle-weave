@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CommandDeps, registerWorkspaceCommands } from "../../lib/commands.ts";
@@ -7,6 +8,7 @@ import {
   CONTENT_QUALITY_EXCLUDE_MARKER_OFF,
   CONTENT_QUALITY_EXCLUDE_MARKER_ON,
   readContentQualityToggle,
+  readGlobalContentQualityDefault,
 } from "../../lib/content-quality/toggle.ts";
 import { commitAll, createHarness, writeFileAt } from "../core/git/helpers.ts";
 
@@ -15,6 +17,8 @@ let repo = "";
 let root = "";
 let prevGlobal: string | undefined;
 let prevNoSystem: string | undefined;
+let previousGlobalFile: string | undefined;
+let globalDir: string;
 
 beforeAll(() => {
   prevGlobal = process.env.GIT_CONFIG_GLOBAL;
@@ -29,6 +33,9 @@ afterAll(() => {
   else process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
 });
 beforeEach(async () => {
+  previousGlobalFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "content-quality-command-global-"));
+  process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = join(globalDir, "global.json");
   const fixture = await harness.repo();
   repo = fixture.repo;
   root = fixture.root;
@@ -37,6 +44,9 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await harness.cleanup();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousGlobalFile;
 });
 
 type Handler = (args: string, ctx: never) => Promise<void>;
@@ -177,5 +187,41 @@ describe("/content-quality command", () => {
     expect(notes.at(-1)?.message.toLowerCase()).toContain("not a git");
     expect(existsSync(join(plain, ".gitignore"))).toBe(false);
     expect(toggles).toEqual([]);
+  });
+
+  it("global on sets the user-wide default that repos without a marker inherit", async () => {
+    const { handler, notes, ctx } = setup();
+    await handler("global on", ctx(repo) as never);
+    expect(notes.at(-1)?.kind).toBe("info");
+    expect(notes.at(-1)?.message).toContain("global default on");
+    expect(readGlobalContentQualityDefault()).toBe(true);
+    expect(await excludeText()).not.toContain("content-quality:");
+    await handler("status", ctx(repo) as never);
+    expect(notes.at(-1)?.message).toContain("hooks on");
+    expect(notes.at(-1)?.message).toContain("global default on");
+  });
+
+  it("a per-repo marker wins over the global default and reset returns to it", async () => {
+    const { handler, notes, ctx } = setup();
+    await handler("global on", ctx(repo) as never);
+    await handler("off", ctx(repo) as never);
+    await handler("status", ctx(repo) as never);
+    expect(notes.at(-1)?.message).toContain("hooks off");
+    expect(notes.at(-1)?.message).toContain("per-repo marker off");
+    await handler("reset", ctx(repo) as never);
+    expect(notes.at(-1)?.message).toContain("hooks on");
+    expect(notes.at(-1)?.message).toContain("global default on");
+    expect(await excludeText()).not.toContain("content-quality:");
+  });
+
+  it("global without on or off is a usage error and writes nothing", async () => {
+    const { handler, notes, ctx } = setup();
+    for (const args of ["global", "global maybe"]) {
+      await handler(args, ctx(repo) as never);
+      expect(notes.at(-1)?.kind).toBe("error");
+      expect(notes.at(-1)?.message).toContain("usage: /content-quality global on|off");
+    }
+    expect(readGlobalContentQualityDefault()).toBeNull();
+    expect(await excludeText()).not.toContain("content-quality:");
   });
 });
