@@ -20,7 +20,7 @@ const plain = workspaceRow({
 });
 
 // The whole legend flattened in paint order: its first token is what a reader
-// meets at the left edge (S2), and that token is exactly `⇄ altern` (S1).
+// meets at the left edge, and that token is exactly `⇄ altern`.
 function expectAlternFirst(lines: string[]): void {
   const flat = lines.join(" · ");
   expect(flat.split(" · ")[0]).toBe("⇄ altern");

@@ -61,7 +61,7 @@ const DEFAULT_DRAWN_WINDOW_MS = 120000;
 const MAX_ROWS = 4;
 const LOADING_ROW = { label: "loading…", tone: "dim" };
 // A ready body with nothing in it SAYS so, exactly as
-// the issues section does (`EMPTY_ROW`, lib/issues/issues-section.ts): one dim line, no
+// the empty state below does (`EMPTY_ROW`): one dim line, no
 // click, no invented row. It is a state, not a failure: the next read replaces it.
 const EMPTY_ROW = { label: "no ODD associated", tone: "dim" };
 const READ_FAILED = "cannot read the ODDs";

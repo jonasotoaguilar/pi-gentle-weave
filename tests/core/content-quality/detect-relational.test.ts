@@ -1,5 +1,5 @@
 /**
- * Relational/consistency detectors (T4): per-rule boundaries, evidence content, abstention
+ * Relational/consistency detectors: per-rule boundaries, evidence content, abstention
  * without optional collaborators, profile disabling, and deterministic ordering with T3 rules.
  */
 import { describe, expect, it } from "vitest";

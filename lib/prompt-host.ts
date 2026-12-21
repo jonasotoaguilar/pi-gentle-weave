@@ -1,5 +1,5 @@
 /**
- * Additive, idempotent system-prompt injection (PRD section 11, I12).
+ * Additive, idempotent system-prompt injection.
  *
  * The upstream prompt is never edited on disk. On `before_agent_start` the stable
  * orchestrator block is composed into the prompt at a deterministic anchor, and only

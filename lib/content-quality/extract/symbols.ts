@@ -1,5 +1,5 @@
 /**
- * Symbol ownership model (T10): the lexical relation comment -> owner. A `SymbolUnit` is a
+ * Symbol ownership model: the lexical relation comment -> owner. A `SymbolUnit` is a
  * declaration range found by scanning masked code lines with the language profile (no parser
  * dependency), and each comment span is owned whole by exactly one symbol (attached leading/
  * doc comments, or comments inside the body) or by the file (file-level comments: headers,

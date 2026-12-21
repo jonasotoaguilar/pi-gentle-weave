@@ -1,5 +1,5 @@
 /**
- * Configuration loading from the supported Pi settings surface (PRD section 12).
+ * Configuration loading from the supported Pi settings surface.
  *
  * Pi merges global (`~/.pi/agent/settings.json`) and trusted project (`.pi/settings.json`)
  * settings; `pi.getSettings()` returns that merged object, and the launcher reads the same

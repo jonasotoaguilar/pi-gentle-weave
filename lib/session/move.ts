@@ -1,5 +1,5 @@
 /**
- * Conversation moves between existing workspaces (PRD 4.2).
+ * Conversation moves between existing workspaces.
  *
  * A move records a new association and nothing else: source files, commits and uncommitted changes
  * stay where they are, the previous association stays in history, and the model is told once that

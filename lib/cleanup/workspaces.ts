@@ -1,5 +1,5 @@
 /**
- * Cleanup of managed root worktrees (S13).
+ * Cleanup of managed root worktrees.
  *
  * Two modes decide who may go:
  * - `clean` removes only a worktree with nothing uncommitted and nothing protected by children or

@@ -4,13 +4,13 @@
 // records what the session wrote or edited so the ODD rail / future workspace
 // surfaces can order a row first and refresh immediately.
 //
-// Ported from `pi-odd-workspace/extensions/odd.ts`. Pi loads each entry as an
+// Pi loads each entry as an
 // independent module instance, so the session record, association and refresh
 // request live on the shared process slots (`lib/extension-support/odd-session.ts`
 // and `lib/extension-support/process-slot.ts`). The panel itself reaches the
 // package's own async git runner and async document reads — no synchronous child
 // ever runs on the interactive path, and the overlay opens before discovery
-// starts (S12).
+// starts.
 //
 // `pi-gentle-shell-api` is not a dependency of this package, so the shell rail
 // registration is intentionally absent; the pure rail modules are ported under
@@ -824,7 +824,7 @@ function filesSessionWorktreeRoots(ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// `/odd`: the two-pane panel, with instant mount and async discovery (S12).
+// `/odd`: the two-pane panel, with instant mount and async discovery.
 // ---------------------------------------------------------------------------
 let lastOddContext = null;
 
@@ -1042,7 +1042,7 @@ async function executeOdd(rawArgs, ctx) {
         liveView = view;
 
         // Discovery starts AFTER the overlay exists, so the first frame is
-        // painted immediately with the loading state (S12).
+        // painted immediately with the loading state.
         const generation = beginOddLoad();
         (async () => {
           try {

@@ -1,5 +1,5 @@
 /**
- * Filesystem and git adapter for the repo-wide comment audit (T12): the only audit module
+ * Filesystem and git adapter for the repo-wide comment audit: the only audit module
  * that touches disk or spawns processes. It walks the workspace root deterministically
  * (skip dirs, sorted entries, symlink confinement through realpath like `host-deps.ts`),
  * collects git metadata with a short timeout (failing open to `unknown`/`clean` outside a

@@ -1,5 +1,5 @@
 /**
- * One-time session identity fallback (PRD 4.3).
+ * One-time session identity fallback.
  *
  * The check is independent of workspace identity and runs at most once per Pi session ID, across
  * workspace switches, ODD changes, relocation, archiving and resume. The outcome is persisted

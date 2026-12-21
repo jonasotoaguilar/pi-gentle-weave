@@ -1,5 +1,5 @@
 /**
- * Startup discovery of the project's existing Pi sessions (PRD 4.2).
+ * Startup discovery of the project's existing Pi sessions.
  *
  * Pi records every conversation as a JSONL file in its session directory, grouped one level below
  * it as `--<working directory>--/<file>`. Discovery imports the sessions recorded for this

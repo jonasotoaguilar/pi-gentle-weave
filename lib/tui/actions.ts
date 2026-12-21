@@ -1,5 +1,5 @@
 /**
- * Action wiring of the `/workspace` manager (PRD 4.6) to the lifecycle, session and cleanup cores.
+ * Action wiring of the `/workspace` manager to the lifecycle, session and cleanup cores.
  *
  * Every method returns a result value: a failure is reported by the manager and never thrown into
  * the TUI. Session resumption and conversation naming depend on Pi APIs this integration surface

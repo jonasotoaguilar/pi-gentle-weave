@@ -7,9 +7,9 @@
  * - `inspect` reports files, the retained child path, the base snapshot, the status and the
  *   recovery actions, and changes nothing.
  * - `integrate` reconciles the retained changeset into the worktree the child was born from
- *   (S19: the delegation parent, not "some worktree"), as uncommitted staged/unstaged changes,
- *   and never commits (S15). Only a durable success removes the child and its snapshot ref (S16).
- * - `discard` drops the retained changeset and removes the child and its snapshot ref (S16).
+ *   (the delegation parent, not "some worktree"), as uncommitted staged/unstaged changes,
+ *   and never commits. Only a durable success removes the child and its snapshot ref.
+ * - `discard` drops the retained changeset and removes the child and its snapshot ref.
  *
  * A conflict, a failure or an unmet precondition leaves the child, the changeset and the snapshot
  * ref intact and reports the recovery actions. Both decisions are idempotent: a repeated call on

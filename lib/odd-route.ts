@@ -1,5 +1,5 @@
 /**
- * ODD write route (I3; specs S2, S3, S4, S10).
+ * ODD write route.
  *
  * Called from the extension's `tool_call` handler before the write guard: when it handles a
  * `write`/`edit` of an ODD path (or of a path inside a managed root from the primary checkout)
@@ -29,7 +29,7 @@ import { bindOdd, findOddOwner } from "./session/bind.ts";
 import { type OwnLeaseProof, restoreArchivedWorkspace } from "./session/restore.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
-/** The slice of the host the route needs: Gentle Shell session-worktree registration (S10). */
+/** The slice of the host the route needs: Gentle Shell session-worktree registration. */
 export interface OddWriteHostPort {
   appendEntry?(type: string, data: unknown): void;
   emit?(name: string, data: unknown): void;

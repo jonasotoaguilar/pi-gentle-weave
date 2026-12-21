@@ -1,7 +1,7 @@
 /**
  * Retention of a finished worker's result.
  *
- * Nothing integrates on its own (PRD 7, amended by S10): a finished worker's delta stays isolated
+ * Nothing integrates on its own: a finished worker's delta stays isolated
  * in its child workspace and in the changeset store until the parent decides. This module captures
  * that delta against the base snapshot the child was born from, persists it, and records the
  * integration as `pending`, which from here on means "captured, retained, awaiting the parent's
@@ -51,7 +51,7 @@ export interface RetainedWorkerResult {
     /** Every path the delta touches, including renamed-away paths. */
     changed: string[];
     /**
-     * Paths that can never be reconciled because of the producing role (PRD 7). A textual merge
+     * Paths that can never be reconciled because of the producing role. A textual merge
      * conflict is only known later, when the changeset is actually reconciled.
      */
     conflicts: string[];

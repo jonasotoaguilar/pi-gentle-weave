@@ -1,5 +1,5 @@
 /**
- * Primary-checkout write guard (PRD 4.1).
+ * Primary-checkout write guard.
  *
  * For a primary binding the guard protects only the primary checkout itself: a write inside any
  * other worktree passes even while the primary checkout is on the principal branch. Other

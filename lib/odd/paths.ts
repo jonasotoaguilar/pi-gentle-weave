@@ -1,4 +1,4 @@
-/** Canonical ODD path identity (PRD 4.3: store repository-relative identity, reject traversal). */
+/** Canonical ODD path identity: store repository-relative identity and reject traversal. */
 
 export class OddPathError extends Error {
   constructor(message: string) {

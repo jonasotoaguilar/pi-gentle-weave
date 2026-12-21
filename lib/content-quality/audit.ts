@@ -1,5 +1,5 @@
 /**
- * Repo-wide comment audit (T12, pure core): runs the whole-file pipeline (`write`-style
+ * Repo-wide comment audit (the pure core): runs the whole-file pipeline (`write`-style
  * classify, then every file-scope detector) over candidate files supplied by the caller —
  * either `{file, text}` pairs or bare paths read through the deps callbacks — and adds a
  * per-file comment-density metric. No I/O, no Pi imports; filesystem and git access live in

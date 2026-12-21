@@ -1,5 +1,5 @@
 /**
- * Primary-checkout lifecycle (S3/S4): returning the shared checkout to its principal branch.
+ * Primary-checkout lifecycle: returning the shared checkout to its principal branch.
  *
  * A claim owner that ends or leaves the primary checkout releases its claim and the checkout is
  * switched back with a normal `git switch <principal>` — never forced. When uncommitted changes

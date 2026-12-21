@@ -1,5 +1,5 @@
 /**
- * Non-destructive cleanup preview (PRD 4.5.1).
+ * Non-destructive cleanup preview.
  *
  * The preview shows the scope, the repository grouping, every delegated worktree with its reasons
  * and an estimate of the reclaimable space. It mutates nothing, takes no lock and never infers

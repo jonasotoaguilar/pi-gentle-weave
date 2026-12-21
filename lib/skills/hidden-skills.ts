@@ -1,5 +1,5 @@
 /**
- * Name-based hiding of the superseded Gentle Shell chained-PR skills (S12).
+ * Name-based hiding of the superseded Gentle Shell chained-PR skills.
  *
  * This plugin ships its own PR-strategy skill (`pr-strategy`); when that skill is loaded, the
  * superseded `gentle-ai-chained-pr` and `gentle-ai-branch-pr` must leave the agent context and

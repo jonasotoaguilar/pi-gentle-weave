@@ -1,5 +1,5 @@
 /**
- * Scoped cleanup (PRD 4.5.1): settled delegation children and orphans. A workspace a person
+ * Scoped cleanup: settled delegation children and orphans. A workspace a person
  * created is never a candidate.
  *
  * Preview is non-destructive and lock-free; execution revalidates each worktree, locks only

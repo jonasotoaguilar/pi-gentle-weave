@@ -1,5 +1,5 @@
 /**
- * Shared environment of the cleanup operations (PRD 4.5.1).
+ * Shared environment of the cleanup operations.
  *
  * Cleanup takes its own exclusion locks (`cleanup:<id>` scope) only around one candidate at a
  * time: the lifecycle removal path acquires its own locks, so a shared lock file would deadlock

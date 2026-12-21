@@ -35,7 +35,7 @@ flowchart TB
     run --> changes["extract/changes.ts<br/>changed hunks"]
     changes --> extract["extract/lexer (string masking)<br/>classify/surface · exclusions"]
     extract --> items["ContentItem[]<br/>comment/docstring + context + confidence"]
-    items --> detect["detect/registry.ts<br/>10 rule-bound detectors"]
+    items --> detect["detect/registry.ts<br/>11 rule-bound detectors"]
     catalog["policy/catalog.ts<br/>rule descriptors, messages, params"] --> detect
     catalog --> compose["feedback/compose.ts"]
     detect --> feedback["feedback/state.ts<br/>suppression keys + budgets"]
@@ -55,7 +55,7 @@ abstention is the default.
 
 | Surface | Subtypes | Rules (`objective` · `suspect`) |
 |---|---|---|
-| `comment` | header, leading, trailing, block | CQ-COM-001/002/003 (objective), CQ-COM-004/005/006/007/008 (suspect) |
+| `comment` | header, leading, trailing, block | CQ-COM-001/002/003 (objective), CQ-COM-004/005/006/007/008/009 (suspect) |
 | `docstring` | attached declaration docs, Python docstrings | CQ-DST-001/003 (suspect) |
 
 The catalog (`lib/content-quality/policy/catalog.ts`) is the single source of truth for rule
@@ -64,7 +64,8 @@ parameters. Severity is LSP/VSCode-style (`error` | `warning` | `info`; Hint unu
 orthogonal to `kind` (objective/suspect/preference, epistemic) and to enablement
 (`contentQuality.rules` `"on"`/`"off"` overrides, default `"on"`; a disabled surface forces
 its rules `"off"`). Current mapping: `error` → CQ-COM-001, CQ-COM-003; `warning` →
-CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-DST-001, CQ-DST-003;
+CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-COM-009, CQ-DST-001,
+CQ-DST-003;
 `info` → CQ-COM-008 (the stale-inline reminder: a comment left unchanged beside changed
 code in its symbol — verify it still matches). `CQ-DST-002` (docstrings keeping the
 sections sibling declarations use) is retired and removed from the catalog; `CQ-DST-001`
@@ -72,7 +73,9 @@ and `CQ-DST-003` keep their ids. CQ-COM-003 is now objective/editorial: any
 TODO/FIXME/XXX/HACK marker in a comment is flagged (no issue-reference requirement) and
 the fix asks to do the work or track it in an issue and remove the marker. CQ-COM-006
 also flags fragile path references in comments that `fileExists` cannot find (resolved
-relative to the comment's file directory).
+relative to the comment's file directory). CQ-COM-009 (suspect/editorial, warning) flags
+ODD planning ids (`(S5)`, `ODD T3`) and PRD section references (`PRD 4.5.1`) cited inline;
+the `ODD T#` shape moved there from CQ-COM-005, which keeps session narration only.
 In feedback the label means: `error` = a concrete defect to fix, `warning` = a probable
 issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
@@ -213,7 +216,7 @@ selectively rather than flooding its context.
   as `{file, text}` pairs or paths read through the deps callbacks. Each file with a
   language profile is lexed and classified whole-file (the same selection `write` uses)
   and evaluated with `detectFindings` and no hunks. File-scope rules run
-  (CQ-COM-001..007, CQ-DST-003, honouring `contentQuality.rules`); the hunk-only rules
+  (CQ-COM-001..007, CQ-COM-009, CQ-DST-003, honouring `contentQuality.rules`); the hunk-only rules
   CQ-COM-008 and CQ-DST-001 are forced off and listed in the report as not evaluated
   (edit-time only), because they compare comments against changed code. Files are
   skipped (and counted) when profile-excluded, generated (marker in the first lines),

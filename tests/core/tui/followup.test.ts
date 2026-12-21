@@ -55,7 +55,7 @@ describe("panel loader tags, closed workspaces and ODDs", () => {
     });
     await writeFileAt(workspace.path, ODD_PATH, oddMarkdown(statuses));
     await commitAll(workspace.path, "record ODD");
-    // A started associated session so the row is listed (S5).
+    // A started associated session so the row is listed.
     fixture.registry.sessions.upsert({
       id: `s-${name}`,
       repositoryId: repoId(),
@@ -251,7 +251,7 @@ describe("panel loader live markers", () => {
       primaryOdd: { path: "odd/tasks/feature.md", aliases: [] },
       activeOdd: "odd/tasks/feature.md",
     });
-    // A readable doc: these live-marker tests are not about phantom ODDs (S2).
+    // A readable doc: these live-marker tests are not about phantom ODDs.
     mkdirSync(join(path, "odd/tasks"), { recursive: true });
     writeFileSync(
       join(path, "odd/tasks/feature.md"),

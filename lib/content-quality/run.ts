@@ -1,7 +1,7 @@
 /**
  * Content Quality orchestration (proposal sections 6 and 8.2): turns one finished tool result
  * into a non-blocking feedback plan. Pure and deterministic — no I/O, no Pi imports; file
- * access arrives through `ContentQualityDeps` callbacks. Selection is symbol-aware (T10):
+ * access arrives through `ContentQualityDeps` callbacks. Selection is symbol-aware:
  * `write` evaluates the whole file; `edit`/`multiedit`/`str_replace`/`apply_patch`/`patch`
  * evaluate comments inside the located hunk, all comments owned by symbols the hunk overlaps
  * in the post-edit file, and the file's file-level comments — falling back to hunk-fragment
@@ -126,7 +126,7 @@ function lineSpanAt(
 }
 
 /**
- * Symbol-aware selection for one edit-like hunk (T10): locate `newText` in the post-edit
+ * Symbol-aware selection for one edit-like hunk: locate `newText` in the post-edit
  * file, then select (a) comment spans intersecting the hunk, (b) every comment owned by
  * symbols whose declaration/body range overlaps the hunk, and (c) file-level comments.
  * Returns `null` when selection is impossible (file unreadable/oversized, fragment not

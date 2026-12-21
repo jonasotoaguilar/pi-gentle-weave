@@ -9,7 +9,7 @@ import {
 } from "../../../lib/content-quality/policy/profile.ts";
 
 function config(overrides: Partial<ContentQualityConfig> = {}): ContentQualityConfig {
-  // Active profile by default: the shipped config default is off (T13), so
+  // Active profile by default: the shipped config default is off, so
   // evaluation tests opt in explicitly.
   return { ...structuredClone(defaultContentQualityConfig), enabled: true, ...overrides };
 }

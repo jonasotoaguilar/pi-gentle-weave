@@ -238,7 +238,6 @@ export const com005Detector: Detector = {
       /\bstep\s+\d+\b[^\n]{0,40}/gi,
       /\bphase\s+\d+\b[^\n]{0,40}/gi,
       /\btask\s+#?\d+\b[^\n]{0,40}/gi,
-      /\bODD\s+T\d+\b[^\n]{0,40}/gi,
     ];
     for (const item of itemsOn(ctx, ["comment", "docstring"])) {
       const hits: { text: string; index: number; kind: string }[] = [];
@@ -281,6 +280,52 @@ export const com005Detector: Detector = {
           ),
         );
         break; // One finding per item: the first narration phrase is the evidence.
+      }
+    }
+    return findings;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// CQ-COM-009 — planning reference (ODD id or PRD section) cited inline
+// Boundary: the catalog patterns are case-sensitive, so lowercase never fires.
+// A bare id outside parentheses and without the `ODD` prefix never fires
+// (`S1`, `T1`, `I6` alone can be variables or units); a spaced `(S 5)` is not
+// an id, and `PRD` without a section number never fires. A parenthesised
+// group is the whole match, and overlapping hits (a bare PRD pattern inside
+// its own parentheses) collapse to the earliest, longest hit. The patterns
+// are language-agnostic: they run over the text of any classified
+// comment/docstring item regardless of comment syntax. One finding per
+// distinct hit, in text order.
+// ---------------------------------------------------------------------------
+
+export const com009Detector: Detector = {
+  ruleId: "CQ-COM-009",
+  detect(ctx) {
+    const patterns = paramStrings("CQ-COM-009", "patterns").map(
+      (source) => new RegExp(source, "g"),
+    );
+    const findings: ReturnType<typeof findingFromItem>[] = [];
+    for (const item of itemsOn(ctx, ["comment", "docstring"])) {
+      const hits: { text: string; index: number }[] = [];
+      for (const pattern of patterns) {
+        hits.push(...allMatches(item.text, pattern));
+      }
+      hits.sort((a, b) => a.index - b.index || b.text.length - a.text.length);
+      const accepted: { start: number; end: number }[] = [];
+      for (const hit of hits) {
+        const end = hit.index + hit.text.length;
+        if (accepted.some((span) => hit.index < span.end && end > span.start)) continue;
+        accepted.push({ start: hit.index, end });
+        findings.push(
+          findingFromItem(
+            "CQ-COM-009",
+            item,
+            hit.text,
+            `planning reference "${snippet(hit.text, 40)}" cites a document outside the code`,
+            hit.index,
+          ),
+        );
       }
     }
     return findings;

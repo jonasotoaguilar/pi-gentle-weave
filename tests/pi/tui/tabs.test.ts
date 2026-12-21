@@ -1,6 +1,6 @@
 /**
  * The panel lists the session's project and its live workspaces; `H` reveals the paused, archived
- * and missing ones in the current scope instead of giving each its own tab (S7, S9). `A` widens
+ * and missing ones in the current scope instead of giving each its own tab. `A` widens
  * every list to every project, drawn as bordered sections.
  */
 

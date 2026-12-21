@@ -1,5 +1,5 @@
 /**
- * Restoration of an archived workspace (PRD 4.5).
+ * Restoration of an archived workspace.
  *
  * Archival keeps the registry record, its tombstone, the branch and every conversation
  * association. Restore revives exactly that state: the workspace is recreated from the recorded

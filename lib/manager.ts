@@ -1,5 +1,5 @@
 /**
- * `/workspace` manager entry point (PRD 4.6).
+ * `/workspace` manager entry point.
  *
  * The command calls `createWorkspaceManager`, which opens the two-pane TUI through the public
  * `ctx.ui.custom()` surface with data loaded once. When the host has no interactive TUI surface, or

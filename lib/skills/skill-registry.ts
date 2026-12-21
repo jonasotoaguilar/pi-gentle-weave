@@ -1,14 +1,14 @@
 /**
- * The skill registry at `~/.pi/skills/skills.json` (S1, S2, S3, S5, S6, S7, S8, S11).
+ * The skill registry at `~/.pi/skills/skills.json`.
  *
  * Documents are keyed by the skill's absolute `SKILL.md` path, so two same-name skills can
- * coexist (S2, S7). The registry is append-only: a skill that is no longer detected stays with
- * `available: false` (S3); `available` is automatic (host-loaded only) and never user toggled
- * (S5), `enabled` disables the whole skill (S4, consumed by the wiring), and `hooks.enabled`
- * disables only that skill's hooks (S6). Project skills (`<cwd>/.pi/skills` and
- * `<cwd>/.agents/skills`) live in the project's own registry (S8). Updates are additive unions:
+ * coexist. The registry is append-only: a skill that is no longer detected stays with
+ * `available: false`; `available` is automatic (host-loaded only) and never user toggled,
+ * `enabled` disables the whole skill (consumed by the wiring), and `hooks.enabled`
+ * disables only that skill's hooks. Project skills (`<cwd>/.pi/skills` and
+ * `<cwd>/.agents/skills`) live in the project's own registry. Updates are additive unions:
  * user hooks, unknown keys, and disabled values survive with no duplicates; an invalid JSON
- * document is left byte-untouched (S11). Pure and Pi-independent; every function never throws.
+ * document is left byte-untouched. Pure and Pi-independent; every function never throws.
  */
 
 import { randomUUID } from "node:crypto";
@@ -160,7 +160,7 @@ function piConfigRoot(): string {
 /**
  * Resolve the global registry file: explicit option → `PI_WORKSPACES_SKILLS_FILE` (trimmed) →
  * `<config root>/skills/skills.json`, where the config root is `~/.pi` or the isolated home
- * Gentle Shell gives Pi (`~/.gentle-shell`) (S1).
+ * Gentle Shell gives Pi (`~/.gentle-shell`).
  */
 export function globalRegistryFile(options: SkillRegistryFileOptions = {}): string {
   try {
@@ -179,12 +179,12 @@ export function globalRegistryFile(options: SkillRegistryFileOptions = {}): stri
   return path.join(piConfigRoot(), "skills", "skills.json");
 }
 
-/** Resolve the project registry file: `<cwd>/<config dir>/skills/skills.json` (`.pi`, or `.gentle-shell` under Gentle Shell) (S8). */
+/** Resolve the project registry file: `<cwd>/<config dir>/skills/skills.json` (`.pi`, or `.gentle-shell` under Gentle Shell). */
 export function projectRegistryFile(cwd: string): string {
   return path.resolve(cwd, path.basename(piConfigRoot()), "skills", "skills.json");
 }
 
-/** The legacy catalog at `~/.agents/hooks.json`: read-only migration source, never written (S1). */
+/** The legacy catalog at `~/.agents/hooks.json`: read-only migration source, never written. */
 export function legacyCatalogFile(): string {
   return path.join(homedir(), ".agents", "hooks.json");
 }
@@ -245,7 +245,7 @@ function isInsideDir(root: string, resolved: string): boolean {
   );
 }
 
-/** `"project"` iff the resolved path is inside `<cwd>/.pi/skills` or `<cwd>/.agents/skills`, else `"global"` (S8). */
+/** `"project"` iff the resolved path is inside `<cwd>/.pi/skills` or `<cwd>/.agents/skills`, else `"global"`. */
 export function classifyScope(filePath: string, cwd: string): SkillScope {
   try {
     if (!isNonEmptyString(filePath)) return "global";
@@ -340,11 +340,11 @@ export function entryForPath(
 }
 
 /**
- * Whether the skill at `filePath` is effectively enabled across the given documents (S5):
+ * Whether the skill at `filePath` is effectively enabled across the given documents:
  * documents apply in order, so a later document holding a boolean `enabled` for the resolved
  * path wins over earlier ones — with `[global, project]` the project override governs. A
  * non-boolean or missing value never overrides an earlier boolean; with no boolean anywhere
- * the skill defaults to enabled. Invalid or missing documents never disable anything (S4).
+ * the skill defaults to enabled. Invalid or missing documents never disable anything.
  */
 export function isSkillEnabled(
   documents: readonly (SkillRegistryDocument | null | undefined)[],
@@ -400,9 +400,9 @@ export function isSkillHooksEnabled(
 
 /**
  * Trigger manifests keyed by entry `name`, for entries with effectively `enabled === true`,
- * `available === true`, and effectively `hooks.enabled === true` only (S5, S6). `prompt` feeds the manifest
+ * `available === true`, and effectively `hooks.enabled === true` only. `prompt` feeds the manifest
  * prompt, `pretool` → `before` rules, `posttool` → `after` rules; malformed lists are skipped
- * and unknown keys tolerated (S11).
+ * and unknown keys tolerated.
  */
 export function manifestsOfRegistry(
   documents: readonly (SkillRegistryDocument | null | undefined)[],
@@ -411,7 +411,7 @@ export function manifestsOfRegistry(
   try {
     if (!Array.isArray(documents)) return manifests;
     // Effective `enabled` and `hooks.enabled` per resolved path: the last boolean in document
-    // order wins for both (S5), so `[global, project]` lets a bare project override
+    // order wins for both, so `[global, project]` lets a bare project override
     // enable/disable the skill and its hooks while the owning entry stays the candidate.
     // Availability and hook rules always come from a full candidate entry for that path; a
     // minimal override supplies neither, so it never hides the owning entry's rules — it only
@@ -945,8 +945,8 @@ function applySkillsToDoc(
     }
     // A non-object existing value at the key: preserved untouched.
   }
-  // Append-only: every other well-formed entry stays, with available forced to false (S3, S5).
-  // Entries whose skill belongs to the other scope are project overrides (S5): they survive
+  // Append-only: every other well-formed entry stays, with available forced to false.
+  // Entries whose skill belongs to the other scope are project overrides: they survive
   // untouched — never flipped to unavailable, never given hooks/available, never deleted.
   for (const [key, value] of Object.entries(doc)) {
     if (seen.has(key)) continue;
@@ -989,10 +989,10 @@ function finalizeScopeDoc(
 /**
  * Update both registries from the host-loaded skills plus a disk scan: new skills are recorded
  * keyed by resolved path, existing entries keep their key order, unknown keys, user hook values,
- * and disabled flags while fresh manifest rules merge additively (S11); entries not seen in this
- * update stay append-only with `available: false` (S3). A missing global file is seeded once
+ * and disabled flags while fresh manifest rules merge additively; entries not seen in this
+ * update stay append-only with `available: false`. A missing global file is seeded once
  * from the legacy catalog (read-only, S1). Each document is written back formatted only when its
- * text changed; the project file is never created without project entries (S8). A scope whose
+ * text changed; the project file is never created without project entries. A scope whose
  * existing file is invalid JSON / not a plain object yields null and is left byte-untouched.
  * Never throws.
  */
@@ -1082,7 +1082,7 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
 
 /**
  * Set one flag on the entry at `path.resolve(skillPath)` in a registry file, for the `/skills`
- * panel: `enabled` toggles the whole skill, `hooksEnabled` toggles only its hooks (S6). Writes
+ * panel: `enabled` toggles the whole skill, `hooksEnabled` toggles only its hooks. Writes
  * the document formatted via atomic write, preserving unknown keys, and never touches
  * `available` or hook rules. Returns false (no write) when the file is missing/invalid or the
  * entry is absent/malformed. Never throws.
@@ -1127,7 +1127,7 @@ export function setSkillFlag(
 
 /**
  * Set (or, with `null`, remove) the project-level `enabled` override at `path.resolve(skillPath)`
- * in the project registry file (S5): a boolean creates a minimal `{ name, path, enabled }` entry
+ * in the project registry file: a boolean creates a minimal `{ name, path, enabled }` entry
  * when absent — the same skill the global registry owns, disabled/enabled only for this project —
  * or updates the existing entry preserving every key, never adding `available`/`hooks` and never
  * touching hook rules. `null` deletes a minimal override entry outright, and resets a full

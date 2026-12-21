@@ -1,5 +1,5 @@
 /**
- * User hook runner (PRD section 10): deterministic order, per-hook timeout, cancellation, bounded
+ * User hook runner: deterministic order, per-hook timeout, cancellation, bounded
  * output, explicit abort/warn failure policy and repository-script trust. Pi-independent.
  */
 

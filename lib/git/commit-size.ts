@@ -1,5 +1,5 @@
 /**
- * Commit-size reminder guard (S9, S10): detect `git commit` bash invocations and measure the
+ * Commit-size reminder guard: detect `git commit` bash invocations and measure the
  * authored changed lines of HEAD, excluding lock files. Pure and Pi-independent.
  */
 
