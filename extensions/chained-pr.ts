@@ -40,6 +40,7 @@ import {
   validatePublishWorkspace,
 } from "../lib/chained-pr/index.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
+import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { LOCK_FILE_BASENAMES, parseCommitNumstat } from "../lib/git/commit-size.ts";
 
 export const PR_PUBLISH_TOOL = "pr_publish";
@@ -522,6 +523,11 @@ export default function prPublishExtension(
   host: PrPublishHost | null | undefined,
   deps: PrPublishToolDeps = {},
 ): void {
+  // gentle-pi is a hard requirement: without it the whole package stays off.
+  if (!requireGentlePi({ host: host as never, argv: process.argv })) {
+    warnMissingGentlePi(host);
+    return;
+  }
   // The tool and the guard register independently: a host offering only one
   // of them still gets that one, and a host rejecting a registration never
   // breaks the extension load (the other registration still stands). The

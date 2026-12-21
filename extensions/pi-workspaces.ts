@@ -70,6 +70,7 @@ import {
   rollbackRejectedLaunch,
 } from "../lib/delegation.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
+import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { clearPrincipalBranchCache, primaryBranchFacts } from "../lib/git/branch-state.ts";
 import {
   commitReminderText,
@@ -2086,5 +2087,13 @@ function leadingBlockContent(content: unknown, block: string): string | readonly
  * instead of leaking Pi's full type surface into the core wiring.
  */
 export default function piWorkspaces(pi: ExtensionAPI): void {
+  // gentle-pi is a hard requirement and the first thing checked: delegation
+  // tools, the question/choice UI and the panel helpers all come from it.
+  // Without it nothing of this extension loads — only the startup warning
+  // naming the install command.
+  if (!requireGentlePi({ host: pi as never, argv: process.argv })) {
+    warnMissingGentlePi(pi);
+    return;
+  }
   install(pi as unknown as PiHost);
 }

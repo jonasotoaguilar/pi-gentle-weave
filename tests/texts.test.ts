@@ -44,7 +44,9 @@ function mentions(pattern: RegExp): Array<{ file: string; match: string }> {
 }
 
 async function registered(): Promise<{ commands: string[]; shortcuts: string[] }> {
-  const pi = createFakePi({ settings: {} });
+  // A host with gentle-pi installed (its settings declare the package): the
+  // entries refuse to load without it.
+  const pi = createFakePi({ settings: { packages: ["npm:gentle-pi"] } });
   const extension = install(pi);
   try {
     filesExtension(pi as unknown as Parameters<typeof filesExtension>[0]);

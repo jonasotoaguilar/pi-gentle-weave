@@ -36,6 +36,7 @@ import {
   startOddSession,
 } from "../lib/extension-support/odd-session.ts";
 import { registerPiece, runPieces } from "../lib/extension-support/process-slot.ts";
+import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { resolveRepository } from "../lib/git/repository.ts";
 import { runGit } from "../lib/git/runner.ts";
 import { autoIdentityName } from "../lib/odd-panel/odd-auto-identity.ts";
@@ -1269,6 +1270,11 @@ function registerOddEntry(pi) {
 }
 
 export default function oddExtension(pi) {
+  // gentle-pi is a hard requirement: without it the whole package stays off.
+  if (!requireGentlePi({ host: pi as never, argv: process.argv })) {
+    warnMissingGentlePi(pi);
+    return;
+  }
   registerOddEntry(pi);
 }
 
