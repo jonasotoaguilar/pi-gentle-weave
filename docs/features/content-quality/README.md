@@ -148,7 +148,7 @@ args (or whitespace) opens the `Content quality` selector panel
 Pi's input slot, mirroring `/odd-tracked` exactly: a rounded border frame with the
 title and `esc`, a `hooks:` status row plus a muted `source:` detail row, both options
 (`Enable`/`Disable comment quality hooks for this repository`) with the focused one
-on a `▸` band, and the legend `↑↓ · enter select · esc cancel` (`↑↓`/`j`/`k` move,
+on a `▸` band, and the legend `↑↓ navigate · enter select · esc cancel` (`↑↓`/`j`/`k` move,
 `enter` applies, `esc`/`ctrl+c` cancel with no effect); `on`, `off`, `reset` and
 `status` remain direct text modes, and a host without `ui.custom` falls back to the
 text status notice. It is registered in `lib/commands.ts` with `/odd-tracked`'s notice

@@ -93,9 +93,8 @@ describe("content-quality panel rendering", () => {
     expect(out).toContain("source: default off");
     expect(out).toContain("Enable comment quality hooks for this repository");
     expect(out).toContain("Disable comment quality hooks for this repository");
-    expect(out).toContain("↑↓ · enter select · esc cancel");
+    expect(out).toContain("↑↓ navigate · enter select · esc cancel");
     expect(out).not.toContain("move");
-    expect(out).not.toContain("navigate");
   });
 
   it("status row for on from a per-repo marker, with source detail", () => {

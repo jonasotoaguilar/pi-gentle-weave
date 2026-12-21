@@ -82,9 +82,8 @@ describe("odd-tracked panel rendering (S1/S5)", () => {
     expect(out).toContain("versioning: on");
     expect(out).toContain("Enable odd versioning for this repository");
     expect(out).toContain("Disable odd versioning for this repository");
-    expect(out).toContain("↑↓ · enter select · esc cancel");
+    expect(out).toContain("↑↓ navigate · enter select · esc cancel");
     expect(out).not.toContain("move");
-    expect(out).not.toContain("navigate");
   });
 
   it("status row for off", () => {
