@@ -21,14 +21,24 @@ import {
   writeRepoTemplate,
 } from "../core/chained-pr/helpers.ts";
 
+let previousGlobalFile: string | undefined;
+let globalDir: string;
+
 beforeEach(() => {
   // Deterministic availability: unit tests never spawn a real `gh`.
   setGhStackProbeForTests(() => true);
+  // Keep the user-wide pr-strategy default out of the way of every repo fixture.
+  previousGlobalFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "chained-pr-tool-global-"));
+  process.env.PI_WORKSPACES_PR_STRATEGY_FILE = join(globalDir, "global.json");
 });
 
 afterEach(() => {
   cleanupTempDirs();
   resetGhStackProbeForTests();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  else process.env.PI_WORKSPACES_PR_STRATEGY_FILE = previousGlobalFile;
 });
 
 function context(cwd: string): PiContext {
