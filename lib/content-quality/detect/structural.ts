@@ -9,7 +9,11 @@ import { findingFromItem, paramStrings, snippet } from "./helpers.ts";
 import type { DetectContext, Detector } from "./types.ts";
 
 function itemsOn(ctx: DetectContext, surfaces: readonly string[]): ContentItem[] {
-  return ctx.items.filter((item) => surfaces.includes(item.surface));
+  // Directive items (subtype `directive`) are machine-handled text: only CQ-COM-011
+  // reads them, every other structural detector ignores them here.
+  return ctx.items.filter(
+    (item) => surfaces.includes(item.surface) && item.subtype !== "directive",
+  );
 }
 
 // ---------------------------------------------------------------------------

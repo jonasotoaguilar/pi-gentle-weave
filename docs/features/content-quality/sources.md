@@ -20,6 +20,8 @@ editorial. Thresholds in the catalog are calibrated own values, never presented 
 - CQ-COM-007 (suspect, editorial): Google docguide API-contract-vs-why split and "Duplication is Evil" https://google.github.io/styleguide/docguide/best_practices.html
 - CQ-COM-008 (suspect, editorial): fresh editorial operationalization of stale-comment risk backed by ASE 2026 "When Comments Mislead" (experimental) https://doi.org/10.1145/3832783.3834359 and outdated-comment detection https://arxiv.org/abs/2403.00251; delivered as an info reminder only
 - CQ-COM-009 (suspect, editorial): Google style timeless documentation https://developers.google.com/style/timeless-documentation — a planning id only means something beside the feature document or PRD that defines it, so it is not durable inline
+- CQ-COM-010 (suspect, editorial): Google style timeless documentation https://developers.google.com/style/timeless-documentation — a future-intent placeholder describes intent, not current behavior
+- CQ-COM-011 (suspect, editorial): practitioner practice — a check suppression without a stated reason hides what it silences from the next reader (editorial operationalization: flag suppressions carrying only rule codes)
 - CQ-DST-001 (suspect, experimental): outdated comment detection https://arxiv.org/abs/2403.00251 + ASE 2026 "When Comments Mislead" https://doi.org/10.1145/3832783.3834359 + Kang 2024 (experimental) https://arxiv.org/abs/2406.14836 (~1/5 of generated comments demonstrably inaccurate)
 - CQ-DST-003 (suspect, editorial): CRAIC https://arxiv.org/abs/1806.04616 Javadoc-tags-more-predictable finding + Google tech writing sample code https://developers.google.com/tech-writing/two/sample-code
 

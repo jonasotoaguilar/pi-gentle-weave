@@ -11,7 +11,8 @@ import { LANGUAGE_PROFILES, profileForPath } from "../extract/languages.ts";
 import { scan } from "../extract/lexer.ts";
 import { scanSymbols } from "../extract/symbols.ts";
 import type { ContentItem } from "../extract/types.ts";
-import { RULES_BY_ID } from "../policy/catalog.ts";
+import { isDirectiveComment } from "../classify/exclusions.ts";
+import { DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES, RULES_BY_ID } from "../policy/catalog.ts";
 import {
   escapeRegExp,
   findingFromItem,
@@ -32,7 +33,11 @@ function stemSet(words: readonly string[]): Set<string> {
 }
 
 function itemsOn(ctx: DetectContext, surfaces: readonly string[]): ContentItem[] {
-  return ctx.items.filter((item) => surfaces.includes(item.surface));
+  // Directive items (subtype `directive`) are machine-handled text: only CQ-COM-011
+  // reads them, every other relational detector ignores them here.
+  return ctx.items.filter(
+    (item) => surfaces.includes(item.surface) && item.subtype !== "directive",
+  );
 }
 
 /** First informative line of an item, trimmed of comment/doc decoration. */
@@ -705,6 +710,8 @@ function docstringSpans(text: string, file: string): DocSpan[] {
   const scanned = scan(profile, text);
   for (const comment of scanned.comments) {
     if (comment.form !== "doc-block" && comment.form !== "doc-line") continue;
+    // Directive text is never a docstring (CQ-COM-011 owns subtype `directive` items).
+    if (isDirectiveComment(comment.text, DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES)) continue;
     spans.push({
       raw: text.slice(comment.startOffset, comment.endOffset),
       text: comment.text,
@@ -989,6 +996,7 @@ export const com008Detector: Detector = {
           if (unit.isDocstring === true || unit.form === "doc-block" || unit.form === "doc-line") {
             continue;
           }
+          if (isDirectiveComment(unit.text, DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES)) continue;
           const intersects = unit.startLine <= hunkEndLine && hunkStartLine <= unit.endLine;
           if (intersects) {
             if (!unit.raws.every((raw) => oldRaws.has(raw))) continue;

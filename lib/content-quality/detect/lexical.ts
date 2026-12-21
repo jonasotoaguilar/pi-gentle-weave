@@ -10,7 +10,11 @@ import { escapeRegExp, findingFromItem, paramStrings, snippet } from "./helpers.
 import type { DetectContext, Detector } from "./types.ts";
 
 function itemsOn(ctx: DetectContext, surfaces: readonly string[]): ContentItem[] {
-  return ctx.items.filter((item) => surfaces.includes(item.surface));
+  // Directive items (subtype `directive`) are machine-handled text: only CQ-COM-011
+  // reads them, every other lexical detector ignores them here.
+  return ctx.items.filter(
+    (item) => surfaces.includes(item.surface) && item.subtype !== "directive",
+  );
 }
 
 function firstMatch(
@@ -144,7 +148,12 @@ export const com003Detector: Detector = {
 
 // ---------------------------------------------------------------------------
 // CQ-COM-005 — session narration / context leak in a comment
-// Boundary: change-verb narration fires only at a sentence start — the start of the
+// Boundary: identifier-arrow narration also fires — a catalog change verb within
+// 60 chars before an `a -> b` / `a \u2192 b` / `a => b` arrow with identifier sides
+// narrates the change ("Renamed parseInput -> parseTokens"), while a bare
+// data-flow arrow ("input -> parse -> output", no change verb) never fires and
+// a verb or arrow inside double-quoted or backticked vocabulary never fires.
+// Otherwise, change-verb narration fires only at a sentence start — the start of the
 // comment/docstring text, or the first content line after a line ending in sentence
 // punctuation (`.`, `!`, `?`, `;`). A verb opening an arbitrary wrapped continuation
 // line never fires. An opening verb (or `we`/`I` + verb at a sentence start) counts
@@ -226,6 +235,9 @@ export const com005Detector: Detector = {
   detect(ctx) {
     const phrases = paramStrings("CQ-COM-005", "phrases");
     const verbs = paramStrings("CQ-COM-005", "changeVerbs");
+    const arrowPatterns = paramStrings("CQ-COM-005", "arrowPatterns").map(
+      (source) => new RegExp(source, "g"),
+    );
     const findings: ReturnType<typeof findingFromItem>[] = [];
     const phrasePattern =
       phrases.length > 0
@@ -252,6 +264,35 @@ export const com005Detector: Detector = {
         const verbHit = openingVerb.exec(rest) ?? firstPersonVerb.exec(rest);
         if (verbHit !== null && objectQualifies(verbHit[2] ?? "")) {
           hits.push({ text: line.slice(0, 120), index: start, kind: "change narration" });
+        }
+      }
+      // Identifier-arrow narration: a change verb in the 60 chars before the arrow.
+      const verbPattern =
+        verbs.length > 0 ? new RegExp(`\\b(?:${verbs.map(escapeRegExp).join("|")})\\b`, "gi") : null;
+      if (verbPattern !== null) {
+        const quotedArrows = quotedRanges(item.text);
+        for (const pattern of arrowPatterns) {
+          for (const arrow of allMatches(item.text, pattern)) {
+            if (quotedArrows.some((r) => arrow.index >= r.start && arrow.index < r.end)) continue;
+            const windowStart = Math.max(0, arrow.index - 60);
+            const windowText = item.text.slice(windowStart, arrow.index);
+            verbPattern.lastIndex = 0;
+            let verb: RegExpExecArray | null;
+            let lastVerb: { text: string; index: number } | null = null;
+            while ((verb = verbPattern.exec(windowText)) !== null) {
+              lastVerb = { text: verb[0], index: windowStart + (verb.index ?? 0) };
+              if (verb[0] === "") verbPattern.lastIndex++;
+            }
+            if (lastVerb === null) continue;
+            if (quotedArrows.some((r) => lastVerb.index >= r.start && lastVerb.index < r.end)) {
+              continue;
+            }
+            hits.push({
+              text: item.text.slice(lastVerb.index, arrow.index + arrow.text.length),
+              index: lastVerb.index,
+              kind: "change narration with identifier arrow",
+            });
+          }
         }
       }
       for (const pattern of referencePatterns) {
@@ -327,6 +368,109 @@ export const com009Detector: Detector = {
           ),
         );
       }
+    }
+    return findings;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// CQ-COM-010 — future-intent placeholder in a comment
+// Boundary: the catalog patterns (compiled case-insensitive) name deferred
+// implementation work — "will be added later", "future enhancement", "not yet
+// supported", "implement ... later" — so runtime prose about later execution
+// ("the retry runs later", "timeouts are handled later by the scheduler")
+// never fires. Hits inside double-quoted or backticked vocabulary never fire.
+// One finding per item: the earliest placeholder is the evidence.
+// ---------------------------------------------------------------------------
+
+export const com010Detector: Detector = {
+  ruleId: "CQ-COM-010",
+  detect(ctx) {
+    const patterns = paramStrings("CQ-COM-010", "patterns").map(
+      (source) => new RegExp(source, "gi"),
+    );
+    const findings: ReturnType<typeof findingFromItem>[] = [];
+    for (const item of itemsOn(ctx, ["comment", "docstring"])) {
+      const hits: { text: string; index: number }[] = [];
+      for (const pattern of patterns) hits.push(...allMatches(item.text, pattern));
+      if (hits.length === 0) continue;
+      hits.sort((a, b) => a.index - b.index || b.text.length - a.text.length);
+      const quoted = quotedRanges(item.text);
+      const hit = hits.find(
+        (candidate) => !quoted.some((r) => candidate.index >= r.start && candidate.index < r.end),
+      );
+      if (hit === undefined) continue;
+      findings.push(
+        findingFromItem(
+          "CQ-COM-010",
+          item,
+          hit.text,
+          `future-intent placeholder "${snippet(hit.text, 50)}" describes intent instead of current behavior`,
+          hit.index,
+        ),
+      );
+    }
+    return findings;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// CQ-COM-011 — check suppression without a stated reason
+// Boundary: only subtype `directive` items are inspected, and only the catalog
+// suppression prefixes (longest match wins, case-insensitive) — machine
+// directives that are not suppressions (shebang, `go:build`, `fmt:`, `cspell:`)
+// never fire. After the prefix, bracketed codes (`[misc]`), `key=code` tokens
+// and rule-code tokens (slash/hyphen paths, ALL-CAPS codes, `code123` shapes)
+// plus punctuation are stripped; any remaining prose word (`-- reason`, a
+// biome explanation, an `@ts-expect-error` description) is a stated reason and
+// never fires. One finding per directive item.
+// ---------------------------------------------------------------------------
+
+const RULE_CODE_TOKEN =
+  /^(?:[@\w]+(?:[/-][\w-]+)+|[A-Z]+\d+|[A-Z][A-Z0-9_]+|[a-z_]+\d+)$/;
+
+function directiveHasReason(remainder: string): boolean {
+  const withoutBrackets = remainder.replace(/\[[^\]]*\]/g, " ");
+  // Directive-name variants stuck to the prefix (`eslint-disable-next-line`).
+  const rest = withoutBrackets.replace(/^\s*-(?:next-line|line)\b/, " ");
+  for (const rawToken of rest.split(/\s+/)) {
+    if (rawToken === "") continue;
+    let token = rawToken.replace(/^[^A-Za-z0-9@]+/, "").replace(/[^A-Za-z0-9]+$/, "");
+    if (token === "") continue;
+    // `key=code` shapes (`disable=SC2086`, `disable=missing-docstring`): the
+    // value side is a rule code, not prose.
+    const eq = token.indexOf("=");
+    if (eq > 0) token = token.slice(eq + 1);
+    const parts = token.split(",").filter((part) => part !== "");
+    const prose = parts.some((part) => !RULE_CODE_TOKEN.test(part));
+    if (prose) return true;
+  }
+  return false;
+}
+
+export const com011Detector: Detector = {
+  ruleId: "CQ-COM-011",
+  detect(ctx) {
+    const directives = paramStrings("CQ-COM-011", "directives")
+      .slice()
+      .sort((a, b) => b.length - a.length);
+    const findings: ReturnType<typeof findingFromItem>[] = [];
+    for (const item of ctx.items) {
+      if (item.surface !== "comment" || item.subtype !== "directive") continue;
+      const text = item.text.trim();
+      const lower = text.toLowerCase();
+      const directive = directives.find((prefix) => lower.startsWith(prefix.toLowerCase()));
+      if (directive === undefined) continue;
+      if (directiveHasReason(text.slice(directive.length))) continue;
+      findings.push(
+        findingFromItem(
+          "CQ-COM-011",
+          item,
+          snippet(text.split("\n")[0] ?? text),
+          `check suppression "${directive}" without a stated reason`,
+          Math.max(0, item.text.indexOf(text.split("\n")[0] ?? "")),
+        ),
+      );
     }
     return findings;
   },

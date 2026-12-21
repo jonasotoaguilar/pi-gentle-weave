@@ -1,5 +1,5 @@
 /**
- * Detector registry (proposal section 5, policy engine): all 11 detectors keyed by rule id,
+ * Detector registry (proposal section 5, policy engine): all 13 detectors keyed by rule id,
  * plus `detectFindings`, which runs only the rules the profile enables, in catalog order,
  * sorted within each rule by file/line. Pure: no I/O, no Pi imports.
  */
@@ -8,7 +8,14 @@ import type { ContentItem } from "../extract/types.ts";
 import { RULES } from "../policy/catalog.ts";
 import { isRuleEnabled } from "../policy/profile.ts";
 import { itemIdOf } from "./helpers.ts";
-import { com002Detector, com003Detector, com005Detector, com009Detector } from "./lexical.ts";
+import {
+  com002Detector,
+  com003Detector,
+  com005Detector,
+  com009Detector,
+  com010Detector,
+  com011Detector,
+} from "./lexical.ts";
 import {
   com004Detector,
   com006Detector,
@@ -30,6 +37,8 @@ export const DETECTORS: Record<string, Detector> = {
   "CQ-COM-007": com007Detector,
   "CQ-COM-008": com008Detector,
   "CQ-COM-009": com009Detector,
+  "CQ-COM-010": com010Detector,
+  "CQ-COM-011": com011Detector,
   "CQ-DST-001": dst001Detector,
   "CQ-DST-003": dst003Detector,
 };
