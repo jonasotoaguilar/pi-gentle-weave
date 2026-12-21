@@ -21,12 +21,35 @@ function skillBullet(skillPath: string): string {
   return `- \`${skillPath}\``;
 }
 
+const SKILL_FILE_TOKEN = /([^\s`'"()]+)\/SKILL\.md/g;
+
+function lastSegment(value: string): string {
+  const trimmed = value.replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+}
+
+/** Skill name of a SKILL.md path: the directory that holds the file. */
+function skillNameOf(skillPath: string): string {
+  const trimmed = skillPath.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  return slash <= 0 ? "" : lastSegment(trimmed.slice(0, slash));
+}
+
+/** Whether a line names a SKILL.md path of this skill, under any root or worktree. */
+function listsSkill(line: string, skillName: string): boolean {
+  for (const match of line.matchAll(SKILL_FILE_TOKEN)) {
+    if (lastSegment(match[1] ?? "") === skillName) return true;
+  }
+  return false;
+}
+
 /**
  * Ensure the prompt lists the skill path under `## Skills to load before work`.
  *
  * Without the heading the section is appended at the end of the prompt; when the heading exists
- * the bullet joins its existing list, or the prompt is returned unchanged if the path is already
- * listed there.
+ * the bullet joins its existing list, or the prompt is returned unchanged if the section already
+ * lists this skill. Identity is the skill name (the directory holding its `SKILL.md`), so a path
+ * rewritten to another worktree or copied to another root still counts as the same skill.
  */
 export function ensureSkillInDelegationPrompt(prompt: string, skillPath: string): string {
   const lines = prompt.split("\n");
@@ -44,7 +67,12 @@ export function ensureSkillInDelegationPrompt(prompt: string, skillPath: string)
     }
   }
   const section = lines.slice(headingIndex + 1, endIndex);
-  if (section.some((line) => line.includes(skillPath))) return prompt;
+  const skillName = skillNameOf(skillPath);
+  const listed =
+    skillName === ""
+      ? section.some((line) => line.includes(skillPath))
+      : section.some((line) => listsSkill(line, skillName));
+  if (listed) return prompt;
   let insertAt = endIndex;
   while (insertAt > headingIndex + 1 && (lines[insertAt - 1] ?? "").trim() === "") insertAt -= 1;
   lines.splice(insertAt, 0, bullet);

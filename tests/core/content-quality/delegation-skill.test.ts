@@ -28,6 +28,18 @@ describe("ensureSkillInDelegationPrompt", () => {
     expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(prompt);
   });
 
+  it("treats a path rewritten to the child worktree as the same skill", () => {
+    const prompt = `Spec\n\n${SKILLS_TO_LOAD_HEADING}\n- /wt/.workers/2866/skills/content-quality/SKILL.md\n- \`/wt/.pi/skills/content-quality/SKILL.md\`\n\n## Steps\n1. Do it.`;
+    expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(prompt);
+  });
+
+  it("adds the bullet when the section lists a different skill name", () => {
+    const prompt = `${SKILLS_TO_LOAD_HEADING}\n- \`/wt/skills/other-skill/SKILL.md\`\n`;
+    expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(
+      `${SKILLS_TO_LOAD_HEADING}\n- \`/wt/skills/other-skill/SKILL.md\`\n- \`${SKILL_PATH}\`\n`,
+    );
+  });
+
   it("does not treat a path outside the section as listed", () => {
     const prompt = `Mention ${SKILL_PATH} elsewhere.\n\n${SKILLS_TO_LOAD_HEADING}\n- \`/other/SKILL.md\``;
     const next = ensureSkillInDelegationPrompt(prompt, SKILL_PATH);
