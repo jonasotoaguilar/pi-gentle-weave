@@ -4,62 +4,62 @@ description: "Trigger: single PR, create/open a PR, chained/stacked PRs, chain o
 license: Apache-2.0
 metadata:
   author: jonasotoaguilar
-  version: "1.2"
+  version: "1.3"
 ---
 
 # PR Strategy
 
 ## Activation Contract
 
-Load for a single PR, a possible chain, or merge/fix/rebase.
-
-Call `await tools.pr_publish({...})` in codemode. Reading this file appends `mode active: <mode>` at the end; that line is the only source of the mode. Only the Decision Gates table states the mode rule.
+Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish({...})` in codemode; reading this file appends `mode active: <mode>`, the only source of the mode.
 
 ## Hard Rules
 
-- `single-pr`: exactly one conventional commit (title = its subject). Chains: one commit = one layer (`type/slug`); non-conventional/merge refused.
-- Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --numstat <base>...<branch>`, lockfile excluded); more than one commit below it: squash to one commit for single-pr.
-- `pr_publish` only publishes; then it's plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
-- `pr_publish` runs `gh stack`; without it only `single-pr` works. Direct `gh stack` only for merge/fix/rebase, from a stack member (source exits 2).
-- Exit 9 (stacks disabled): report + recommend single PR; never hand-build/force it.
-- If the work or branch lives in a worktree, pass `workspace` with that path; leave it empty only when the work is in the primary checkout.
+- The mode decides the strategy; the tool refuses a strategy that contradicts the mode or the branch's chain candidacy and names the allowed one.
+- `pr_publish` only publishes; after a PR exists it is plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
+- Chains need `gh stack`; without it only `single-pr` works. Exit 9: report and recommend `single-pr`; never hand-build a stack.
+- Pass `workspace` with the worktree path when the branch lives in a worktree; omit it only when the work is in the primary checkout.
 
 ## Decision Gates
 
-The mode decides the strategy; the tool refuses forbidden ones:
-
 | mode active | strategy |
 | --- | --- |
-| `ask` | candidate → ask the user (`stacked-to-main`, `feature-branch-chain`, `single-pr`; single-pr always offered); not a candidate → `single-pr` direct |
+| `ask` | candidate → ask the user (`stacked-to-main`, `feature-branch-chain`, `single-pr`; single-pr always offered); not a candidate → `single-pr` |
 | `single-pr` | always `single-pr`, even for a candidate |
-| `stacked-main` | candidate → `stacked-to-main`; not a candidate → `single-pr` |
-| `feature-main` | candidate → `feature-branch-chain`; not a candidate → `single-pr` |
+| `stacked-main` | candidate → `stacked-to-main`; else `single-pr` |
+| `feature-main` | candidate → `feature-branch-chain`; else `single-pr` |
+
+Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --numstat <base>...<branch>`, lockfile excluded).
 
 | Situation | Action |
 | --- | --- |
-| Merge a PR or chain | Read [references/merge.md](references/merge.md) first |
-| Fix, rebase or conflict | Read [references/rebase-fix.md](references/rebase-fix.md) first |
+| Merge a PR or chain | Read [merge.md](references/merge.md) first |
+| Fix, rebase or conflict | Read [rebase-fix.md](references/rebase-fix.md) first |
 
-### Single-pr path
+### Fields
 
-`body` is mandatory for `single-pr`: exactly `[whatAndWhy, tested]` — what changed for the user and why, then how it was tested (commands/systems actually run, with evidence) — no template reading needed. The tool assembles the body from the repo checklist sections, `checks`, `Type` marking and `Closes #N`, and labels it.
-
-### Chain build
-
-`checks` is mandatory when the repo PR template has checklist sections (pass only the items that passed, `note` for items ending in `:`, `checks: []` when none passed) and must be omitted otherwise. Checklists appear only on the main PR (last layer for `stacked-to-main`, tracker for `feature-branch-chain`), at the end of the body with `Type` marked. `body`: mandatory for `feature-branch-chain`, optional (ignored) for `stacked-to-main`; exactly `[whatAndWhy, tested]` for the whole chain, written for the total change; becomes the tracker's What and why / How it was tested.
+| Field | Fill |
+| --- | --- |
+| `branch` | branch to publish |
+| `strategy` | the one the mode table selects |
+| `body` | `[whatAndWhy, tested]`: what changed and why, then how it was tested; mandatory for `feature-branch-chain` and `single-pr`, ignored by `stacked-to-main` |
+| `checks` | passed items as `[{ item, note? }]`; required when the tool lists the checklist, `[]` if none passed; omit when it reports no checklist |
+| `issue` | issue number linked as `Closes #N` on the main PR |
+| `base` | override the default base only when needed |
+| `workspace` | worktree path when the branch lives there |
 
 ## Execution Steps
 
-1. Build with the strategy the mode table selects: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"], workspace: "<worktree path>" })` (+`checks`/`body` per path above).
-2. Read summary; CI waits per PR; do not dump bodies.
-3. On `code=3` follow reference conflicts.
-4. After a fix or new work on an existing PR: follow [rebase-fix.md](references/rebase-fix.md) (comment-vs-edit rule, tracked vs plain-`gh` chain).
+1. Pick the strategy and publish: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"] })`; add `checks`, `issue`, `workspace` when they apply.
+2. On a checklist refusal, retry with the passed items it lists.
+3. Read the summary; do not dump bodies.
+4. Merge with [merge.md](references/merge.md); after a fix on a published PR, follow [rebase-fix.md](references/rebase-fix.md).
 
 ## Output Contract
 
-Report strategy/order/PRs, main PR, drafts, blockers; fix: path, target, checks.
+Report strategy, PR numbers and order, drafts, and blockers.
 
 ## References
 
-- [merge.md](references/merge.md) — merge PR or chain, exit codes.
-- [rebase-fix.md](references/rebase-fix.md) — fix, rebase, conflicts, exit codes.
+- [merge.md](references/merge.md) — merge a PR or chain.
+- [rebase-fix.md](references/rebase-fix.md) — fix, rebase, conflicts.
