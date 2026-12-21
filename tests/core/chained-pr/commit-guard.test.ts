@@ -155,6 +155,12 @@ describe("commitGuardViolations message validation", () => {
     expect(reason).toContain("Final commit format:");
     expect(commitGuardBlockReason(`git commit -m ${shellQuote(VALID_MESSAGE)}`, dir)).toBeNull();
   });
+
+  it("states in the same block reason how the message must be passed, not only after content violations are fixed", () => {
+    const reason = commitGuardBlockReason(`git commit -m ${shellQuote(SUBJECT_ONLY)}`, dir);
+    expect(reason).toMatch(/pass the message with -m \(or -F <path>/);
+    expect(reason).toContain("-F -");
+  });
 });
 
 describe("commitGuardViolations -m/-F flag forms", () => {
