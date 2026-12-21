@@ -14,5 +14,6 @@
       "gh stack unstack"
     ]
   },
-  "posttool": {}
+  "posttool": {},
+  "readFirst": ["pr_publish"]
 }

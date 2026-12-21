@@ -1242,6 +1242,41 @@ describe("readFirst tool gate", () => {
     );
     expect(await fireAudit("cq-rf-2")).toBeUndefined();
   });
+  it("uses the real shipped pr-strategy manifest: pr_publish blocked until skills/pr-strategy/SKILL.md is read", async () => {
+    const skillDir = join(process.cwd(), "skills", "pr-strategy");
+    const filePath = join(skillDir, "SKILL.md");
+    const skill = { name: "pr-strategy", filePath, baseDir: skillDir };
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const firePublish = (id: string, extra: Record<string, unknown> = {}) =>
+      pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "pr_publish", toolCallId: id, input: {}, ...extra },
+        ctx,
+      );
+    const expected = {
+      block: true,
+      reason: `Read and follow the skill \`pr-strategy\`: \`${filePath}\``,
+    };
+    expect(await firePublish("pr-rf-1")).toEqual(expected);
+    // The refusal does not settle, and a nested codemode call is blocked the same way.
+    expect(await firePublish("pr-rf-2", { parentToolCallId: "parent-codemode-1" })).toEqual(
+      expected,
+    );
+    await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "read",
+        toolCallId: "pr-rf-read-1",
+        input: { path: filePath },
+        content: [],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(await firePublish("pr-rf-3")).toBeUndefined();
+  });
 });
 
 describe("commit-size reminder wiring", () => {
