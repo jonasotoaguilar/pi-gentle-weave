@@ -597,7 +597,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         {
           customType: "pi-workspaces.content-quality",
           content: plan.message,
-          display: true,
+          display: false,
         },
         { deliverAs: "steer" },
       );

@@ -33,8 +33,7 @@ describe("composeFeedback", () => {
     expect(message).toBe(
       [
         "Comments — advisory, keep what applies.",
-        "",
-        "- error src/retry.ts:L12 Commented-out code: const retryCount = 3; Delete it; version history keeps the old code.",
+        "- error L12 Commented-out code: const retryCount = 3; Delete it; version history keeps the old code.",
       ].join("\n"),
     );
     expect(message).not.toContain("CQ-");
@@ -128,7 +127,7 @@ describe("composeFeedback", () => {
     expect(lines).toHaveLength(3);
     for (const line of lines) {
       expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
-      expect(line).toMatch(/^- (error|warning|info) \S+:L\d+ /);
+      expect(line).toMatch(/^- (error|warning|info) L\d+ /);
     }
     expect(message).not.toContain("CQ-");
   });
@@ -141,7 +140,7 @@ describe("composeFeedback", () => {
       evidence: 'symbol "fetchWithRetry" (L1)',
     });
     const message = composeFeedback({ reported: [info] }, [info], RULES_BY_ID);
-    expect(message).toContain("- info src/retry.ts:L1 ");
+    expect(message).toContain("- info L1 ");
     expect(message).toContain(
       'Comment in symbol "fetchWithRetry" (L1) unchanged beside changed code',
     );
@@ -161,7 +160,7 @@ describe("composeFeedback", () => {
     expect(lines).toHaveLength(1);
     const line = lines[0] ?? "";
     expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
-    expect(line).toContain("- error src/retry.ts:L12 ");
+    expect(line).toContain("- error L12 ");
     expect(line).not.toContain("CQ-");
     expect(line).toContain(RULES_BY_ID["CQ-COM-001"]?.fix ?? "");
     expect(line).toContain("…");
