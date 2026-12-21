@@ -220,12 +220,12 @@ function leaseBlockReason(
     workspace.id,
   );
   if (blocker === null) return null;
-  return (
-    `pi-workspaces: ${subject} is being worked in another session ` +
-    `(session ${lease.ownerSessionId}, pid ${lease.ownerPid}; ${blocker.detail}), so this write is blocked. ` +
-    `Wait for that session to finish. ` +
-    `Nothing was written; read-only tools keep working.`
-  );
+  const owner = `session ${lease.ownerSessionId}, pid ${lease.ownerPid}`;
+  const why =
+    blocker.code === "active-lease"
+      ? `${subject} is being worked in another session (${owner}; ${blocker.detail}), so this write is blocked. Wait for that session to finish. `
+      : `${subject} belongs to ${owner}, whose process cannot be verified (${blocker.detail}), so this write is blocked. Retry once that session is gone or its lease is cleared. `;
+  return `pi-workspaces: ${why}Nothing was written; read-only tools keep working.`;
 }
 
 function unavailableReason(workspace: WorkspaceRecord, subject: string): string | null {

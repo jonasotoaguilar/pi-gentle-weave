@@ -181,7 +181,7 @@ export const REGISTRY_UNAVAILABLE_REASON =
 
 /** Why a launch that names the protected primary checkout creates nothing. */
 export function primaryCheckoutRefusal(path: string): string {
-  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child created from it would integrate into that checkout, so nothing was created. Delegate from a worktree, or switch the primary checkout to another branch.`;
+  return `pi-workspaces refused this delegation launch: its ${WORKSPACE_FIELD} names the protected primary checkout (${path}), and a child created from it would integrate into that checkout, so nothing was created. Delegate from a worktree.`;
 }
 
 /** Why a launch that names a managed workspace which is no longer live creates nothing. */

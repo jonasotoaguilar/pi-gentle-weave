@@ -71,6 +71,7 @@ import { oddChildSession } from "../lib/extension-support/context.ts";
 import { clearPrincipalBranchCache, primaryBranchFacts } from "../lib/git/branch-state.ts";
 import {
   commitReminderText,
+  commitRepoDir,
   isGitCommitCommand,
   readHeadCommitLines,
   shouldRemindCommit,
@@ -1454,7 +1455,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (event.toolName === "bash" && event.isError !== true && !commitReminderFired) {
         const command = inputString(event.input, "command");
         if (command !== undefined && isGitCommitCommand(command)) {
-          const lines = await readHeadCommitLines(ctx.cwd);
+          const lines = await readHeadCommitLines(commitRepoDir(command, ctx.cwd));
           if (lines !== null && shouldRemindCommit(lines)) {
             commitReminderFired = true;
             try {

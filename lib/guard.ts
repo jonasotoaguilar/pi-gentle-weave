@@ -48,7 +48,7 @@ const WRITE_FAMILY_PREFIXES: readonly string[] = ["write", "edit", "patch"];
 
 /** Refusal for a write in the primary checkout, which has the principal branch checked out. */
 export function primaryCheckoutReason(branch: string): string {
-  return `Blocked: the primary checkout has '${branch}' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.`;
+  return `Blocked: the primary checkout has '${branch}' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches (if no other session owns it).`;
 }
 
 /** Refusal when the branch of the primary checkout could not be read: unknown fails closed. */
@@ -295,7 +295,7 @@ function targetsOutsideRepository(input: WriteGuardInput): boolean {
 }
 
 const MANAGED_NO_LEASE_REASON =
-  "Blocked: this session holds no writer lease for the workspace. Work in a worktree.";
+  "Blocked: this session holds no writer lease for the workspace; another session may own it. Try again once it finishes, or work in a worktree.";
 
 function bashCommand(toolInput: unknown): string | null {
   if (!record(toolInput)) return null;

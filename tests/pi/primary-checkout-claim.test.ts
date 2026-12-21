@@ -122,7 +122,7 @@ describe("primary-checkout claim across two sessions (T2)", () => {
       const restore = await toolCall(a, "bash", { command });
       expect(restore?.block, command).toBe(true);
       expect(restore?.reason, command).toBe(
-        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.",
+        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches (if no other session owns it).",
       );
       expect(claimOf(a), command).toBeNull();
     }
@@ -163,7 +163,7 @@ describe("primary-checkout claim across two sessions (T2)", () => {
       const restore = await toolCall(a, "bash", { command });
       expect(restore?.block, command).toBe(true);
       expect(restore?.reason, command).toBe(
-        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.",
+        "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches (if no other session owns it).",
       );
       expect(claimOf(a)?.sessionId, command).toBe("session-a");
     }
@@ -219,7 +219,7 @@ describe("primary-checkout claim across two sessions (T2)", () => {
     const b = await startSession("session-b");
     expect((await toolCall(a, "write", { path: "src/a.ts", content: "x" }))?.block).toBe(true);
     const principal =
-      "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches.";
+      "Blocked: the primary checkout has 'main' checked out. Write an ODD at odd/tasks/<feature>.md for a worktree, or switch branches (if no other session owns it).";
     const worktreeOnly =
       "Blocked: another Pi session owns the primary checkout. Write an ODD at odd/tasks/<feature>.md for a worktree.";
     for (const command of [

@@ -617,6 +617,7 @@ describe("delegation parent", () => {
 
     expect(result?.block).toBe(true);
     expect(result?.reason).toMatch(/primary checkout/);
+    expect(result?.reason).not.toContain("switch");
     expect(input[WORKSPACE_FIELD]).toBe(h.repo);
     expect(h.registry.delegations.list()).toHaveLength(0);
     expect(h.registry.workspaces.list({ kind: "worker" })).toHaveLength(0);

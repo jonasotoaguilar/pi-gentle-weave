@@ -44,6 +44,7 @@ describe("evaluateWriteGuard", () => {
     expect(result?.reason).toContain("primary checkout");
     expect(result?.reason).toContain("Blocked:");
     expect(result?.reason).toContain("the primary checkout has 'main' checked out");
+    expect(result?.reason).toContain("if no other session owns it");
     expect(result?.reason).not.toContain("Nothing was written; read-only tools keep working.");
   });
 
@@ -217,6 +218,8 @@ describe("evaluateWriteGuard", () => {
     });
     expect(noLease?.block).toBe(true);
     expect(noLease?.reason).toContain("lease");
+    expect(noLease?.reason).toContain("another session may own it");
+    expect(noLease?.reason).toContain("Try again once it finishes");
     expect(noLease?.reason).not.toMatch(/\/workspace/);
     expect(noLease?.reason?.length).toBeLessThanOrEqual(160);
     // Missing workspace: never blocked; the ODD route auto-recovers on demand.
