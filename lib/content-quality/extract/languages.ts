@@ -126,6 +126,8 @@ export interface LanguageProfile {
   phpContext?: boolean;
   /** True for Lua-style long brackets `--[[ ]]`, `--[==[ ]==]`, `[[ ]]` at any level. */
   longBrackets?: boolean;
+  /** True when shell/PHP/Perl/Ruby heredoc bodies are masked until their closing tag. */
+  heredocs?: boolean;
 }
 
 const dq = (extra: Partial<StringDef> = {}): StringDef => ({
@@ -530,6 +532,7 @@ const PHP: LanguageProfile = {
   ],
   docConvention: "phpdoc",
   phpContext: true,
+  heredocs: true,
 };
 
 const RUBY: LanguageProfile = {
@@ -556,6 +559,7 @@ const RUBY: LanguageProfile = {
   ],
   docConvention: "rdoc",
   attachedLineCommentsAreDoc: true,
+  heredocs: true,
 };
 
 const LUA: LanguageProfile = {
@@ -583,6 +587,7 @@ const SHELL: LanguageProfile = {
   strings: [dq({ interpolation: "${}" }), sq({ raw: true })],
   declarationKeywords: ["function"],
   docConvention: "shell-comment",
+  heredocs: true,
 };
 
 const SQL: LanguageProfile = {
@@ -765,6 +770,7 @@ const PERL: LanguageProfile = {
   strings: [dq(), sq()],
   declarationKeywords: ["sub", "package", "my", "our", "local"],
   docConvention: "pod",
+  heredocs: true,
 };
 
 const R: LanguageProfile = {

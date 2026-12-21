@@ -19,6 +19,8 @@ const EXPECTED_IDS = [
   "CQ-COM-007",
   "CQ-COM-008",
   "CQ-COM-009",
+  "CQ-COM-010",
+  "CQ-COM-011",
   "CQ-DST-001",
   "CQ-DST-003",
 ] as const;
@@ -61,10 +63,10 @@ function expectWellFormed(rule: RuleDescriptor): void {
 }
 
 describe("content quality rule catalog", () => {
-  it("ships exactly the 11 v3 rules with unique well-formed ids", () => {
+  it("ships exactly the 13 v3 rules with unique well-formed ids", () => {
     expect(CQ_RULE_IDS).toEqual([...EXPECTED_IDS]);
     expect(RULES.map((rule) => rule.id)).toEqual([...EXPECTED_IDS]);
-    expect(new Set(RULES.map((rule) => rule.id)).size).toBe(11);
+    expect(new Set(RULES.map((rule) => rule.id)).size).toBe(13);
     for (const rule of RULES) {
       expect(rule.id).toMatch(/^CQ-(COM|DST)-\d{3}$/);
       expect(rule.id.startsWith(`${SURFACE_PREFIX[rule.surface]}-`), rule.id).toBe(true);
@@ -89,7 +91,7 @@ describe("content quality rule catalog", () => {
     }
   });
 
-  it("maps the current 11 rules to LSP-style severities (error / warning / info)", () => {
+  it("maps the current 13 rules to LSP-style severities (error / warning / info)", () => {
     const expected: Record<string, string> = {
       "CQ-COM-001": "error",
       "CQ-COM-002": "warning",
@@ -100,6 +102,8 @@ describe("content quality rule catalog", () => {
       "CQ-COM-007": "warning",
       "CQ-COM-008": "info",
       "CQ-COM-009": "warning",
+      "CQ-COM-010": "warning",
+      "CQ-COM-011": "warning",
       "CQ-DST-001": "warning",
       "CQ-DST-003": "warning",
     };

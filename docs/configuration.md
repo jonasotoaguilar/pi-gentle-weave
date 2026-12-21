@@ -231,7 +231,7 @@ bounded (16 KiB each by default).
 ### `contentQuality`
 
 Policy for the Content Quality module: which content surfaces and rules are evaluated and how
-much feedback a tool call or a session may produce. The `surfaces`, `rules` and `terminology`
+much feedback a tool call or a session may produce. The `surfaces` and `rules`
 maps merge per key over the layer below, while `exclusions` is replaced as a whole like the
 other lists. Unknown surfaces, unknown rule ids and invalid values are ignored, so the lower
 layer's value survives.
@@ -252,7 +252,6 @@ running session picks a toggle up immediately.
 | `contentQuality.enabled` | boolean | `false` | Opt-in switch for the automatic Content Quality feedback hooks only; `false` (the default) silences edit/write feedback, while the skill and `comments_audit` still work (the audit answers only to the package master switch `piWorkspaces.enabled`). Layers: built-in default off → global config on → project config override → per-repo `/content-quality` marker override |
 | `contentQuality.surfaces` | record | `{ "comment": "on", "docstring": "on" }` | On/off switch per content surface (`comment`, `docstring`); a rule on an off surface never produces findings |
 | `contentQuality.rules` | record | `{}` | Per-rule enablement override (`"on"` or `"off"`) by rule id such as `CQ-COM-001`; all rules default to `"on"`. Other values (including legacy `"note"`/`"review"`) and unknown ids are ignored. Orthogonal to per-rule severity (`error`/`warning`/`info`), which the catalog assigns and feedback displays |
-| `contentQuality.terminology` | record | `{}` | Declared terms mapped to their variants; kept for configuration compatibility (no current rule consumes it) |
 | `contentQuality.exclusions` | string[] | `[]` | Extra path globs excluded from Content Quality on top of the built-in structural allowlist (license headers, generated files, vendored trees, lockfiles, minified files, snapshots and fixtures, test files and test roots, build/coverage/tool output dirs, i18n catalogs); replaced wholesale per layer |
 | `contentQuality.maxFindingsPerToolCall` | number | `3` | Maximum findings reported for one tool call. Must be a positive integer |
 | `contentQuality.maxFindingsPerSession` | number | `12` | Maximum findings reported per session. Must be a positive integer |

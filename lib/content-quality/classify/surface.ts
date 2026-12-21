@@ -1,7 +1,7 @@
 /**
  * Surface classifier (proposal section 4.3, T9): turns lexer spans plus lexical context
  * into `ContentItem`s, or abstains. Bounds from the profile apply here: excluded
- * paths, directive comments, generated-file markers, non-linguistic strings, items
+ * paths, generated-file markers, non-linguistic strings, items
  * over `MAX_ITEM_BYTES`, and totals over `maxContentBytesPerCall` are skipped
  * (never truncated into invalid content).
  *
@@ -285,7 +285,14 @@ export function classify(input: ClassifyInput): ContentItem[] {
       unit.text,
       ...(unit.delimiter !== undefined ? [`${unit.delimiter}${unit.text}`] : []),
     ];
+    // Directive comments are still emitted, always as a `comment` item with
+    // subtype `directive` (never a docstring): CQ-COM-011 inspects them, and
+    // every other detector ignores subtype `directive`, so machine-handled
+    // text stays out of authored-prose rules.
     if (candidates.some((c) => isDirectiveComment(c, DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES))) {
+      tryAdd(
+        makeItem("comment", "directive", body, unit.startLine, unit.endLine, {}, "structural"),
+      );
       continue;
     }
 

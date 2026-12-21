@@ -107,6 +107,36 @@ describe("content quality tool_result feedback", () => {
     expect(messages[0]?.content).not.toContain("no reply needed");
   });
 
+  it("reviews a comment edit nested inside a codemode script through its child tool_result", async () => {
+    const { pi, ctx } = await startSession();
+    const result = await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "edit",
+        toolCallId: "codemode-1/0",
+        parentToolCallId: "codemode-1",
+        input: {
+          path: "src/retry.ts",
+          edits: [
+            {
+              oldText: "export const total = retryCount;",
+              newText: "// const retryCount = 3;\nexport const total = retryCount;",
+            },
+          ],
+        },
+        content: [],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    const messages = contentQualityMessages(pi);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toContain("Comments — advisory, keep what applies.");
+    expect(messages[0]?.content).toContain("Commented-out code");
+  });
+
   it("produces no message for an error result", async () => {
     const { pi, ctx } = await startSession();
     const result = await fireWrite(

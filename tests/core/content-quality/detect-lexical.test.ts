@@ -4,7 +4,11 @@ import {
   com003Detector,
   com005Detector,
   com009Detector,
+  com010Detector,
+  com011Detector,
 } from "../../../lib/content-quality/detect/lexical.ts";
+import { com004Detector } from "../../../lib/content-quality/detect/relational.ts";
+import { com001Detector } from "../../../lib/content-quality/detect/structural.ts";
 import type { DetectContext, Detector } from "../../../lib/content-quality/detect/types.ts";
 import type { ContentItem } from "../../../lib/content-quality/extract/types.ts";
 import {
@@ -234,6 +238,32 @@ describe("CQ-COM-005 session narration", () => {
     ).toHaveLength(1);
   });
 
+  it("flags change narration with an identifier arrow when a change verb precedes it", () => {
+    const findings = run(com005Detector, [
+      item("comment", "Renamed parseInput -> parseTokens so callers stay stable."),
+      item("comment", "Updated input \u2192 output for the next stage."),
+      item("comment", "Changed cacheKey => cache_key format for lookups."),
+    ]);
+    expect(findings).toHaveLength(3);
+    expect(findings[0]?.match).toContain("parseInput -> parseTokens");
+    expect(findings[0]?.evidence).toContain("arrow");
+  });
+
+  it("does not flag a bare data-flow arrow, a quoted arrow, or a verb far before the arrow", () => {
+    expect(
+      run(com005Detector, [
+        item("comment", "Data flow: input -> parse -> output."),
+        item("comment", "The pipeline runs parse -> render on every request."),
+        item("comment", 'The vocabulary names "Renamed parseInput -> parseTokens" here.'),
+        item("comment", "The flow changed via `parseInput -> parseTokens` for callers."),
+        item(
+          "comment",
+          "The token stream was changed internally before it reaches the rendering stage in the weekly release cycle: parse -> output.",
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
   it("does not flag timeless phrasing or fixed-point arithmetic", () => {
     expect(
       run(com005Detector, [
@@ -354,6 +384,136 @@ describe("CQ-COM-009 planning references", () => {
         item("comment", "The bare S1 slot drains into the queue."),
         item("comment", "Glued tokens (xS5) and (S5x) and wordS5 stay prose."),
         item("comment", `A long note ${longNote} never becomes one hit.`),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("CQ-COM-010 future-intent placeholders", () => {
+  it("flags future-intent placeholders in comments", () => {
+    const cases: [string, string][] = [
+      ["Validation for empty queues will be added later.", "will be added later"],
+      ["Retry support will be implemented in the future.", "will be implemented in the future"],
+      ["This hook is a future enhancement for callers.", "future enhancement"],
+      ["Add more validation once the queue shape settles.", "Add more validation"],
+      ["Handle additional cases when the store is cold.", "Handle additional cases"],
+      ["This cache can be extended later.", "can be extended later"],
+      ["Legacy mode is not yet supported.", "not yet supported"],
+      ["The fallback path is to be implemented.", "to be implemented"],
+      ["Implement token bucketing in the future.", "Implement token bucketing in the future"],
+      ["Add rate limiting later when traffic grows.", "Add rate limiting later"],
+    ];
+    for (const [text, expected] of cases) {
+      const findings = run(com010Detector, [item("comment", text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+      expect(findings[0]?.evidence, text).toContain(expected);
+    }
+  });
+
+  it("flags docstring placeholders too, once per item", () => {
+    const findings = run(com010Detector, [
+      item(
+        "docstring",
+        "Handles retries; more validation will be added later and errors are not yet handled.",
+      ),
+    ]);
+    expect(findings).toHaveLength(1);
+  });
+
+  it("does not flag runtime prose or quoted/backticked vocabulary", () => {
+    expect(
+      run(com010Detector, [
+        item("comment", "The retry runs later when the connection resets."),
+        item("comment", "Timeouts are handled later by the scheduler at runtime."),
+        item("comment", "The cache is updated whenever the file changes on disk."),
+        item(
+          "comment",
+          'The vocabulary names "will be added later" and "future enhancement" here.',
+        ),
+        item("comment", "Placeholders like `not yet implemented` are vocabulary here."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("ignores directive items", () => {
+    expect(
+      run(com010Detector, [
+        item("comment", "eslint-disable -- will be added later", { subtype: "directive" }),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("CQ-COM-011 check suppression without a reason", () => {
+  const directive = (text: string) => item("comment", text, { subtype: "directive" });
+
+  it("flags suppressions that carry only codes or nothing", () => {
+    const cases = [
+      "eslint-disable",
+      "eslint-disable-next-line",
+      "eslint-disable-next-line no-undef, @typescript-eslint/no-explicit-any",
+      "biome-ignore lint/complexity/noExplicitAny",
+      "@ts-expect-error",
+      "@ts-ignore",
+      "noqa: F401, E501",
+      "type: ignore",
+      "type: ignore[misc]",
+      "pylint: disable=missing-docstring",
+      "shellcheck disable=SC2086",
+      "nolint",
+    ];
+    for (const text of cases) {
+      const findings = run(com011Detector, [directive(text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([text]);
+      expect(findings[0]?.ruleId, text).toBe("CQ-COM-011");
+    }
+  });
+
+  it("does not flag suppressions that state a reason", () => {
+    expect(
+      run(com011Detector, [
+        directive("eslint-disable-next-line -- legacy parser shape still reaches this call"),
+        directive("biome-ignore lint/complexity/noExplicitAny: the host passes untyped rows"),
+        directive("@ts-expect-error legacy API returns null beside this call"),
+        directive("noqa: F401 -- re-exported for the public module surface"),
+        directive("type: ignore[misc] -- the stub predates the typed overloads"),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag non-suppression directives or ordinary comments", () => {
+    expect(
+      run(com011Detector, [
+        directive("#!/usr/bin/env node"),
+        directive("go:build linux"),
+        directive("fmt:off"),
+        directive("cspell:words workspace"),
+        item("comment", "eslint-disable mentioned as vocabulary in prose"),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("other detectors ignore directive items", () => {
+    const todo = directive("eslint-disable TODO: handle empty input");
+    expect(run(com003Detector, [todo])).toEqual([]);
+    expect(run(com002Detector, [directive("Author: Jane Doe")])).toEqual([]);
+    expect(run(com009Detector, [directive("eslint-disable (S5)")])).toEqual([]);
+    expect(run(com005Detector, [directive("Changed the parser to reject tokens")])).toEqual([]);
+    expect(
+      run(com001Detector, [item("comment", "const x = compute(y);", { subtype: "directive" })]),
+    ).toEqual([]);
+    expect(
+      run(com004Detector, [
+        item("comment", "retry count value", {
+          subtype: "directive",
+          context: { adjacentCode: "const retryCountValue = lookupRetryCountValue();" },
+        }),
       ]),
     ).toEqual([]);
   });

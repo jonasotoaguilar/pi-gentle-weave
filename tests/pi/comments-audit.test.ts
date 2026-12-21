@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
+import { commitAll } from "../core/git/helpers.ts";
 import { type LifecycleFixture, setupLifecycle } from "../core/lifecycle/helpers.ts";
 import { createFakeContext, createFakePi, type FakeContext, type FakePi } from "./fake.ts";
 
@@ -68,9 +69,10 @@ describe("comments_audit tool", () => {
       properties?: Record<string, { type?: string }>;
     };
     expect(schema.type).toBe("object");
-    expect(Object.keys(schema.properties ?? {}).sort()).toEqual(["out", "path"]);
+    expect(Object.keys(schema.properties ?? {}).sort()).toEqual(["base", "out", "path"]);
     expect(schema.properties?.path?.type).toBe("string");
     expect(schema.properties?.out?.type).toBe("string");
+    expect(schema.properties?.base?.type).toBe("string");
     expect(tool?.promptSnippet).toContain("comments_audit");
     expect((tool?.promptGuidelines ?? []).join("\n")).toContain("tools.comments_audit");
   });
@@ -145,6 +147,59 @@ describe("comments_audit tool", () => {
     expect(text).toMatch(/error|failed|escape|outside|inside/i);
     expect(existsSync(join(fixture.root, "evil-audit.md"))).toBe(false);
     expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(false);
+  });
+
+  it("returns a short error and writes no report for an invalid base", async () => {
+    const { pi, ctx } = await startSession();
+    const tool = pi.tools.get("comments_audit");
+    if (tool === undefined) throw new Error("comments_audit is not registered");
+    const result = await tool.execute(
+      "call-1",
+      { base: "no-such-ref-xyz-123" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result.details).toEqual({ ok: false });
+    const text = textOf(result);
+    expect(text.split("\n").length).toBeLessThanOrEqual(3);
+    expect(text).toMatch(/base|failed/i);
+    expect(existsSync(join(fixture.repo, ".pi", "comments", "audit.md"))).toBe(false);
+  });
+
+  it("with base audits only changed and untracked files and evaluates hunk rules", async () => {
+    writeFileSync(
+      join(fixture.repo, "unchanged.ts"),
+      "// TODO: unchanged marker\nexport const u = 1;\n",
+    );
+    const baseSha = await commitAll(fixture.repo, "base");
+    writeFileSync(
+      join(fixture.repo, "src.ts"),
+      "// const retryCount = 4;\nexport const total = retryCount + 4;\n",
+    );
+    writeFileSync(
+      join(fixture.repo, "untracked.ts"),
+      "// const freshRetry = 4;\nexport const freshTotal = freshRetry;\n",
+    );
+    const { pi, ctx } = await startSession();
+    const tool = pi.tools.get("comments_audit");
+    if (tool === undefined) throw new Error("comments_audit is not registered");
+    const result = await tool.execute("call-1", { base: baseSha }, undefined, undefined, ctx);
+    const details = result.details as { ok?: boolean; filesScanned?: number };
+    expect(details.ok).toBe(true);
+    expect(details.filesScanned).toBe(2);
+    const text = textOf(result);
+    expect(text).toContain(baseSha);
+    expect(text).toMatch(/diff/i);
+    expect(text).not.toContain("were not evaluated");
+    const report = readFileSync(join(fixture.repo, ".pi", "comments", "audit.md"), "utf8");
+    expect(report).toContain(`Base: ${baseSha}`);
+    expect(report).toContain("src.ts");
+    expect(report).toContain("untracked.ts");
+    expect(report).not.toContain("unchanged.ts");
+    expect(report).toContain("CQ-COM-008");
+    expect(report).toContain("CQ-DST-001");
+    expect(report).toMatch(/Rules evaluated:.*CQ-COM-008/);
   });
 
   it("never throws on malformed params", async () => {

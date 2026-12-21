@@ -35,7 +35,7 @@ flowchart TB
     run --> changes["extract/changes.ts<br/>changed hunks"]
     changes --> extract["extract/lexer (string masking)<br/>classify/surface · exclusions"]
     extract --> items["ContentItem[]<br/>comment/docstring + context + confidence"]
-    items --> detect["detect/registry.ts<br/>11 rule-bound detectors"]
+    items --> detect["detect/registry.ts<br/>13 rule-bound detectors"]
     catalog["policy/catalog.ts<br/>rule descriptors, messages, params"] --> detect
     catalog --> compose["feedback/compose.ts"]
     detect --> feedback["feedback/state.ts<br/>suppression keys + budgets"]
@@ -55,7 +55,7 @@ abstention is the default.
 
 | Surface | Subtypes | Rules (`objective` · `suspect`) |
 |---|---|---|
-| `comment` | header, leading, trailing, block | CQ-COM-001/002/003 (objective), CQ-COM-004/005/006/007/008/009 (suspect) |
+| `comment` | header, leading, trailing, block, directive | CQ-COM-001/002/003 (objective), CQ-COM-004/005/006/007/008/009/010/011 (suspect) |
 | `docstring` | attached declaration docs, Python docstrings | CQ-DST-001/003 (suspect) |
 
 The catalog (`lib/content-quality/policy/catalog.ts`) is the single source of truth for rule
@@ -64,7 +64,8 @@ parameters. Severity is LSP/VSCode-style (`error` | `warning` | `info`; Hint unu
 orthogonal to `kind` (objective/suspect/preference, epistemic) and to enablement
 (`contentQuality.rules` `"on"`/`"off"` overrides, default `"on"`; a disabled surface forces
 its rules `"off"`). Current mapping: `error` → CQ-COM-001, CQ-COM-003; `warning` →
-CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-COM-009, CQ-DST-001,
+CQ-COM-002, CQ-COM-004, CQ-COM-005, CQ-COM-006, CQ-COM-007, CQ-COM-009, CQ-COM-010,
+CQ-COM-011, CQ-DST-001,
 CQ-DST-003;
 `info` → CQ-COM-008 (the stale-inline reminder: a comment left unchanged beside changed
 code in its symbol — verify it still matches). `CQ-DST-002` (docstrings keeping the
@@ -76,6 +77,13 @@ also flags fragile path references in comments that `fileExists` cannot find (re
 relative to the comment's file directory). CQ-COM-009 (suspect/editorial, warning) flags
 ODD planning ids (`(S5)`, `ODD T3`) and PRD section references (`PRD 4.5.1`) cited inline;
 the `ODD T#` shape moved there from CQ-COM-005, which keeps session narration only.
+CQ-COM-005 also flags change narration with identifier arrows (`old -> new`) when a change verb
+sits within 60 chars before the arrow; bare data-flow arrows never fire. CQ-COM-010
+(suspect/editorial, warning) flags future-intent placeholder comments that describe deferred
+work instead of current behavior. Directive (machine-handled) comments are emitted as
+`comment` items with subtype `directive`, never docstrings, and only CQ-COM-011 reads them:
+it flags check suppressions (`eslint-disable`, `noqa`, `@ts-expect-error`, …) that state no
+reason beyond rule codes.
 In feedback the label means: `error` = a concrete defect to fix, `warning` = a probable
 issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
@@ -101,7 +109,10 @@ it if stale.`
 
 - **Where:** the existing `tool_result` handler, before the primary-only early return, so Worker
   child sessions receive feedback too. Successful write-family calls only; error results,
-  unsupported tools and `codemode` stay silent.
+  unsupported tools and the top-level `codemode` event stay silent. Edits a codemode script
+  makes through nested `edit`/`write` calls arrive as their own `tool_result` events (carrying
+  `parentToolCallId`) and get the same feedback; `bash`-mediated writes inside a script expose
+  no old/new text and are not observed.
 - **Delivery:** `host.sendMessage({customType: "pi-workspaces.content-quality", display: false},
   {deliverAs: "steer"})`, at most one message per tool call. The feedback is for the agent, not
   the human, so it is never painted in the UI. The tool result is never modified.
@@ -206,7 +217,9 @@ verify it still matches, unless CQ-DST-001 already flagged that location.
 `exposure: "codemode"`, definition in `lib/content-quality/audit-tool.ts:commentsAuditToolDefinition`)
 sweeps every code file in the workspace and writes a dated Markdown report
 (default `.pi/comments/audit.md`, gitignored; optional `path`/`out` parameters,
-both confined inside the workspace root). Inside a git repository the walk leaves out files
+both confined inside the workspace root, plus an optional git `base` ref). With `base`,
+only files changed relative to that ref (working tree plus untracked files) are scanned
+and the hunk-only rules are evaluated from the diff. Inside a git repository the walk leaves out files
 `.gitignore` excludes (a tracked file matching the ignore rules stays listed, as in git) and
 fails open to the unfiltered walk outside git. It is advisory only: it never edits
 code, never blocks, and never throws — an escaping `path`/`out` or any internal error returns
@@ -221,10 +234,12 @@ selectively rather than flooding its context.
 - **Pure core** (`lib/content-quality/audit.ts:runCommentAudit`, no I/O): candidates arrive
   as `{file, text}` pairs or paths read through the deps callbacks. Each file with a
   language profile is lexed and classified whole-file (the same selection `write` uses)
-  and evaluated with `detectFindings` and no hunks. File-scope rules run
-  (CQ-COM-001..007, CQ-COM-009, CQ-DST-003, honouring `contentQuality.rules`); the hunk-only rules
-  CQ-COM-008 and CQ-DST-001 are forced off and listed in the report as not evaluated
-  (edit-time only), because they compare comments against changed code. Files are
+  and evaluated with `detectFindings`. File-scope rules run
+  (CQ-COM-001..007, CQ-COM-009..011, CQ-DST-003, honouring `contentQuality.rules`).
+  Without a base ref no hunks reach the detectors: the hunk-only rules CQ-COM-008 and
+  CQ-DST-001 are forced off and listed in the report as not evaluated (edit-time only),
+  because they compare comments against changed code. With `base`, the diff hunks are
+  passed through (filtered to scanned files) and both hunk rules run instead. Files are
   skipped (and counted) when profile-excluded, generated (marker in the first lines),
   without a language profile, unreadable, or over 256 KiB; at most 2000 files are
   scanned and at most 500 findings listed, both with truncation notes.
@@ -236,10 +251,15 @@ selectively rather than flooding its context.
   `lib/content-quality/host-deps.ts`). `gitMetadata` stamps the report from
   `git rev-parse HEAD`, `git rev-parse --abbrev-ref HEAD` and `git status --porcelain`
   with a short timeout, failing open to `unknown`/`clean` outside a repository.
+  With `base`, the ref is validated via `git rev-parse --verify <base>^{commit}`
+  (invalid refs return a short error before any report is written), changed files come
+  from `git diff --name-only <base>` union untracked `git ls-files --others
+  --exclude-standard` intersected with the collected files, and hunks are parsed from
+  `git diff --unified=20 <base>` (context+added / context+removed; binary diffs skipped).
   `writeAuditReport` creates the directory and publishes atomically (temp file + rename).
 - **Report** (`lib/content-quality/audit.ts:formatAuditReport`): header with ISO date,
-  commit + branch + dirty/clean, files scanned/skipped, rules evaluated and not
-  evaluated, totals by severity and a per-rule count table; then a per-file density
+  commit + branch + dirty/clean, an optional `Base: <ref>` line in diff mode, files
+  scanned/skipped, rules evaluated and not evaluated, totals by severity and a per-rule count table; then a per-file density
   table; then findings grouped by file as `- L<line> <severity> <RULE-ID> <message>`
   (rule ids appear in the report for traceability, unlike the token-frugal agent
   feedback message). Over 300 files with code lines, the density table keeps only the
@@ -283,7 +303,7 @@ refused until the skill is read. A parity test keeps every catalog rule represen
 
 `piWorkspaces.contentQuality` — `enabled` (default `false`: hooks opt-in, see "Hooks toggle"
 above), `surfaces` (`comment`, `docstring`), `rules`,
-`terminology`, `exclusions`, `maxFindingsPerToolCall`, `maxFindingsPerSession`,
+`exclusions`, `maxFindingsPerToolCall`, `maxFindingsPerSession`,
 `maxContentBytesPerCall`; every key and default is listed in
 [configuration](../../configuration.md). Unknown rule ids and invalid values are ignored per
 layer.
@@ -301,8 +321,9 @@ scoring and medians/ranges only. See `benchmarks/content-quality/README.md`.
 
 ## Limits and deferred work
 
-- **`codemode` nested tool events** are unverified in Pi 1.10; top-level `codemode` calls return no
-  hunks until a spike confirms nested visibility.
+- **`codemode` writes:** nested `edit`/`write` tool events are reviewed like direct calls;
+  the top-level `codemode` call itself has no hunks, and `bash`-mediated writes (for example
+  `sed -i` or heredoc redirects) inside a script are not visible to `tool_result` feedback.
 - **Deferred scopes:** user-facing text, CLI text specifics, agent-facing text and project
   docs are not implemented; see [deferred-scopes.md](deferred-scopes.md) for the preserved
   audit verdicts and citations. The semantic evaluator interface is not implemented.

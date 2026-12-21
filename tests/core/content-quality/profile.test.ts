@@ -23,7 +23,6 @@ describe("content quality profile defaults", () => {
         docstring: "on",
       },
       rules: {},
-      terminology: {},
       exclusions: [],
       maxFindingsPerToolCall: 3,
       maxFindingsPerSession: 12,
@@ -106,20 +105,16 @@ describe("resolveProfile overrides", () => {
     expect(profile.exclusions).toEqual([...DEFAULT_EXCLUDED_PATH_GLOBS, "docs/generated/**"]);
   });
 
-  it("passes terminology and budgets through without aliasing the input", () => {
+  it("passes budgets through", () => {
     const input = config({
-      terminology: { Delete: ["Remove"] },
       maxFindingsPerToolCall: 5,
       maxFindingsPerSession: 20,
       maxContentBytesPerCall: 8192,
     });
     const profile = resolveProfile(input);
-    expect(profile.terminology).toEqual({ Delete: ["Remove"] });
     expect(profile.maxFindingsPerToolCall).toBe(5);
     expect(profile.maxFindingsPerSession).toBe(20);
     expect(profile.maxContentBytesPerCall).toBe(8192);
-    profile.terminology["Delete"]?.push("Erase");
-    expect(input.terminology["Delete"]).toEqual(["Remove"]);
   });
 
   it("disables every rule when the module is disabled", () => {

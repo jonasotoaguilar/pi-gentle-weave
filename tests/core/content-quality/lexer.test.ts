@@ -198,3 +198,60 @@ describe("language registry", () => {
     }
   });
 });
+
+describe("lexer: heredocs and zero-hash raw strings", () => {
+  it("masks a shell heredoc body so # inside it is not a comment", () => {
+    const source = [
+      "cat <<'EOF'",
+      "# not a comment",
+      "echo done",
+      "EOF",
+      "# real comment",
+      "",
+    ].join("\n");
+    const { comments, strings } = scan(mustProfile("deploy.sh"), source);
+    expect(comments.map((c) => c.text)).toEqual(["real comment"]);
+    expect(strings.map((entry) => entry.text)).toEqual(["# not a comment\necho done\n"]);
+  });
+
+  it("masks indented shell heredoc terminators and fails open without a terminator", () => {
+    const indented = ["cat <<-EOF", "# not a comment", "\tEOF", "# real comment", ""].join("\n");
+    expect(scan(mustProfile("a.sh"), indented).comments.map((c) => c.text)).toEqual([
+      "real comment",
+    ]);
+    const arithmetic = ["x=$((a << b))", "# real comment", ""].join("\n");
+    expect(scan(mustProfile("a.sh"), arithmetic).comments.map((c) => c.text)).toEqual([
+      "real comment",
+    ]);
+  });
+
+  it("masks PHP heredoc bodies inside php regions", () => {
+    const source = [
+      "<?php",
+      "$sql = <<<SQL",
+      "// not a comment",
+      "SELECT 1",
+      "SQL;",
+      "// real comment",
+      "",
+    ].join("\n");
+    const { comments } = scan(mustProfile("a.php"), source);
+    expect(comments.map((c) => c.text)).toEqual(["real comment"]);
+  });
+
+  it("masks Ruby and Perl heredoc bodies", () => {
+    const ruby = ["text = <<~SQL", "# not a comment", "SQL", "# real comment", ""].join("\n");
+    expect(scan(mustProfile("a.rb"), ruby).comments.map((c) => c.text)).toEqual(["real comment"]);
+    const perl = ["my $s = <<'EOF';", "# not a comment", "EOF", "# real comment", ""].join("\n");
+    expect(scan(mustProfile("a.pl"), perl).comments.map((c) => c.text)).toEqual(["real comment"]);
+  });
+
+  it('masks Rust r"..." raw strings without hashes', () => {
+    const source = ['fn main() { let a = r"raw // not a comment"; // real comment', "}", ""].join(
+      "\n",
+    );
+    const { comments, strings } = scan(mustProfile("a.rs"), source);
+    expect(comments.map((c) => c.text)).toEqual(["real comment"]);
+    expect(strings.map((entry) => entry.text)).toEqual(["raw // not a comment"]);
+  });
+});

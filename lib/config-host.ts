@@ -17,7 +17,7 @@
  *   `provisioning.dependencyDirs` and the definitions of one hook name come from a single layer.
  *   Hook names merge one level deep, so a layer that defines `before_reconcile` replaces that
  *   hook's list while an `after_reconcile` list from a lower layer survives.
- * - `contentQuality` maps (`surfaces`, `rules`, `terminology`) merge per key over the layer
+ * - `contentQuality` maps (`surfaces`, `rules`) merge per key over the layer
  *   below, while its `exclusions` list is replaced as a whole like the other lists. Budgets
  *   must be positive integers; anything else keeps the lower layer's value.
  * - String lists keep only their string entries; a value that is not an array is ignored.
@@ -119,21 +119,10 @@ function contentQuality(value: unknown, base: ContentQualityConfig): ContentQual
       rules[ruleId] = state as RuleState;
     }
   }
-  const terminologySource = section(source.terminology);
-  const terminology: Record<string, string[]> = {};
-  for (const [term, variants] of Object.entries(base.terminology)) {
-    terminology[term] = [...variants];
-  }
-  for (const [term, variants] of Object.entries(terminologySource)) {
-    if (Array.isArray(variants)) {
-      terminology[term] = variants.filter((entry): entry is string => typeof entry === "string");
-    }
-  }
   return {
     enabled: bool(source.enabled, base.enabled),
     surfaces: mergedSurfaces,
     rules,
-    terminology,
     exclusions: strings(source.exclusions, base.exclusions),
     maxFindingsPerToolCall: budget(source.maxFindingsPerToolCall, base.maxFindingsPerToolCall),
     maxFindingsPerSession: budget(source.maxFindingsPerSession, base.maxFindingsPerSession),

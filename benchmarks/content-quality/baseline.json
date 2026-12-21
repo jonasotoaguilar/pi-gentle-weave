@@ -1,7 +1,7 @@
 {
   "corpus": {
     "files": {
-      "bad": 10,
+      "bad": 13,
       "good": 1,
       "scope": 3,
       "ambiguous": 3,
@@ -133,6 +133,36 @@
         "precision": 1
       },
       {
+        "ruleId": "CQ-COM-009",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-010",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
+        "ruleId": "CQ-COM-011",
+        "surface": "comment",
+        "kind": "suspect",
+        "source": "bad",
+        "badDetected": true,
+        "recall": 1,
+        "falsePositiveFiles": 0,
+        "precision": 1
+      },
+      {
         "ruleId": "CQ-DST-001",
         "surface": "docstring",
         "kind": "suspect",
@@ -154,9 +184,9 @@
       }
     ],
     "classification": {
-      "itemsTotal": 24,
+      "itemsTotal": 28,
       "itemsBySurface": {
-        "comment": 19,
+        "comment": 23,
         "docstring": 5
       }
     },
@@ -178,16 +208,16 @@
     }
   },
   "feedbackCost": {
-    "messages": 8,
+    "messages": 11,
     "words": {
-      "median": 32.5,
+      "median": 30,
       "min": 23,
-      "max": 44
+      "max": 40
     },
     "chars": {
-      "median": 250,
-      "min": 189,
-      "max": 402
+      "median": 193,
+      "min": 139,
+      "max": 303
     },
     "maxFindingLinesPerMessage": 2
   },

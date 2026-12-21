@@ -150,6 +150,50 @@ describe("writeAuditReport and runFilesystemCommentAudit", () => {
     expect(existsSync(join(repo, "..", "evil.md"))).toBe(false);
   });
 
+  it("with base audits only changed plus untracked files and parses hunks", async () => {
+    const fixture = await makeRepo();
+    roots.push(fixture.root);
+    const { repo } = fixture;
+    const docOld = [
+      "/**",
+      " * Fetches a user by identifier because callers need the account record.",
+      " */",
+      "export function fetchUser(id: string) {",
+      "  return lookupById(id);",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(repo, "src.ts"), docOld);
+    writeFileSync(join(repo, "unchanged.ts"), "// TODO: unchanged marker\nexport const u = 1;\n");
+    const sha = await commitAll(repo, "base");
+    writeFileSync(join(repo, "src.ts"), docOld.replace("lookupById", "lookupBySlug"));
+    writeFileSync(join(repo, "new.ts"), "// TODO: untracked marker\nexport const fresh = 1;\n");
+    const run = runFilesystemCommentAudit({ root: repo, profile, base: sha });
+    expect(run.result.metadata.base).toBe(sha);
+    const scanned = run.result.densities.map((entry) => entry.file);
+    expect(scanned).toEqual(["new.ts", "src.ts"]);
+    expect(run.result.notEvaluatedRuleIds).toEqual([]);
+    expect(run.result.evaluatedRuleIds).toContain("CQ-DST-001");
+    // Hunk parsing: oldText still carries lookupById, newText carries lookupBySlug,
+    // so the unchanged docstring is flagged against the renamed callee.
+    const dst = run.result.findings.find((finding) => finding.ruleId === "CQ-DST-001");
+    expect(dst?.file).toBe("src.ts");
+    expect(dst?.evidence).toContain("lookupBySlug");
+    expect(dst?.evidence).toContain("lookupById");
+    expect(run.result.findings.some((finding) => finding.file === "new.ts")).toBe(true);
+    expect(run.result.findings.some((finding) => finding.file === "unchanged.ts")).toBe(false);
+    const report = readFileSync(join(repo, run.reportPath), "utf8");
+    expect(report).toContain(`Base: ${sha}`);
+  });
+
+  it("rejects invalid base refs without writing a report", async () => {
+    const { repo } = await repoWithFile();
+    for (const base of ["", "-evil", "bad ref", "no-such-ref-xyz-123"]) {
+      expect(() => runFilesystemCommentAudit({ root: repo, profile, base })).toThrow(/base/i);
+    }
+    expect(existsSync(join(repo, ".pi", "comments", "audit.md"))).toBe(false);
+  });
+
   it("keeps the git sha from the fixture repo in the metadata", async () => {
     const { repo, sha } = await repoWithFile();
     const meta = await git(repo, ["rev-parse", "HEAD"]);
