@@ -1,10 +1,31 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { getPrStrategyMode, setPrStrategyMode } from "../../lib/chained-pr/pr-strategy-mode.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  getGlobalPrStrategyMode,
+  getPrStrategyMode,
+  setPrStrategyMode,
+} from "../../lib/chained-pr/pr-strategy-mode.ts";
 import { createPrStrategyPanel } from "../../lib/chained-pr/pr-strategy-panel.ts";
 import { registerWorkspaceCommands } from "../../lib/commands.ts";
 import { cleanupTempDirs, makeRepo } from "../core/chained-pr/helpers.ts";
 
-afterEach(() => cleanupTempDirs());
+let previousGlobalFile: string | undefined;
+let globalDir: string;
+
+beforeEach(() => {
+  previousGlobalFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "pr-strategy-command-global-"));
+  process.env.PI_WORKSPACES_PR_STRATEGY_FILE = join(globalDir, "global.json");
+});
+
+afterEach(() => {
+  cleanupTempDirs();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  else process.env.PI_WORKSPACES_PR_STRATEGY_FILE = previousGlobalFile;
+});
 
 interface Notice {
   message: string;
@@ -191,8 +212,10 @@ describe("/pr-strategy command (S10)", () => {
     const selected = lines.find((line) => plain(line).includes("▸")) ?? "";
     expect(plain(selected)).toContain("▸ Ask");
     expect([...plain(selected)].length).toBe(80);
-    // S16: the arrows are always labelled.
-    expect(plain(lines.at(-2) ?? "")).toContain("↑↓ navigate · enter select · esc cancel");
+    // S16: the arrows are always labelled; at 80 columns the legend compacts to its short spellings.
+    expect(plain(lines.at(-2) ?? "")).toContain(
+      "↑↓ navigate · enter project · d global · x clear · esc cancel",
+    );
     panel.dispose();
   });
 
@@ -200,9 +223,7 @@ describe("/pr-strategy command (S10)", () => {
     const panel = createPrStrategyPanel({ mode: "ask" });
     const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
     const rows = panel.render(90).map((line) => line.replace(ansi, ""));
-    const legendAt = rows.findIndex((line) =>
-      line.includes("↑↓ navigate · enter select · esc cancel"),
-    );
+    const legendAt = rows.findIndex((line) => line.includes("esc cancel"));
     expect(legendAt).toBeGreaterThan(0);
     expect(rows[legendAt - 1]).toMatch(/^│\s+│$/);
     panel.dispose();
@@ -227,6 +248,149 @@ describe("/pr-strategy command (S10)", () => {
     expect(rendered).not.toContain("chain candidate uses feature-branch-chain");
     expect(rendered).not.toContain("otherwise single-pr");
     panel.dispose();
+  });
+
+  it("global subcommand sets the user-wide default that new repos inherit", async () => {
+    const one = makeRepo();
+    const commands = setup();
+    const notices: Notice[] = [];
+    await commands.get("pr-strategy")?.handler("global feature-main", ctxFor(one.dir, notices));
+    expect(notices.at(-1)?.kind).toBe("info");
+    expect(notices.at(-1)?.message).toContain("global default: feature-main");
+    expect(getGlobalPrStrategyMode()).toBe("feature-main");
+    // No per-repo file was written: the repo inherits the global default.
+    expect(getPrStrategyMode(one.dir)).toBe("feature-main");
+    const two = makeRepo();
+    expect(getPrStrategyMode(two.dir)).toBe("feature-main");
+  });
+
+  it("a project override wins over the global default and reset clears it", async () => {
+    const { dir } = makeRepo();
+    const commands = setup();
+    const notices: Notice[] = [];
+    await commands.get("pr-strategy")?.handler("global stacked-main", ctxFor(dir, notices));
+    await commands.get("pr-strategy")?.handler("single-pr", ctxFor(dir, notices));
+    expect(notices.at(-1)?.message).toContain("mode active: single-pr");
+    expect(getPrStrategyMode(dir)).toBe("single-pr");
+    await commands.get("pr-strategy")?.handler("reset", ctxFor(dir, notices));
+    expect(notices.at(-1)?.kind).toBe("info");
+    expect(notices.at(-1)?.message).toContain("project override cleared");
+    expect(notices.at(-1)?.message).toContain("mode active: stacked-main");
+    expect(getPrStrategyMode(dir)).toBe("stacked-main");
+    // A second reset with no override says so and keeps the global default.
+    await commands.get("pr-strategy")?.handler("reset", ctxFor(dir, notices));
+    expect(notices.at(-1)?.kind).toBe("info");
+    expect(notices.at(-1)?.message).toContain("no project override");
+    expect(getPrStrategyMode(dir)).toBe("stacked-main");
+  });
+
+  it("global without a valid mode is a usage error and writes nothing", async () => {
+    const { dir } = makeRepo();
+    const commands = setup();
+    const notices: Notice[] = [];
+    for (const args of ["global", "global bogus"]) {
+      await commands.get("pr-strategy")?.handler(args, ctxFor(dir, notices));
+      expect(notices.at(-1)?.kind).toBe("error");
+      expect(notices.at(-1)?.message).toContain("usage: /pr-strategy global <mode>");
+      expect(notices.at(-1)?.message).toContain("feature-main");
+    }
+    expect(getGlobalPrStrategyMode()).toBe("ask");
+  });
+
+  it("panel shows the mode source, d sets the global default and x clears the project override", async () => {
+    const waitFor = async (ready: () => boolean) => {
+      for (let i = 0; i < 100 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 5));
+    };
+    const calls: string[] = [];
+    const panel = createPrStrategyPanel({
+      mode: "single-pr",
+      modeSource: "project",
+      globalMode: "feature-main",
+      applyGlobalMode: async (mode) => {
+        calls.push(`global:${mode}`);
+        return { ok: true, message: `pr-strategy: global default: ${mode}` };
+      },
+      clearProjectMode: async () => {
+        calls.push("clear");
+        return { ok: true, message: "pr-strategy: project override cleared" };
+      },
+    });
+    const out = panel.render(90).join("\n");
+    expect(out).toContain("source: project override");
+    expect(out).toContain("global: feature-main");
+    expect(out).toContain("d global default");
+    expect(out).toContain("x clear override");
+    panel.handleInput("d");
+    await waitFor(() => calls.length >= 1);
+    expect(calls[0]).toBe("global:single-pr");
+    panel.dispose();
+    const clearing = createPrStrategyPanel({
+      mode: "single-pr",
+      modeSource: "project",
+      clearProjectMode: async () => {
+        calls.push("clear");
+        return "pr-strategy: project override cleared";
+      },
+    });
+    clearing.handleInput("x");
+    await waitFor(() => calls.length >= 2);
+    expect(calls[1]).toBe("clear");
+    clearing.dispose();
+    const globalPanel = createPrStrategyPanel({
+      mode: "feature-main",
+      modeSource: "global",
+      globalMode: "feature-main",
+    });
+    expect(globalPanel.render(90).join("\n")).toContain("source: global default");
+    globalPanel.dispose();
+    const barePanel = createPrStrategyPanel({
+      mode: "ask",
+      modeSource: "default",
+      globalMode: "ask",
+    });
+    expect(barePanel.render(90).join("\n")).toContain("source: built-in default");
+    barePanel.dispose();
+  });
+
+  it("with no argument opens the selector panel wired to the global default and override reset", async () => {
+    const { dir } = makeRepo();
+    const commands = setup();
+    const notices: Notice[] = [];
+    const openPanel = async (keys: string[]) => {
+      let component: {
+        render(width: number): string[];
+        handleInput(data: string): void;
+        dispose(): void;
+      } | null = null;
+      const custom = (factory: unknown) =>
+        new Promise<unknown>((resolve) => {
+          component = (
+            factory as (
+              tui: unknown,
+              theme: unknown,
+              kb: unknown,
+              done: (v?: unknown) => void,
+            ) => typeof component
+          )({ terminal: { rows: 40 } }, undefined, undefined, (v?: unknown) => resolve(v));
+        });
+      const running = commands.get("pr-strategy")?.handler("", ctxFor(dir, notices, custom));
+      for (let i = 0; i < 100 && component === null; i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      const view = component as unknown as { handleInput(data: string): void };
+      for (const key of keys) view.handleInput(key);
+      await running;
+    };
+    // Moving to Single PR and pressing d sets the user-wide default, not the repo.
+    await openPanel(["\u001b[B", "d"]);
+    expect(getGlobalPrStrategyMode()).toBe("single-pr");
+    expect(getPrStrategyMode(dir)).toBe("single-pr");
+    // A project override wins over the global default until x clears it.
+    await commands.get("pr-strategy")?.handler("stacked-main", ctxFor(dir, notices));
+    expect(getPrStrategyMode(dir)).toBe("stacked-main");
+    await openPanel(["x"]);
+    expect(getPrStrategyMode(dir)).toBe("single-pr");
+    expect(notices.map((n) => n.message).join("\n")).toContain("project override cleared");
   });
 
   it("esc cancels the panel without changing the mode", async () => {

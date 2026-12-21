@@ -11,11 +11,13 @@ import { openFilesAt } from "../extensions/files.ts";
 import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import {
-  getPrStrategyMode,
+  clearPrStrategyMode,
   isPrStrategyMode,
   PR_STRATEGY_MODES,
   type PrStrategyMode,
   prStrategyModeLine,
+  prStrategyState,
+  setGlobalPrStrategyMode,
   setPrStrategyMode,
 } from "./chained-pr/pr-strategy-mode.ts";
 import {
@@ -304,9 +306,11 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
 // ---------------------------------------------------------------------------
 // `/pr-strategy`: select the strategy mode `pr_publish` honours. With
 // a `ask|single-pr|stacked-main|feature-main` argument the mode applies
-// directly and persists per repository; with no argument the selector panel
-// opens in the input slot like `/odd-tracked`; without a custom UI the
-// active mode is reported in a notice. Works with or without `gh stack`.
+// directly and persists as this repository's override; `global <mode>` sets
+// the user-wide default new repositories inherit, and `reset` drops the
+// repository override so it inherits that default again. With no argument the
+// selector panel opens in the input slot like `/odd-tracked`; without a custom
+// UI the active mode is reported in a notice. Works with or without `gh stack`.
 // ---------------------------------------------------------------------------
 
 type PrStrategyDone = (value?: unknown) => void;
@@ -350,21 +354,68 @@ function applyPrStrategyMode(cwd: string, mode: PrStrategyMode): { ok: boolean; 
   }
 }
 
+function applyGlobalPrStrategyMode(mode: PrStrategyMode): { ok: boolean; message: string } {
+  try {
+    setGlobalPrStrategyMode(mode);
+    return { ok: true, message: `pr-strategy: global default: ${mode}` };
+  } catch (error) {
+    const message = String((error && (error as { message?: unknown }).message) || error).split(
+      "\n",
+    )[0];
+    return { ok: false, message: `pr-strategy global default could not be changed: ${message}` };
+  }
+}
+
+function clearPrStrategyOverride(cwd: string): { ok: boolean; message: string } {
+  try {
+    const cleared = clearPrStrategyMode(cwd);
+    const active = prStrategyModeLine(prStrategyState(cwd).mode);
+    return {
+      ok: true,
+      message: cleared
+        ? `pr-strategy: project override cleared · ${active}`
+        : `pr-strategy: no project override · ${active}`,
+    };
+  } catch (error) {
+    const message = String((error && (error as { message?: unknown }).message) || error).split(
+      "\n",
+    )[0];
+    return { ok: false, message: `pr-strategy project override could not be cleared: ${message}` };
+  }
+}
+
+const PR_STRATEGY_USAGE = `Valid modes: ${PR_STRATEGY_MODES.join(", ")}.`;
+
 async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<string | undefined> {
   const cwd = typeof ctx.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : process.cwd();
   const raw = args.trim().toLowerCase();
+  const tokens = raw.split(/\s+/).filter((token) => token.length > 0);
   if (raw !== "") {
-    if (!isPrStrategyMode(raw)) {
-      const message = `pr-strategy: unknown mode "${args.trim()}". Valid modes: ${PR_STRATEGY_MODES.join(", ")}.`;
-      const notified = prStrategyNotify(ctx, message, "error");
-      // No ui channel on this host: never throw the result away — return it.
-      return notified ? undefined : message;
+    let result: { ok: boolean; message: string };
+    if (tokens[0] === "global") {
+      const mode = tokens[1];
+      result =
+        tokens.length === 2 && mode !== undefined && isPrStrategyMode(mode)
+          ? applyGlobalPrStrategyMode(mode)
+          : {
+              ok: false,
+              message: `pr-strategy: usage: /pr-strategy global <mode>. ${PR_STRATEGY_USAGE}`,
+            };
+    } else if (raw === "reset") {
+      result = clearPrStrategyOverride(cwd);
+    } else if (isPrStrategyMode(raw)) {
+      result = applyPrStrategyMode(cwd, raw);
+    } else {
+      result = {
+        ok: false,
+        message: `pr-strategy: unknown mode "${args.trim()}". ${PR_STRATEGY_USAGE} Or use /pr-strategy global <mode> or /pr-strategy reset.`,
+      };
     }
-    const result = applyPrStrategyMode(cwd, raw);
     const notified = prStrategyNotify(ctx, result.message, result.ok ? "info" : "error");
     return notified ? undefined : result.message;
   }
-  const current = getPrStrategyMode(cwd);
+  const state = prStrategyState(cwd);
+  const current = state.mode;
   const ui = ctx.ui as unknown as PrStrategyUiShape | undefined;
   // S10 headless host: a no-op `ui.custom` with `hasUI === false` (or no UI
   // at all) must never be called — report the active mode in a notice instead.
@@ -397,6 +448,8 @@ async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<strin
         };
         holder.view = createPrStrategyPanel({
           mode: current,
+          modeSource: state.source,
+          globalMode: state.globalMode,
           theme,
           helpers: helpers as never,
           rowsAvailable: () => panelRowsForTerminal(hostTui),
@@ -404,6 +457,22 @@ async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<strin
           onClose: () => finish(undefined),
           applyMode: async (mode) => {
             const result = applyPrStrategyMode(cwd, mode);
+            return {
+              ok: result.ok,
+              message: result.message,
+              kind: result.ok ? ("info" as const) : ("error" as const),
+            };
+          },
+          applyGlobalMode: async (mode) => {
+            const result = applyGlobalPrStrategyMode(mode);
+            return {
+              ok: result.ok,
+              message: result.message,
+              kind: result.ok ? ("info" as const) : ("error" as const),
+            };
+          },
+          clearProjectMode: async () => {
+            const result = clearPrStrategyOverride(cwd);
             return {
               ok: result.ok,
               message: result.message,
