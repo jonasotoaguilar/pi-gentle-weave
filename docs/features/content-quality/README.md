@@ -93,11 +93,6 @@ remove the marker.` and `- info L1 Comment unchanged beside changed code
 in symbol "fetchWithRetry" comment at L1: verify it still matches. Update or remove
 it if stale.`
 
-Out of scope, by design: project documentation (README, ADR, guides) is owned by the
-repository's `architecture-docs` skill; user-facing copy and error text, CLI conventions and
-agent-facing text are project-specific. The removed material and its audit verdicts are
-preserved in [deferred-scopes.md](deferred-scopes.md).
-
 ## Feedback loop
 
 - **Where:** the existing `tool_result` handler, before the primary-only early return, so Worker
@@ -272,8 +267,8 @@ a review prompt, never a defect claim.
 precedence and a single decision gate into one reference
 (`references/comments-and-docstrings.md`: placement, added-fact test, comment-style
 modalities, per-language doc conventions, surface checklist, and a "Sources and tiers"
-section with the exact citation URLs). No `hooks/triggers.json`: the skill is model-invoked
-through its description and the corrective layer is the hook module. A parity test keeps
+section with the exact citation URLs). `hooks/triggers.json` ships a `readFirst` gate:
+`comments_audit` is refused until the skill is read. A parity test keeps
 every catalog rule id in the one reference and its checklist.
 
 ## Configuration

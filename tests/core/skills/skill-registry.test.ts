@@ -217,6 +217,7 @@ describe("listRegistryEntries / entryForPath / isSkillEnabled (S2, S4)", () => {
         hooks: {
           enabled: "no",
           prompt: "bad",
+          readFirst: ["comments_audit"],
           pretool: { bash: ["run"], shell: ["skip"], read: "bad" },
           posttool: ["bad"],
           extra: 1,
@@ -232,14 +233,20 @@ describe("listRegistryEntries / entryForPath / isSkillEnabled (S2, S4)", () => {
         enabled: true,
         available: false,
         path: "/a/SKILL.md",
-        hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+        hooks: { enabled: true, prompt: [], pretool: {}, posttool: {}, readFirst: [] },
       },
       {
         name: "b",
         enabled: true,
         available: false,
         path: "/b/SKILL.md",
-        hooks: { enabled: true, prompt: [], pretool: { bash: ["run"] }, posttool: {} },
+        hooks: {
+          enabled: true,
+          prompt: [],
+          pretool: { bash: ["run"] },
+          posttool: {},
+          readFirst: ["comments_audit"],
+        },
       },
     ]);
     expect(listRegistryEntries(null)).toEqual([]);
@@ -376,6 +383,7 @@ describe("manifestsOfRegistry (S5, S6, S11)", () => {
       hooks: {
         enabled: true,
         prompt: ["pr"],
+        readFirst: ["comments_audit"],
         pretool: { bash: ["git push"], shell: ["ignored"], read: "bad" },
         posttool: { edit: ["src/**"] },
       },
@@ -419,6 +427,7 @@ describe("manifestsOfRegistry (S5, S6, S11)", () => {
       write: [],
       edit: [{ when: "after", match: ["src/**"] }],
       prompt: ["pr"],
+      readFirst: ["comments_audit"],
     });
     // Malformed prompt/list are skipped, valid siblings survive.
     expect(manifests.partial).toEqual({
@@ -427,6 +436,7 @@ describe("manifestsOfRegistry (S5, S6, S11)", () => {
       write: [],
       edit: [],
       prompt: [],
+      readFirst: [],
     });
     expect(manifestsOfRegistry([null, undefined])).toEqual({});
     expect(manifestsOfRegistry([])).toEqual({});
@@ -525,6 +535,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       manifests: {
         "loaded-one": manifestWith({
           prompt: ["pr", "pr"],
+          readFirst: ["comments_audit", "comments_audit"],
           bash: [
             { when: "before", match: ["git push"] },
             { when: "after", match: ["gh pr create"] },
@@ -547,14 +558,19 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
         prompt: ["pr"],
         pretool: { bash: ["git push"] },
         posttool: { bash: ["gh pr create"] },
+        readFirst: ["comments_audit"],
       },
     });
     expect(globalDoc?.["/ext/no-base/SKILL.md"]).toMatchObject({
       name: "no-base",
       enabled: true,
       available: true,
-      hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+      hooks: { enabled: true, prompt: [], pretool: {}, posttool: {}, readFirst: [] },
     });
+    // The registry round-trip keeps the gate for host-loaded skills.
+    expect(manifestsOfRegistry([globalDoc ?? {}])["loaded-one"]?.readFirst).toEqual([
+      "comments_audit",
+    ]);
     const diskPath = path.join(diskDir, "SKILL.md");
     expect(globalDoc?.[diskPath]).toEqual({
       name: "diskonly",
@@ -566,6 +582,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
         prompt: ["disk phrase"],
         pretool: {},
         posttool: { bash: ["git push"] },
+        readFirst: [],
       },
     });
     // Formatted on disk exactly as formatRegistry renders the returned document.
@@ -615,7 +632,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
           enabled: true,
           available: true,
           path: deletedPath,
-          hooks: { enabled: true, prompt: ["hi"], pretool: {}, posttool: {} },
+          hooks: { enabled: true, prompt: ["hi"], pretool: {}, posttool: {}, readFirst: [] },
           note: "keep me",
         },
       }),
@@ -634,7 +651,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       enabled: true,
       available: false,
       path: deletedPath,
-      hooks: { enabled: true, prompt: ["hi"], pretool: {}, posttool: {} },
+      hooks: { enabled: true, prompt: ["hi"], pretool: {}, posttool: {}, readFirst: [] },
       note: "keep me",
     });
   });
@@ -694,6 +711,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
           hooks: {
             enabled: false,
             prompt: ["manual phrase"],
+            readFirst: ["existing_tool"],
             pretool: { bash: ["user cmd"], weird: ["keep me"] },
             posttool: "junk-phase",
             customHook: 123,
@@ -715,6 +733,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       manifests: {
         "loaded-one": manifestWith({
           prompt: ["manual phrase", "fresh phrase"],
+          readFirst: ["comments_audit", "existing_tool"],
           bash: [
             { when: "before", match: ["git push", "user cmd"] },
             { when: "after", match: ["npm test"] },
@@ -738,6 +757,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       hooks: {
         enabled: false,
         prompt: ["manual phrase", "fresh phrase"],
+        readFirst: ["existing_tool", "comments_audit"],
         pretool: { bash: ["user cmd", "git push"], weird: ["keep me"], read: ["**/*.md"] },
         posttool: "junk-phase",
         customHook: 123,
@@ -758,6 +778,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       manifests: {
         "loaded-one": manifestWith({
           prompt: ["manual phrase", "fresh phrase"],
+          readFirst: ["comments_audit", "existing_tool"],
           bash: [{ when: "before", match: ["git push", "user cmd"] }],
         }),
       },
@@ -765,10 +786,13 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
     const globalDoc = again.global;
     if (globalDoc === null) throw new Error("expected a global registry");
     const hooks = (
-      globalDoc[skillPath] as { hooks: { prompt: string[]; pretool: { bash: string[] } } }
+      globalDoc[skillPath] as {
+        hooks: { prompt: string[]; pretool: { bash: string[] }; readFirst: string[] };
+      }
     ).hooks;
     expect(hooks.prompt).toEqual(["manual phrase", "fresh phrase"]);
     expect(hooks.pretool.bash).toEqual(["user cmd", "git push"]);
+    expect(hooks.readFirst).toEqual(["existing_tool", "comments_audit"]);
   });
 
   it("leaves an invalid registry file byte-untouched and returns null for that scope (S11)", () => {
@@ -828,6 +852,7 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
         prompt: ["legacy phrase"],
         pretool: { bash: ["legacy cmd"] },
         posttool: { edit: ["src/**"] },
+        readFirst: [],
       },
     });
     expect(Object.keys(result.global ?? {})).toEqual([legacyPath]);

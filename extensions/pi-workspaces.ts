@@ -141,6 +141,7 @@ import {
   noteBashCall,
   noteBashCommand,
   notePrompt,
+  noteReadFirstCall,
   noteSkillRead,
   noteToolCall,
   noteToolResult,
@@ -405,6 +406,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   ): { block: true; reason: string } | undefined {
     try {
       if (triggerSession === null) return undefined;
+      // readFirst gate: every tool name, including nested codemode calls delivered
+      // with their real toolName. Refuses without settling, so a repeat call is
+      // refused again until SKILL.md was read (unlike pretool, which settles).
+      const gated = noteReadFirstCall(triggerSession, event.toolName);
+      if (gated.length > 0) {
+        const text = reminderText(gated);
+        if (text !== "") return { block: true, reason: text };
+      }
       let reminders: ReturnType<typeof noteBashCall> = [];
       if (event.toolName === "bash") {
         const command = inputString(event.input, "command");

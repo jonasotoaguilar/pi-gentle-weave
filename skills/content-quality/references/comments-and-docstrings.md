@@ -1,9 +1,7 @@
 # Comments and docstrings
 
 Code comments are the whole scope of this skill: inline, block and doc comments in any
-language. Documentation (README, ADR, guides) is owned by the repository's
-`architecture-docs` skill; user-facing copy, CLI conventions and agent-facing text are out
-of scope here.
+language.
 
 Comments are for both human and agent readers. Default to none unless the fact is
 non-self-explanatory (vendor consensus: the OpenAI Codex instructions template).

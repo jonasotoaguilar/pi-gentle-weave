@@ -49,6 +49,7 @@ export interface SkillHooksEntry {
   prompt: string[];
   pretool: Partial<Record<TriggerKind, string[]>>;
   posttool: Partial<Record<TriggerKind, string[]>>;
+  readFirst: string[];
 }
 
 /** A well-formed registry entry written by this module. */
@@ -274,7 +275,7 @@ function normalizePhase(value: unknown): Partial<Record<ToolKind, string[]>> {
 }
 
 function emptyHooks(): SkillHooksEntry {
-  return { enabled: true, prompt: [], pretool: {}, posttool: {} };
+  return { enabled: true, prompt: [], pretool: {}, posttool: {}, readFirst: [] };
 }
 
 /**
@@ -290,6 +291,7 @@ function normalizeEntry(value: unknown): SkillRegistryEntry | null {
     if (isPlainObject(value.hooks)) {
       hooks.enabled = typeof value.hooks.enabled === "boolean" ? value.hooks.enabled : true;
       hooks.prompt = isStringArray(value.hooks.prompt) ? [...value.hooks.prompt] : [];
+      hooks.readFirst = isStringArray(value.hooks.readFirst) ? [...value.hooks.readFirst] : [];
       hooks.pretool = normalizePhase(value.hooks.pretool);
       hooks.posttool = normalizePhase(value.hooks.posttool);
     }
@@ -437,6 +439,7 @@ export function manifestsOfRegistry(
       const hooks = value.hooks as Record<string, unknown>;
       const manifest = emptyManifest();
       manifest.prompt = isStringArray(hooks.prompt) ? [...hooks.prompt] : [];
+      manifest.readFirst = isStringArray(hooks.readFirst) ? [...hooks.readFirst] : [];
       for (const kind of KINDS) {
         const phaseRules = (phase: unknown, when: TriggerWhen): void => {
           if (!isPlainObject(phase)) return;
@@ -689,11 +692,18 @@ function hooksFromManifest(manifest: TriggerManifest | null): SkillHooksEntry {
   const prompt = Array.isArray(rawPrompt)
     ? uniqueStrings(rawPrompt.filter((item): item is string => typeof item === "string"))
     : [];
+  const rawReadFirst = manifest
+    ? (manifest as unknown as Record<string, unknown>).readFirst
+    : undefined;
+  const readFirst = Array.isArray(rawReadFirst)
+    ? uniqueStrings(rawReadFirst.filter((item): item is string => typeof item === "string"))
+    : [];
   return {
     enabled: manifest?.enabled !== false,
     prompt,
     pretool: phaseFromManifest(manifest, "before"),
     posttool: phaseFromManifest(manifest, "after"),
+    readFirst,
   };
 }
 
@@ -789,6 +799,12 @@ function mergeIntoExistingRegistryEntry(
       hooks.prompt = unionStrings(existingHooks.prompt, freshHooks.prompt);
     }
     // Non-array prompt: preserve the user value untouched.
+    if (existingHooks.readFirst === undefined) {
+      hooks.readFirst = [...freshHooks.readFirst];
+    } else if (Array.isArray(existingHooks.readFirst)) {
+      hooks.readFirst = unionStrings(existingHooks.readFirst, freshHooks.readFirst);
+    }
+    // Non-array readFirst: preserve the user value untouched.
     mergePhaseIntoHooks(hooks, "pretool", freshHooks.pretool);
     mergePhaseIntoHooks(hooks, "posttool", freshHooks.posttool);
     merged.hooks = hooks;
@@ -798,6 +814,7 @@ function mergeIntoExistingRegistryEntry(
       prompt: [...freshHooks.prompt],
       pretool: { ...freshHooks.pretool },
       posttool: { ...freshHooks.posttool },
+      readFirst: [...freshHooks.readFirst],
     };
   }
   return merged;
@@ -829,6 +846,7 @@ function seedFromLegacy(doc: SkillRegistryDocument, legacy: Record<string, unkno
         prompt: isStringArray(old.prompt) ? [...old.prompt] : [],
         pretool: sanitizeLegacyPhase(old.pretool) as SkillHooksEntry["pretool"],
         posttool: sanitizeLegacyPhase(old.posttool) as SkillHooksEntry["posttool"],
+        readFirst: isStringArray(old.readFirst) ? [...old.readFirst] : [],
       },
     };
     setOwn(doc, resolved, entry);
