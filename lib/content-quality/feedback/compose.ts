@@ -94,8 +94,8 @@ function renderMessage(
  * word limit. The severity label, line location, catalog wording, and `fix` direction are
  * never cut; only the substituted snippets shrink (with an ellipsis marking the elided part).
  */
-function renderLine(finding: Finding, rule: RuleDescriptor): string {
-  const prefix = `- ${rule.severity} L${finding.startLine} `;
+function renderLine(finding: Finding, rule: RuleDescriptor, includeFile: boolean): string {
+  const prefix = `- ${rule.severity} ${includeFile ? `${finding.file}:` : ""}L${finding.startLine} `;
   const build = (match: string, evidence: string): string =>
     `${prefix}${renderMessage(finding, rule, match, evidence)}`;
   const full = build(finding.match, finding.evidence);
@@ -152,9 +152,11 @@ function renderLine(finding: Finding, rule: RuleDescriptor): string {
  * Compose the feedback message for one tool call, or `null` when there is nothing to say.
  * `plan.reported` is the fallback finding list when `findings` is not supplied; `rules`
  * defaults to the catalog. Findings without a catalog descriptor are skipped (rendering only
- * ever comes from the catalog). Format: the header line, then one line per finding
- * (`- <severity> L<line> <rendered message>`), with no file path (the message is delivered
- * right after the edit of that file), no blank line, no footer and no rule ids.
+ * ever comes from the catalog). Format: the header line, then one line per finding without a
+ * blank line between them (`- <severity> L<line> <rendered message>`); the file path is
+ * omitted because the message is delivered right after the edit of that file, and is only
+ * added (`- <severity> <file>:L<line> ...`) when the message covers findings from more than
+ * one file (a multi-file patch). No footer and no rule ids.
  */
 export function composeFeedback(
   plan: { readonly reported: readonly Finding[] },
@@ -163,12 +165,14 @@ export function composeFeedback(
 ): string | null {
   const source = findings ?? plan.reported;
   const ordered = orderFindings(source, rules);
-  const lines: string[] = [];
+  const rendered: { finding: Finding; rule: RuleDescriptor }[] = [];
   for (const finding of ordered) {
     const rule = rules[finding.ruleId];
     if (rule === undefined) continue;
-    lines.push(renderLine(finding, rule));
+    rendered.push({ finding, rule });
   }
-  if (lines.length === 0) return null;
+  if (rendered.length === 0) return null;
+  const includeFile = new Set(rendered.map(({ finding }) => finding.file)).size > 1;
+  const lines = rendered.map(({ finding, rule }) => renderLine(finding, rule, includeFile));
   return [CONTENT_QUALITY_HEADER, ...lines].join("\n");
 }

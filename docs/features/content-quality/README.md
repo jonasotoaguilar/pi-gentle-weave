@@ -87,9 +87,9 @@ inaccurate); CQ-COM-005 stays editorial practitioner practice; CQ-COM-006 adds
 practitioner path-rot (stale path references are read as fact); CQ-COM-008 is a fresh
 editorial info rule backed by the same stale-comment evidence. Thresholds stay labelled
 calibrated/editorial. Catalog message templates are short LLM-facing sentences (≤~22
-words rendered, placeholders only where needed), e.g. `- error src/retry.ts:L3
+words rendered, placeholders only where needed), e.g. `- error L3
 Deferred-work marker in a comment: TODO. Do the work, or track it in an issue and
-remove the marker.` and `- info src/retry.ts:L1 Comment unchanged beside changed code
+remove the marker.` and `- info L1 Comment unchanged beside changed code
 in symbol "fetchWithRetry" comment at L1: verify it still matches. Update or remove
 it if stale.`
 
@@ -109,7 +109,9 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
 - **Message:** short header (`Comments — advisory, keep what applies.` — the non-blocking
   escape hatch, stated once; no footer, no reply requested), then one line per finding on the
   next line (no blank line): `- <severity> L<line> <message>` (e.g. `- warning L12 …`); the
-  edited file is implicit because the message is delivered right after that file's edit. Rendered
+  edited file is implicit because the message is delivered right after that file's edit, and
+  the path is added back (`- <severity> <file>:L<line> …`) only when one message covers
+  findings from more than one file (a multi-file patch). Rendered
   from the catalog templates and clamped to ≤60 words per line. Rule ids are deliberately
   absent from the rendered message (the reader is an LLM agent; ids stay in findings, tests
   and skill docs for traceability), so each message stays token-frugal.

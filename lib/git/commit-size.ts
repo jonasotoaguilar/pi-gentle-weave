@@ -261,14 +261,16 @@ function expandHome(path: string): string {
 }
 
 /**
- * Directory whose HEAD the first `git commit` of `command` measured: follows `cd <dir>` segments
- * and git's `-C <dir>` global options, so a commit run with `git -C` or after `cd` reads the
- * repository it actually committed in. Falls back to `cwd` when no commit is recognized.
+ * Directory whose HEAD the last `git commit` of `command` produced (HEAD once the command ended):
+ * follows `cd <dir>` segments and git's `-C <dir>` global options, so a commit run with `git -C`
+ * or after `cd` reads the repository it actually committed in. Falls back to `cwd` when no
+ * commit is recognized.
  */
 export function commitRepoDir(command: string, cwd: string): string {
   try {
     if (typeof command !== "string" || command.trim().length === 0) return cwd;
     let dir = cwd;
+    let result: string | null = null;
     for (const segment of splitSegments(command)) {
       const tokens = tokenizeSegment(segment);
       let start = 0;
@@ -303,9 +305,9 @@ export function commitRepoDir(command: string, cwd: string): string {
         }
         i += 1;
       }
-      if (tokens[i] === "commit") return candidate;
+      if (tokens[i] === "commit") result = candidate;
     }
-    return cwd;
+    return result ?? cwd;
   } catch {
     return cwd;
   }
