@@ -16,7 +16,7 @@ narrate flows and schemas that belong in Mermaid diagrams.
 
 - T1 (S1-S3, inline) — load-safe gentle-pi probe (on-disk Pi settings packages and installed package name when the runtime probe throws during extension loading), tests first. Commit 770da56.
 - T2 (S4, inline) — withdrawn: the README suggested the two environment skills and the first docs slice committed that mention; the docs slice was rewritten so neither the files nor the commit history carry it.
-- T3 (S5, inline) — Mermaid diagrams in README and docs where a flow is narrated; refresh `verified` front matter.
+- T3 (S5, inline) — Mermaid diagrams in README and docs where a flow is narrated; refresh `verified` front matter. Commits 71b6a7c, pin commit.
 
 ## Log
 

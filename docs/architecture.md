@@ -6,7 +6,7 @@ sources:
   - lib/**
   - package.json
   - tests/architecture.test.ts
-verified: 770da56
+verified: 71b6a7c
 status: current
 ---
 
