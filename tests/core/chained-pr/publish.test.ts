@@ -402,6 +402,7 @@ describe("publishChain stacked-to-main", () => {
     expect(formatChainOutcome(outcome)).toBe(
       [
         `ok publish stacked-to-main main=#${outcome.prs[2]?.number} (docs/document-the-guide)`,
+        "backend: gh stack",
         `#${outcome.prs[0]?.number} feat/add-the-core feat(core): add the core`,
         `#${outcome.prs[1]?.number} feat/add-the-api feat(api): add the api`,
         `#${outcome.prs[2]?.number} docs/document-the-guide docs: document the guide`,
@@ -762,7 +763,7 @@ describe("publishChain commit description preflight", () => {
 });
 
 describe("publishChain gh stack failures", () => {
-  it("exit 9 reports stacked PRs disabled, recommends single-pr, and builds no hand-made chain", async () => {
+  it("submit exit 9 falls back to plain gh and reports backend: gh", async () => {
     const { dir } = makeRepo();
     makeSourceBranch(dir, { commits: THREE_COMMITS });
     const fake = new FakeGhRunner({ submitCode: 9 });
@@ -772,13 +773,40 @@ describe("publishChain gh stack failures", () => {
       strategy: "stacked-to-main",
       runner: fake,
     });
-    expect(outcome.ok).toBe(false);
-    expect(outcome.code).toBe(9);
-    expect(outcome.recommendation).toBe("single-pr");
-    expect(outcome.error).toMatch(/stacked PRs are disabled/);
-    // No hand-built gh pr create fallback for layers.
-    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
-    expect(formatChainOutcome(outcome)).toContain("recommendation: single-pr");
+    expect(outcome.ok).toBe(true);
+    expect(outcome.backend).toBe("gh");
+    expect(outcome.prs.map((p) => p.branch)).toEqual([
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    // Layer branches were pushed and each PR based on the previous layer.
+    const creates = fake.callsWith(["pr", "create"]).map((c) => c.args);
+    expect(creates).toHaveLength(3);
+    const bases = creates.map((args) => args[args.indexOf("--base") + 1]);
+    expect(bases).toEqual(["main", "feat/add-the-core", "feat/add-the-api"]);
+    expect(git(dir, "ls-remote", "--heads", "origin", "feat/add-the-core").trim()).toContain(
+      "feat/add-the-core",
+    );
+    expect(outcome.warnings.join(" ")).toMatch(/exit 9/);
+    expect(formatChainOutcome(outcome)).toContain("backend: gh");
+  });
+
+  it("init exit 9 falls back to plain gh without calling stack submit", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({ initCode: 9 });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      ghStackAvailable: true,
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.backend).toBe("gh");
+    expect(fake.callsWith(["stack", "submit"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(3);
   });
 
   it("exit 3 produces a conflict outcome", async () => {
@@ -795,6 +823,122 @@ describe("publishChain gh stack failures", () => {
     expect(outcome.code).toBe(3);
     expect(outcome.conflict).toBe(true);
     expect(outcome.error).toMatch(/conflict/);
+  });
+});
+
+describe("publishChain plain gh backend", () => {
+  it("stacked-to-main without gh stack pushes layers and creates PRs bottom-up", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner({
+      labels: ["feat", "feature", "type:feature", "docs"],
+      issueLabels: ["docs"],
+    });
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      issue: 42,
+      ghStackAvailable: false,
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.backend).toBe("gh");
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["stack", "submit"])).toHaveLength(0);
+    expect(fake.callsWith(["stack", "view"])).toHaveLength(0);
+
+    // Every layer branch exists on the remote.
+    for (const branch of ["feat/add-the-core", "feat/add-the-api", "docs/document-the-guide"]) {
+      expect(git(dir, "ls-remote", "--heads", "origin", branch)).toContain(branch);
+    }
+
+    // PRs created bottom-up with chained bases and layer titles.
+    const creates = fake.callsWith(["pr", "create"]).map((c) => c.args);
+    expect(creates).toHaveLength(3);
+    const baseOf = (args: string[]) => args[args.indexOf("--base") + 1];
+    const headOf = (args: string[]) => args[args.indexOf("--head") + 1];
+    const titleOf = (args: string[]) => args[args.indexOf("--title") + 1];
+    expect(creates.map(baseOf)).toEqual(["main", "feat/add-the-core", "feat/add-the-api"]);
+    expect(creates.map(headOf)).toEqual([
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    expect(creates.map(titleOf)).toEqual([
+      "feat(core): add the core",
+      "feat(api): add the api",
+      "docs: document the guide",
+    ]);
+
+    // Labels and per-layer bodies still land (bodies written in the second pass).
+    expect(outcome.prs.map((p) => p.branch)).toEqual([
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    expect(fake.bodies.get(outcome.prs[0]?.number as number)).toContain("add the core");
+    expect(fake.bodies.get(outcome.prs[2]?.number as number)).not.toBe("");
+
+    const summary = formatChainOutcome(outcome);
+    expect(summary).toContain("backend: gh");
+    expect(summary).not.toContain("backend: gh stack");
+  });
+
+  it("feature-branch-chain without gh stack bases the bottom layer on the tracker", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      body: ["Whole chain why.", "Whole chain tested."],
+      ghStackAvailable: false,
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.backend).toBe("gh");
+    expect(outcome.trackerPr?.branch).toBe("feature/big-chain-tracker");
+    expect(outcome.mainPr?.number).toBe(outcome.trackerPr?.number);
+
+    const creates = fake.callsWith(["pr", "create"]).map((c) => c.args);
+    const heads = creates.map((args) => args[args.indexOf("--head") + 1]);
+    const bases = creates.map((args) => args[args.indexOf("--base") + 1]);
+    // Tracker first (draft, base main), then the layers bottom-up.
+    expect(heads).toEqual([
+      "feature/big-chain-tracker",
+      "feat/add-the-core",
+      "feat/add-the-api",
+      "docs/document-the-guide",
+    ]);
+    expect(bases).toEqual([
+      "main",
+      "feature/big-chain-tracker",
+      "feat/add-the-core",
+      "feat/add-the-api",
+    ]);
+    expect(fake.prByBranch.get("feature/big-chain-tracker")?.draft).toBe(true);
+    expect(formatChainOutcome(outcome)).toContain("backend: gh");
+  });
+
+  it("single-pr reports backend: gh", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, {
+      branch: "feat/one",
+      commits: [["one.ts", "feat: one", "one\n", BODY_CORE]],
+    });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feat/one",
+      strategy: "single-pr",
+      body: ["Whole why.", "Whole tested."],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.backend).toBe("gh");
+    expect(formatChainOutcome(outcome)).toContain("backend: gh");
   });
 });
 
@@ -1056,6 +1200,7 @@ describe("publishChain checks", () => {
     expect(formatChainOutcome(outcome)).toBe(
       [
         "ok publish stacked-to-main main=#102 (feat/add-the-core)",
+        "backend: gh stack",
         "#101 fix/repair-the-thing fix: repair the thing",
         "#102 feat/add-the-core feat(core): add the core",
       ].join("\n"),

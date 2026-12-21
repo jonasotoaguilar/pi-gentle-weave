@@ -3,15 +3,16 @@
  *
  * `publishChain` turns one source branch's conventional commits into one
  * layer branch per commit (created at cumulative SHAs recreated without
- * the transient `Risk:` trailer, no checkout/rebase/cherry-pick), stacks
- * them with `gh stack`, then
- * applies labels and writes per-layer PR bodies in a second pass.
- * Later fixes on published PRs are plain commits pushed with `git`/`gh`
- * (see the pr-strategy skill); this module never rewrites existing PR
- * bodies. It returns structured outcomes and never throws for
- * expected repository/`gh` failures (exit 9 = stacked PRs disabled -> report
- * and recommend a single PR, never a hand-built chain; exit 3 = conflict).
- * Processes run only through the injectable {@link ChainRunner}.
+ * the transient `Risk:` trailer, no checkout/rebase/cherry-pick), publishes
+ * the chain with `gh stack` when available or plain `gh` otherwise (`gh
+ * stack` exit 9 = stacked PRs disabled also falls back to plain `gh`), then
+ * applies labels and writes per-layer PR bodies in a second pass. The
+ * outcome reports the backend used (`gh-stack` or `gh`). Later fixes on
+ * published PRs are plain commits pushed with `git`/`gh` (see the
+ * pr-strategy skill); this module never rewrites existing PR bodies. It
+ * returns structured outcomes and never throws for expected repository/`gh`
+ * failures (exit 3 = conflict). Processes run only through the injectable
+ * {@link ChainRunner}.
  */
 
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -62,8 +63,18 @@ export interface PublishChainInput {
    * ignored for `stacked-to-main`.
    */
   body?: readonly [string, string];
+  /**
+   * Whether `gh stack` is available in this environment. Omitted means
+   * "attempt `gh stack`" (the extension always passes the probed value);
+   * `false` publishes chains with plain `gh` (push layer branches, one
+   * `gh pr create --base <previous layer>` per layer, bottom-up).
+   */
+  ghStackAvailable?: boolean;
   runner?: ChainRunner;
 }
+
+/** Backend that published the chain: `gh stack`, or plain `gh`. */
+export type PublishBackend = "gh-stack" | "gh";
 
 export interface ChainPrSummary {
   number: number;
@@ -78,6 +89,8 @@ export interface ChainOutcome {
   strategy?: ChainStrategy;
   branch?: string;
   base?: string;
+  /** Backend that published the PRs (`gh-stack`, or plain `gh`). */
+  backend?: PublishBackend | undefined;
   /** Exit code of the failing `gh stack` call (9 disabled, 3 conflict). */
   code?: number;
   conflict?: boolean;
@@ -99,6 +112,9 @@ export function formatChainOutcome(outcome: ChainOutcome): string {
       `${outcome.mainPr ? ` main=#${outcome.mainPr.number} (${outcome.mainPr.branch})` : ""}` +
       `${outcome.code !== undefined ? ` code=${outcome.code}` : ""}`,
   );
+  if (outcome.backend !== undefined) {
+    lines.push(`backend: ${outcome.backend === "gh-stack" ? "gh stack" : "gh"}`);
+  }
   for (const pr of outcome.prs) {
     lines.push(`#${pr.number} ${pr.branch}${pr.draft ? " (draft)" : ""} ${pr.title}`);
   }
@@ -140,7 +156,7 @@ function failure(
   };
 }
 
-/** Handle typed `gh stack` exits: 9 -> single-PR recommendation, 3 -> conflict. */
+/** Handle the typed `gh stack` conflict exit: 3 -> conflict outcome. */
 function stackFailure(
   action: ChainOutcome["action"],
   partial: Partial<ChainOutcome>,
@@ -148,14 +164,6 @@ function stackFailure(
   result: RunResult,
 ): ChainOutcome | null {
   const detail = tail(result.stderr || result.stdout);
-  if (result.code === 9) {
-    return failure(
-      action,
-      { ...partial, code: 9, recommendation: "single-pr" },
-      `gh stack ${phase} failed: stacked PRs are disabled for this repository (exit 9). ` +
-        `Use a single PR instead; no hand-built chain was created.${detail ? ` ${detail}` : ""}`,
-    );
-  }
   if (result.code === 3) {
     return failure(
       action,
@@ -824,7 +832,13 @@ async function publishSinglePr(
     chainBody,
     originalHeadSha,
   } = ctx;
-  const partial: Partial<ChainOutcome> = { strategy: "single-pr", branch, base, warnings };
+  const partial: Partial<ChainOutcome> = {
+    strategy: "single-pr",
+    branch,
+    base,
+    backend: "gh",
+    warnings,
+  };
   const firstLayer = layers[0] as Layer;
   const headLayer = layers[layers.length - 1] as Layer;
   const singleTitle = layers.length === 1 ? firstLayer.title : deriveTrackerTitle(branch, layers);
@@ -967,6 +981,7 @@ async function publishSinglePr(
     strategy: "single-pr",
     branch,
     base,
+    backend: "gh",
     mainPr: { number, branch },
     prs: [{ number, branch, title: singleTitle }],
     warnings,
@@ -1003,6 +1018,12 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
     if (strategy === "single-pr") {
       return publishSinglePr(effectiveInput, runner, pre.ctx);
     }
+    // Backend: `gh stack` when available; plain `gh` when the probe reported
+    // it missing or when `gh stack` refuses with exit 9 (stacks disabled for
+    // the repository). An omitted value attempts `gh stack` (direct callers).
+    let useStack = input.ghStackAvailable !== false;
+    let backend: PublishBackend = useStack ? "gh-stack" : "gh";
+    partial.backend = backend;
     const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
 
     // Create each layer branch at its (Risk-stripped) cumulative SHA.
@@ -1099,95 +1120,190 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       trackerPr = { number, branch: trackerBranch };
     }
 
-    const initBase = trackerBranch ?? base;
-    const initRes = await runner.gh(
-      ["stack", "init", "--base", initBase, ...layers.map((l) => l.branch)],
-      cwd,
-    );
-    if (initRes.code !== 0) {
-      const typed = stackFailure("publish", { ...partial, trackerPr, warnings }, "init", initRes);
-      if (typed) return typed;
-      return failure(
-        "publish",
-        { ...partial, trackerPr, warnings },
-        `gh stack init failed: ${tail(initRes.stderr || initRes.stdout)}`,
+    let draftFallback = false;
+    const prs: ChainPrSummary[] = [];
+
+    if (useStack) {
+      const initBase = trackerBranch ?? base;
+      const initRes = await runner.gh(
+        ["stack", "init", "--base", initBase, ...layers.map((l) => l.branch)],
+        cwd,
       );
+      if (initRes.code === 9) {
+        // Stacked PRs are disabled for this repository: publish the same
+        // chain with plain gh instead of refusing.
+        useStack = false;
+        backend = "gh";
+        partial.backend = backend;
+        warnings.push(
+          "gh stack is disabled for this repository (exit 9); published the chain with plain gh",
+        );
+      } else if (initRes.code !== 0) {
+        const typed = stackFailure("publish", { ...partial, trackerPr, warnings }, "init", initRes);
+        if (typed) return typed;
+        return failure(
+          "publish",
+          { ...partial, trackerPr, warnings },
+          `gh stack init failed: ${tail(initRes.stderr || initRes.stdout)}`,
+        );
+      }
     }
 
-    // Submit open, with a single draft fallback when nothing was created.
-    let draftFallback = false;
-    const openRes = await runner.gh(["stack", "submit", "--auto", "--open"], cwd);
-    if (openRes.code !== 0) {
-      const typed = stackFailure("publish", { ...partial, trackerPr, warnings }, "submit", openRes);
-      if (typed) return typed;
-      const viewRes = await runner.gh(["stack", "view", "--json"], cwd);
-      const view = viewRes.code === 0 ? parseStackView(viewRes.stdout) : null;
-      const hasLayerPr =
-        view?.branches.some((b) => b.prNumber && layers.some((l) => l.branch === b.name)) ?? false;
-      if (viewRes.code !== 0 || view === null) {
-        return failure(
-          "publish",
-          { ...partial, trackerPr, warnings },
-          `gh stack submit --auto --open failed and stack state could not be verified: ${tail(openRes.stderr || openRes.stdout)}`,
-        );
-      }
-      if (hasLayerPr) {
-        return failure(
-          "publish",
-          { ...partial, trackerPr, warnings },
-          `gh stack submit --auto --open failed after some PRs were created: ${tail(openRes.stderr || openRes.stdout)}`,
-        );
-      }
-      const retryRes = await runner.gh(["stack", "submit", "--auto"], cwd);
-      if (retryRes.code !== 0) {
-        const retryTyped = stackFailure(
+    if (useStack) {
+      // Submit open, with a single draft fallback when nothing was created.
+      const openRes = await runner.gh(["stack", "submit", "--auto", "--open"], cwd);
+      if (openRes.code !== 0) {
+        const typed = stackFailure(
           "publish",
           { ...partial, trackerPr, warnings },
           "submit",
-          retryRes,
+          openRes,
         );
-        if (retryTyped) return retryTyped;
-        return failure(
-          "publish",
-          { ...partial, trackerPr, warnings },
-          `gh stack submit --auto --open failed (${tail(openRes.stderr)}) and draft retry failed: ${tail(retryRes.stderr || retryRes.stdout)}`,
-        );
+        if (typed) return typed;
+        const viewRes = await runner.gh(["stack", "view", "--json"], cwd);
+        const view = viewRes.code === 0 ? parseStackView(viewRes.stdout) : null;
+        const hasLayerPr =
+          view?.branches.some((b) => b.prNumber && layers.some((l) => l.branch === b.name)) ??
+          false;
+        if (openRes.code === 9 && view !== null && !hasLayerPr) {
+          // Stacks are disabled for this repository and no layer PR exists:
+          // publish the same chain with plain gh.
+          useStack = false;
+          backend = "gh";
+          partial.backend = backend;
+          warnings.push(
+            "gh stack is disabled for this repository (exit 9); published the chain with plain gh",
+          );
+        } else if (viewRes.code !== 0 || view === null) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, warnings },
+            `gh stack submit --auto --open failed and stack state could not be verified: ${tail(openRes.stderr || openRes.stdout)}`,
+          );
+        } else if (hasLayerPr) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, warnings },
+            `gh stack submit --auto --open failed after some PRs were created: ${tail(openRes.stderr || openRes.stdout)}`,
+          );
+        } else {
+          const retryRes = await runner.gh(["stack", "submit", "--auto"], cwd);
+          if (retryRes.code !== 0) {
+            const retryTyped = stackFailure(
+              "publish",
+              { ...partial, trackerPr, warnings },
+              "submit",
+              retryRes,
+            );
+            if (retryTyped) return retryTyped;
+            return failure(
+              "publish",
+              { ...partial, trackerPr, warnings },
+              `gh stack submit --auto --open failed (${tail(openRes.stderr)}) and draft retry failed: ${tail(retryRes.stderr || retryRes.stdout)}`,
+            );
+          }
+          draftFallback = true;
+        }
       }
-      draftFallback = true;
+
+      if (useStack) {
+        const finalViewRes = await runner.gh(["stack", "view", "--json"], cwd);
+        const finalView = finalViewRes.code === 0 ? parseStackView(finalViewRes.stdout) : null;
+        if (!finalView) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, draftFallback, warnings },
+            `gh stack view --json failed after submit: ${tail(finalViewRes.stderr || finalViewRes.stdout)}`,
+          );
+        }
+        const prByBranch = new Map<string, StackViewBranch>();
+        for (const b of finalView.branches) prByBranch.set(b.name, b);
+
+        let missing: string | null = null;
+        for (const layer of layers) {
+          const viewBranch = prByBranch.get(layer.branch);
+          if (!viewBranch?.prNumber) {
+            missing = layer.branch;
+            break;
+          }
+          const draft = viewBranch.prDraft ?? draftFallback;
+          prs.push({
+            number: viewBranch.prNumber,
+            branch: layer.branch,
+            title: layer.title,
+            draft,
+          });
+        }
+        if (missing) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, draftFallback, prs, warnings },
+            `missing PR for layer "${missing}" after gh stack submit`,
+          );
+        }
+      }
     }
 
-    const finalViewRes = await runner.gh(["stack", "view", "--json"], cwd);
-    const finalView = finalViewRes.code === 0 ? parseStackView(finalViewRes.stdout) : null;
-    if (!finalView) {
-      return failure(
-        "publish",
-        { ...partial, trackerPr, draftFallback, warnings },
-        `gh stack view --json failed after submit: ${tail(finalViewRes.stderr || finalViewRes.stdout)}`,
-      );
-    }
-    const prByBranch = new Map<string, StackViewBranch>();
-    for (const b of finalView.branches) prByBranch.set(b.name, b);
-
-    const prs: ChainPrSummary[] = [];
-    const enriched: LayerBodyLayer[] = [];
-    let missing: string | null = null;
-    for (const layer of layers) {
-      const viewBranch = prByBranch.get(layer.branch);
-      if (!viewBranch?.prNumber) {
-        missing = layer.branch;
-        break;
+    if (!useStack) {
+      // Plain gh: push every layer branch, then create one PR per layer
+      // bottom-up, each based on the previous layer (or the tracker/base for
+      // the bottom layer), so every PR shows only its own diff.
+      for (const layer of layers) {
+        const pushed = await runner.git(["push", "-u", remote, layer.branch], cwd);
+        if (pushed.code !== 0) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, warnings },
+            `failed to push layer branch "${layer.branch}": ${tail(pushed.stderr)}`,
+          );
+        }
       }
-      const draft = viewBranch.prDraft ?? draftFallback;
-      prs.push({ number: viewBranch.prNumber, branch: layer.branch, title: layer.title, draft });
-      enriched.push({ ...layer, prNumber: viewBranch.prNumber });
+      for (let i = 0; i < layers.length; i++) {
+        const layer = layers[i] as Layer;
+        const layerBase = i === 0 ? (trackerBranch ?? base) : (layers[i - 1] as Layer).branch;
+        const placeholder =
+          `Layer PR for the \`${layer.branch}\` branch of the \`${branch}\` chain. ` +
+          "This body will be replaced with the full layer context.";
+        const created = await runner.gh(
+          [
+            "pr",
+            "create",
+            "--repo",
+            nameWithOwner,
+            "--base",
+            layerBase,
+            "--head",
+            layer.branch,
+            "--title",
+            layer.title,
+            "--body",
+            placeholder,
+          ],
+          cwd,
+        );
+        if (created.code !== 0) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, prs, warnings },
+            `failed to create PR for layer "${layer.branch}": ${tail(created.stderr || created.stdout)}`,
+          );
+        }
+        const number = parsePrNumberFromCreate(created);
+        if (number === null) {
+          return failure(
+            "publish",
+            { ...partial, trackerPr, prs, warnings },
+            `could not parse PR number for layer "${layer.branch}" from gh output: ${tail(created.stdout)}`,
+          );
+        }
+        prs.push({ number, branch: layer.branch, title: layer.title, draft: false });
+      }
     }
-    if (missing) {
-      return failure(
-        "publish",
-        { ...partial, trackerPr, draftFallback, prs, warnings },
-        `missing PR for layer "${missing}" after gh stack submit`,
-      );
-    }
+
+    const enriched: LayerBodyLayer[] = layers.map((layer, i) => ({
+      ...layer,
+      prNumber: (prs[i] as ChainPrSummary).number,
+    }));
 
     const mainPrEntry = prs[prs.length - 1];
     const mainPr =
@@ -1301,6 +1417,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       strategy,
       branch,
       base,
+      backend,
       mainPr,
       trackerPr,
       prs: trackerPr

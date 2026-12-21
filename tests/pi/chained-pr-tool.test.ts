@@ -398,8 +398,8 @@ describe("pr_publish commit description guard", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe("warning");
     expect(notices[0]?.message).toMatch(/gh stack was not detected/);
-    expect(notices[0]?.message).toMatch(/single-pr publishing works without it/);
-    expect(notices[0]?.message).not.toMatch(/tool is unavailable/);
+    expect(notices[0]?.message).toMatch(/publish chains with plain gh/);
+    expect(notices[0]?.message).not.toMatch(/needs? it|is unavailable/i);
     expect(notices[0]?.message).not.toMatch(/skill.*not loaded/i);
     expect(notices[0]?.message).toContain("gh extension install github/gh-stack");
   });
@@ -487,7 +487,9 @@ describe("pr_publish tool extension", () => {
     expect(definition.description).not.toContain("refresh");
     expect(definition.exposure).toBe("codemode");
     expect(definition.promptSnippet).toBe("Publish a PR or PR chain (pr_publish)");
-    expect(definition.description).toContain("exit 9 means the repository forbids stacks");
+    expect(definition.description).toContain("gh stack when it is installed");
+    expect(definition.description).toContain("with plain gh otherwise");
+    expect(definition.description).toContain("backend: gh stack or backend: gh");
     const guidelines = (definition.promptGuidelines ?? []).join("\n");
     expect(guidelines).toContain("tools.pr_publish");
     // S12 (round 6): the static surface carries NO mode text and no decision
@@ -524,11 +526,13 @@ describe("pr_publish tool extension", () => {
     expect(text).toBe(
       [
         "ok publish stacked-to-main main=#103 (feat/add-c)",
+        "backend: gh stack",
         "#101 feat/add-a feat: add a",
         "#102 fix/fix-b fix: fix b",
         "#103 feat/add-c feat: add c",
       ].join("\n"),
     );
+    expect((result.details as { backend?: string }).backend).toBe("gh-stack");
     expect(text).not.toContain("skipped");
     expect(text).not.toContain("[type:feature]");
     expect(result.details).not.toHaveProperty("skippedLabels");
@@ -547,7 +551,7 @@ describe("pr_publish tool extension", () => {
       branch: "feat/disabled",
       commits: candidateCommits(),
     });
-    const gh = new FakeGhRunner({ submitCode: 9 });
+    const gh = new FakeGhRunner({ submitCode: 3 });
     const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
@@ -556,8 +560,8 @@ describe("pr_publish tool extension", () => {
     );
     const text = textOf(result);
     expect(text).toContain("failed publish stacked-to-main");
-    expect(text).toContain("code=9");
-    expect(text).toContain("recommendation: single-pr");
+    expect(text).toContain("code=3");
+    expect(text).toContain("backend: gh stack");
     expect((result.details as { ok: boolean }).ok).toBe(false);
   });
 
@@ -934,32 +938,31 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     ).rejects.toThrow(/\/pr-strategy/);
   });
 
-  it("chain strategies refuse without gh stack while single-pr still publishes (S13)", async () => {
-    const repo = chainRepo();
+  it("chain strategies publish with plain gh when gh stack is unavailable (S1)", async () => {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, { branch: "feat/modes", commits: candidateCommits() });
     const fake = new FakeGhRunner();
     const definition = prPublishToolDefinition({ runner: fake, ghStackAvailable: false });
-    await expect(
-      execute(definition, { branch: "feat/modes", strategy: "stacked-to-main" }, repo.dir),
-    ).rejects.toThrow(/gh stack is unavailable/);
-    await expect(
-      execute(
-        definition,
-        {
-          branch: "feat/modes",
-          strategy: "feature-branch-chain",
-          body: ["Whole chain why.", "Whole chain tested."],
-        },
-        repo.dir,
-      ),
-    ).rejects.toThrow(/single-pr works without it/);
+    setPrStrategyMode(repo.dir, "ask");
+    const first = await execute(
+      definition,
+      { branch: "feat/modes", strategy: "stacked-to-main" },
+      repo.dir,
+    );
+    expect((first.details as { ok: boolean; backend?: string }).ok).toBe(true);
+    expect((first.details as { backend?: string }).backend).toBe("gh");
+    expect(textOf(first)).toContain("backend: gh");
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"]).length).toBeGreaterThan(0);
     await expect(execute(definition, { action: "refresh" }, repo.dir)).rejects.toThrow(/action/);
-    expect(fake.calls).toHaveLength(0);
-    // single-pr needs no gh stack.
+
+    // single-pr works too and reports backend: gh.
     const one = makeRepo();
     makeSourceBranch(one.dir, {
       branch: "feat/one",
       commits: [["one.ts", "feat: one", "one\n", BODY]],
     });
+    setPrStrategyMode(one.dir, "ask");
     const result = await execute(
       definition,
       {
@@ -969,10 +972,11 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       },
       one.dir,
     );
-    expect((result.details as { ok: boolean }).ok).toBe(true);
+    expect((result.details as { ok: boolean; backend?: string }).ok).toBe(true);
+    expect(textOf(result)).toContain("backend: gh");
   });
 
-  it("gh-stack-unavailable error precedes the mode contradiction for a chain request (S13 round 7)", async () => {
+  it("mode contradiction still refuses a chain without gh stack (S1)", async () => {
     const repo = chainRepo();
     setPrStrategyMode(repo.dir, "single-pr");
     const fake = new FakeGhRunner();
@@ -983,8 +987,7 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       repo.dir,
     ).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(/gh stack is unavailable/);
-    expect((error as Error).message).not.toMatch(/contradicts the active/);
+    expect((error as Error).message).toMatch(/contradicts the active/);
     expect(fake.bodies.size).toBe(0);
   });
 
