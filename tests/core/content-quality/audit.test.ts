@@ -22,8 +22,9 @@ function audit(
   files: readonly ({ file: string; text: string } | string)[],
   options: {
     deps?: { fileExists(path: string): boolean; readFile(path: string): string | null };
+    hunks?: readonly { file: string; added: string; oldText?: string; newText?: string }[];
     limits?: { maxFindings?: number; maxFiles?: number; maxFileBytes?: number };
-    meta?: typeof metadata;
+    meta?: typeof metadata & { base?: string };
     prof?: ReturnType<typeof resolveProfile>;
   } = {},
 ) {
@@ -32,6 +33,7 @@ function audit(
     profile: options.prof ?? profile,
     metadata: options.meta ?? metadata,
     ...(options.deps !== undefined ? { deps: options.deps } : {}),
+    ...(options.hunks !== undefined ? { hunks: options.hunks } : {}),
     ...(options.limits !== undefined ? { limits: options.limits } : {}),
   });
 }
@@ -184,6 +186,78 @@ describe("runCommentAudit", () => {
     expect(summary.text).toContain(".pi/comments/audit.md");
     expect(summary.text).toContain("CQ-COM-008");
     expect(summary.text).not.toContain("Deferred-work marker");
+  });
+});
+
+describe("diff mode (hunks provided)", () => {
+  const docOld = [
+    "/**",
+    " * Fetches a user by identifier because callers need the account record.",
+    " */",
+    "export function fetchUser(id: string) {",
+    "  return lookupById(id);",
+    "}",
+    "",
+  ].join("\n");
+  const docNew = docOld.replace("lookupById", "lookupBySlug");
+  const commentOld = [
+    "// Returns the total because callers sum the cart lines for receipts.",
+    "export function computeTotal(items: number[]) {",
+    "  return sumItems(items);",
+    "}",
+    "",
+  ].join("\n");
+  const commentNew = commentOld.replace("sumItems", "sumCartLines");
+
+  it("evaluates hunk-only rules, stamps base, and empties notEvaluated", () => {
+    const result = audit(
+      [
+        { file: "src/stale-doc.ts", text: docNew },
+        { file: "src/stale-comment.ts", text: commentNew },
+      ],
+      {
+        meta: { ...metadata, base: "HEAD~1" },
+        hunks: [
+          { file: "src/stale-doc.ts", added: docNew, oldText: docOld, newText: docNew },
+          {
+            file: "src/stale-comment.ts",
+            added: commentNew,
+            oldText: commentOld,
+            newText: commentNew,
+          },
+          { file: "src/not-a-candidate.ts", added: docNew, oldText: docOld, newText: docNew },
+        ],
+      },
+    );
+    expect(result.metadata.base).toBe("HEAD~1");
+    expect(result.notEvaluatedRuleIds).toEqual([]);
+    expect(result.evaluatedRuleIds).toContain("CQ-COM-008");
+    expect(result.evaluatedRuleIds).toContain("CQ-DST-001");
+    expect(
+      result.findings.some(
+        (finding) => finding.ruleId === "CQ-DST-001" && finding.file === "src/stale-doc.ts",
+      ),
+    ).toBe(true);
+    expect(result.findings.some((finding) => finding.file === "src/not-a-candidate.ts")).toBe(
+      false,
+    );
+    const report = formatAuditReport(result);
+    expect(report).toContain("Base: HEAD~1");
+    const summary = summarizeAudit(result, ".pi/comments/audit.md");
+    expect(summary.text).toContain("HEAD~1");
+    expect(summary.text).toMatch(/diff/i);
+    expect(summary.text).not.toContain("were not evaluated");
+    expect(summary.text).not.toContain("not evaluated");
+  });
+
+  it("without hunks keeps hunk-only rules not evaluated (unchanged)", () => {
+    const result = audit([{ file: "src/stale-doc.ts", text: docNew }]);
+    expect(result.notEvaluatedRuleIds).toEqual(["CQ-COM-008", "CQ-DST-001"]);
+    expect(result.evaluatedRuleIds).not.toContain("CQ-COM-008");
+    expect(result.evaluatedRuleIds).not.toContain("CQ-DST-001");
+    expect(result.metadata.base).toBeUndefined();
+    expect(formatAuditReport(result)).not.toContain("Base:");
+    expect(summarizeAudit(result, ".pi/comments/audit.md").text).toContain("were not evaluated");
   });
 });
 

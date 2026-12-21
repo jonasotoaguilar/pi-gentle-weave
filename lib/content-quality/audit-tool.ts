@@ -81,6 +81,11 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
           description:
             "Report path inside the workspace root (default .pi/comments/audit.md); paths outside the root are rejected.",
         },
+        base: {
+          type: "string",
+          description:
+            "Optional git ref (commit, branch, or tag); when set, audit only files changed relative to that ref (working tree plus untracked) and evaluate the edit-time hunk rules from the diff.",
+        },
       },
     },
     async execute(_toolCallId, params, _signal, _onUpdate, ctx: PiContext) {
@@ -90,6 +95,8 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
         if (path.error !== undefined) return textResult(path.error, { ok: false });
         const out = optionalString(input, "out");
         if (out.error !== undefined) return textResult(out.error, { ok: false });
+        const base = optionalString(input, "base");
+        if (base.error !== undefined) return textResult(base.error, { ok: false });
 
         // Package master switch: a disabled package writes no report. The
         // `contentQuality.enabled` hooks toggle alone never gates the audit.
@@ -125,6 +132,7 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
           profile: auditProfile,
           ...(path.value !== undefined ? { path: path.value } : {}),
           ...(out.value !== undefined ? { out: out.value } : {}),
+          ...(base.value !== undefined ? { base: base.value } : {}),
         });
         return textResult(run.summary.text, {
           ok: true,
