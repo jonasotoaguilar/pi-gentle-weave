@@ -49,6 +49,19 @@ step, no launcher).
 
 ## The workflow it weaves
 
+```mermaid
+flowchart TD
+  prompt[Prompt in a session] --> odd{ODD written?}
+  odd -- yes --> route[ODD routing: managed worktree and branch]
+  odd -- no --> primary[Primary checkout: write guard and single live writer]
+  route --> panels["/workspace · /odd · /files"]
+  panels --> workers[Delegated workers in private child worktrees]
+  workers --> candidates[Retained candidates: integrate or discard]
+  candidates --> review[Review, skills hooks and content-quality feedback]
+  review --> commits[Conventional commit and PR guards]
+  commits --> publish["pr_publish: single PR or chained PRs"]
+```
+
 ### 1. Automatic routing: ODD first
 
 - **Write the ODD and you are already in a worktree.** Writing or editing `odd/tasks/<slug>.md`
@@ -56,6 +69,18 @@ step, no launcher).
   branch (`feat` default, inferred from the ODD title/heading), redirects the write there and asks
   the session to continue in that worktree. There is no worktree tool to call and no
   `git worktree add` in the route.
+
+  ```mermaid
+  sequenceDiagram
+    participant S as Session
+    participant E as pi-gentle-weave
+    participant G as Git
+    S->>E: write an ODD under odd/tasks
+    E->>G: create or reuse the ODD worktree and its type/slug branch
+    E->>E: redirect the write into that worktree
+    E-->>S: continue the session in that worktree
+  ```
+
 - **No ODD yet?** A session that is not working an ODD stays in the primary checkout, off `main`.
   Only one live session at a time owns the shared checkout: when another session is already working
   there, the second one gets a worktree-only refusal for writes and branch switches, so it writes an
@@ -135,6 +160,20 @@ step, no launcher).
   before integrating or discarding; integration never commits and nothing is merged automatically.
   Verifying an integrated result before continuing is the orchestrator's own focused step.
 
+  ```mermaid
+  sequenceDiagram
+    participant P as Parent session
+    participant E as pi-gentle-weave
+    participant W as Worker child worktree
+    P->>E: subagent_run (worker)
+    E->>W: snapshot the parent and provision ignored files and node_modules
+    P->>W: delegated task
+    W-->>E: finished delta captured on a private ref
+    E-->>P: candidate reported to the parent
+    P->>E: candidate_changes: review, integrate or discard
+    E->>E: journaled three-way reconciliation; overlapping hunks reported as conflicts
+  ```
+
 ### 6. PRs from the first commit
 
 - **Commits carry their own description.** Always-active bash guards require every `git commit` to
@@ -154,6 +193,18 @@ step, no launcher).
   user-wide default, `x` clears the override; direct forms `/pr-strategy <mode>`,
   `/pr-strategy global <mode>` and `/pr-strategy reset`. The `pr-strategy` skill ships `readFirst`
   on `pr_publish`, so the tool is blocked until the skill was read in the session.
+
+  ```mermaid
+  flowchart LR
+    commit[git commit] --> commitGuard{Conventional subject, What and why and How it was tested, Risk trailer}
+    commitGuard -- invalid --> refused[Refused with the expected format]
+    commitGuard -- valid --> publish["pr_publish (pr-strategy skill read first)"]
+    publish --> single[single-pr]
+    publish --> stack[stacked-to-main layers]
+    publish --> tracker[feature-branch-chain: draft tracker plus layers]
+    stack --> backend[gh stack when available, plain gh otherwise]
+    tracker --> backend
+  ```
 
 ## Command reference
 

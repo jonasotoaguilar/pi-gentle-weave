@@ -5,7 +5,7 @@ sources:
   - README.md
   - extensions/**
   - lib/**
-verified: 8387412
+verified: 71b6a7c
 status: current
 ---
 
@@ -82,6 +82,22 @@ flowchart TB
 ```
 
 ## Starting in the primary checkout
+
+```mermaid
+flowchart TD
+  start[Session starts in the primary checkout] --> unbound[Session stays unbound: nothing created, no switch]
+  unbound --> guard{Write or branch switch?}
+  guard -- versioned target in the primary checkout --> refuse[Write guard refuses, naming the next step]
+  guard -- gitignored target, worktree or child session --> allow[Allowed]
+  unbound --> claim{Another live session owns the checkout?}
+  claim -- yes --> worktreeOnly[Worktree-only refusal]
+  claim -- no --> owner[Owner: write and branch-switch rights]
+  owner --> oddWrite["Write an ODD under odd/tasks/"]
+  oddWrite --> workspace[Create or reuse the ODD worktree and branch type/slug]
+  workspace --> layout{odd/ tracked in the base tree?}
+  layout -- versioned --> ownOdd[Each worktree gets its own real odd/]
+  layout -- unversioned --> shared[Shared odd/tasks symlink to the primary checkout]
+```
 
 A session that starts in the primary checkout stays unbound: prompts run there, nothing is created
 and no switch happens, and the write guard refuses versioned writes (including detected bash writes)
@@ -357,6 +373,16 @@ never receives a conversation; a write targeting it restores it on demand before
 the write guard never blocks on a missing workspace.
 
 ## Writer lease
+
+```mermaid
+flowchart TD
+  write[Write or branch switch] --> lease{Session holds the workspace lease?}
+  lease -- no --> block[Blocked by the write guard]
+  lease -- yes --> fence{Lease generation still current?}
+  fence -- stale --> reject[Action rejected]
+  fence -- current --> allow[Allowed]
+  second[Second live owner tries to acquire] --> refusee[Refused: one live writer per workspace]
+```
 
 One live writer per workspace. A lease carries a generation that grows on every acquisition (the
 fence). A second live owner is refused; the current panel offers no takeover action, showing a
