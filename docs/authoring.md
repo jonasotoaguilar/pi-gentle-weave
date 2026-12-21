@@ -46,7 +46,7 @@ where each piece lives, its required shape before merge and the checks that pin 
   values.
 - Write the tool `description` as an imperative contract (3–4 sentences): what it does, when to
   use it and when not to, hard boundaries with the allowed alternative, and the caveat that
-  changes behaviour (for example: "exit 9 means the repository forbids stacks (use a single PR)").
+  changes behaviour (for example: "exit 9 means stacks are disabled for the repository (publish falls back to plain `gh`)").
   Do not put command recipes or the agent's workflow in the description.
 - Keep `promptSnippet` to one line naming the tool; at most three `promptGuidelines`, each naming
   the tool. A codemode tool's guideline should still spell out the invocation (`tools.pr_publish`)
@@ -57,10 +57,10 @@ where each piece lives, its required shape before merge and the checks that pin 
 ### Results
 
 - Return a compact text summary for the model (bounded lines, no full documents/logs) and put
-  structured data in `details` (`ok`, `action`, `strategy`, `mainPr`, `prs`, `code`,
-  `recommendation`, skipped items).
+  structured data in `details` (`ok`, `action`, `strategy`, `mainPr`, `prs`, `backend`,
+  `code`, `recommendation`, skipped items).
 - Failures the model can act on return an outcome with a concrete next action (for example exit 9
-  → `recommendation: "single-pr"`); a refusal or validation throw names the offending field. Never
+  → plain-`gh` fallback); a refusal or validation throw names the offending field. Never
   return opaque codes alone.
 - Pin the user-visible contract with a golden/behavior test: schema properties and enums,
   exposure, description anchors, promptSnippet/guidelines, summary compactness and refusal paths
@@ -178,7 +178,8 @@ stores in its entry's `hooks`:
   never delete entries; `available` follows host loading.
 - The legacy flat manifest shape (`prompt` plus `bash`/`read`/`write`/`edit` rule arrays with
   `{when, match}`) stays readable for older skills; new skills use the canonical object.
-- Compatibility: when this package's `pr-strategy` skill is loaded and `gh stack` is available,
+- Compatibility: when this package's `pr-strategy` skill is loaded (always, with no flip;
+  `gh stack` is optional extra compatibility, not a requirement),
   `lib/skills/hidden-skills.ts` marks both superseded skills (`gentle-ai-chained-pr` and
   `gentle-ai-branch-pr`) as `disableModelInvocation` in the host skill list (never dropping
   the entries, so Gentle Shell's effective-skills block suppresses its on-disk duplicates
@@ -202,9 +203,10 @@ stores in its entry's `hooks`:
   sync over existing entries is the only child registry write — over the global plus the
   parent project registry, never child worktree files — and it never creates a file
   when none exists); piWorkspaces-disabled sessions skip the triggers entirely but still
-  sync those flags. When `gh stack` is missing the toggle flips: our `pr-strategy` skill is
-  hidden instead (chain strategies cannot run without it; `single-pr` still works through
-  the always-registered `pr_publish` tool) and the superseded skills stay visible and enabled. `/skill:` still works and Gentle Shell is never modified. Do
+  sync those flags. When `gh stack` is missing there is no flip: chain strategies publish
+  with plain `gh` through the always-registered `pr_publish` tool (its output reports
+  `backend: gh`), `pr-strategy` is never hidden for that reason, and the superseded skills
+  stay hidden. `/skill:` still works and Gentle Shell is never modified. Do
   not edit the foreign skills or their own files to hide them.
 
 ### Skill verification
