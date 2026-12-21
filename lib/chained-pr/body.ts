@@ -26,7 +26,7 @@ import { COMMIT_TYPES, type CommitType } from "./commits.ts";
 import { parseDescriptionSections } from "./description.ts";
 import type { Layer } from "./layers.ts";
 
-export type ChainStrategy = "stacked-to-main" | "feature-branch-chain";
+export type ChainStrategy = "stacked-to-main" | "feature-branch-chain" | "single-pr";
 
 /** Per-file diff stats for one layer, supplied by the orchestrator. */
 export interface FileStat {
@@ -111,6 +111,12 @@ export interface RenderTrackerBodyInput {
   checklistSections?: readonly ChecklistSection[];
   /** Checklist items to mark on the tracker (the main PR). */
   checks?: readonly CheckInput[];
+  /**
+   * Optional whole-chain body: exactly two non-empty sections
+   * `[whatAndWhy, tested]` for the tracker. Without it the tracker
+   * falls back to a compact one-line-per-layer list.
+   */
+  body?: readonly [string, string];
 }
 
 /** Candidate repo PR template paths, in priority order. */
@@ -187,11 +193,6 @@ function labelStartsWithType(label: string, type: CommitType): boolean {
     first = false;
   }
   return false;
-}
-
-/** Whether a label's leading token is any commit type (see {@link labelStartsWithType}). */
-function labelStartsWithAnyCommitType(label: string): boolean {
-  return COMMIT_TYPES.some((type) => labelStartsWithType(label, type));
 }
 
 /**
@@ -372,67 +373,6 @@ export function renderChecklistSections(
     .join("\n\n");
 }
 
-/**
- * Read the marked items back out of an existing PR body (used by
- * refresh): checked task lines whose text matches a known item, by
- * prefix. The remainder after the item — past an optional em dash —
- * becomes the note. Inside the `Type` section, only rows whose label
- * starts with a commit type are skipped: `markTypeCheckbox` re-marks
- * those deterministically on every render, so recovering them as a
- * manual check would let an identical label in another section (e.g.
- * `Test plan`) be marked too. Any other checked item in `Type` (e.g.
- * `Breaking change`) is recovered as a manual check with its note. A
- * checked duplicate outside `Type` is still recovered.
- */
-export function markedChecksFromBody(
-  sections: readonly ChecklistSection[],
-  body: string,
-): CheckInput[] {
-  const known = [...checklistItemTexts(sections)].sort((a, b) => b.length - a.length);
-  const checks: CheckInput[] = [];
-  let fence: Fence | null = null;
-  let inTypeSection = false;
-  for (const line of body.split("\n")) {
-    const before = fence;
-    if (fence) {
-      if (isFenceCloser(line, fence)) fence = null;
-    } else {
-      fence = fenceOpener(line);
-    }
-    if (before !== null) continue;
-    const heading = HEADING_RE.exec(line);
-    if (heading?.[2]) {
-      const title = heading[2]
-        .replace(/\s#+\s*$/, "")
-        .trim()
-        .replace(/[:\s]+$/, "")
-        .toLowerCase();
-      inTypeSection = title === "type";
-      continue;
-    }
-    const match = /^\s*[-*+]\s+\[[xX]\]\s+(.*\S)\s*$/.exec(line);
-    const text = match?.[1]?.trim();
-    if (!text) continue;
-    if (inTypeSection && labelStartsWithAnyCommitType(text)) continue;
-    for (const item of known) {
-      if (text === item) {
-        checks.push({ item });
-        break;
-      }
-      if (!text.startsWith(item)) continue;
-      let rest = text.slice(item.length);
-      if (!/^\s/.test(rest)) continue;
-      rest = rest.trim();
-      if (rest.startsWith("—") || rest.startsWith("–") || rest.startsWith("-")) {
-        rest = rest.slice(1).trim();
-      }
-      checks.push(rest.length > 0 ? { item, note: rest } : { item });
-      break;
-    }
-  }
-  return checks;
-}
-
 /** Generic transversal checklist items (the skill base template). */
 export const GENERIC_CHECKLIST_ITEMS = [
   "CI passes (tests, lint, typecheck)",
@@ -494,16 +434,53 @@ function singleDescriptionSections(layer: LayerBodyLayer): string {
   ].join("\n\n");
 }
 
-function aggregatedDescriptionSections(layers: readonly LayerBodyLayer[]): string {
-  const parsed = layers.map((layer) => ({
-    subject: layer.commit.subject,
-    ...parseDescriptionSections(layer.commit.body ?? ""),
-  }));
-  const block = (heading: string, pick: (p: (typeof parsed)[number]) => string | null): string =>
-    `${heading}\n\n${parsed.map((p) => `### ${p.subject}\n\n${pick(p) ?? NOT_PROVIDED}`).join("\n\n")}`;
+/** Error thrown when a chain body is not exactly `[whatAndWhy, tested]`. */
+export const CHAIN_BODY_SHAPE_ERROR =
+  "body must be exactly two non-empty strings [whatAndWhy, tested]";
+
+/**
+ * Validate an optional chain body: exactly two non-empty strings
+ * `[whatAndWhy, tested]`. Returns the pair verbatim (leading
+ * Markdown indentation is meaningful and must survive rendering),
+ * or `undefined` when no body was supplied.
+ * Throws {@link CHAIN_BODY_SHAPE_ERROR} for any other shape.
+ */
+export function normalizeChainBody(body: unknown): [string, string] | undefined {
+  // An explicit `null` is a malformed body like any other non-pair value;
+  // only an absent (`undefined`) body means "no chain body".
+  if (body === undefined) return undefined;
+  if (
+    !Array.isArray(body) ||
+    body.length !== 2 ||
+    typeof body[0] !== "string" ||
+    typeof body[1] !== "string" ||
+    body[0].trim().length === 0 ||
+    body[1].trim().length === 0
+  ) {
+    throw new Error(CHAIN_BODY_SHAPE_ERROR);
+  }
+  return [body[0], body[1]];
+}
+
+/** Tracker description sections from the whole-chain body (S2). */
+function chainDescriptionSections(body: readonly [string, string]): string {
+  return [`## What and why\n\n${body[0]}`, `## How it was tested\n\n${body[1]}`].join("\n\n");
+}
+
+/**
+ * Compact tracker fallback without a chain body (S3): one line per
+ * layer (`#PR subject`, PR number when known), no per-layer prose;
+ * test evidence lives on each layer PR.
+ */
+function compactDescriptionSections(layers: readonly LayerBodyLayer[]): string {
+  const lines = layers.map((layer) => {
+    const subject = layer.title.replace(/\s*\n\s*/g, " ").trim();
+    const prefix = layer.prNumber != null ? `#${layer.prNumber} ` : "";
+    return `- ${prefix}${subject}`;
+  });
   return [
-    block("## What and why", (p) => p.whatAndWhy),
-    block("## How it was tested", (p) => p.howItWasTested),
+    `## What and why\n\n${lines.join("\n") || NOT_PROVIDED}`,
+    "## How it was tested\n\nSee the layer PRs listed above for per-layer test evidence.",
   ].join("\n\n");
 }
 
@@ -633,7 +610,7 @@ export function renderLayerBody(input: RenderLayerBodyInput): string {
       : `| Main PR | ${prLabel(mainPrNumber)} |`,
     `| Position | ${layer.position} of ${total} |`,
     `| Base | \`${baseBranch}\` |`,
-    `| Depends on | ${previous ? prLabel(previous.prNumber) : isFeatureChain ? prLabel(mainPrNumber) : "—"} |`,
+    `| Depends on | ${previous ? prLabel(previous.prNumber) : "—"} |`,
     `| Follow-up | ${next ? prLabel(next.prNumber) : "—"} |`,
     `| Review budget | ${changedLines} changed lines / 400 |`,
     `| Starts at | \`${startsAt}\` |`,
@@ -692,14 +669,49 @@ export function renderTrackerBody(input: RenderTrackerBodyInput): string {
     }),
   ];
 
+  const chainBody = normalizeChainBody(input.body);
   const head = baseSections({
     isMainPr: true,
     issueNumber: input.issueNumber,
-    description: aggregatedDescriptionSections(layers),
+    description: chainBody
+      ? chainDescriptionSections(chainBody)
+      : compactDescriptionSections(layers),
   });
   const checklist = checklistTextForMainPr({
     ...input,
     commitTypes: layers.map((layer) => layer.type),
   });
   return assembleBody(head, generated, checklist);
+}
+
+export interface RenderSinglePrBodyInput {
+  /** Mandatory whole-PR body: exactly `[whatAndWhy, tested]`. */
+  body: readonly [string, string];
+  /** Repository template content (see `findPullRequestTemplate`), if any. */
+  repoTemplate?: string | null;
+  /** Pre-extracted repo checklist sections; overrides extraction from `repoTemplate`. */
+  checklistSections?: readonly ChecklistSection[];
+  /** Checklist items to mark; mandatory when the repo template has checklist sections. */
+  checks?: readonly CheckInput[];
+  /** The single commit's type, used for the `Type` marking. */
+  commitType: CommitType;
+  /** Linked issue; referenced with `Closes #N` when supplied. */
+  issueNumber?: number | null;
+}
+
+/**
+ * Render a `single-pr` body: the provided whole-PR sections plus the
+ * repo template's checklist sections (or the generic checklist) at the
+ * very end, with the `Type` marking applied. No chain generated block.
+ */
+export function renderSinglePrBody(input: RenderSinglePrBodyInput): string {
+  const body = normalizeChainBody(input.body);
+  if (!body) throw new Error(CHAIN_BODY_SHAPE_ERROR);
+  const head = baseSections({
+    isMainPr: true,
+    issueNumber: input.issueNumber,
+    description: chainDescriptionSections(body),
+  });
+  const checklist = checklistTextForMainPr({ ...input, commitTypes: [input.commitType] });
+  return `${head}\n\n---\n\n${checklist}\n`;
 }

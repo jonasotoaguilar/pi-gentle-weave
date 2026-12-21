@@ -1,11 +1,17 @@
 // The chained-PR tool as its own extension entry (package.json `pi.extensions`).
 //
-// One model-facing tool, `chained_pr`, drives the chained-PR core under `lib/chained-pr/`:
-// `build` splits a source branch's conventional commits into layer branches, builds and
-// publishes the `gh stack` chain and writes per-layer PR bodies; `refresh` regenerates the
-// PR bodies of the active chain after a layer fix or rebase. Merge and correction mechanics
-// stay in the `chained-pr` skill with ordinary `gh stack` commands.
+// One model-facing tool, `pr_publish`, drives the chained-PR core under `lib/chained-pr/`:
+// it publishes a single PR (`single-pr`, one commit) or splits a source branch's
+// conventional commits into layer branches, builds and publishes the `gh stack` chain
+// and writes per-layer PR bodies. It only publishes: later fixes on a published PR
+// are plain commits pushed with `git`/`gh`, per the `pr-strategy` skill. The
+// `/pr-strategy` mode is
+// surfaced to the agent every turn through a `before_agent_start` hook and enforced
+// by the tool before any mutation (S10/S11); the tool registers even without
+// `gh stack` so `single-pr` works there (S13).
 import type {
+  PiBeforeAgentStartEvent,
+  PiBeforeAgentStartResult,
   PiContext,
   PiSessionStartEvent,
   PiToolCallEvent,
@@ -15,34 +21,46 @@ import type {
 } from "../lib/api.ts";
 import {
   bashGuardBlockReason,
+  CHAIN_BODY_SHAPE_ERROR,
+  type ChainCandidacy,
   type ChainOutcome,
   type ChainRunner,
   type ChainStrategy,
   type CheckInput,
+  defaultChainRunner,
   formatChainOutcome,
+  getPrStrategyMode,
+  isChainCandidate,
   isGhStackAvailable,
+  normalizeChainBody,
+  type PrStrategyMode,
+  prStrategyModeLine,
   publishChain,
-  refreshChain,
+  strategyRefusalForMode,
 } from "../lib/chained-pr/index.ts";
 import { oddChildSession } from "../lib/extension-support/context.ts";
+import { LOCK_FILE_BASENAMES, parseCommitNumstat } from "../lib/git/commit-size.ts";
 
-export const CHAINED_PR_TOOL = "chained_pr";
+export const PR_PUBLISH_TOOL = "pr_publish";
 
-const ACTIONS = ["build", "refresh"] as const;
-const STRATEGIES = ["stacked-to-main", "feature-branch-chain"] as const;
+const STRATEGIES = ["stacked-to-main", "feature-branch-chain", "single-pr"] as const;
 
 export const GH_STACK_MISSING_WARNING =
-  "gh stack was not detected: the chained_pr tool is unavailable. Install it with: gh extension install github/gh-stack";
+  "gh stack was not detected: single-pr publishing works without it, but chain strategies need it. Install it with: gh extension install github/gh-stack";
+
+/** Refusal for a chain strategy when `gh stack` is unavailable (S13). */
+export const GH_STACK_UNAVAILABLE_ERROR =
+  "gh stack is unavailable: chain strategies (stacked-to-main, feature-branch-chain) need `gh stack`, but single-pr works without it. Install it with: gh extension install github/gh-stack";
 
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
-export interface ChainedPrHost {
+export interface PrPublishHost {
   registerTool?: (definition: PiToolDefinition) => void;
   /** Optional event hooks: the bash commit/title guards and the missing-gh-stack notice. */
-  on?: ChainedPrHostOn;
+  on?: PrPublishHostOn;
 }
 
 /** Event hooks consumed by this extension. */
-export interface ChainedPrHostOn {
+export interface PrPublishHostOn {
   (
     event: "tool_call",
     handler: (
@@ -54,6 +72,13 @@ export interface ChainedPrHostOn {
     event: "session_start",
     handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
   ): unknown;
+  (
+    event: "before_agent_start",
+    handler: (
+      event: PiBeforeAgentStartEvent,
+      ctx: PiContext,
+    ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
+  ): unknown;
 }
 
 /**
@@ -61,9 +86,9 @@ export interface ChainedPrHostOn {
  * conform (conventional subject, both body sections, `Risk:` trailer)
  * and every `gh pr create` must carry a conventional `--title`/`-t`
  * (see `lib/chained-pr/commit-guard.ts`). Applies to every session;
- * never throws, and never affects `chained_pr` tool publishing.
+ * never throws, and never affects `pr_publish` tool publishing.
  */
-export function chainedPrCommitGuard(
+export function prPublishCommitGuard(
   event: PiToolCallEvent,
   ctx: PiContext,
 ): PiToolCallResult | undefined {
@@ -89,15 +114,24 @@ export function chainedPrCommitGuard(
   }
 }
 
-export interface ChainedPrToolDeps {
+export interface PrPublishToolDeps {
   /** Injectable process runner for tests; defaults to the real git/gh runner. */
   runner?: ChainRunner | undefined;
   /**
    * Explicit `gh stack` availability override for tests. When omitted the
-   * extension consults {@link isGhStackAvailable}; when unavailable no
-   * `chained_pr` tool is registered at all (S11).
+   * extension consults {@link isGhStackAvailable}. The tool registers either
+   * way (S13): `single-pr` works without `gh stack`, and chain strategies
+   * refuse with {@link GH_STACK_UNAVAILABLE_ERROR} instead of running.
    */
   ghStackAvailable?: boolean | undefined;
+  /**
+   * Repository used to read the active pr-strategy mode for the static tool
+   * surface; defaults to the process cwd. Execution always re-reads the mode
+   * from the call's own cwd.
+   */
+  cwd?: string | undefined;
+  /** Explicit active mode for the static tool surface (tests); execution re-reads live. */
+  mode?: PrStrategyMode | undefined;
 }
 
 function paramsObject(params: unknown): Record<string, unknown> {
@@ -107,7 +141,7 @@ function paramsObject(params: unknown): Record<string, unknown> {
 }
 
 function invalid(message: string): never {
-  throw new Error(`${CHAINED_PR_TOOL}: ${message}`);
+  throw new Error(`${PR_PUBLISH_TOOL}: ${message}`);
 }
 
 function requiredString(value: unknown, field: string): string {
@@ -158,6 +192,18 @@ function optionalChecks(value: unknown): CheckInput[] | undefined {
   return checks;
 }
 
+function optionalChainBody(value: unknown): [string, string] | undefined {
+  // An explicit `null` is a malformed body, validated like any other
+  // non-pair value; only an absent body means "no chain body".
+  if (value === null) invalid(CHAIN_BODY_SHAPE_ERROR);
+  if (value === undefined) return undefined;
+  try {
+    return normalizeChainBody(value);
+  } catch (error) {
+    return invalid(error instanceof Error ? error.message : "body is malformed");
+  }
+}
+
 function optionalPositiveInteger(value: unknown, field: string): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
@@ -183,39 +229,106 @@ function outcomeResult(outcome: ChainOutcome): PiToolExecutionResult {
   };
 }
 
+/**
+ * Whether a numstat line names a lockfile excluded from candidacy. Reuses
+ * the shared {@link LOCK_FILE_BASENAMES} list (and {@link parseCommitNumstat})
+ * plus `Cargo.lock`, which that shared list does not carry (S11 round 7).
+ */
+function isCandidacyLockfileLine(line: string): boolean {
+  const parts = line.split("\t");
+  if (parts.length < 3) return false;
+  let path = parts.slice(2).join("\t").trim();
+  if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+  const arrow = path.lastIndexOf(" => ");
+  if (arrow >= 0) path = path.slice(arrow + 4);
+  if (path.endsWith("}")) path = path.slice(0, -1);
+  const slash = path.lastIndexOf("/");
+  const basename = slash >= 0 ? path.slice(slash + 1) : path;
+  return basename === "Cargo.lock" || LOCK_FILE_BASENAMES.has(basename);
+}
+
+/**
+ * Chain candidacy for `branch` against `base` (or the repo default branch),
+ * from the same diff stats preflight uses: commit count plus authored
+ * changed lines via `git diff --numstat <base>...<branch>`, lockfiles
+ * excluded ({@link parseCommitNumstat}). Read-only; `undefined` when the
+ * facts cannot be resolved (preflight then reports its own error).
+ */
+async function chainCandidacy(
+  runner: ChainRunner,
+  cwd: string,
+  branch: string,
+  baseOverride: string | undefined,
+): Promise<ChainCandidacy | undefined> {
+  try {
+    let base = baseOverride;
+    if (!base) {
+      const view = await runner.gh(
+        ["repo", "view", "--json", "defaultBranchRef,nameWithOwner"],
+        cwd,
+      );
+      if (view.code !== 0) return undefined;
+      const parsed = JSON.parse(view.stdout) as {
+        defaultBranchRef?: string | { name?: unknown } | unknown;
+        defaultBranch?: unknown;
+      } | null;
+      const ref = parsed?.defaultBranchRef as string | { name?: unknown } | undefined;
+      if (typeof ref === "string" && ref !== "") base = ref;
+      else if (ref !== null && typeof ref === "object" && typeof ref.name === "string")
+        base = ref.name;
+      else if (typeof parsed?.defaultBranch === "string") base = parsed.defaultBranch;
+      if (!base) return undefined;
+    }
+    const countRes = await runner.git(["rev-list", "--count", `${base}..${branch}`], cwd);
+    if (countRes.code !== 0) return undefined;
+    const commitCount = Number(countRes.stdout.trim());
+    if (!Number.isInteger(commitCount) || commitCount < 0) return undefined;
+    const stats = await runner.git(["diff", "--numstat", `${base}...${branch}`], cwd);
+    if (stats.code !== 0) return undefined;
+    const authoredLines = parseCommitNumstat(
+      stats.stdout
+        .split("\n")
+        .filter((line) => !isCandidacyLockfileLine(line))
+        .join("\n"),
+    );
+    return { candidate: isChainCandidate(commitCount, authoredLines), commitCount, authoredLines };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The tool definition `install` registers; kept separate so tests drive it without a host. */
-export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDefinition {
+export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDefinition {
+  // S12 (round 6): the static surface carries no mode text and no decision
+  // rule — the live `before_agent_start` mode line is the only mode text the
+  // tool surface emits, and the pr-strategy skill states the decision rule.
   return {
-    name: CHAINED_PR_TOOL,
-    label: "Chained PR",
+    name: PR_PUBLISH_TOOL,
+    label: "Publish PR",
     exposure: "codemode",
     description:
-      "Publish or refresh a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. Refuses single-commit branches and non-conventional or merge commits; exit 9 means the repository forbids stacks (use a single PR).",
-    promptSnippet: `Publish or refresh a chained/stacked PR chain (${CHAINED_PR_TOOL})`,
+      "Publish a single PR (strategy single-pr: exactly one conventional commit, body mandatory, body assembled from the repo PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
+      "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and the live active-mode line injected each turn names the current mode. The tool refuses a strategy that contradicts the active mode.",
+    promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
-      `Use ${CHAINED_PR_TOOL} from codemode (tools.${CHAINED_PR_TOOL}) with branch + strategy to publish a chain from 2+ conventional commits in one call, or action "refresh" to regenerate layer PR bodies after a fix or rebase; for a single PR use plain gh pr create.`,
-      `Ask the user for stacked-to-main vs feature-branch-chain before calling ${CHAINED_PR_TOOL} to build a chain; never choose the strategy yourself.`,
+      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch + strategy to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call.`,
+      "pr_publish only publishes; fixes on a published PR are plain commits pushed with git/gh (see the pr-strategy skill).",
+      "The active pr-strategy mode decides the strategy: see the pr-strategy skill for the decision rule; the live active-mode line injected each turn names the current mode.",
     ],
     parameters: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: {
-          type: "string",
-          enum: [...ACTIONS],
-          description:
-            'Defaults to "build": split the branch into layers and publish the chain. "refresh" regenerates the existing chain PR bodies.',
-        },
         branch: {
           type: "string",
           description:
-            "Branch whose conventional commits become layers (required for build; optional for refresh).",
+            "Branch whose conventional commits become layers (for single-pr, the branch carrying the single commit).",
         },
         strategy: {
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "stacked-to-main: layers land on the default branch; last PR carries the issue. feature-branch-chain: draft tracker carries the issue; layers stack on it. Required for build.",
+            "single-pr: publish the branch's single commit as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue. feature-branch-chain: draft tracker carries the issue; layers stack on it.",
         },
         issue: {
           type: "integer",
@@ -227,10 +340,18 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
           description:
             "Optional base branch override (e.g. gitflow dev); defaults to the verified default branch.",
         },
+        body: {
+          type: "array",
+          minItems: 2,
+          maxItems: 2,
+          items: { type: "string" },
+          description:
+            "Mandatory for single-pr, optional for feature-branch-chain: exactly two non-empty strings [whatAndWhy, tested] — what changed and why, and how it was tested. For single-pr it is the whole PR's summary; for feature-branch-chain the whole chain's, used as the tracker PR's What and why / How it was tested. Ignored for stacked-to-main.",
+        },
         checks: {
           type: "array",
           description:
-            "Checklist items from the repository PR template to mark on the main PR only (build only). Mandatory when the repo template has checklist sections: pass every item that passed (empty array when none passed); the build fails in preflight when omitted while checklist sections exist. Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit only when the repo template has no checklist sections.",
+            "Checklist items from the repository PR template to mark on the main PR only. Mandatory when the repo template has checklist sections: pass every item that passed (empty array when none passed); publish fails in preflight when omitted while checklist sections exist. Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit only when the repo template has no checklist sections.",
           items: {
             type: "object",
             additionalProperties: false,
@@ -258,31 +379,12 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
       ctx: PiContext,
     ): Promise<PiToolExecutionResult> {
       const input = paramsObject(params);
-      const action = input.action === undefined ? "build" : input.action;
-      if (typeof action !== "string" || !(ACTIONS as readonly string[]).includes(action)) {
-        invalid('action must be "build" or "refresh"');
+      if (input.action !== undefined) {
+        invalid(
+          "action is not supported: pr_publish only publishes (pass branch + strategy); fixes on a published PR are plain commits pushed with git/gh",
+        );
       }
       try {
-        if (action === "refresh") {
-          if (
-            input.strategy !== undefined ||
-            input.issue !== undefined ||
-            input.base !== undefined ||
-            input.checks !== undefined
-          ) {
-            invalid(
-              "refresh accepts only the optional branch field; strategy, issue, base and checks are build-only",
-            );
-          }
-          const branch = optionalString(input.branch, "branch");
-          return outcomeResult(
-            await refreshChain({
-              cwd: ctx.cwd,
-              ...(branch === undefined ? {} : { branch }),
-              ...(deps.runner === undefined ? {} : { runner: deps.runner }),
-            }),
-          );
-        }
         const branch = requiredString(input.branch, "branch");
         const rawStrategy = requiredString(input.strategy, "strategy");
         if (!(STRATEGIES as readonly string[]).includes(rawStrategy)) {
@@ -292,6 +394,65 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
         const issue = optionalPositiveInteger(input.issue, "issue");
         const base = optionalString(input.base, "base");
         const checks = optionalChecks(input.checks);
+        const body = optionalChainBody(input.body);
+        if (strategy === "single-pr" && body === undefined) {
+          invalid(
+            "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
+          );
+        }
+        // Mode enforcement (S11) and the gh-stack gate (S13) run before any
+        // git/gh mutation: a contradicting strategy or a chain without
+        // `gh stack` is refused here, and nothing has been touched yet. A
+        // chain strategy additionally requires a chain candidate (>2 commits
+        // AND >400 authored changed lines, lockfiles excluded): a
+        // non-candidate refuses in chain modes (pointing at single-pr) and
+        // in ask mode (naming the candidate rule), still before any mutation.
+        const mode = getPrStrategyMode(ctx.cwd);
+        // S13 round 7: the gh-stack gate comes first for chain strategies,
+        // before the mode contradiction and before candidacy — a chain
+        // request without `gh stack` reports the stack error, not the mode.
+        if (deps.ghStackAvailable === false && strategy !== "single-pr") {
+          invalid(GH_STACK_UNAVAILABLE_ERROR);
+        }
+        const refusal = strategyRefusalForMode(mode, strategy);
+        if (refusal !== null) invalid(refusal);
+        if (strategy !== "single-pr") {
+          const candidacy = await chainCandidacy(
+            deps.runner ?? defaultChainRunner,
+            ctx.cwd,
+            branch,
+            base,
+          );
+          // S11 round 7: unknown candidacy fails closed — never publish a
+          // chain on an unproven candidate (e.g. an ambiguous diff).
+          if (candidacy === undefined) {
+            invalid(
+              `chain candidacy could not be determined for branch "${branch}": the candidate facts are unknown ` +
+                `(commit count or authored-line diff could not be resolved), so chain candidacy is unproven. ` +
+                `Refusing to publish strategy "${strategy}" on an unknown candidacy: a chain requires a proven ` +
+                `chain candidate (>2 commits AND >400 authored changed lines, lockfiles excluded). ` +
+                `Resolve the underlying git/gh error and retry, or use strategy "single-pr".`,
+            );
+          }
+          const candidateRefusal = strategyRefusalForMode(mode, strategy, candidacy);
+          if (candidateRefusal !== null) invalid(candidateRefusal);
+        } else if (mode === "stacked-main" || mode === "feature-main") {
+          // S11 round 8: a proven chain candidate submitted as single-pr in
+          // a chain mode refuses naming the active mode, instead of the
+          // one-commit error publish would later raise. Only a proven
+          // candidate refuses: unknown candidacy and non-candidates keep
+          // the single-pr path (publish still enforces its one-commit rule).
+          const candidacy = await chainCandidacy(
+            deps.runner ?? defaultChainRunner,
+            ctx.cwd,
+            branch,
+            base,
+          );
+          if (candidacy !== undefined) {
+            const candidateRefusal = strategyRefusalForMode(mode, strategy, candidacy);
+            if (candidateRefusal !== null) invalid(candidateRefusal);
+          }
+        }
         return outcomeResult(
           await publishChain({
             cwd: ctx.cwd,
@@ -300,6 +461,7 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
             ...(issue === undefined ? {} : { issue }),
             ...(base === undefined ? {} : { base }),
             ...(checks === undefined ? {} : { checks }),
+            ...(body === undefined ? {} : { body }),
             ...(deps.runner === undefined ? {} : { runner: deps.runner }),
           }),
         );
@@ -311,15 +473,16 @@ export function chainedPrToolDefinition(deps: ChainedPrToolDeps = {}): PiToolDef
   };
 }
 
-export default function chainedPrExtension(
-  host: ChainedPrHost | null | undefined,
-  deps: ChainedPrToolDeps = {},
+export default function prPublishExtension(
+  host: PrPublishHost | null | undefined,
+  deps: PrPublishToolDeps = {},
 ): void {
   // The tool and the guard register independently: a host offering only one
   // of them still gets that one, and a host rejecting a registration never
-  // breaks the extension load (the other registration still stands). Without
-  // `gh stack` the tool never registers (S11), but the always-active commit
-  // description guard below registers regardless of availability.
+  // breaks the extension load (the other registration still stands). The
+  // tool registers even without `gh stack` (S13) so `single-pr` works there;
+  // chain strategies then refuse with the stack-unavailable error. The
+  // always-active commit description guard registers regardless.
   let ghStackAvailable = false;
   try {
     ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
@@ -327,8 +490,8 @@ export default function chainedPrExtension(
     ghStackAvailable = false;
   }
   try {
-    if (ghStackAvailable && typeof host?.registerTool === "function") {
-      host.registerTool(chainedPrToolDefinition(deps));
+    if (typeof host?.registerTool === "function") {
+      host.registerTool(prPublishToolDefinition({ ...deps, ghStackAvailable }));
     }
   } catch {
     // A host that rejects a tool registration never breaks the extension load.
@@ -336,7 +499,20 @@ export default function chainedPrExtension(
   let warnedMissingGhStack = false;
   try {
     if (typeof host?.on === "function") {
-      host.on("tool_call", chainedPrCommitGuard);
+      host.on("tool_call", prPublishCommitGuard);
+      // Live mode surface (S11): the tool definition is static at
+      // registration, so every turn injects the current mode line read
+      // fresh from the session repository.
+      host.on("before_agent_start", (event, ctx) => {
+        try {
+          const cwd = typeof ctx?.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : process.cwd();
+          const base = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
+          const line = prStrategyModeLine(getPrStrategyMode(cwd));
+          return { systemPrompt: base === "" ? line : `${base}\n\n${line}` };
+        } catch {
+          return undefined;
+        }
+      });
       if (!ghStackAvailable) {
         host.on("session_start", (_event, ctx) => {
           try {

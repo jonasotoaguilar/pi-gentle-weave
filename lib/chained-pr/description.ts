@@ -24,6 +24,36 @@ const MARKDOWN_HEADING_RE = /^\s{0,3}#{1,6}(?:\s+.*)?$/;
 const TRAILER_LINE_RE = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
 
 /**
+ * Trailer keys recognized as commit trailers (the transient `Risk:` plus
+ * the standard git trailers). A final paragraph is only stripped from
+ * description sections when it carries at least one of these: after the
+ * `Risk:` strip, a trailing prose line like `Command: npm test` becomes
+ * the final paragraph and must stay section content, not be mistaken
+ * for a trailer block.
+ */
+const KNOWN_TRAILER_KEYS = new Set([
+  "risk",
+  "co-authored-by",
+  "signed-off-by",
+  "reviewed-by",
+  "acked-by",
+  "reported-by",
+  "tested-by",
+  "suggested-by",
+  "cc",
+  "link",
+]);
+
+/** Whether a trailer block carries a recognized trailer key. */
+function hasKnownTrailer(lines: readonly string[], start: number, end: number): boolean {
+  for (let i = start; i <= end; i++) {
+    const match = TRAILER_LINE_RE.exec(lines[i] ?? "");
+    if (match?.[1] && KNOWN_TRAILER_KEYS.has(match[1].toLowerCase())) return true;
+  }
+  return false;
+}
+
+/**
  * Index where the trailing trailer block starts (`git interpret-trailers`
  * rules): the last paragraph, preceded by a blank line, made only of
  * trailer lines and indented continuations with at least one trailer.
@@ -85,7 +115,10 @@ export function parseDescriptionSections(body: string): DescriptionSections {
   let current: SectionKey | null = null;
   const lines = body.replace(/\r\n/g, "\n").split("\n");
   const trailerStart = trailerBlockStart(lines);
-  const contentLines = trailerStart === -1 ? lines : lines.slice(0, trailerStart);
+  const contentLines =
+    trailerStart === -1 || !hasKnownTrailer(lines, trailerStart, lines.length - 1)
+      ? lines
+      : lines.slice(0, trailerStart);
   for (const line of contentLines) {
     const heading = matchSectionHeading(line);
     if (heading) {
@@ -152,6 +185,36 @@ export function parseTrailerBlock(message: string): MessageTrailer[] {
     trailers.push(current);
   }
   return trailers.filter((trailer) => trailer.value.length > 0);
+}
+
+/**
+ * Remove the transient `Risk:` trailer (and its indented continuations)
+ * from a commit message, keeping the subject, every other section and
+ * any other trailers intact. Only a recognized trailer block is touched:
+ * prose mentioning `Risk:` elsewhere is preserved. Idempotent: stripping
+ * an already-clean message returns it unchanged.
+ */
+export function stripRiskTrailer(message: string): string {
+  const lines = message.replace(/\r\n/g, "\n").split("\n");
+  const start = trailerBlockStart(lines);
+  if (start < 0) return message;
+  let end = lines.length - 1;
+  while (end >= 0 && (lines[end] ?? "").trim() === "") end -= 1;
+  const kept: string[] = [];
+  let skippingRisk = false;
+  for (let i = 0; i < start; i++) kept.push(lines[i] ?? "");
+  for (let i = start; i <= end; i++) {
+    const raw = lines[i] ?? "";
+    if (/^[ \t]/.test(raw)) {
+      if (!skippingRisk) kept.push(raw);
+      continue;
+    }
+    const match = TRAILER_LINE_RE.exec(raw);
+    skippingRisk = match?.[1]?.toLowerCase() === "risk";
+    if (!skippingRisk) kept.push(raw);
+  }
+  while (kept.length > 0 && (kept[kept.length - 1] ?? "").trim() === "") kept.pop();
+  return kept.join("\n");
 }
 
 /** Whether the commit message carries a non-empty `Risk:` trailer. */

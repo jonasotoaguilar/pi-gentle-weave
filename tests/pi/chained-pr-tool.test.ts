@@ -1,13 +1,15 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import chainedPrExtension, {
-  CHAINED_PR_TOOL,
-  chainedPrToolDefinition,
+import prPublishExtension, {
+  PR_PUBLISH_TOOL,
+  prPublishToolDefinition,
 } from "../../extensions/chained-pr.ts";
 import type { PiContext, PiToolDefinition, PiToolExecutionResult } from "../../lib/api.ts";
 import {
   resetGhStackProbeForTests,
   setGhStackProbeForTests,
 } from "../../lib/chained-pr/gh-stack.ts";
+import { setPrStrategyMode } from "../../lib/chained-pr/pr-strategy-mode.ts";
 import {
   cleanupTempDirs,
   FakeGhRunner,
@@ -38,6 +40,17 @@ function execute(
   return definition.execute("call-1", params, undefined, undefined, context(cwd));
 }
 
+/** Three commits, 600 authored lines: a chain candidate the S11 mode gate accepts. */
+function candidateCommits(): Parameters<typeof makeSourceBranch>[1]["commits"] {
+  const body = (label: string) =>
+    `What and why:\n${label}.\n\nHow it was tested:\nRan ${label} tests.\n\nRisk: medium`;
+  return [
+    ["a.txt", "feat: add a", "a\n".repeat(200), body("Add a")],
+    ["b.txt", "fix: fix b", "b\n".repeat(200), body("Fix b")],
+    ["c.txt", "feat: add c", "c\n".repeat(200), body("Add c")],
+  ];
+}
+
 function textOf(result: PiToolExecutionResult): string {
   return result.content
     .map((item) =>
@@ -48,7 +61,7 @@ function textOf(result: PiToolExecutionResult): string {
     .join("");
 }
 
-describe("chained_pr commit description guard", () => {
+describe("pr_publish commit description guard", () => {
   type ToolCallHandler = (
     event: unknown,
     ctx: unknown,
@@ -60,7 +73,7 @@ describe("chained_pr commit description guard", () => {
   function hostWithGuard() {
     const handlers: ToolCallHandler[] = [];
     const registered: PiToolDefinition[] = [];
-    chainedPrExtension({
+    prPublishExtension({
       registerTool: (definition: PiToolDefinition) => registered.push(definition),
       on: (event: string, handler: ToolCallHandler) => {
         if (event === "tool_call") handlers.push(handler);
@@ -141,8 +154,8 @@ describe("chained_pr commit description guard", () => {
         { cwd: repo.dir },
       ),
     ).toBeUndefined();
-    expect(() => chainedPrExtension({ registerTool: () => {} })).not.toThrow();
-    expect(() => chainedPrExtension({} as never)).not.toThrow();
+    expect(() => prPublishExtension({ registerTool: () => {} })).not.toThrow();
+    expect(() => prPublishExtension({} as never)).not.toThrow();
   });
 
   it("allows gh pr create with a conventional title via --title/-t (S3)", async () => {
@@ -268,40 +281,27 @@ describe("chained_pr commit description guard", () => {
     }
   });
 
-  it("does not affect chained_pr tool publishing (S3)", async () => {
+  it("does not affect pr_publish tool publishing (S3)", async () => {
     const repo = makeRepo();
     makeSourceBranch(repo.dir, {
       branch: "feat/guard-unaffected",
-      commits: [
-        [
-          "a.txt",
-          "feat: add a",
-          undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
-        ],
-        [
-          "b.txt",
-          "fix: fix b",
-          undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
-        ],
-      ],
+      commits: candidateCommits(),
     });
     const { handlers } = hostWithGuard();
     const handler = handlers[0] as ToolCallHandler;
-    // Non-bash tool calls (the chained_pr tool itself) are never title-guarded.
+    // Non-bash tool calls (the pr_publish tool itself) are never title-guarded.
     expect(
       await handler(
         {
           type: "tool_call",
-          toolName: "chained_pr",
+          toolName: "pr_publish",
           toolCallId: "1",
           input: { branch: "feat/guard-unaffected" },
         },
         { cwd: repo.dir },
       ),
     ).toBeUndefined();
-    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
     const result = await execute(
       definition,
       { branch: "feat/guard-unaffected", strategy: "stacked-to-main" },
@@ -310,11 +310,11 @@ describe("chained_pr commit description guard", () => {
     expect((result.details as { ok: boolean }).ok).toBe(true);
   });
 
-  it("registers no chained_pr tool when gh stack is unavailable but keeps the bash guard (S11)", async () => {
+  it("registers pr_publish even when gh stack is unavailable but keeps the bash guard (S13)", async () => {
     const repo = makeRepo();
     const handlers: ToolCallHandler[] = [];
     const registered: PiToolDefinition[] = [];
-    chainedPrExtension(
+    prPublishExtension(
       {
         registerTool: (definition: PiToolDefinition) => registered.push(definition),
         on: (event: string, handler: ToolCallHandler) => {
@@ -323,7 +323,7 @@ describe("chained_pr commit description guard", () => {
       } as never,
       { ghStackAvailable: false },
     );
-    expect(registered).toEqual([]);
+    expect(registered.map((definition) => definition.name)).toEqual([PR_PUBLISH_TOOL]);
     expect(handlers).toHaveLength(1);
     const blocked = await (handlers[0] as ToolCallHandler)(
       {
@@ -338,25 +338,25 @@ describe("chained_pr commit description guard", () => {
     expect(blocked?.reason).toMatch(/What and why/);
   });
 
-  it("registers no chained_pr tool when the probe reports gh stack unavailable (S11)", () => {
+  it("registers pr_publish when the probe reports gh stack unavailable (S13)", () => {
     setGhStackProbeForTests(() => false);
     const handlers: ToolCallHandler[] = [];
     const registered: PiToolDefinition[] = [];
-    chainedPrExtension({
+    prPublishExtension({
       registerTool: (definition: PiToolDefinition) => registered.push(definition),
       on: (event: string, handler: ToolCallHandler) => {
         if (event === "tool_call") handlers.push(handler);
       },
     } as never);
-    expect(registered).toEqual([]);
+    expect(registered.map((definition) => definition.name)).toEqual([PR_PUBLISH_TOOL]);
     expect(handlers).toHaveLength(1);
-    expect(() => chainedPrExtension(null, { ghStackAvailable: false })).not.toThrow();
-    expect(() => chainedPrExtension({}, { ghStackAvailable: false })).not.toThrow();
+    expect(() => prPublishExtension(null, { ghStackAvailable: false })).not.toThrow();
+    expect(() => prPublishExtension({}, { ghStackAvailable: false })).not.toThrow();
   });
 
   it("registers the guard even when the host provides on without registerTool", () => {
     const handlers: ToolCallHandler[] = [];
-    chainedPrExtension({
+    prPublishExtension({
       on: (event: string, handler: ToolCallHandler) => {
         if (event === "tool_call") handlers.push(handler);
       },
@@ -367,7 +367,7 @@ describe("chained_pr commit description guard", () => {
   it("warns once at session start when gh stack is unavailable, with the install command", () => {
     const sessionStarts: Array<(event: unknown, ctx: never) => void> = [];
     const registered: PiToolDefinition[] = [];
-    chainedPrExtension(
+    prPublishExtension(
       {
         registerTool: (definition: PiToolDefinition) => registered.push(definition),
         on: (event: string, handler: (event: unknown, ctx: never) => void) => {
@@ -376,7 +376,7 @@ describe("chained_pr commit description guard", () => {
       } as never,
       { ghStackAvailable: false },
     );
-    expect(registered).toEqual([]);
+    expect(registered.map((definition) => definition.name)).toEqual([PR_PUBLISH_TOOL]);
     expect(sessionStarts).toHaveLength(1);
     const notices: Array<{ message: string; kind: string | undefined }> = [];
     const fireSessionStart = (reason: string) => {
@@ -395,14 +395,15 @@ describe("chained_pr commit description guard", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.kind).toBe("warning");
     expect(notices[0]?.message).toMatch(/gh stack was not detected/);
-    expect(notices[0]?.message).toMatch(/chained_pr tool is unavailable/);
+    expect(notices[0]?.message).toMatch(/single-pr publishing works without it/);
+    expect(notices[0]?.message).not.toMatch(/tool is unavailable/);
     expect(notices[0]?.message).not.toMatch(/skill.*not loaded/i);
     expect(notices[0]?.message).toContain("gh extension install github/gh-stack");
   });
 
   it("does not register the gh stack warning when gh stack is available", () => {
     const events: string[] = [];
-    chainedPrExtension(
+    prPublishExtension(
       {
         registerTool: () => {},
         on: (event: string) => {
@@ -416,11 +417,11 @@ describe("chained_pr commit description guard", () => {
   });
 });
 
-describe("chained_pr tool extension", () => {
-  it("registers chained_pr with the documented JSON Schema", () => {
+describe("pr_publish tool extension", () => {
+  it("registers pr_publish with the documented JSON Schema", () => {
     const registered: PiToolDefinition[] = [];
-    chainedPrExtension({ registerTool: (definition) => registered.push(definition) });
-    expect(registered.map((definition) => definition.name)).toEqual([CHAINED_PR_TOOL]);
+    prPublishExtension({ registerTool: (definition) => registered.push(definition) });
+    expect(registered.map((definition) => definition.name)).toEqual([PR_PUBLISH_TOOL]);
     const definition = registered[0] as PiToolDefinition;
     const schema = definition.parameters as {
       additionalProperties: boolean;
@@ -428,13 +429,23 @@ describe("chained_pr tool extension", () => {
     };
     expect(schema.additionalProperties).toBe(false);
     expect(Object.keys(schema.properties).sort()).toEqual([
-      "action",
       "base",
+      "body",
       "branch",
       "checks",
       "issue",
       "strategy",
     ]);
+    const bodySchema = (
+      schema.properties as Record<
+        string,
+        { type?: string; minItems?: number; maxItems?: number; items?: { type?: string } }
+      >
+    ).body;
+    expect(bodySchema?.type).toBe("array");
+    expect(bodySchema?.minItems).toBe(2);
+    expect(bodySchema?.maxItems).toBe(2);
+    expect(bodySchema?.items?.type).toBe("string");
     const checksSchema = (
       schema.properties as Record<
         string,
@@ -455,44 +466,45 @@ describe("chained_pr tool extension", () => {
     expect(checksSchema?.items?.required).toEqual(["item"]);
     expect(checksSchema?.items?.properties?.item?.type).toBe("string");
     expect(checksSchema?.items?.properties?.note?.type).toBe("string");
-    expect(schema.properties.strategy?.enum).toEqual(["stacked-to-main", "feature-branch-chain"]);
-    expect(schema.properties.action?.enum).toEqual(["build", "refresh"]);
+    expect(schema.properties.strategy?.enum).toEqual([
+      "stacked-to-main",
+      "feature-branch-chain",
+      "single-pr",
+    ]);
+    // S14: the tool only publishes; there is no refresh action.
+    expect(schema.properties).not.toHaveProperty("action");
+    expect(JSON.stringify(schema)).not.toContain("refresh");
+    expect(definition.description).not.toContain("refresh");
     expect(definition.exposure).toBe("codemode");
-    expect(definition.promptSnippet).toBe(
-      "Publish or refresh a chained/stacked PR chain (chained_pr)",
-    );
+    expect(definition.promptSnippet).toBe("Publish a PR or PR chain (pr_publish)");
     expect(definition.description).toContain("exit 9 means the repository forbids stacks");
     const guidelines = (definition.promptGuidelines ?? []).join("\n");
-    expect(guidelines).toContain("tools.chained_pr");
-    expect(guidelines).toContain("Ask the user for stacked-to-main vs feature-branch-chain");
+    expect(guidelines).toContain("tools.pr_publish");
+    // S12 (round 6): the static surface carries NO mode text and no decision
+    // rule — it only says the active mode decides and points to the skill.
+    // The live `mode active: <mode>` line is the only mode text emitted.
+    expect(guidelines).not.toContain("Ask the user for stacked-to-main vs feature-branch-chain");
+    expect(guidelines).not.toContain("mode active:");
+    expect(guidelines).toContain("pr-strategy skill");
+    expect(definition.description).not.toContain("mode active:");
+    expect(definition.description).toContain("pr-strategy skill");
+    expect(definition.description).not.toContain("chain candidate asks the user");
+    expect(definition.promptSnippet ?? "").not.toContain("mode active:");
     // A host without registerTool never breaks extension loading.
-    expect(() => chainedPrExtension(null)).not.toThrow();
-    expect(() => chainedPrExtension({})).not.toThrow();
+    expect(() => prPublishExtension(null)).not.toThrow();
+    expect(() => prPublishExtension({})).not.toThrow();
   });
 
   it("build calls the chain orchestrator and returns a compact summary", async () => {
     const repo = makeRepo();
     makeSourceBranch(repo.dir, {
       branch: "feat/tool-demo",
-      commits: [
-        [
-          "a.txt",
-          "feat: add a",
-          undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
-        ],
-        [
-          "b.txt",
-          "fix: fix b",
-          undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
-        ],
-      ],
+      commits: candidateCommits(),
     });
     const gh = new FakeGhRunner({
       labels: ["type:feature", "feature", "feat", "type:bug", "bug"],
     });
-    const definition = chainedPrToolDefinition({ runner: gh });
+    const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
       { branch: "feat/tool-demo", strategy: "stacked-to-main" },
@@ -501,9 +513,10 @@ describe("chained_pr tool extension", () => {
     const text = textOf(result);
     expect(text).toBe(
       [
-        "ok publish stacked-to-main main=#102 (fix/fix-b)",
+        "ok publish stacked-to-main main=#103 (feat/add-c)",
         "#101 feat/add-a feat: add a",
         "#102 fix/fix-b fix: fix b",
+        "#103 feat/add-c feat: add c",
       ].join("\n"),
     );
     expect(text).not.toContain("skipped");
@@ -522,23 +535,10 @@ describe("chained_pr tool extension", () => {
     const repo = makeRepo();
     makeSourceBranch(repo.dir, {
       branch: "feat/disabled",
-      commits: [
-        [
-          "a.txt",
-          "feat: add a",
-          undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
-        ],
-        [
-          "b.txt",
-          "fix: fix b",
-          undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
-        ],
-      ],
+      commits: candidateCommits(),
     });
     const gh = new FakeGhRunner({ submitCode: 9 });
-    const definition = chainedPrToolDefinition({ runner: gh });
+    const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
       { branch: "feat/disabled", strategy: "stacked-to-main" },
@@ -552,25 +552,20 @@ describe("chained_pr tool extension", () => {
   });
 
   it("validates fields before touching the repository", async () => {
-    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
     await expect(execute(definition, { action: "destroy" }, "/tmp")).rejects.toThrow(/action/);
+    await expect(execute(definition, { action: "refresh" }, "/tmp")).rejects.toThrow(/action/);
     await expect(execute(definition, { branch: "feat/x" }, "/tmp")).rejects.toThrow(/strategy/);
     await expect(
       execute(definition, { branch: "feat/x", strategy: "stacked-to-main", issue: 0 }, "/tmp"),
     ).rejects.toThrow(/issue/);
     await expect(
-      execute(definition, { action: "refresh", strategy: "stacked-to-main" }, "/tmp"),
-    ).rejects.toThrow(/refresh accepts only/);
-    await expect(
       execute(definition, { branch: "feat/x", strategy: "nope" }, "/tmp"),
     ).rejects.toThrow(/strategy/);
   });
 
-  it("validates the checks shape and rejects checks on refresh", async () => {
-    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
-    await expect(
-      execute(definition, { action: "refresh", checks: [{ item: "cargo fmt" }] }, "/tmp"),
-    ).rejects.toThrow(/refresh accepts only/);
+  it("validates the checks shape", async () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
     await expect(
       execute(
         definition,
@@ -630,27 +625,66 @@ describe("chained_pr tool extension", () => {
     ).rejects.toThrow(/checks/);
   });
 
+  it("validates the body shape and accepts body on build", async () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    for (const bad of [["only one"], ["a", "b", "c"], ["a", "  "], ["a", 3], "nope"]) {
+      await expect(
+        execute(
+          definition,
+          { branch: "feat/x", strategy: "feature-branch-chain", body: bad },
+          "/tmp",
+        ),
+      ).rejects.toThrow(/body must be exactly two non-empty strings \[whatAndWhy, tested\]/);
+    }
+  });
+
+  it("passes body through build for feature-branch-chain onto the tracker only", async () => {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch: "feat/tool-body",
+      commits: candidateCommits(),
+    });
+    const gh = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: gh });
+    const result = await execute(
+      definition,
+      {
+        branch: "feat/tool-body",
+        strategy: "feature-branch-chain",
+        body: ["Tool chain why.", "Tool chain tested."],
+      },
+      repo.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(true);
+    const tracker = gh.prByBranch.get("feat/tool-body-tracker");
+    const trackerBody = gh.bodies.get(tracker?.number as number) ?? "";
+    expect(trackerBody).toContain("## What and why\n\nTool chain why.");
+    expect(trackerBody).toContain("## How it was tested\n\nTool chain tested.");
+    expect(trackerBody).not.toContain("Ran Add a tests.");
+    const layerBody = gh.bodies.get(102) ?? "";
+    expect(layerBody).toContain("Ran Add a tests.");
+    expect(layerBody).not.toContain("Tool chain why.");
+  });
+
+  it("the pr-strategy skill documents the optional chain body (S5)", () => {
+    const skill = readFileSync(
+      new URL("../../skills/pr-strategy/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    expect(skill).toContain("body?");
+    expect(skill).toContain("`body`");
+    expect(skill).toMatch(/only for[^\n]{0,30}feature-branch-chain/);
+    expect(skill).toContain("whole chain");
+  });
+
   it("fails build without checks when the repo template has checklist sections", async () => {
     const repo = makeRepo();
     writeRepoTemplate(repo.dir, "## Checklist\n\n- [ ] cargo fmt\n- [ ] cargo test\n");
     makeSourceBranch(repo.dir, {
       branch: "feat/tool-no-checks",
-      commits: [
-        [
-          "a.txt",
-          "feat: add a",
-          undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
-        ],
-        [
-          "b.txt",
-          "fix: fix b",
-          undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
-        ],
-      ],
+      commits: candidateCommits(),
     });
-    const definition = chainedPrToolDefinition({ runner: new FakeGhRunner() });
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
     const result = await execute(
       definition,
       { branch: "feat/tool-no-checks", strategy: "stacked-to-main" },
@@ -666,23 +700,10 @@ describe("chained_pr tool extension", () => {
     writeRepoTemplate(repo.dir, "## Checklist\n\n- [ ] cargo fmt\n- [ ] cargo test\n");
     makeSourceBranch(repo.dir, {
       branch: "feat/tool-checks",
-      commits: [
-        [
-          "a.txt",
-          "feat: add a",
-          undefined,
-          "What and why:\nAdd a.\n\nHow it was tested:\nRan a tests.\n\nRisk: medium",
-        ],
-        [
-          "b.txt",
-          "fix: fix b",
-          undefined,
-          "What and why:\nFix b.\n\nHow it was tested:\nRan b tests.\n\nRisk: medium",
-        ],
-      ],
+      commits: candidateCommits(),
     });
     const gh = new FakeGhRunner();
-    const definition = chainedPrToolDefinition({ runner: gh });
+    const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
       {
@@ -697,8 +718,203 @@ describe("chained_pr tool extension", () => {
     const bodies = prs.map((p) => gh.bodies.get(p.number) ?? "");
     expect(bodies[0]).toContain("Add a.");
     expect(bodies[0]).not.toContain("- [x]");
-    expect(bodies[1]).toContain("- [x] cargo fmt");
-    expect(bodies[1]).toContain("- [ ] cargo test");
-    expect(bodies[1]).toContain("Fix b.");
+    expect(bodies[2]).toContain("- [x] cargo fmt");
+    expect(bodies[2]).toContain("- [ ] cargo test");
+    expect(bodies[2]).toContain("Add c.");
+  });
+
+  it("is named pr_publish with strategy single-pr in its schema (S7/S8)", () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    expect(definition.name).toBe("pr_publish");
+    const schema = definition.parameters as {
+      properties: Record<string, { enum?: string[]; description?: string }>;
+    };
+    expect(schema.properties.strategy?.enum).toContain("single-pr");
+    expect(schema.properties.body?.description).toMatch(/single-pr/);
+  });
+
+  it("requires body for single-pr at the tool boundary", async () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    await expect(
+      execute(definition, { branch: "feat/x", strategy: "single-pr" }, "/tmp"),
+    ).rejects.toThrow(/body/);
+  });
+});
+
+describe("pr_publish mode surface and enforcement (S11/S13)", () => {
+  const BODY = "What and why:\nWhy.\n\nHow it was tested:\nTests.\n\nRisk: medium";
+
+  function chainRepo() {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch: "feat/modes",
+      commits: [
+        ["a.ts", "feat: a", "a\n", BODY],
+        ["b.ts", "feat: b", "b\n", BODY],
+        ["c.ts", "feat: c", "c\n", BODY],
+      ],
+    });
+    return repo;
+  }
+
+  it("the static tool surface carries no mode text; only the live line names the mode (S12 round 6)", () => {
+    const repo = chainRepo();
+    setPrStrategyMode(repo.dir, "feature-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner(), cwd: repo.dir });
+    expect(definition.description).not.toContain("mode active:");
+    expect(definition.description).not.toContain("feature-main");
+    expect(definition.description).not.toContain("chain candidate uses feature-branch-chain");
+    expect((definition.promptGuidelines ?? []).join("\n")).not.toContain("mode active:");
+    expect((definition.promptGuidelines ?? []).join("\n")).not.toContain("feature-main");
+    expect(definition.description).toContain("pr-strategy skill");
+    expect((definition.promptGuidelines ?? []).join("\n")).toContain("pr-strategy skill");
+  });
+
+  it("before_agent_start injects the live mode line on every turn", async () => {
+    const repo = chainRepo();
+    type BeforeStart = (
+      event: { systemPrompt: string },
+      ctx: unknown,
+    ) => { systemPrompt?: string } | undefined;
+    const handlers: BeforeStart[] = [];
+    prPublishExtension({
+      registerTool: () => {},
+      on: (event: string, handler: BeforeStart) => {
+        if (event === "before_agent_start") handlers.push(handler);
+      },
+    } as never);
+    expect(handlers).toHaveLength(1);
+    const fire = handlers[0] as BeforeStart;
+    setPrStrategyMode(repo.dir, "stacked-main");
+    const first = await fire({ systemPrompt: "BASE" }, { cwd: repo.dir });
+    expect(first?.systemPrompt).toContain("BASE");
+    // S11 round 7: the live injection is exactly `mode active: <mode>` — no decision rule.
+    expect(first?.systemPrompt?.trim().split("\n").at(-1)).toBe("mode active: stacked-main");
+    expect(first?.systemPrompt).not.toContain("chain candidate uses");
+    expect(first?.systemPrompt).not.toContain("otherwise single-pr");
+    setPrStrategyMode(repo.dir, "ask");
+    const second = await fire({ systemPrompt: "BASE" }, { cwd: repo.dir });
+    expect(second?.systemPrompt?.trim().split("\n").at(-1)).toBe("mode active: ask");
+  });
+
+  it("stacked-main mode allows single-pr for a non-candidate and refuses the other chain", async () => {
+    const repo = chainRepo();
+    setPrStrategyMode(repo.dir, "stacked-main");
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    // single-pr is the non-candidate path in this mode: the tool accepts the strategy and
+    // fails only on the one-commit rule of the three-commit fixture, never on the mode.
+    const single = await execute(
+      definition,
+      {
+        branch: "feat/modes",
+        strategy: "single-pr",
+        body: ["Whole why.", "Whole tested."],
+      },
+      repo.dir,
+    );
+    const singleText = JSON.stringify(single);
+    expect(singleText).toContain("requires exactly one commit");
+    expect(singleText).not.toContain("mode active: stacked-main");
+    await expect(
+      execute(definition, { branch: "feat/modes", strategy: "feature-branch-chain" }, repo.dir),
+    ).rejects.toThrow(/\/pr-strategy/);
+    expect(fake.bodies.size).toBe(0);
+  });
+
+  it("chain strategies refuse without gh stack while single-pr still publishes (S13)", async () => {
+    const repo = chainRepo();
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake, ghStackAvailable: false });
+    await expect(
+      execute(definition, { branch: "feat/modes", strategy: "stacked-to-main" }, repo.dir),
+    ).rejects.toThrow(/gh stack is unavailable/);
+    await expect(
+      execute(definition, { branch: "feat/modes", strategy: "feature-branch-chain" }, repo.dir),
+    ).rejects.toThrow(/single-pr works without it/);
+    await expect(execute(definition, { action: "refresh" }, repo.dir)).rejects.toThrow(/action/);
+    expect(fake.calls).toHaveLength(0);
+    // single-pr needs no gh stack.
+    const one = makeRepo();
+    makeSourceBranch(one.dir, {
+      branch: "feat/one",
+      commits: [["one.ts", "feat: one", "one\n", BODY]],
+    });
+    const result = await execute(
+      definition,
+      {
+        branch: "feat/one",
+        strategy: "single-pr",
+        body: ["Whole why.", "Whole tested."],
+      },
+      one.dir,
+    );
+    expect((result.details as { ok: boolean }).ok).toBe(true);
+  });
+
+  it("gh-stack-unavailable error precedes the mode contradiction for a chain request (S13 round 7)", async () => {
+    const repo = chainRepo();
+    setPrStrategyMode(repo.dir, "single-pr");
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake, ghStackAvailable: false });
+    const error = await execute(
+      definition,
+      { branch: "feat/modes", strategy: "stacked-to-main" },
+      repo.dir,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/gh stack is unavailable/);
+    expect((error as Error).message).not.toMatch(/contradicts the active/);
+    expect(fake.bodies.size).toBe(0);
+  });
+
+  it("Cargo.lock lines do not make a branch a chain candidate (S11 round 7)", async () => {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch: "feat/cargo-lock",
+      commits: [
+        ["a.ts", "feat: a", "a\n".repeat(200), BODY],
+        ["b.ts", "feat: b", "b\n".repeat(200), BODY],
+        ["Cargo.lock", "feat: c", "c\n".repeat(200), BODY],
+      ],
+    });
+    setPrStrategyMode(repo.dir, "feature-main");
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    await expect(
+      execute(
+        definition,
+        { branch: "feat/cargo-lock", strategy: "feature-branch-chain" },
+        repo.dir,
+      ),
+    ).rejects.toThrow(/candidate/);
+    expect(fake.bodies.size).toBe(0);
+  });
+
+  it("unknown candidacy fails closed and never publishes a chain (S11 round 7)", async () => {
+    const repo = chainRepo();
+    class AmbiguousDiffRunner extends FakeGhRunner {
+      override async git(args: readonly string[], cwd: string, env?: Record<string, string>) {
+        if (args[0] === "diff" && args.includes("--numstat")) {
+          return {
+            stdout: "",
+            stderr: "fatal: ambiguous argument 'main...feat/modes': both revision and filename",
+            code: 128,
+          };
+        }
+        return super.git(args, cwd, env);
+      }
+    }
+    const fake = new AmbiguousDiffRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    const error = await execute(
+      definition,
+      { branch: "feat/modes", strategy: "stacked-to-main" },
+      repo.dir,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/candidate/);
+    expect(fake.bodies.size).toBe(0);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
   });
 });

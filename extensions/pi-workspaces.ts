@@ -314,7 +314,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   /**
    * Name-only skill hiding for sessions without the enabled primary path: when our
-   * `chained-pr` skill is present, clone the toggled skill(s) with
+   * `pr-strategy` skill is present, clone the toggled skill(s) with
    * `disableModelInvocation` so they leave the agent context — both superseded skills
    * when `gh stack` is available, ours instead when it is not. Runs without a trigger
    * session and skips the registry refresh, but still syncs EXISTING registry entries
@@ -969,7 +969,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("before_agent_start", async (event, ctx) => {
     // The gh-stack probe decides the skill-hiding toggle for this turn (cached per
     // process): with `gh stack` the superseded skills hide behind ours; without it the
-    // chained_pr tools cannot run, so ours hides instead and the superseded skills stay
+    // pr_publish tools cannot run, so ours hides instead and the superseded skills stay
     // as the fallback. With no state there is no trigger session or registry refresh to
     // run, but the name-only hiding still applies (disabled primary sessions alike) and
     // existing superseded registry entries still sync to this turn's toggle.
@@ -1092,7 +1092,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           const documents = [updated.global, updated.project];
           // (S12) Keep the superseded skills' registry entries in sync with the toggle:
           // matched by name regardless of path, each entry is persisted `enabled: false`
-          // while it is the hidden one (our `chained-pr` skill loaded with `gh stack`
+          // while it is the hidden one (our `pr-strategy` skill loaded with `gh stack`
           // available), and restored to `enabled: true` when ours disappears or `gh stack`
           // is unavailable. Our own entry is never toggled here, so a manual disable of
           // our skill survives. Other entries are never touched. Child and disabled

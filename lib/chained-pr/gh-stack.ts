@@ -1,7 +1,7 @@
 /**
  * `gh stack` availability probe (S11).
  *
- * The `chained_pr` tool and this plugin's `chained-pr` skill require the
+ * The `pr_publish` tool and this plugin's `chained-pr` skill require the
  * `gh stack` capability; when it is absent they must never load or be
  * exposed, and the superseded `gentle-ai-chained-pr` skill stays enabled.
  * Detection runs `gh stack --help` through a bounded synchronous spawn:

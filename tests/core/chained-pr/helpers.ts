@@ -86,9 +86,9 @@ export class FakeGhRunner implements ChainRunner {
     }
   }
 
-  git(args: readonly string[], cwd: string): Promise<RunResult> {
+  git(args: readonly string[], cwd: string, env?: Record<string, string>): Promise<RunResult> {
     this.calls.push({ tool: "git", args: [...args], cwd });
-    return defaultChainRunner.git(args, cwd);
+    return defaultChainRunner.git(args, cwd, env);
   }
 
   ghCalls(): string[][] {
@@ -200,12 +200,16 @@ export class FakeGhRunner implements ChainRunner {
           }
         }
       }
+      const bodyFile = this.#flag(a, "--body-file");
+      const { readFileSync } = await import("node:fs");
+      const createdBody =
+        this.#flag(a, "--body") ?? (bodyFile ? readFileSync(bodyFile, "utf8") : "");
       const pr = this.#allocatePr(
         this.#flag(a, "--head") ?? "",
         this.#flag(a, "--base") ?? "",
         this.#flag(a, "--title") ?? "",
         this.#has(a, "--draft"),
-        this.#flag(a, "--body") ?? "",
+        createdBody,
       );
       return ok(`https://example.test/owner/repo/pull/${pr.number}\n`);
     }

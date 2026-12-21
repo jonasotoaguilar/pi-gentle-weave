@@ -14,7 +14,7 @@
  *
  * The same tokenization also guards single-PR creation: every
  * `gh pr create` in a bash command must carry a conventional title via
- * `--title`/`-t` (see {@link prCreateTitleViolations}); `chained_pr`
+ * `--title`/`-t` (see {@link prCreateTitleViolations}); `pr_publish`
  * publishing is unaffected because it never goes through bash.
  *
  * This module never throws: malformed input is blocked conservatively
