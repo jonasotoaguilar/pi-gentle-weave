@@ -5,7 +5,7 @@
  * carrying the title and `esc`, a dim `hooks:` label with a text value, a
  * muted detail row naming the source, the focused option on a `selectedBg`
  * band with a `▸` marker, and the lowercase legend
- * `↑↓ · enter select · esc cancel`.
+ * `↑↓ navigate · enter select · esc cancel`.
  *
  * Pure-ish like the skills panel: the status, theme, TUI helpers, row budget
  * and render/close callbacks are injected, and the only effect is the
@@ -81,7 +81,7 @@ const ACTION_LABELS: Record<ContentQualityAction, string> = {
   off: DISABLE_LABEL,
 };
 const FOOTER = Object.freeze([
-  { key: "↑↓", text: "↑↓", short: "↑↓", priority: 100 },
+  { key: "↑↓", text: "↑↓ navigate", short: "↑↓ navigate", priority: 100 },
   { key: "enter", text: "enter select", short: "enter select", priority: 80 },
   { key: "esc", text: "esc cancel", short: "esc cancel", priority: 60 },
 ]);
