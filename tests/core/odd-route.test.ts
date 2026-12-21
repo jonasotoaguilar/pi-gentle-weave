@@ -302,6 +302,36 @@ describe("routeOddWrite from the primary checkout", () => {
     expect(pi.entries).toEqual([]);
   });
 
+  it("rule 5b: an unverifiable lease owner is reported as unverified, never as another live session", async () => {
+    const created = await createOrReuseOddWorkspace(
+      h.context({ oddPath: "odd/tasks/unverified.md" }),
+    );
+    acquireLease(
+      created.workspace.id,
+      { sessionId: "stale-session", pid: process.pid, startMarker: "stale-marker" },
+      { dbPath: h.registry.dbPath },
+    );
+    const state = await primaryState();
+    const pi = host();
+    const input: Record<string, unknown> = { path: "odd/tasks/unverified.md", content: "x\n" };
+
+    const result = await routeOddWrite({
+      state,
+      toolName: "write",
+      toolInput: input,
+      toolCallId: "call-5b",
+      cwd: h.repo,
+      host: pi,
+    });
+
+    expect(result).toMatchObject({ handled: true, block: true });
+    if (result?.handled && result.block) {
+      expect(result.reason).toContain("stale-session");
+      expect(result.reason).toContain("cannot be verified");
+      expect(result.reason).not.toContain("being worked in another session");
+    }
+  });
+
   it("rule 6: registration happens once per workspace root per session, before the rewrite", async () => {
     const state = await primaryState();
     const pi = host();
