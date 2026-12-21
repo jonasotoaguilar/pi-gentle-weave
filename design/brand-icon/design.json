@@ -1,0 +1,28 @@
+{
+  "title": "pi-gentle-weave plugin icon",
+  "brief": "Icon for the pi-gentle-weave plugin: a 256 px brand mark for the Gentle Hub listing and the top of the README, in the Gentle family palette (neon pink on a dark plate).",
+  "artboards": [
+    {
+      "file": "01-interlaced-loop.html",
+      "title": "Interlaced loop",
+      "tradeoff": "Most on-brand; best at 48 px and above.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-weave-lattice.html",
+      "title": "Weave lattice",
+      "tradeoff": "Most legible tiny; highest hashtag misread risk.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-interlocked-links.html",
+      "title": "Interlocked links",
+      "tradeoff": "Simplest and boldest; least specific to the plugin's workflow.",
+      "width": 1440,
+      "height": 900
+    }
+  ],
+  "feature": "odd/tasks/plugin-icon.md"
+}

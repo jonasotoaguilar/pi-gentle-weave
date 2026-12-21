@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-interlaced-loop.html",
+  "handoffs": {
+    "01-interlaced-loop.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-21T21:30:36.144Z",
+      "startedAt": "2026-12-21T21:30:40.840Z",
+      "implementedAt": null,
+      "note": "Writing docs/public/brand/icon.svg and icon-256.png from the chosen knot mark, then the README header."
+    }
+  }
+}
