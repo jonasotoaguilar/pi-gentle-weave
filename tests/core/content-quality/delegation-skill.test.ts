@@ -50,6 +50,7 @@ describe("ensureSkillInDelegationPrompt", () => {
     for (const line of [
       "- `/wt/skills/content-quality/SKILL.md.bak`",
       "Previous location (not to be loaded): /wt/skills/content-quality/SKILL.md",
+      "- Do not load /wt/skills/content-quality/SKILL.md",
     ]) {
       const prompt = `${SKILLS_TO_LOAD_HEADING}\n${line}\n`;
       expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(

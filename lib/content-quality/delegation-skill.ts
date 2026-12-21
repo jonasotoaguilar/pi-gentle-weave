@@ -37,8 +37,8 @@ function skillNameOf(skillPath: string): string {
 
 /**
  * Whether a section bullet names this skill's SKILL.md under any root or worktree. Only a
- * `- <path>` bullet counts, and the path must end in `/SKILL.md`, so a backup file or a prose
- * mention inside the section never suppresses the canonical bullet.
+ * `- <absolute path>` bullet counts, and the path must end in `/SKILL.md`, so a backup file or
+ * prose inside the section never suppresses the canonical bullet.
  */
 function listsSkill(line: string, skillName: string): boolean {
   const trimmed = line.trim();
@@ -49,7 +49,7 @@ function listsSkill(line: string, skillName: string): boolean {
     .replace(/^[`'"]+/, "")
     .replace(/[`'"]+$/, "")
     .replace(/\/+$/, "");
-  if (!token.endsWith(SKILL_FILE_SUFFIX)) return false;
+  if (!token.startsWith("/") || !token.endsWith(SKILL_FILE_SUFFIX)) return false;
   return lastSegment(token.slice(0, -SKILL_FILE_SUFFIX.length)) === skillName;
 }
 
