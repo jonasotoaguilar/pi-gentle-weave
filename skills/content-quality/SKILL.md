@@ -1,6 +1,6 @@
 ---
 name: content-quality
-description: "Trigger: write or edit a code comment, inline or block comment, docstring or doc comment in any language; also paraphrases about adding, fixing or removing a comment. Load before writing a comment a reader meets in code."
+description: "Trigger: write or edit a code comment, inline or block comment, docstring or doc comment in any language; also paraphrases about adding, fixing or removing a comment, or a repo-wide comment audit (`comments_audit`, auditing the project's comments). Load before writing a comment a reader meets in code or running a comment audit."
 license: Apache-2.0
 metadata:
   author: jonasotoaguilar
@@ -11,12 +11,9 @@ metadata:
 
 ## Activation Contract
 
-Load before writing or editing a code comment or docstring. Out of scope: documentation
-(README, ADR, guides — owned by the repository's `architecture-docs` skill), user-facing
-copy and error text, CLI conventions, and agent-facing text; those are project-specific or
-owned elsewhere and this skill does not cover them. Automatic edit feedback is opt-in
-(`/content-quality on` per repo or config `contentQuality.enabled`); this skill and
-`comments_audit` always work.
+Load before writing or editing a code comment or docstring, and before running a repo-wide
+comment audit. Automatic edit feedback is opt-in (`/content-quality on` per repo or config
+`contentQuality.enabled`); this skill and `comments_audit` always work.
 
 ## Hard Rules
 

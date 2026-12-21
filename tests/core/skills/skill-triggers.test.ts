@@ -16,6 +16,7 @@ import {
   noteBashCall,
   noteBashCommand,
   notePrompt,
+  noteReadFirstCall,
   noteSkillRead,
   noteToolCall,
   noteToolResult,
@@ -90,7 +91,34 @@ describe("parseManifestObject", () => {
       write: [],
       edit: [],
       prompt: ["Chained PR"],
+      readFirst: [],
     });
+  });
+
+  it("parses canonical readFirst, including a readFirst-only document", () => {
+    expect(parseManifestObject({ readFirst: ["comments_audit"] })).toEqual(
+      manifestWith({ readFirst: ["comments_audit"] }),
+    );
+    expect(
+      parseManifestObject({
+        enabled: true,
+        prompt: [],
+        pretool: {},
+        posttool: {},
+        readFirst: ["comments_audit", "other_tool"],
+      }),
+    ).toEqual(manifestWith({ enabled: true, readFirst: ["comments_audit", "other_tool"] }));
+  });
+
+  it("rejects the whole document for a malformed readFirst or an unknown sibling key", () => {
+    expect(parseManifestObject({ readFirst: "comments_audit" })).toBeNull();
+    expect(parseManifestObject({ readFirst: [""] })).toBeNull();
+    expect(parseManifestObject({ readFirst: ["  "] })).toBeNull();
+    expect(parseManifestObject({ readFirst: [42] })).toBeNull();
+    expect(parseManifestObject({ readFirst: ["comments_audit"], bogus: [] })).toBeNull();
+    expect(
+      parseManifestObject({ enabled: true, posttool: {}, readFirst: ["comments_audit"], nope: 1 }),
+    ).toBeNull();
   });
 
   it("defaults missing keys to empty", () => {
@@ -180,6 +208,7 @@ describe("buildTriggerIndex", () => {
     });
     expect(readManifest).not.toHaveBeenCalled();
     expect(indexed[0]?.prompt).toEqual(["pr"]);
+    expect(indexed[0]?.readFirst).toEqual([]);
     expect(indexed[1]?.prompt).toEqual([]);
     expect(indexed[1]?.bash).toEqual([]);
   });
@@ -203,6 +232,7 @@ describe("buildTriggerIndex", () => {
       },
     );
     expect(names(indexed)).toEqual(["chained-gh"]);
+    expect(indexed[0]?.readFirst).toEqual([]);
     expect(indexed[0]?.read).toEqual([{ when: "after", fragments: ["**/README.md"] }]);
     expect(indexed[0]?.bash).toEqual([{ when: "before", fragments: ["git push"] }]);
   });
@@ -423,6 +453,31 @@ describe("noteSkillRead and noteUserInput settlement", () => {
     expect(names(noteUserInput(session, "please /skill:chained-gh now"))).toEqual(["chained-gh"]);
     expect(session.settled.has("chained-gh")).toBe(true);
     expect(notePrompt(session, "pr")).toEqual([]);
+  });
+});
+
+describe("noteReadFirstCall", () => {
+  it("carries raw readFirst tool names on the index and returns pending skills without settling", () => {
+    const manifests = { "chained-gh": manifestWith({ readFirst: ["comments_audit"] }) };
+    const [entry] = buildTriggerIndex([skill()], { manifests });
+    expect(entry?.readFirst).toEqual(["comments_audit"]);
+    const session = sessionWith([skill()], manifests);
+    expect(session.pending.has("chained-gh")).toBe(true);
+    expect(names(noteReadFirstCall(session, "comments_audit"))).toEqual(["chained-gh"]);
+    // Not settled: a second matching call is reported again.
+    expect(names(noteReadFirstCall(session, "comments_audit"))).toEqual(["chained-gh"]);
+    expect(session.pending.has("chained-gh")).toBe(true);
+    expect(session.settled.has("chained-gh")).toBe(false);
+  });
+
+  it("matches only the exact tool name and stops applying after the SKILL.md is read", () => {
+    const manifests = { "chained-gh": manifestWith({ readFirst: ["comments_audit"] }) };
+    const session = sessionWith([skill()], manifests);
+    expect(noteReadFirstCall(session, "Comments_Audit")).toEqual([]);
+    expect(noteReadFirstCall(session, "comments_audit ")).toEqual([]);
+    expect(noteReadFirstCall(session, "bash")).toEqual([]);
+    expect(noteSkillRead(session, "/skills/chained-gh/SKILL.md").read).toBe(true);
+    expect(noteReadFirstCall(session, "comments_audit")).toEqual([]);
   });
 });
 

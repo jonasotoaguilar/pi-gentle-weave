@@ -102,7 +102,7 @@ describe("pr-strategy skill package", () => {
       const entry = (updated.global as Record<string, { hooks?: unknown }> | null | undefined)?.[
         SKILL_FILE
       ];
-      expect(entry?.hooks).toEqual(CANONICAL_HOOKS);
+      expect(entry?.hooks).toEqual({ ...CANONICAL_HOOKS, readFirst: [] });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
