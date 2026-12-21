@@ -785,7 +785,7 @@ function registerFilesCommand(pi: FilesHost | null | undefined) {
   };
   pi.registerCommand("files", {
     description:
-      "Browse one checkout's files with a live preview: enter inserts the paths, ctrl+e opens $EDITOR",
+      "Browse one checkout's files with a live preview and insert the selected paths into the prompt",
     handler,
   });
   filesCommandHandler = handler;
@@ -803,8 +803,7 @@ const FILES_KEYMAP_ENV = "GENTLE_PI_FILES_KEY";
 // unclaimed on Linux and macOS, where `app.model.cycleBackward` is `shift+ctrl+p`,
 // and is that action's key only on Windows and WSL.
 const FILES_KEYMAP_DEFAULT = "alt+p";
-const FILES_SHORTCUT_DESCRIPTION =
-  "Open the file picker: enter inserts the paths, ctrl+e opens $EDITOR";
+const FILES_SHORTCUT_DESCRIPTION = "Open the file picker with a live preview";
 
 // The environment's key when it holds a non-empty one, the default otherwise.
 function filesShortcutKey() {

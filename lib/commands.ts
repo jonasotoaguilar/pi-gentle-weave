@@ -663,17 +663,17 @@ const COMMANDS: Readonly<
   },
   "odd-tracked": {
     description:
-      "Toggle whether odd/ is versioned in this repository via a local info/exclude rule (never edits .gitignore): ↑↓/j/k choose, enter applies, esc cancels",
+      "Toggle whether odd/ is versioned in this repository via a local info/exclude rule (never edits .gitignore)",
     handler: (args, ctx) => runOddTracked(args, ctx),
   },
   "pr-strategy": {
     description:
-      "Select the pr-strategy mode pr_publish honours (ask, single-pr, stacked-main, feature-main): ↑↓/j/k choose, enter applies, esc cancels; /pr-strategy <mode> applies directly",
+      "Select the pr-strategy mode pr_publish honours (ask, single-pr, stacked-main, feature-main); /pr-strategy <mode> applies directly",
     handler: (args, ctx) => runPrStrategy(args, ctx),
   },
   "content-quality": {
     description:
-      "Toggle automatic comment feedback hooks for this repository via a local info/exclude marker: ↑↓/j/k choose, enter applies, esc cancels (or on|off|reset|status direct modes); skill and comments_audit always work",
+      "Toggle automatic comment feedback hooks for this repository via a local info/exclude marker (or on|off|reset|status direct modes); skill and comments_audit always work",
     handler: (args, ctx, deps) => runContentQuality(args, ctx, deps),
   },
 };
