@@ -283,7 +283,7 @@ refused until the skill is read. A parity test keeps every catalog rule represen
 
 `piWorkspaces.contentQuality` — `enabled` (default `false`: hooks opt-in, see "Hooks toggle"
 above), `surfaces` (`comment`, `docstring`), `rules`,
-`terminology`, `exclusions`, `maxFindingsPerToolCall`, `maxFindingsPerSession`,
+`exclusions`, `maxFindingsPerToolCall`, `maxFindingsPerSession`,
 `maxContentBytesPerCall`; every key and default is listed in
 [configuration](../../configuration.md). Unknown rule ids and invalid values are ignored per
 layer.

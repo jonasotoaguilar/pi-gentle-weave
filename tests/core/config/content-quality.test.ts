@@ -21,7 +21,6 @@ describe("contentQuality configuration layer", () => {
           enabled: false,
           surfaces: { comment: "off", docstring: "off" },
           rules: { "CQ-DST-001": "on", "CQ-COM-003": "off" },
-          terminology: { Delete: ["Remove"] },
           exclusions: ["docs/generated/**"],
           maxFindingsPerToolCall: 5,
           maxFindingsPerSession: 20,
@@ -36,7 +35,6 @@ describe("contentQuality configuration layer", () => {
         docstring: "off",
       },
       rules: { "CQ-DST-001": "on", "CQ-COM-003": "off" },
-      terminology: { Delete: ["Remove"] },
       exclusions: ["docs/generated/**"],
       maxFindingsPerToolCall: 5,
       maxFindingsPerSession: 20,
@@ -56,7 +54,6 @@ describe("contentQuality configuration layer", () => {
             "CQ-COM-003": "review",
             "CQ-XXX-999": "on",
           },
-          terminology: { Delete: "Remove", Keep: ["Stay", 42] },
           exclusions: "docs/**",
           maxFindingsPerToolCall: 0,
           maxFindingsPerSession: -2,
@@ -67,8 +64,8 @@ describe("contentQuality configuration layer", () => {
     expect(config.contentQuality.enabled).toBe(false);
     expect(config.contentQuality.surfaces).toEqual(defaultContentQualityConfig.surfaces);
     expect(config.contentQuality.rules).toEqual({});
-    expect(config.contentQuality.terminology).toEqual({ Keep: ["Stay"] });
     expect(config.contentQuality.exclusions).toEqual([]);
+    expect("terminology" in config.contentQuality).toBe(false);
     expect(config.contentQuality.maxFindingsPerToolCall).toBe(3);
     expect(config.contentQuality.maxFindingsPerSession).toBe(12);
     expect(config.contentQuality.maxContentBytesPerCall).toBe(65536);
@@ -80,21 +77,18 @@ describe("contentQuality configuration layer", () => {
         contentQuality: {
           surfaces: { comment: "off" },
           rules: { "CQ-COM-001": "on" },
-          terminology: { Delete: ["Remove"] },
         },
       }),
       layer({
         contentQuality: {
           surfaces: { docstring: "off" },
           rules: { "CQ-DST-001": "off" },
-          terminology: { Archive: ["Box"] },
         },
       }),
     );
     expect(config.contentQuality.surfaces.comment).toBe("off");
     expect(config.contentQuality.surfaces.docstring).toBe("off");
     expect(config.contentQuality.rules).toEqual({ "CQ-COM-001": "on", "CQ-DST-001": "off" });
-    expect(config.contentQuality.terminology).toEqual({ Delete: ["Remove"], Archive: ["Box"] });
   });
 
   it("replaces the exclusions list wholesale instead of concatenating", () => {

@@ -93,7 +93,6 @@ export const defaultConfig: WorkspaceConfig = {
     ...defaultContentQualityConfig,
     surfaces: { ...defaultContentQualityConfig.surfaces },
     rules: { ...defaultContentQualityConfig.rules },
-    terminology: { ...defaultContentQualityConfig.terminology },
     exclusions: [...defaultContentQualityConfig.exclusions],
   },
   debug: false,
