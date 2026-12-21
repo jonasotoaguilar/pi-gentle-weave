@@ -12,17 +12,19 @@ status: current
 
 # Architecture
 
-pi-workspaces is a Pi extension. It keeps the primary checkout protected, runs
-write-capable and verification agents in private Git worktrees, and reconciles their results back
-into a parent workspace. Delegation stays with the existing tool (Gentle Shell); this package owns
-the workspace lifecycle.
+pi-gentle-weave is a Pi extension. It keeps the primary checkout protected, runs
+write-capable and verification agents in private Git worktrees, reconciles their results back
+into a parent workspace, governs skills, enforces comment standards and publishes PRs. Delegation
+stays with the existing tool (Gentle Shell); this package owns the workspace lifecycle and the
+workflow around it. Every entry refuses to load without gentle-pi (`lib/gentle-pi-requirement.ts`).
 
-## Package layout: three extension entries and one `lib/`
+## Package layout: four extension entries and one `lib/`
 
-The package declares three Pi entry points in `package.json` (`pi.extensions`):
-`extensions/pi-workspaces.ts` (hooks, guard, delegation, `/workspace`, `/workspace-status`),
-`extensions/files.ts` (`/files`, `alt+p`, internal candidate target open) and `extensions/odd.ts`
-(`/odd`, `alt+o`, ODD session association). All shared logic lives in one `lib/` directory holding
+The package declares four Pi entry points in `package.json` (`pi.extensions`):
+`extensions/pi-workspaces.ts` (hooks, guard, delegation, `/workspace`, `/workspace-status`,
+`/skills`, `/content-quality`), `extensions/files.ts` (`/files`, `alt+p`, internal candidate target
+open), `extensions/odd.ts` (`/odd`, `alt+o`, ODD session association) and
+`extensions/chained-pr.ts` (`pr_publish`, commit and `gh pr create` guards, `/pr-strategy`). All shared logic lives in one `lib/` directory holding
 every module in its own subfolder. There is no `src/`, no `core/` versus `pi/` split and no
 directory named after the host inside a host plugin. The pure modules are Pi-independent TypeScript
 (Node >= 22.19, `node:sqlite`, the Git CLI) and never import Pi; `tests/architecture.test.ts` enforces

@@ -14,16 +14,17 @@ status: current
 
 # System context
 
-pi-workspaces is a Pi extension package for workspace isolation around a Git repository. It protects
-the primary checkout, routes ODD work and worker delegations into managed Git worktrees, keeps
-durable state in a local SQLite registry, and exposes three TUI panels plus commands and shortcuts
-through the Pi host.
+pi-gentle-weave is a Pi extension package for the automatic development workflow around a Git
+repository. It protects the primary checkout, routes ODD work and worker delegations into managed
+Git worktrees, keeps durable state in a local SQLite registry, governs skills and their hooks,
+enforces comment standards, publishes single or chained PRs, and exposes TUI panels plus commands
+and shortcuts through the Pi host.
 
 ```mermaid
 flowchart LR
     user(["Developer / orchestrator<br/>Uses Pi terminal"])
     pi["<b>Pi coding agent</b><br/>Host runtime + extension API"]
-    ws["<b>pi-workspaces</b><br/>Workspace isolation extension"]
+    ws["<b>pi-gentle-weave</b><br/>Automated development workflow"]
     gs["Gentle Shell<br/>(external plugin/runtime)<br/>Delegation + agent-status"]
     git["<b>Git repository</b><br/>Primary checkout + worktrees<br/>branches, refs, common dir"]
     fs["<b>Local filesystem</b><br/>registry.db, locks, debug log,<br/>config, session files"]

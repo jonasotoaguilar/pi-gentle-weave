@@ -1,23 +1,30 @@
 {
-  "name": "@jonasotoaguilar/pi-workspaces",
+  "name": "pi-gentle-weave",
   "version": "0.0.0",
-  "description": "Workspace isolation for the Pi coding agent: persistent managed worktrees, an isolated worker agent, and reconciliation.",
+  "description": "pi-gentle-weave: the automatic development workflow for Gentle Shell and Pi \u2014 ODD worktree routing, isolated parallel workers, review panels, skill hooks, content quality and chained PR publishing.",
   "keywords": [
     "pi-package",
     "pi-extension",
+    "gentle-shell-package",
+    "gentle-shell-extension",
     "git-worktree",
-    "workspaces"
+    "worktrees",
+    "workflow",
+    "odd",
+    "code-review",
+    "skills",
+    "agents"
   ],
   "license": "MIT",
   "author": "Jonathan Soto",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jonasotoaguilar/pi-workspaces.git"
+    "url": "git+https://github.com/jonasotoaguilar/pi-gentle-weave.git"
   },
   "bugs": {
-    "url": "https://github.com/jonasotoaguilar/pi-workspaces/issues"
+    "url": "https://github.com/jonasotoaguilar/pi-gentle-weave/issues"
   },
-  "homepage": "https://github.com/jonasotoaguilar/pi-workspaces#readme",
+  "homepage": "https://github.com/jonasotoaguilar/pi-gentle-weave#readme",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"

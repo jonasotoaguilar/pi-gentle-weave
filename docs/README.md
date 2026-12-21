@@ -1,10 +1,31 @@
-# pi-workspaces — documentation
+---
+title: pi-gentle-weave — documentation
+owner: TBD
+sources:
+  - README.md
+  - extensions/**
+  - lib/**
+  - skills/**
+verified: a0ecf87
+status: current
+---
 
-pi-workspaces is a Pi extension package for workspace isolation: it protects the primary checkout,
-routes ODD work and worker delegations into managed Git worktrees, keeps durable state in a local
-SQLite registry, and exposes `/workspace`, `/files` and `/odd` TUI panels plus commands and shortcuts.
-Run it locally with Node.js >= 22.19 and Pi; see the [root README](../README.md) for install, commands,
-configuration defaults and development checks (`npm ci`, `npm test`, `npm run typecheck`, `npm run lint`).
+# pi-gentle-weave — documentation
+
+pi-gentle-weave is the automatic development workflow for [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell)
+and Pi. On top of Pi's extension host it routes ODD work into managed Git worktrees, isolates delegated
+workers in private child worktrees, keeps durable state in a local SQLite registry, governs skills and
+their hooks, enforces comment standards and publishes single or chained PRs from conventional commits.
+It does not add prompts to Gentle Shell and does not change how Gentle Shell delegates: it automates the
+workspace, review, quality and publication loop behind the scenes.
+
+**gentle-pi is a hard requirement** (`lib/gentle-pi-requirement.ts`): every entry refuses to load without
+it and warns at session start with `pi install npm:gentle-pi`.
+
+The product name is pi-gentle-weave; existing identifiers keep their names for compatibility: the
+`piWorkspaces` settings key, `PI_WORKSPACES_*` environment variables, the `~/.pi/workspaces` state
+directory, `refs/pi-workspaces/*` refs, the managed `info/exclude` marker lines and the entry file
+`extensions/pi-workspaces.ts`.
 
 ## Start here
 
@@ -19,11 +40,13 @@ configuration defaults and development checks (`npm ci`, `npm test`, `npm run ty
 
 | Feature | What it does |
 |---|---|
-| [Workspace panels](features/workspace-panels/README.md) | `/workspace` manager (`alt+e`), `/files` changes picker (`alt+p`), `/odd` reader (`alt+o`): components, key contracts, candidate inspection, search, header notices/confirms. |
-| [ODD worktrees](features/odd-worktrees/README.md) | ODD-first root worktrees: ODD write routing creates/reuses a worktree, session association/move, ODD tags (`in progress`/`finished`/`unfinished`), shared or versioned `odd/` layouts, `/odd-tracked` local exclude toggle, auto-close via merge cycle across registered projects, restore, `/odd` listing origin/stats. |
-| [Isolated delegation](features/isolated-delegation/README.md) | Worker child worktrees under `.workers/<id>`: Gentle Shell intercept/role policy, leases, completion capture, retained changesets, `candidate_changes` and panel integrate/discard, child cleanup. |
-| [Workspace lifecycle](features/workspace-lifecycle/README.md) | Creation intent/provisioning, naming/layout/identity markers, session discovery/binding, writer leases and guard, close/restore/cleanup with live-session protection, merge cycle. |
-| [Content Quality](features/content-quality/README.md) | Advisory, non-blocking feedback on agent-written code comments (comments and docstrings) through the `tool_result` handler, the 10-rule catalog, the preventive `content-quality` skill (one reference) and its evaluation harness. |
+| [Skill governance](features/skill-governance/README.md) | Global and project skill registries and the `/skills` panel: scope tags, enable/disable per project, project and hooks overrides, hooks view; hook manifests (`pretool`, `posttool`, `prompt`, `readFirst`) enforced in primary and child sessions; skill read guard; superseded `gentle-ai-chained-pr`/`gentle-ai-branch-pr` hiding. |
+| [PR publishing](features/pr-publishing/README.md) | Always-active commit and `gh pr create` guards (conventional subject, `What and why:` / `How it was tested:` one-line paragraphs, `Risk:` trailer); the `pr_publish` codemode tool (`single-pr`, `stacked-to-main`, `feature-branch-chain`) with per-layer bodies and `gh stack`/plain `gh` backends; `/pr-strategy` modes, repo override and user-wide default; `readFirst` gate on `pr_publish`. |
+| [Workspace panels](features/workspace-panels/README.md) | `/workspace` manager (`alt+e`), `/files` changes picker (`alt+p`) with added-line marks, fragments and comments, `/odd` reader (`alt+o`): components, key contracts, candidate inspection, search, header notices/confirms. |
+| [ODD worktrees](features/odd-worktrees/README.md) | ODD-first root worktrees: ODD write routing creates/reuses a worktree and attaches the session, ODD tags (`in progress`/`finished`/`unfinished`), shared or versioned `odd/` layouts, `/odd-tracked` local exclude toggle, auto-close via merge cycle across registered projects, restore, `/odd` listing origin/stats. |
+| [Isolated delegation](features/isolated-delegation/README.md) | Worker child worktrees under `.workers/<id>`: Gentle Shell intercept/role policy, leases, completion capture, retained changesets, `candidate_changes` and panel integrate/discard with three-way reconciliation, child cleanup, content-quality skill injection. |
+| [Workspace lifecycle](features/workspace-lifecycle/README.md) | Creation intent/provisioning, primary-checkout claim, naming/layout/identity markers, session discovery/binding, writer leases and guard, close/restore/cleanup with live-session protection, merge cycle. |
+| [Content Quality](features/content-quality/README.md) | Advisory, non-blocking feedback on agent-written code comments (comments and docstrings) through the `tool_result` handler, the 10-rule catalog, the preventive `content-quality` skill (one reference), `readFirst` on `comments_audit`, user-wide default and per-repo marker, and its evaluation harness. |
 
 ## Operations and security
 

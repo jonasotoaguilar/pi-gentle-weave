@@ -11,16 +11,16 @@ status: current
 
 # Design
 
-This document explains how pi-workspaces behaves: the problem it solves, the features it offers, and
-the flows and states that make those features safe. [architecture.md](architecture.md) maps the modules
-and lists the invariants; [PRD.md](../PRD.md) is the specification. Read this one first.
+This document explains how pi-gentle-weave behaves: the problem it solves, the features it offers,
+and the flows and states that make those features safe. [architecture.md](architecture.md) maps the
+modules and lists the invariants; [PRD.md](../PRD.md) is the specification. Read this one first.
 
 ## The problem
 
 Concurrent agents sharing one working directory invalidate each other's reads, overwrite edits and make
-the ownership of a change ambiguous. pi-workspaces does not orchestrate agents. Gentle Shell keeps
-deciding what to delegate; this package owns **where** each agent runs, **what** it may touch and **how**
-its result comes back.
+the ownership of a change ambiguous. pi-gentle-weave does not orchestrate agents. Gentle Shell keeps
+deciding what to delegate; this package owns **where** each agent runs, **what** it may touch, **how**
+its results are checked and **how** they are published.
 
 ## Principles
 
@@ -30,14 +30,17 @@ its result comes back.
   worker's behalf.
 - **Fail closed.** An unknown identity, owner or state blocks the operation instead of guessing.
 - **One writer per workspace**, enforced by a lease fenced with a monotonic generation.
-- **One command.** `/workspace` is the only command; every workspace action is a key in its panel.
+- **Panels first.** Commands open panels; actions are keys inside them, and the panel legend names
+  only what exists.
+- **Skills are enforced, not suggested.** Hook manifests gate tools until the skill was read.
+- **gentle-pi is required.** Without it every entry stays off and warns at session start.
 
 ## Features
 
 | Area | What you get |
 |---|---|
 | Protection | In the primary session, write-family tools and detected bash writes are blocked only inside the primary checkout when it has the principal branch checked out; worktrees are never blocked and delegated child sessions skip the guard. One live session at a time claims write and branch-switch rights in the primary checkout; other sessions get a worktree-only refusal. When the owner ends or leaves for a worktree, the checkout returns automatically to the principal branch with a normal switch, and `claim` is shown in the workspace panel (`implementing` owner vs `exploring` sessions). Nothing is created while you only browse |
-| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation with a conventional `<type>/<slug>` branch (`feat` default, type inferred from the ODD title/heading), and attaches that ODD worktree to the session while the session stays where it is; a prompt in the primary checkout creates nothing |
+| ODD write | Writing or editing `odd/tasks/<slug>.md` creates or reuses that ODD's workspace, named from the ODD at creation with a conventional `<type>/<slug>` branch (`feat` default, type inferred from the ODD title/heading), redirects the write there and moves the session into that worktree when the turn settles; a prompt in the primary checkout creates nothing |
 | Isolation | Each worker agent runs in its own worktree born from a snapshot of its parent (tracked changes, staged and unstaged content, eligible untracked files), provisioned with the allowlisted ignored files (`.env` / `.env.*` by default) and the dependency strategy (real `node_modules` directory of entry symlinks by default, with clone then private fallback). Root and ODD workspaces are provisioned from the primary checkout on creation. Verify and other non-writing agents are left untouched |
 | Roles | Only `worker` is managed. `verify`, `explore`, review agents, judge agents and unknown agents are left exactly as the model wrote them — no delegation row, guard, rewrite, completion block or reconciliation |
 | Retained results | A finished worker's delta is captured on a private ref and reported to the parent with its files and path |
@@ -47,6 +50,9 @@ its result comes back.
 | Cleanup | Previewed, scoped, and cascading to subagent worktrees and orphans; it refuses to remove anything holding unintegrated work |
 | Sessions | Existing Pi sessions are discovered and imported without ever being overwritten or deleted; sessions that never started (header-only or notice-only) are never created or listed, activity is Pi's real entry timestamp, and a new conversation registers on its first user turn |
 | Observability | A `/workspace-status` report and an opt-in, bounded, payload-free debug log |
+| [Skill governance](features/skill-governance/README.md) | Global and project skill registries, the `/skills` panel (scope tags, enable/disable per project, hooks overrides, hooks view), hook manifests (`pretool`/`posttool`/`prompt`/`readFirst`) enforced in primary and child sessions, the skill read guard and superseded `gentle-ai-*` skill hiding |
+| [PR publishing](features/pr-publishing/README.md) | Commit and `gh pr create` guards requiring conventional subjects, `What and why:` / `How it was tested:` one-line paragraphs and a `Risk:` trailer; the `pr_publish` codemode tool for `single-pr`, `stacked-to-main` and `feature-branch-chain`; `/pr-strategy` modes with repo override and user-wide default; `readFirst` gate on `pr_publish` |
+| Requirement gate | Every entry checks for gentle-pi first; without it the package registers nothing and warns once at session start naming `pi install npm:gentle-pi` (`lib/gentle-pi-requirement.ts`) |
 
 ## Module layers
 
