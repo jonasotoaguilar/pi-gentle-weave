@@ -51,15 +51,17 @@ workspace lifecycle.
   layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
   or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
   silent best-effort type labels (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` →
-  `documentation`), and writes per-layer PR bodies in a second pass (commit description, Chain
-  Context with `#PR` tags and 📍 diagram, then the repository checklist sections at the very end
-  with `Type` auto-marked from the commit type; `checks` is mandatory when the repo template has
-  checklist sections). The same tool's `single-pr` strategy publishes a one-commit branch as a
-  single PR (commit subject as title, mandatory `body`, body assembled from the repository
-  template or generic fallback). Always-active bash guards require every
+  `documentation`), and writes per-layer PR bodies in a second pass (commit description reflowed
+  to full-width paragraphs, Chain Context with `#PR` tags and 📍 diagram, then the repository checklist
+  sections at the very end with `Type` auto-marked from the commit types; `checks` is mandatory when
+  the repo template has checklist sections and the refusal lists the exact items). The same tool's
+  `single-pr` strategy publishes any branch as one PR (mandatory `body`, body assembled from the
+  repository template or generic fallback; a single commit uses its subject as title, several
+  commits derive the title from the branch; no commit rewriting). Always-active bash guards require every
   `git commit` to carry a conventional subject, `What and why:` / `How it was tested:` body
-  sections and a `Risk:` trailer, and every `gh pr create` to carry a conventional `--title`/`-t`;
-  their errors list every violation together with the final format. While this skill is
+  sections written one paragraph per line (no hard-wrapped prose) and a `Risk:` trailer, accept the
+  message via `-m`, `-F <path>` or a quoted-heredoc `-F -`, and require every `gh pr create` to carry
+  a conventional `--title`/`-t`; their errors list every violation together with the final format. While this skill is
   loaded and `gh stack` is available, the superseded `gentle-ai-chained-pr` and
   `gentle-ai-branch-pr` stay out of the agent context by name: their host entries are marked
   `disableModelInvocation` (so Pi omits them from `<available_skills>` and Gentle Shell's
