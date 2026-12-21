@@ -10,7 +10,7 @@ sources:
   - lib/skills/skill-triggers.ts
   - lib/skills/skill-registry.ts
   - lib/skills/skill-files.ts
-  - skills/chained-pr/SKILL.md
+  - skills/pr-strategy/SKILL.md
 verified: 4d6b720
 status: current
 ---
@@ -33,7 +33,7 @@ where each piece lives, its required shape before merge and the checks that pin 
 - Choose exposure deliberately:
   - default (`direct`): declared to the model while active;
   - `exposure: "codemode"`: callable from codemode scripts as `tools.<name>({...})`, listed in the
-    codemode section, not a top-level tool (`candidate_changes`, `chained_pr`). This package's
+    codemode section, not a top-level tool (`candidate_changes`, `pr_publish`). This package's
     workflow tools are codemode-exposed. The skill that teaches the tool must say
     `await tools.<name>({...})` and how to find it (`ALL_TOOLS`, `searchTools("<name>")`).
 
@@ -49,7 +49,7 @@ where each piece lives, its required shape before merge and the checks that pin 
   changes behaviour (for example: "exit 9 means the repository forbids stacks (use a single PR)").
   Do not put command recipes or the agent's workflow in the description.
 - Keep `promptSnippet` to one line naming the tool; at most three `promptGuidelines`, each naming
-  the tool. A codemode tool's guideline should still spell out the invocation (`tools.chained_pr`)
+  the tool. A codemode tool's guideline should still spell out the invocation (`tools.pr_publish`)
   and the decision the model must not skip (e.g. ask the user for strategy).
 - Do not repeat the schema's exact fields and values in `SKILL.md`: the schema and tool help are
   the lower level that carries them.
@@ -135,8 +135,8 @@ metadata:
   before the first call, say the tool name and the invocation in the description.
 - Keep the skill contract in `SKILL.md` in this section order: `Activation Contract`, `Hard
   Rules`, `Decision Gates` (table), `Execution Steps`, `Output Contract`, `References`.
-- Budget: target 180–450 tokens, recommended max ~700, hard max ~1000 (current `chained-pr` is
-  ~3 KB). When a rule grows, move detail to `references/` behind a link that says when to read it.
+- Budget: target 180–450 tokens, recommended max ~700, hard max ~1000 (current `pr-strategy` is
+  ~4 KB). When a rule grows, move detail to `references/` behind a link that says when to read it.
   The skill owns decisions and hard rules; the tool schema/help owns exact fields, values and
   usage syntax; do not copy them twice.
 - Tool skills keep a compact cheat sheet (one full call per common operation), hard shapes that
@@ -171,7 +171,7 @@ stores in its entry's `hooks`:
   never delete entries; `available` follows host loading.
 - The legacy flat manifest shape (`prompt` plus `bash`/`read`/`write`/`edit` rule arrays with
   `{when, match}`) stays readable for older skills; new skills use the canonical object.
-- Compatibility: when this package's `chained-pr` skill is loaded and `gh stack` is available,
+- Compatibility: when this package's `pr-strategy` skill is loaded and `gh stack` is available,
   `lib/skills/hidden-skills.ts` marks both superseded skills (`gentle-ai-chained-pr` and
   `gentle-ai-branch-pr`) as `disableModelInvocation` in the host skill list (never dropping
   the entries, so Gentle Shell's effective-skills block suppresses its on-disk duplicates
@@ -195,19 +195,19 @@ stores in its entry's `hooks`:
   sync over existing entries is the only child registry write — over the global plus the
   parent project registry, never child worktree files — and it never creates a file
   when none exists); piWorkspaces-disabled sessions skip the triggers entirely but still
-  sync those flags. When `gh stack` is missing the toggle flips: our `chained-pr` skill is
-  hidden instead (the `chained_pr` tools cannot run without it) and the superseded skills
-  stay visible and enabled. `/skill:` still works and Gentle Shell is never modified. Do
+  sync those flags. When `gh stack` is missing the toggle flips: our `pr-strategy` skill is
+  hidden instead (chain strategies cannot run without it; `single-pr` still works through
+  the always-registered `pr_publish` tool) and the superseded skills stay visible and enabled. `/skill:` still works and Gentle Shell is never modified. Do
   not edit the foreign skills or their own files to hide them.
 
 ### Skill verification
 
 - Test the frontmatter `name`, description/trigger line and section order
-  (`tests/core/skills/chained-pr-skill.test.ts`).
+  (`tests/core/skills/pr-strategy-skill.test.ts`).
 - Test `hooks/triggers.json` parses canonically and that the registry entry's `hooks` is
   deep-equal to the complete file (`tests/core/skills/hooks-manifest-format.test.ts`).
 - Test links resolve to shipped files, the body stays within its byte budget, and the skill tells
-  the agent how to reach a codemode tool (`tools.chained_pr`).
+  the agent how to reach a codemode tool (`tools.pr_publish`).
 - Test behavior with the fake Pi host: context filtering, hidden superseded skill, pretool
   settling (`tests/pi/hidden-skills.test.ts`, `tests/pi/skill-hooks.test.ts`).
 - If `skill-diet` is installed, run its check on the skill directory (size + link check) and keep
