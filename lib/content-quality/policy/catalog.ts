@@ -89,6 +89,23 @@ export const DEFAULT_EXCLUDED_PATH_GLOBS: readonly string[] = [
   "**/*.po",
   "**/*.pot",
   "**/*.arb",
+  // Test files and test roots: fixtures and markers there are not authored prose.
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/__tests__/**",
+  "**/test/**",
+  "**/tests/**",
+  // VCS, build, coverage and tool output directories (the audit walker's skip set).
+  "**/.git/**",
+  "**/dist/**",
+  "**/build/**",
+  "**/coverage/**",
+  "**/target/**",
+  "**/.next/**",
+  "**/out/**",
+  "**/.turbo/**",
+  "**/.pi/**",
+  "**/.pi-worktrees/**",
 ];
 
 /**

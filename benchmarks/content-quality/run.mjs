@@ -143,6 +143,14 @@ function parseArgs(argv) {
 const LOGICAL_ROOT = "tests/fixtures/content-quality";
 const HUNK_DRIVEN = new Set(["CQ-DST-001", "CQ-COM-008"]);
 const LATENCY_ITERATIONS = 100;
+const CORPUS_STRIPPED_GLOBS = new Set([
+  "**/fixtures/**",
+  "**/tests/**",
+  "**/test/**",
+  "**/__tests__/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+]);
 
 function walk(dir) {
   if (!existsSync(dir)) return [];
@@ -187,7 +195,9 @@ async function main() {
     const profile = resolveProfile({ ...defaultContentQualityConfig, enabled: true });
     return {
       ...profile,
-      exclusions: profile.exclusions.filter((glob) => glob !== "**/fixtures/**"),
+      // The corpus lives under tests/fixtures: drop the test and fixture defaults so the
+      // benchmark keeps evaluating its own files.
+      exclusions: profile.exclusions.filter((glob) => !CORPUS_STRIPPED_GLOBS.has(glob)),
     };
   }
   const logical = (relativePath) => `${LOGICAL_ROOT}/${relativePath}`;

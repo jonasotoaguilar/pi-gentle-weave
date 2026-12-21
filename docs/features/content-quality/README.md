@@ -29,7 +29,7 @@ local-only reference); this document describes what the implemented module does.
 
 ```mermaid
 flowchart TB
-    skill["skills/content-quality/SKILL.md<br/>principles + one decision gate"] --> refs["references/comments-and-docstrings.md<br/>the single reference"]
+    skill["skills/content-quality/SKILL.md<br/>single-file rules + decision gates"]
     event["tool_result event<br/>write · edit · multiedit · apply_patch · patch · str_replace"] --> wiring["extensions/pi-workspaces.ts<br/>applyContentQualityFeedback (fail-open)"]
     wiring --> run["lib/content-quality/run.ts<br/>evaluateToolResult"]
     run --> changes["extract/changes.ts<br/>changed hunks"]
@@ -80,7 +80,8 @@ In feedback the label means: `error` = a concrete defect to fix, `warning` = a p
 issue to check, `info` = a heads-up or reminder. Every rule carries an evidence tier (`experimental`, `guidance` or `editorial`):
 supported tiers cite their exact source in the catalog rationale, and editorial rules state
 their own operationalization without presenting thresholds as sourced values. Excluded paths
-(licenses, generated, vendored, lockfiles, minified, snapshots, i18n catalogs) and directive
+(licenses, generated, vendored, lockfiles, minified, snapshots, fixtures, test files and test
+roots, build/coverage/tool output dirs, i18n catalogs) and directive
 comments are built-in data merged with `contentQuality.exclusions`.
 
 Research notes (T11b): CQ-COM-004 adds Tsvetkov & Kipnis 2026 (generated comments
@@ -202,7 +203,9 @@ verify it still matches, unless CQ-DST-001 already flagged that location.
 `exposure: "codemode"`, definition in `lib/content-quality/audit-tool.ts:commentsAuditToolDefinition`)
 sweeps every code file in the workspace and writes a dated Markdown report
 (default `.pi/comments/audit.md`, gitignored; optional `path`/`out` parameters,
-both confined inside the workspace root). It is advisory only: it never edits
+both confined inside the workspace root). Inside a git repository the walk leaves out files
+`.gitignore` excludes (a tracked file matching the ignore rules stays listed, as in git) and
+fails open to the unfiltered walk outside git. It is advisory only: it never edits
 code, never blocks, and never throws — an escaping `path`/`out` or any internal error returns
 a short text instead. It is not gated by `piWorkspaces.contentQuality.enabled` (T13): the
 toggle silences only the automatic hooks, so the audit runs (active profile; see
@@ -266,13 +269,12 @@ a review prompt, never a defect claim.
 
 ## Preventive skill
 
-`skills/content-quality/SKILL.md` carries the principles as imperatives, project-convention
-precedence and a single decision gate into one reference
-(`references/comments-and-docstrings.md`: placement, added-fact test, comment-style
-modalities, per-language doc conventions, surface checklist, and a "Sources and tiers"
-section with the exact citation URLs). `hooks/triggers.json` ships a `readFirst` gate:
-`comments_audit` is refused until the skill is read. A parity test keeps
-every catalog rule id in the one reference and its checklist.
+`skills/content-quality/SKILL.md` is the whole skill: a single compact, self-contained file written
+for an LLM reader (imperative hard rules, decision gates, per-language doc conventions, execution
+steps, output contract and the repo-wide audit entry point). It is the only skill file the agent
+loads; the rule evidence and citations live out of the agent context in
+[sources.md](sources.md). `hooks/triggers.json` ships a `readFirst` gate: `comments_audit` is
+refused until the skill is read. A parity test keeps every catalog rule represented in the skill.
 
 ## Configuration
 
