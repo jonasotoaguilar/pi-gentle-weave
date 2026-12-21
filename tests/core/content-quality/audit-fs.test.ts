@@ -88,6 +88,43 @@ describe("collectAuditFiles", () => {
   });
 });
 
+describe("collectAuditFiles gitignore", () => {
+  it("skips ignored files and directories while keeping tracked files that match the ignore rules", async () => {
+    const fixture = await makeRepo();
+    roots.push(fixture.root);
+    writeFileSync(join(fixture.repo, ".gitignore"), "ignored.ts\nignored-dir/\n");
+    writeFileSync(join(fixture.repo, "src.ts"), "export const x = 1;\n");
+    writeFileSync(join(fixture.repo, "tracked.ts"), "export const y = 2;\n");
+    await commitAll(fixture.repo, "base");
+    writeFileSync(join(fixture.repo, ".gitignore"), "ignored.ts\nignored-dir/\ntracked.ts\n");
+    await commitAll(fixture.repo, "ignore rules");
+    writeFileSync(join(fixture.repo, "ignored.ts"), "// TODO: ignored\n");
+    mkdirSync(join(fixture.repo, "ignored-dir"), { recursive: true });
+    writeFileSync(join(fixture.repo, "ignored-dir", "bad.ts"), "// TODO: ignored\n");
+    const files = collectAuditFiles(fixture.repo);
+    expect(files).toContain("src.ts");
+    expect(files).toContain("tracked.ts");
+    expect(files).not.toContain("ignored.ts");
+    expect(files.some((file) => file.startsWith("ignored-dir/"))).toBe(false);
+    expect(collectAuditFiles(fixture.repo, "ignored.ts")).toEqual([]);
+  });
+
+  it("the repo audit leaves gitignored files out of the findings", async () => {
+    const fixture = await makeRepo();
+    roots.push(fixture.root);
+    writeFileSync(join(fixture.repo, ".gitignore"), "ignored.ts\n");
+    writeFileSync(join(fixture.repo, "src.ts"), "// TODO: real marker\nexport const x = 1;\n");
+    writeFileSync(
+      join(fixture.repo, "ignored.ts"),
+      "// TODO: ignored marker\nexport const y = 2;\n",
+    );
+    await commitAll(fixture.repo, "base");
+    const run = runFilesystemCommentAudit({ root: fixture.repo, profile });
+    expect(run.result.findings.some((finding) => finding.file === "ignored.ts")).toBe(false);
+    expect(run.result.findings.some((finding) => finding.file === "src.ts")).toBe(true);
+  });
+});
+
 describe("writeAuditReport and runFilesystemCommentAudit", () => {
   it("writes the default report inside the root and returns its relative path", async () => {
     const { repo } = await repoWithFile();

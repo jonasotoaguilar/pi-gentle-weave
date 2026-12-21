@@ -4,7 +4,10 @@ import {
   isExcludedPath,
   matchesGlob,
 } from "../../../lib/content-quality/classify/exclusions.ts";
-import { DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES } from "../../../lib/content-quality/policy/catalog.ts";
+import {
+  DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES,
+  DEFAULT_EXCLUDED_PATH_GLOBS,
+} from "../../../lib/content-quality/policy/catalog.ts";
 
 describe("glob matcher", () => {
   it("supports ** across directories and at the root", () => {
@@ -32,6 +35,32 @@ describe("glob matcher", () => {
   it("escapes literal regex characters", () => {
     expect(matchesGlob("src/a+b.ts", "src/a+b.ts")).toBe(true);
     expect(matchesGlob("src/ab.ts", "src/a+b.ts")).toBe(false);
+  });
+});
+
+describe("built-in default exclusions", () => {
+  it("excludes test folders, test files and build/coverage/tool output directories", () => {
+    for (const path of [
+      "tests/fixtures/content-quality/bad/CQ-COM-001.ts",
+      "test/unit/a.ts",
+      "packages/app/__tests__/a.ts",
+      "src/app.test.ts",
+      "src/app.spec.tsx",
+      "dist/out.js",
+      "build/out.js",
+      "coverage/report.js",
+      "target/debug/a.rs",
+      ".next/server/a.js",
+      "out/a.js",
+      ".turbo/cache/a.js",
+      ".pi/comments/a.ts",
+      ".pi-worktrees/a.ts",
+    ]) {
+      expect(isExcludedPath(path, DEFAULT_EXCLUDED_PATH_GLOBS), path).toBe(true);
+    }
+    for (const path of ["src/app.ts", "lib/content.ts", "src/contest.ts", "src/testing.ts"]) {
+      expect(isExcludedPath(path, DEFAULT_EXCLUDED_PATH_GLOBS), path).toBe(false);
+    }
   });
 });
 

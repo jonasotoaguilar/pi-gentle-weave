@@ -145,16 +145,60 @@ function requireInsideRoot(root: string, candidate: string, label: string): stri
   return target;
 }
 
+function gitNonIgnoredFiles(root: string): Set<string> | null {
+  try {
+    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: root,
+      timeout: GIT_TIMEOUT_MS,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (top === "") return null;
+    const realTop = realRootOf(top);
+    const relRoot = relative(realTop, realRootOf(root));
+    if (isOutside(relRoot)) return null;
+    const prefix = relRoot === "" ? "" : `${toPosix(relRoot)}/`;
+    const out = execFileSync(
+      "git",
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      {
+        cwd: realTop,
+        timeout: GIT_TIMEOUT_MS,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    const listed = new Set<string>();
+    for (const entry of out.split("\0")) {
+      if (entry === "") continue;
+      if (prefix === "") listed.add(entry);
+      else if (entry.startsWith(prefix)) listed.add(entry.slice(prefix.length));
+    }
+    return listed;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Collect candidate files under `root` as sorted, root-relative POSIX paths. When `path`
  * is given it must resolve (through realpath) inside the root: a file yields itself, a
  * directory yields its walk. Skip dirs are pruned at any depth, symlinked directories are
  * never descended into, and symlinked files whose real target escapes the root are
- * skipped. Throws when the filter escapes the root or does not exist.
+ * skipped. Inside a git repository, files `.gitignore` excludes are left out (a tracked
+ * file that matches the ignore rules stays listed, as in git); outside git or when git
+ * cannot answer, the walk fails open without that filter. Throws when the filter escapes
+ * the root or does not exist.
  */
 export function collectAuditFiles(root: string, path?: string): string[] {
   const resolvedRoot = resolve(root);
   const realRoot = realRootOf(resolvedRoot);
+  const listed = gitNonIgnoredFiles(resolvedRoot);
+  const accepted = (absolute: string): string | null => {
+    const rel = toPosix(relative(resolvedRoot, absolute));
+    return listed !== null && !listed.has(rel) ? null : rel;
+  };
   const out: string[] = [];
   const walk = (dir: string): void => {
     let entries: Dirent[];
@@ -170,7 +214,8 @@ export function collectAuditFiles(root: string, path?: string): string[] {
         if (SKIP_DIRS.has(entry.name)) continue;
         walk(absolute);
       } else if (entry.isFile()) {
-        out.push(toPosix(relative(resolvedRoot, absolute)));
+        const rel = accepted(absolute);
+        if (rel !== null) out.push(rel);
       } else if (entry.isSymbolicLink()) {
         // Never descend symlinked directories; a symlinked file counts only when its
         // real target is a regular file inside the root.
@@ -183,7 +228,8 @@ export function collectAuditFiles(root: string, path?: string): string[] {
           continue;
         }
         if (!targetStat.isFile() || isOutside(relative(realRoot, real))) continue;
-        out.push(toPosix(relative(resolvedRoot, absolute)));
+        const rel = accepted(absolute);
+        if (rel !== null) out.push(rel);
       }
     }
   };
@@ -199,7 +245,8 @@ export function collectAuditFiles(root: string, path?: string): string[] {
     if (stat.isDirectory()) {
       walk(target);
     } else {
-      out.push(toPosix(relative(resolvedRoot, target)));
+      const rel = accepted(target);
+      if (rel !== null) out.push(rel);
     }
   } else {
     walk(resolvedRoot);
