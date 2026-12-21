@@ -1,20 +1,22 @@
 /**
- * Chained-PR orchestration: publish and refresh.
+ * Chained-PR orchestration: publish only.
  *
  * `publishChain` turns one source branch's conventional commits into one
- * layer branch per commit (created at cumulative SHAs, no checkout/rebase/
- * cherry-pick, history never rewritten), stacks them with `gh stack`, then
+ * layer branch per commit (created at cumulative SHAs recreated without
+ * the transient `Risk:` trailer, no checkout/rebase/cherry-pick), stacks
+ * them with `gh stack`, then
  * applies labels and writes per-layer PR bodies in a second pass.
- * `refreshChain` re-renders every body of an existing stack after
- * amend/rebase fixups. Both return structured outcomes and never throw for
+ * Later fixes on published PRs are plain commits pushed with `git`/`gh`
+ * (see the pr-strategy skill); this module never rewrites existing PR
+ * bodies. It returns structured outcomes and never throws for
  * expected repository/`gh` failures (exit 9 = stacked PRs disabled -> report
  * and recommend a single PR, never a hand-built chain; exit 3 = conflict).
  * Processes run only through the injectable {@link ChainRunner}.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   type ChainStrategy,
   type CheckInput,
@@ -23,19 +25,27 @@ import {
   type FileStat,
   findPullRequestTemplate,
   type LayerBodyLayer,
-  markedChecksFromBody,
+  normalizeChainBody,
   renderChecklistSections,
   renderLayerBody,
+  renderSinglePrBody,
   renderTrackerBody,
 } from "./body.ts";
 import { COMMIT_TYPES, type CommitType, InvalidCommitsError, parseCommits } from "./commits.ts";
-import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
+import { hasRiskTrailer, missingDescriptionSections, stripRiskTrailer } from "./description.ts";
 import { pickLabel } from "./labels.ts";
 import { type Layer, planLayers } from "./layers.ts";
 import { type ChainRunner, defaultChainRunner, type RunResult } from "./runner.ts";
 
 export interface PublishChainInput {
   cwd: string;
+  /**
+   * Optional worktree path where the branch lives (S17). When provided,
+   * every git/gh operation runs from that path after validating it is a
+   * worktree of the same repository as `cwd`. When omitted, operations
+   * run from `cwd` exactly as before.
+   */
+  workspace?: string;
   /** Branch whose commits become the chain. */
   branch: string;
   strategy: ChainStrategy;
@@ -45,13 +55,12 @@ export interface PublishChainInput {
   base?: string;
   /** Repo-template checklist items to mark on the main PR only. */
   checks?: readonly CheckInput[];
-  runner?: ChainRunner;
-}
-
-export interface RefreshChainInput {
-  cwd: string;
-  /** Branch that must belong to the active stack (no checkout is performed). */
-  branch?: string;
+  /**
+   * Optional whole-chain body: exactly two non-empty sections
+   * `[whatAndWhy, tested]`. Used only by `feature-branch-chain`
+   * (tracker sections); ignored for `stacked-to-main`.
+   */
+  body?: readonly [string, string];
   runner?: ChainRunner;
 }
 
@@ -64,7 +73,7 @@ export interface ChainPrSummary {
 
 export interface ChainOutcome {
   ok: boolean;
-  action: "publish" | "refresh";
+  action: "publish";
   strategy?: ChainStrategy;
   branch?: string;
   base?: string;
@@ -256,6 +265,80 @@ export function deriveTrackerTitle(branch: string, layers: readonly Layer[]): st
   return `${type}: ${humanized}`;
 }
 
+/**
+ * Tracker anchor commit message: a bare subject. The anchor is one empty
+ * commit ahead of base (same tree) so GitHub accepts the tracker PR;
+ * publish renders the chain body straight onto the tracker PR and does
+ * not persist it in the commit.
+ */
+function anchorCommitMessage(branch: string): string {
+  return `chore: start ${branch} chain tracker`;
+}
+
+interface CommitRewriteMeta {
+  sha: string;
+  tree: string;
+  authorName: string;
+  authorEmail: string;
+  authorDate: string;
+  committerName: string;
+  committerEmail: string;
+  committerDate: string;
+  message: string;
+}
+
+/**
+ * Rewrite branch commits without the transient `Risk:` trailer (S6):
+ * each commit is recreated with `git commit-tree` over its original tree
+ * with the previous rewritten commit as parent, preserving author and
+ * committer identity and dates, the subject, and every body section.
+ * A commit whose message carries no `Risk:` trailer keeps its SHA, so
+ * re-running the rewrite over an already-clean chain is a no-op and
+ * deterministic (identical inputs yield identical SHAs). Only commit
+ * objects are created here; no ref (branch or PR) is mutated.
+ */
+async function rewriteCommitsWithoutRisk(
+  runner: ChainRunner,
+  cwd: string,
+  parentSha: string,
+  metas: readonly CommitRewriteMeta[],
+): Promise<{ sha: string; body: string }[]> {
+  const rewritten: { sha: string; body: string }[] = [];
+  let parent = parentSha;
+  for (const meta of metas) {
+    const cleaned = stripRiskTrailer(meta.message);
+    const original = meta.message.replace(/\n+$/, "");
+    const bodyOf = (message: string): string => {
+      const newline = message.indexOf("\n");
+      if (newline < 0) return "";
+      const rest = message.slice(newline + 1);
+      return rest.startsWith("\n") ? rest.slice(1) : rest;
+    };
+    if (cleaned === original) {
+      rewritten.push({ sha: meta.sha, body: bodyOf(meta.message) });
+      parent = meta.sha;
+      continue;
+    }
+    const created = await runner.git(["commit-tree", meta.tree, "-p", parent, "-m", cleaned], cwd, {
+      GIT_AUTHOR_NAME: meta.authorName,
+      GIT_AUTHOR_EMAIL: meta.authorEmail,
+      GIT_AUTHOR_DATE: meta.authorDate,
+      GIT_COMMITTER_NAME: meta.committerName,
+      GIT_COMMITTER_EMAIL: meta.committerEmail,
+      GIT_COMMITTER_DATE: meta.committerDate,
+    });
+    const sha = created.code === 0 ? created.stdout.trim() : "";
+    if (created.code !== 0 || !sha) {
+      throw new Error(
+        `failed to strip the Risk trailer from commit ${meta.sha}: ${tail(created.stderr)}`,
+      );
+    }
+    rewritten.push({ sha, body: bodyOf(cleaned) });
+    parent = sha;
+  }
+  return rewritten;
+}
+
 /** Diff stats for one file range: numstat merged with name-status. */
 async function diffStats(
   runner: ChainRunner,
@@ -338,6 +421,69 @@ function parseLabelNames(text: string): string[] {
   return names;
 }
 
+/** Absolute `git rev-parse --git-common-dir` for `dir`, or null outside a repo. */
+async function gitCommonDirAbsolute(runner: ChainRunner, dir: string): Promise<string | null> {
+  const res = await runner.git(["rev-parse", "--git-common-dir"], dir);
+  if (res.code !== 0) return null;
+  const out = res.stdout.trim().split("\n")[0]?.trim() ?? "";
+  if (!out) return null;
+  const abs = isAbsolute(out) ? out : resolve(dir, out);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+/**
+ * Validate `workspace` as a worktree of the same repository as the session
+ * `cwd` (S17) and return the effective working directory. Throws with a
+ * clear error before any mutation when the path does not exist, is not a
+ * git worktree, or belongs to a different repository (git common dirs are
+ * compared as absolute paths).
+ */
+export async function validatePublishWorkspace(
+  runner: ChainRunner,
+  cwd: string,
+  workspace: string,
+): Promise<string> {
+  const target = workspace.trim();
+  if (!target) {
+    throw new Error(
+      `workspace must be a non-empty path to the worktree where the branch lives (or omit workspace to publish from the session cwd "${cwd}")`,
+    );
+  }
+  const wsCommon = await gitCommonDirAbsolute(runner, target);
+  const inside =
+    wsCommon === null ? null : await runner.git(["rev-parse", "--is-inside-work-tree"], target);
+  if (
+    wsCommon === null ||
+    inside === null ||
+    inside.code !== 0 ||
+    inside.stdout.trim() !== "true"
+  ) {
+    throw new Error(
+      `workspace "${target}" does not exist or is not a git worktree of this repository (session cwd "${cwd}")`,
+    );
+  }
+  const cwdCommon = await gitCommonDirAbsolute(runner, cwd);
+  if (cwdCommon === null) {
+    throw new Error(
+      `session cwd "${cwd}" is not inside a git work tree, so workspace "${target}" cannot be verified as a worktree of this repository`,
+    );
+  }
+  if (wsCommon !== cwdCommon) {
+    throw new Error(
+      `workspace "${target}" is not a worktree of this repository (session cwd "${cwd}"): git common dirs differ (${wsCommon} != ${cwdCommon})`,
+    );
+  }
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // publish
 // ---------------------------------------------------------------------------
@@ -352,6 +498,9 @@ interface PreflightOk {
   repoTemplate: string | null;
   checklistSections: ChecklistSection[];
   checks?: readonly CheckInput[] | undefined;
+  chainBody?: readonly [string, string] | undefined;
+  /** Pre-rewrite tip of the source branch (the commit(s) before Risk stripping). */
+  originalHeadSha?: string | undefined;
 }
 
 type Preflight = { ok: true; ctx: PreflightOk } | { ok: false; outcome: ChainOutcome };
@@ -377,6 +526,21 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
 
   const source = await runner.git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], cwd);
   if (source.code !== 0) return fail(`source branch "${branch}" does not exist locally`);
+
+  // Chain body shape validation happens in preflight, before any
+  // branch creation or push, so a malformed body mutates nothing.
+  let chainBody: [string, string] | undefined;
+  try {
+    chainBody = normalizeChainBody(input.body);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  if (strategy === "single-pr" && !chainBody) {
+    return fail(
+      "`body` is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested] " +
+        "describing the whole PR (what changed and why, and how it was tested)",
+    );
+  }
 
   // Checklist validation happens in preflight, before any branch creation or
   // push: the repo template is read fresh at build time, and unknown items
@@ -430,8 +594,8 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
   }
   const base = input.base ?? defaultBranch;
   if (!base) return fail("could not resolve the default branch; pass `base` explicitly");
-  if (strategy === "feature-branch-chain" && !nameWithOwner) {
-    return fail("could not resolve nameWithOwner via gh repo view; needed for the tracker PR");
+  if ((strategy === "feature-branch-chain" || strategy === "single-pr") && !nameWithOwner) {
+    return fail("could not resolve nameWithOwner via gh repo view; needed to create the PR");
   }
 
   // Remote: pushDefault, else the sole remote, else an ambiguity error.
@@ -464,7 +628,13 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     baseShaRes.code === 0 && baseShaRes.stdout.trim() ? baseShaRes.stdout.trim() : base;
 
   const logRes = await runner.git(
-    ["log", "--first-parent", "--reverse", "--format=%H%x1f%s%x1f%b%x1e", `${base}..${branch}`],
+    [
+      "log",
+      "--first-parent",
+      "--reverse",
+      "--format=%H%x1f%T%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1f%B%x1e",
+      `${base}..${branch}`,
+    ],
     cwd,
   );
   if (logRes.code !== 0) {
@@ -479,22 +649,35 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
           .filter(Boolean)
       : [],
   );
+  const metas: CommitRewriteMeta[] = [];
   const rawCommits = logRes.stdout
     .split("\x1e")
     // git puts a newline after each record separator; strip it.
     .map((record) => (record.startsWith("\n") ? record.slice(1) : record))
     .filter((record) => record.trim().length > 0)
     .map((record) => {
-      const firstSep = record.indexOf("\x1f");
-      const secondSep = firstSep >= 0 ? record.indexOf("\x1f", firstSep + 1) : -1;
-      const sha = firstSep >= 0 ? record.slice(0, firstSep) : record.trim();
-      const subject =
-        firstSep >= 0
-          ? secondSep >= 0
-            ? record.slice(firstSep + 1, secondSep)
-            : record.slice(firstSep + 1)
+      const fields = record.split("\x1f");
+      const sha = fields[0]?.trim() ?? "";
+      const subject = fields[8] ?? "";
+      const message = fields.slice(9).join("\x1f");
+      const newline = message.indexOf("\n");
+      const body =
+        newline >= 0
+          ? message.slice(newline + 1).startsWith("\n")
+            ? message.slice(newline + 2)
+            : message.slice(newline + 1)
           : "";
-      const body = secondSep >= 0 ? record.slice(secondSep + 1) : "";
+      metas.push({
+        sha,
+        tree: fields[1] ?? "",
+        authorName: fields[2] ?? "",
+        authorEmail: fields[3] ?? "",
+        authorDate: fields[4] ?? "",
+        committerName: fields[5] ?? "",
+        committerEmail: fields[6] ?? "",
+        committerDate: fields[7] ?? "",
+        message,
+      });
       // A merge subject that happens to look conventional still counts as a
       // merge: synthesize two parents so the parser names it.
       return mergeShas.has(sha)
@@ -502,10 +685,37 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
         : { sha, subject, body };
     });
 
+  if (strategy === "single-pr" && rawCommits.length !== 1) {
+    return fail(
+      rawCommits.length > 1
+        ? `single-pr requires exactly one commit since ${base}, but branch "${branch}" has ${rawCommits.length} commits; squash them into one commit or use a chain strategy (stacked-to-main or feature-branch-chain)`
+        : `single-pr requires exactly one commit since ${base}, but branch "${branch}" has 0 commits`,
+    );
+  }
+
   let layers: Layer[];
   try {
     const parsed = parseCommits(rawCommits);
-    layers = planLayers(parsed, branch);
+    if (strategy === "single-pr") {
+      const commit = parsed[0] as (typeof parsed)[number];
+      layers = [
+        {
+          index: 0,
+          position: 1,
+          branch,
+          title: commit.subject,
+          sourceBranch: branch,
+          commit,
+          sha: commit.sha,
+          type: commit.type,
+          scope: commit.scope,
+          breaking: commit.breaking,
+          description: commit.description,
+        },
+      ];
+    } else {
+      layers = planLayers(parsed, branch);
+    }
   } catch (error) {
     const message =
       error instanceof InvalidCommitsError || error instanceof Error
@@ -537,7 +747,11 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
   }
 
   const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
-  const plannedNames = [...layers.map((l) => l.branch), ...(trackerBranch ? [trackerBranch] : [])];
+  // single-pr publishes the source branch itself; it may already exist remotely.
+  const plannedNames =
+    strategy === "single-pr"
+      ? []
+      : [...layers.map((l) => l.branch), ...(trackerBranch ? [trackerBranch] : [])];
   const existing: string[] = [];
   for (const name of plannedNames) {
     const local = await runner.git(["show-ref", "--verify", "--quiet", `refs/heads/${name}`], cwd);
@@ -552,6 +766,25 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     return fail(`planned branch(es) already exist: ${existing.join(", ")}`);
   }
 
+  // Risk stripping (S6) runs last in preflight, after every validation and
+  // before any branch/PR mutation: layers (or the single PR head) publish
+  // the rewritten SHAs, while the input commits above were required to
+  // carry a valid Risk trailer. The source branch ref itself is untouched.
+  try {
+    const rewritten = await rewriteCommitsWithoutRisk(runner, cwd, baseSha, metas);
+    layers = layers.map((layer, i) => {
+      const entry = rewritten[i];
+      if (!entry) return layer;
+      return {
+        ...layer,
+        sha: entry.sha,
+        commit: { ...layer.commit, sha: entry.sha, body: entry.body },
+      };
+    });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+
   return {
     ok: true,
     ctx: {
@@ -564,15 +797,189 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
       repoTemplate,
       checklistSections,
       checks: input.checks,
+      chainBody,
+      originalHeadSha: metas[metas.length - 1]?.sha,
     },
+  };
+}
+
+async function publishSinglePr(
+  input: PublishChainInput,
+  runner: ChainRunner,
+  ctx: PreflightOk,
+): Promise<ChainOutcome> {
+  const { cwd, branch } = input;
+  const {
+    base,
+    remote,
+    nameWithOwner,
+    layers,
+    warnings,
+    repoTemplate,
+    checklistSections,
+    checks,
+    chainBody,
+    originalHeadSha,
+  } = ctx;
+  const partial: Partial<ChainOutcome> = { strategy: "single-pr", branch, base, warnings };
+  const layer = layers[0] as Layer;
+  const body = chainBody as [string, string];
+
+  // The Risk-trailer strip rewrites the head commit, so an already-pushed
+  // branch cannot fast-forward (B2): push the rewritten head with an
+  // explicit lease expecting exactly the pre-rewrite tip we rewrote. The
+  // lease refuses if the remote moved to anything else (never blind
+  // force). When `ls-remote` reports no remote branch, push with an
+  // empty-expect lease (`--force-with-lease=<ref>:`) so a branch created
+  // by another publisher between lookup and push is refused instead of
+  // being fast-forwarded. An existing remote tip on an unrewritten head
+  // keeps the plain (fast-forward) push.
+  let pushArgs = ["push", remote, `${layer.sha}:refs/heads/${branch}`];
+  const tipRes = await runner.git(["ls-remote", remote, `refs/heads/${branch}`], cwd);
+  if (tipRes.code !== 0) {
+    // A failed remote lookup (network, auth, fetch-URL) proves nothing
+    // about the remote tip, so no lease can be formed: refuse before any
+    // push or PR creation rather than pushing unleased.
+    return failure(
+      "publish",
+      { ...partial, warnings },
+      `failed to look up remote branch "${branch}" on "${remote}" via ls-remote; ` +
+        `refusing to push without a lease check: ${tail(tipRes.stderr || tipRes.stdout)}`,
+    );
+  }
+  {
+    const tipLine = tipRes.stdout
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.split(/\s+/)[1] === `refs/heads/${branch}`);
+    if (tipLine) {
+      if (originalHeadSha && layer.sha !== originalHeadSha) {
+        pushArgs = [
+          "push",
+          `--force-with-lease=refs/heads/${branch}:${originalHeadSha}`,
+          remote,
+          `${layer.sha}:refs/heads/${branch}`,
+        ];
+      }
+    } else {
+      pushArgs = [
+        "push",
+        `--force-with-lease=refs/heads/${branch}:`,
+        remote,
+        `${layer.sha}:refs/heads/${branch}`,
+      ];
+    }
+  }
+  const pushed = await runner.git(pushArgs, cwd);
+  if (pushed.code !== 0) {
+    return failure(
+      "publish",
+      { ...partial, warnings },
+      `failed to push branch "${branch}": ${tail(pushed.stderr)}`,
+    );
+  }
+
+  const rendered = renderSinglePrBody({
+    body,
+    repoTemplate,
+    ...(checklistSections.length > 0 ? { checklistSections } : {}),
+    ...(checks !== undefined ? { checks } : {}),
+    commitType: layer.type,
+    issueNumber: input.issue ?? null,
+  });
+  const tempDir = mkdtempSync(join(tmpdir(), "chained-pr-"));
+  let created: RunResult;
+  try {
+    const file = join(tempDir, "pr-single.md");
+    writeFileSync(file, rendered, "utf8");
+    created = await runner.gh(
+      [
+        "pr",
+        "create",
+        "--repo",
+        nameWithOwner,
+        "--base",
+        base,
+        "--head",
+        branch,
+        "--title",
+        layer.title,
+        "--body-file",
+        file,
+      ],
+      cwd,
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+  if (created!.code !== 0) {
+    return failure(
+      "publish",
+      { ...partial, warnings },
+      `failed to create single PR: ${tail(created!.stderr || created!.stdout)}`,
+    );
+  }
+  const number = parsePrNumberFromCreate(created!);
+  if (number === null) {
+    return failure(
+      "publish",
+      { ...partial, warnings },
+      `could not parse PR number from gh output: ${tail(created!.stdout)}`,
+    );
+  }
+
+  // Labels via the same best-effort logic as the chain strategies.
+  let availableLabels: string[] = [];
+  const labelListRes = await runner.gh(["label", "list", "--json", "name", "--limit", "200"], cwd);
+  if (labelListRes.code === 0) {
+    availableLabels = parseLabelNames(labelListRes.stdout);
+  } else {
+    warnings.push(`gh label list failed: ${tail(labelListRes.stderr)}`);
+  }
+  let issueLabels: string[] = [];
+  if (input.issue !== undefined) {
+    const issueRes = await runner.gh(
+      ["issue", "view", String(input.issue), "--json", "labels"],
+      cwd,
+    );
+    if (issueRes.code === 0) issueLabels = parseLabelNames(issueRes.stdout);
+    else warnings.push(`gh issue view ${input.issue} failed: ${tail(issueRes.stderr)}`);
+  }
+  const label = pickLabel({
+    availableLabels,
+    type: layer.type,
+    breaking: layer.breaking,
+    issueLabels,
+  });
+  if (label) {
+    await runner.gh(["pr", "edit", String(number), "--add-label", label], cwd);
+  }
+
+  return {
+    ok: true,
+    action: "publish",
+    strategy: "single-pr",
+    branch,
+    base,
+    mainPr: { number, branch },
+    prs: [{ number, branch, title: layer.title }],
+    warnings,
   };
 }
 
 export async function publishChain(input: PublishChainInput): Promise<ChainOutcome> {
   const runner = input.runner ?? defaultChainRunner;
-  const { cwd, branch, strategy } = input;
+  const { branch, strategy } = input;
   try {
-    const pre = await preflight(input, runner);
+    // S17: a provided workspace is validated (same repository) before any
+    // git/gh operation, and then becomes the cwd for preflight and every
+    // later operation. Without it, everything runs from the session cwd.
+    const cwd =
+      input.workspace === undefined
+        ? input.cwd
+        : await validatePublishWorkspace(runner, input.cwd, input.workspace);
+    const effectiveInput: PublishChainInput = cwd === input.cwd ? input : { ...input, cwd };
+    const pre = await preflight(effectiveInput, runner);
     if (!pre.ok) return pre.outcome;
     const {
       base,
@@ -584,11 +991,15 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       repoTemplate,
       checklistSections,
       checks,
+      chainBody,
     } = pre.ctx;
     const partial: Partial<ChainOutcome> = { strategy, branch, base, warnings };
+    if (strategy === "single-pr") {
+      return publishSinglePr(effectiveInput, runner, pre.ctx);
+    }
     const trackerBranch = strategy === "feature-branch-chain" ? `${branch}-tracker` : null;
 
-    // Create each layer branch at its cumulative SHA (no checkout/rewrite).
+    // Create each layer branch at its (Risk-stripped) cumulative SHA.
     for (const layer of layers) {
       const created = await runner.git(["branch", layer.branch, layer.sha], cwd);
       if (created.code !== 0) {
@@ -617,7 +1028,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
         );
       }
       const anchorRes = await runner.git(
-        ["commit-tree", baseTree, "-p", baseSha, "-m", `chore: start ${branch} chain tracker`],
+        ["commit-tree", baseTree, "-p", baseSha, "-m", anchorCommitMessage(branch)],
         cwd,
       );
       const anchorSha = anchorRes.code === 0 ? anchorRes.stdout.trim() : "";
@@ -865,6 +1276,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
           repoTemplate,
           ...(checklistSections.length > 0 ? { checklistSections } : {}),
           ...(checks !== undefined ? { checks } : {}),
+          ...(chainBody ? { body: chainBody } : {}),
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {
@@ -905,313 +1317,5 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
       { strategy, branch },
       error instanceof Error ? error.message : String(error),
     );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// refresh
-// ---------------------------------------------------------------------------
-
-function detectIssueNumber(body: string): number | null {
-  const match = /\b(?:Closes|Fixes|Resolves|Refs)\s+#(\d+)/i.exec(body);
-  return match?.[1] ? Number(match[1]) : null;
-}
-
-function detectChainSource(body: string): string | null {
-  const match = /\| Chain \| `([^`]+)` \|/.exec(body);
-  return match?.[1] ?? null;
-}
-
-function detectBaseBranch(body: string): string | null {
-  const match = /\| Base \| `([^`]+)` \|/.exec(body);
-  return match?.[1] ?? null;
-}
-
-/**
- * Refresh the chain's PR bodies from the stack that contains the cwd's current branch.
- * Callers needing another branch use {@link refreshChain}, which switches temporarily and restores.
- */
-async function refreshChainOnCurrentBranch(
-  input: RefreshChainInput,
-  runner: ChainRunner,
-): Promise<ChainOutcome> {
-  const { cwd } = input;
-  try {
-    const viewRes = await runner.gh(["stack", "view", "--json"], cwd);
-    if (viewRes.code !== 0) {
-      if (viewRes.code === 9 || viewRes.code === 3) {
-        const typed = stackFailure("refresh", {}, "view", viewRes);
-        if (typed) return typed;
-      }
-      return failure(
-        "refresh",
-        {},
-        `gh stack view --json failed: ${tail(viewRes.stderr || viewRes.stdout)}`,
-      );
-    }
-    const view = parseStackView(viewRes.stdout);
-    if (!view || view.branches.length === 0) {
-      return failure("refresh", {}, "no active stack found via gh stack view --json");
-    }
-    const trunk = view.trunk;
-    const inStack = (name: string) => name === trunk || view.branches.some((b) => b.name === name);
-    if (input.branch && !inStack(input.branch)) {
-      return failure(
-        "refresh",
-        {},
-        `branch "${input.branch}" is not part of the active stack; run refresh from that branch (checkout "${input.branch}" first)`,
-      );
-    }
-
-    const isFeatureChain = trunk.endsWith("-tracker");
-    const warnings: string[] = [];
-
-    // Rebuild layers from branch heads/subjects, including each head
-    // commit's body so What and why / How it was tested re-render.
-    const rawCommits: { sha: string; subject: string; body: string }[] = [];
-    for (const vb of view.branches) {
-      let head = vb.head ?? "";
-      if (!head) {
-        const rev = await runner.git(["rev-parse", vb.name], cwd);
-        head = rev.code === 0 ? rev.stdout.trim() : vb.name;
-      }
-      const logRes = await runner.git(["log", "-1", "--format=%s%x1f%b", head], cwd);
-      const raw = logRes.code === 0 ? logRes.stdout : "";
-      const sep = raw.indexOf("\x1f");
-      const subject = (sep >= 0 ? raw.slice(0, sep) : raw).trim();
-      const body = sep >= 0 ? raw.slice(sep + 1) : "";
-      rawCommits.push({ sha: head, subject, body });
-    }
-    let baseLayers: Layer[];
-    try {
-      const parsed = parseCommits(rawCommits);
-      // sourceBranch is refined below from the main PR body when present.
-      baseLayers = planLayers(parsed, input.branch ?? view.currentBranch ?? trunk);
-    } catch (error) {
-      return failure("refresh", {}, error instanceof Error ? error.message : String(error));
-    }
-    const layers: Layer[] = baseLayers.map((layer, i) => ({
-      ...layer,
-      branch: (view.branches[i] as StackViewBranch).name,
-    }));
-
-    const topPrNumber = (view.branches[view.branches.length - 1] as StackViewBranch).prNumber;
-    let trackerPr: { number: number; branch: string } | null = null;
-    let mainPrBody = "";
-    let mainPrForIssue: { number: number; branch: string } | null = topPrNumber
-      ? {
-          number: topPrNumber,
-          branch: (view.branches[view.branches.length - 1] as StackViewBranch).name,
-        }
-      : null;
-
-    if (isFeatureChain) {
-      const trackerView = await runner.gh(["pr", "view", trunk, "--json", "number,body"], cwd);
-      if (trackerView.code === 0) {
-        const rec = asRecord(parseJson(trackerView.stdout));
-        if (typeof rec?.number === "number") {
-          trackerPr = { number: rec.number, branch: trunk };
-          mainPrForIssue = trackerPr;
-          mainPrBody = typeof rec.body === "string" ? rec.body : "";
-        }
-      } else {
-        warnings.push(`gh pr view ${trunk} failed: ${tail(trackerView.stderr)}`);
-      }
-    }
-    if (!isFeatureChain && mainPrForIssue) {
-      const mainView = await runner.gh(
-        ["pr", "view", String(mainPrForIssue.number), "--json", "number,body"],
-        cwd,
-      );
-      if (mainView.code === 0) {
-        const rec = asRecord(parseJson(mainView.stdout));
-        mainPrBody = typeof rec?.body === "string" ? rec.body : "";
-      } else {
-        warnings.push(`gh pr view ${mainPrForIssue.number} failed: ${tail(mainView.stderr)}`);
-      }
-    }
-
-    const issueNumber = detectIssueNumber(mainPrBody);
-    const sourceBranch =
-      detectChainSource(mainPrBody) ??
-      (isFeatureChain
-        ? trunk.slice(0, -"-tracker".length)
-        : (input.branch ?? layers[layers.length - 1]?.branch ?? trunk));
-    // Feature chains: the stack trunk is the tracker, whose own base (the
-    // original default branch) is not in view JSON; recover it from the
-    // existing tracker body when available.
-    const detectedBase = detectBaseBranch(mainPrBody);
-    const chainBaseBranch = isFeatureChain ? (detectedBase ?? undefined) : trunk;
-
-    const trunkShaRes = await runner.git(["rev-parse", trunk], cwd);
-    const trunkSha =
-      trunkShaRes.code === 0 && trunkShaRes.stdout.trim()
-        ? trunkShaRes.stdout.trim()
-        : (view.branches[0]?.base ?? "");
-
-    const enriched: LayerBodyLayer[] = layers.map((layer, i) => ({
-      ...layer,
-      prNumber: view.branches[i]?.prNumber ?? null,
-      startSha: i === 0 ? trunkSha : (layers[i - 1]?.sha ?? trunkSha),
-      endSha: layer.sha,
-    }));
-    for (let i = 0; i < enriched.length; i++) {
-      const layer = enriched[i] as LayerBodyLayer;
-      const prevSha = i === 0 ? trunkSha : (layers[i - 1] as Layer).sha;
-      layer.files = prevSha ? await diffStats(runner, cwd, prevSha, layer.sha, warnings) : [];
-    }
-
-    const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
-    const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
-    // Refresh takes no `checks` input: recover the marked items (and notes)
-    // from the already-fetched main PR body, falling back to [] when the
-    // repo template has no checklist sections or nothing was marked.
-    const existingChecks =
-      checklistSections.length > 0 ? markedChecksFromBody(checklistSections, mainPrBody) : [];
-    const strategy: ChainStrategy = isFeatureChain ? "feature-branch-chain" : "stacked-to-main";
-    const prs: ChainPrSummary[] = [];
-    const tempDir = mkdtempSync(join(tmpdir(), "chained-pr-"));
-    try {
-      for (let i = 0; i < enriched.length; i++) {
-        const layer = enriched[i] as LayerBodyLayer;
-        const viewBranch = view.branches[i] as StackViewBranch;
-        if (!viewBranch.prNumber) {
-          warnings.push(`no PR for layer "${layer.branch}"; skipped body refresh`);
-          continue;
-        }
-        const baseBranch = i === 0 ? trunk : (layers[i - 1] as Layer).branch;
-        const prEntry: ChainPrSummary = {
-          number: viewBranch.prNumber,
-          branch: layer.branch,
-          title: layer.title,
-          draft: viewBranch.prDraft,
-        };
-        prs.push(prEntry);
-        const isMainLayer = !isFeatureChain && i === enriched.length - 1;
-        const body = renderLayerBody({
-          layers: enriched,
-          layer,
-          sourceBranch,
-          strategy,
-          baseBranch,
-          ...(chainBaseBranch ? { chainBaseBranch } : {}),
-          mainPrNumber: trackerPr?.number ?? topPrNumber ?? null,
-          trackerPrNumber: trackerPr?.number ?? null,
-          trackerBranch: isFeatureChain ? trunk : null,
-          issueNumber: isMainLayer ? issueNumber : null,
-          repoTemplate,
-          ...(checklistSections.length > 0 ? { checklistSections } : {}),
-          ...(isMainLayer ? { checks: existingChecks } : {}),
-        });
-        const edited = await writeBody(runner, cwd, viewBranch.prNumber, body, tempDir);
-        if (edited.code !== 0) {
-          warnings.push(
-            `failed to write body for PR #${viewBranch.prNumber}: ${tail(edited.stderr)}`,
-          );
-        }
-      }
-      if (isFeatureChain && trackerPr) {
-        const body = renderTrackerBody({
-          layers: enriched,
-          sourceBranch,
-          strategy,
-          trackerBranch: trunk,
-          trackerPrNumber: trackerPr.number,
-          ...(chainBaseBranch ? { baseBranch: chainBaseBranch } : {}),
-          issueNumber,
-          repoTemplate,
-          ...(checklistSections.length > 0 ? { checklistSections } : {}),
-          checks: existingChecks,
-        });
-        const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
-        if (edited.code !== 0) {
-          warnings.push(
-            `failed to write tracker body for PR #${trackerPr.number}: ${tail(edited.stderr)}`,
-          );
-        }
-      }
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
-
-    const mainPr = trackerPr ?? mainPrForIssue;
-    const allPrs = trackerPr
-      ? [
-          {
-            number: trackerPr.number,
-            branch: trackerPr.branch,
-            title: trackerPr.branch,
-            draft: true,
-          },
-          ...prs,
-        ]
-      : prs;
-    return {
-      ok: true,
-      action: "refresh",
-      strategy,
-      branch: sourceBranch,
-      base: trunk,
-      mainPr,
-      trackerPr,
-      prs: allPrs,
-      warnings,
-    };
-  } catch (error) {
-    return failure("refresh", {}, error instanceof Error ? error.message : String(error));
-  }
-}
-
-/**
- * Refresh the PR bodies of an existing chain. With `branch` the worktree switches to that branch
- * for the duration (requires a clean tree) and restores the original branch afterwards.
- */
-export async function refreshChain(input: RefreshChainInput): Promise<ChainOutcome> {
-  const runner = input.runner ?? defaultChainRunner;
-  const { cwd } = input;
-  const currentRes = await runner.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd);
-  const current = currentRes.code === 0 ? currentRes.stdout.trim() : "";
-  let switched = false;
-  if (input.branch !== undefined && current !== "" && current !== input.branch) {
-    const existsRes = await runner.git(
-      ["show-ref", "--verify", "--quiet", `refs/heads/${input.branch}`],
-      cwd,
-    );
-    if (existsRes.code !== 0) {
-      return failure(
-        "refresh",
-        {},
-        `branch "${input.branch}" is not part of the active stack; run refresh from that branch (checkout "${input.branch}" first)`,
-      );
-    }
-    if (current === "HEAD") {
-      return failure(
-        "refresh",
-        {},
-        `cannot refresh branch "${input.branch}" from a detached HEAD; checkout a stack branch first`,
-      );
-    }
-    const statusRes = await runner.git(["status", "--porcelain"], cwd);
-    if (statusRes.code === 0 && statusRes.stdout.trim().length > 0) {
-      return failure(
-        "refresh",
-        {},
-        `cannot switch to branch "${input.branch}" for refresh: working tree is dirty; commit or stash first`,
-      );
-    }
-    const switchRes = await runner.git(["switch", input.branch], cwd);
-    if (switchRes.code !== 0) {
-      return failure(
-        "refresh",
-        {},
-        `cannot switch to branch "${input.branch}": ${tail(switchRes.stderr || switchRes.stdout)}`,
-      );
-    }
-    switched = true;
-  }
-  try {
-    return await refreshChainOnCurrentBranch(input, runner);
-  } finally {
-    if (switched) await runner.git(["switch", current], cwd);
   }
 }
