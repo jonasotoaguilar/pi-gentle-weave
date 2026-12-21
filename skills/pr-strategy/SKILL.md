@@ -11,7 +11,7 @@ metadata:
 
 ## Activation Contract
 
-Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish({...})` in codemode; reading this file appends `mode active: <mode>`, the only source of the mode.
+Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish({...})` in codemode; reading this file appends `mode active: <mode>`, the only source of the mode, and the repo's `pr_publish \`checks\`` line listing the exact checklist items.
 
 ## Hard Rules
 
@@ -43,7 +43,7 @@ Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --num
 | `branch` | branch to publish |
 | `strategy` | the one the mode table selects |
 | `body` | `[whatAndWhy, tested]`: what changed and why, then how it was tested; mandatory for `feature-branch-chain` and `single-pr`, ignored by `stacked-to-main` |
-| `checks` | passed items as `[{ item, note? }]`; required when the tool lists the checklist, `[]` if none passed; omit when it reports no checklist |
+| `checks` | mandatory on every call: passed items as `[{ item, note? }]`; pass only those that passed (`[]` if none passed); the `pr_publish \`checks\`` line at the end of this read lists the exact items, or says the repo has no checklist sections and then pass `[]` |
 | `issue` | issue number linked as `Closes #N` on the main PR |
 | `base` | override the default base only when needed |
 | `workspace` | worktree path when the branch lives there |

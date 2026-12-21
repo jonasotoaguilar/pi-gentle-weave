@@ -563,26 +563,23 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
   // fail listing the available ones.
   const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
   const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
-  if (checklistSections.length > 0 && input.checks === undefined) {
+  if (input.checks === undefined) {
     const items = checklistItemTexts(checklistSections);
     return fail(
-      "`checks` is required when the repository PR template has checklist sections: pass the items that " +
-        "passed by exact text (an empty array when none passed; checklist marks are never guessed). " +
-        `Available items: ${items.map((item) => JSON.stringify(item)).join(", ")}`,
+      "`checks` is mandatory: pass the items that passed by exact text, or [] when none passed " +
+        "or the repository PR template has no checklist sections (checklist marks are never guessed). " +
+        `Available items: ${items.length > 0 ? items.map((item) => JSON.stringify(item)).join(", ") : "(none)"}`,
     );
   }
-  if (input.checks !== undefined) {
-    if (checklistSections.length === 0) {
-      return fail(
-        "the repository PR template has no checklist sections so `checks` must be omitted " +
-          "(remove the checks field, or add a checklist section to the repository PR template)",
-      );
-    }
-    try {
-      renderChecklistSections(checklistSections, input.checks);
-    } catch (error) {
-      return fail(error instanceof Error ? error.message : String(error));
-    }
+  if (checklistSections.length === 0 && input.checks.length > 0) {
+    return fail(
+      "the repository PR template has no checklist sections: `checks` must be empty ([])",
+    );
+  }
+  try {
+    renderChecklistSections(checklistSections, input.checks);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
   }
 
   const warnings: string[] = [];

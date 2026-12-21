@@ -68,6 +68,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -90,6 +91,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -111,6 +113,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -126,6 +129,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/does-not-exist",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -142,6 +146,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -158,6 +163,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -175,6 +181,7 @@ describe("publishChain preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -207,6 +214,7 @@ describe("publishChain workspace (S17)", () => {
         workspace: wt,
         branch: "feature/big-chain",
         strategy: "stacked-to-main",
+        checks: [],
         runner: fake,
       });
       expect(outcome.ok).toBe(true);
@@ -235,6 +243,7 @@ describe("publishChain workspace (S17)", () => {
         cwd: dir,
         branch: "feature/big-chain",
         strategy: "stacked-to-main",
+        checks: [],
         runner: fake,
       });
       expect(outcome.ok).toBe(false);
@@ -256,6 +265,7 @@ describe("publishChain workspace (S17)", () => {
       workspace: other.dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -274,6 +284,7 @@ describe("publishChain workspace (S17)", () => {
       workspace: join(dir, "does-not-exist-wt"),
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -295,6 +306,7 @@ describe("publishChain stacked-to-main", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       issue: 42,
       runner: fake,
     });
@@ -424,6 +436,7 @@ describe("publishChain stacked-to-main", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -439,6 +452,7 @@ describe("publishChain stacked-to-main", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       base: "dev",
       runner: fake,
     });
@@ -456,6 +470,7 @@ describe("publishChain feature-branch-chain", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       issue: 7,
       body: ["Whole-chain why for the tracker.", "Whole-chain tested evidence."],
       runner: fake,
@@ -552,6 +567,7 @@ describe("publishChain feature-branch-chain", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       body: ["Whole-chain why for the tracker.", "Whole-chain tested evidence."],
       runner: fake,
     });
@@ -583,6 +599,7 @@ describe("publishChain feature-branch-chain", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -600,6 +617,7 @@ describe("publishChain feature-branch-chain", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       body: ["only one section"] as unknown as [string, string],
       runner: fake,
     });
@@ -620,6 +638,7 @@ describe("publishChain feature-branch-chain", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       body: ["Ignored chain why.", "Ignored chain tested."],
       runner: fake,
     });
@@ -687,6 +706,7 @@ describe("publishChain commit description preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -717,6 +737,7 @@ describe("publishChain commit description preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       body: ["Whole-chain why.", "Whole-chain tested."],
       runner: fake,
     });
@@ -749,6 +770,7 @@ describe("publishChain commit description preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -771,6 +793,7 @@ describe("publishChain gh stack failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -800,6 +823,7 @@ describe("publishChain gh stack failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       ghStackAvailable: true,
       runner: fake,
     });
@@ -817,6 +841,7 @@ describe("publishChain gh stack failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -838,6 +863,7 @@ describe("publishChain plain gh backend", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       issue: 42,
       ghStackAvailable: false,
       runner: fake,
@@ -893,6 +919,7 @@ describe("publishChain plain gh backend", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       body: ["Whole chain why.", "Whole chain tested."],
       ghStackAvailable: false,
       runner: fake,
@@ -933,6 +960,7 @@ describe("publishChain plain gh backend", () => {
       cwd: dir,
       branch: "feat/one",
       strategy: "single-pr",
+      checks: [],
       body: ["Whole why.", "Whole tested."],
       runner: fake,
     });
@@ -951,6 +979,7 @@ describe("publishChain draft fallback and label failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -969,6 +998,7 @@ describe("publishChain draft fallback and label failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -988,6 +1018,7 @@ describe("publishChain draft fallback and label failures", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -1094,9 +1125,42 @@ describe("publishChain checks", () => {
     });
     expect(outcome.ok).toBe(false);
     expect(outcome.error).toMatch(/no checklist sections/i);
-    expect(outcome.error).toMatch(/checks.*omitted/i);
+    expect(outcome.error).toMatch(/must be empty/);
     expect(branchExists(dir, "feat/add-the-core")).toBe(false);
     expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+  });
+
+  it("accepts an explicitly empty checks array when the repo template has no checklist sections", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, "## Notes\n\nNo checkboxes here.\n");
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      checks: [],
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("fails in preflight when checks is omitted and the repo template has no checklist sections, creating nothing", async () => {
+    const { dir } = makeRepo();
+    writeRepoTemplate(dir, "## Notes\n\nNo checkboxes here.\n");
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "stacked-to-main",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain("Available items: (none)");
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });
 
   it("fails in preflight when checks is omitted while the repo template has checklist sections", async () => {
@@ -1330,6 +1394,7 @@ describe("publishChain Risk trailer stripping (S6)", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -1372,6 +1437,7 @@ describe("publishChain Risk trailer stripping (S6)", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: new FakeGhRunner(),
     });
     expect(first.ok).toBe(true);
@@ -1381,6 +1447,7 @@ describe("publishChain Risk trailer stripping (S6)", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: new FakeGhRunner(),
     });
     expect(second.ok).toBe(true);
@@ -1452,6 +1519,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -1501,6 +1569,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       body: ["Whole PR why.", "Whole PR tested."],
       runner: fake,
     });
@@ -1527,6 +1596,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       body: ["Whole PR why.", "Whole PR tested."],
       runner: fake,
     });
@@ -1548,6 +1618,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: single.dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       body: indented,
       runner: singleFake,
     });
@@ -1569,6 +1640,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: chain.dir,
       branch: "feature/big",
       strategy: "feature-branch-chain",
+      checks: [],
       body: indented,
       runner: chainFake,
     });
@@ -1600,6 +1672,7 @@ describe("publishChain single-pr (S7)", () => {
       cwd: dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       body: ["Whole PR why.", "Whole PR tested."],
       runner,
     });

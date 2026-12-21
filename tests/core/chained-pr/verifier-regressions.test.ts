@@ -51,6 +51,7 @@ describe("chained-pr verifier regressions", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: new FakeGhRunner(),
     });
     expect(outcome.ok).toBe(true);
@@ -78,7 +79,7 @@ describe("chained-pr verifier regressions", () => {
     });
     const result = await prPublishToolDefinition({ runner: fake }).execute(
       "c1",
-      { branch: "feat/lbl", strategy: "stacked-to-main" },
+      { branch: "feat/lbl", strategy: "stacked-to-main", checks: [] },
       undefined,
       undefined,
       { cwd: dir } as never,
@@ -116,6 +117,7 @@ describe("chained-pr verifier regressions round 5", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      checks: [],
       body: ["Output contains `Refs #123`.", "No test runs yet."],
       runner: fake,
     });
@@ -167,6 +169,7 @@ describe("chained-pr verifier regressions round 5", () => {
       cwd: dir,
       branch: "feat/single-one",
       strategy: "single-pr",
+      checks: [],
       body: ["Whole PR why.", "Whole PR tested."],
       runner: fake,
     });
