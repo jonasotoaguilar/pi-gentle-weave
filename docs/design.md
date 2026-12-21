@@ -5,7 +5,7 @@ sources:
   - README.md
   - extensions/**
   - lib/**
-verified: 71b6a7c
+verified: 554a0f2
 status: current
 ---
 

@@ -51,15 +51,18 @@ step, no launcher).
 
 ```mermaid
 flowchart TD
-  prompt[Prompt in a session] --> odd{ODD written?}
-  odd -- yes --> route[ODD routing: managed worktree and branch]
-  odd -- no --> primary[Primary checkout: write guard and single live writer]
-  route --> panels["/workspace · /odd · /files"]
-  panels --> workers[Delegated workers in private child worktrees]
-  workers --> candidates[Retained candidates: integrate or discard]
-  candidates --> review[Review, skills hooks and content-quality feedback]
-  review --> commits[Conventional commit and PR guards]
-  commits --> publish["pr_publish: single PR or chained PRs"]
+  prompt[Prompt in a session] --> active["Active in the primary checkout and every worktree: /workspace · /odd · /files · /skills · /content-quality · /pr-strategy"]
+  active --> odd{Writing an ODD?}
+  odd -- yes --> route[Create or reuse the ODD worktree and branch, then continue the session there]
+  odd -- no --> stay[Stay in the current worktree, or in the primary checkout behind the write guard]
+  route --> work[Edit and commit]
+  stay --> work
+  work --> guards["On every write: skill reminders, comment feedback when enabled, git commit and gh pr create guards"]
+  guards --> delegate{Delegate a worker from a worktree?}
+  delegate -- yes --> child[Private child worktree from a parent snapshot]
+  child --> candidate[Retained candidate: integrate or discard]
+  candidate --> work
+  delegate -- no --> publish["pr_publish from any branch: single PR or chained PRs"]
 ```
 
 ### 1. Automatic routing: ODD first
@@ -171,7 +174,7 @@ flowchart TD
     W-->>E: finished delta captured on a private ref
     E-->>P: candidate reported to the parent
     P->>E: candidate_changes: review, integrate or discard
-    E->>E: journaled three-way reconciliation; overlapping hunks reported as conflicts
+    E->>E: journaled three-way reconciliation, overlapping hunks reported as conflicts
   ```
 
 ### 6. PRs from the first commit
