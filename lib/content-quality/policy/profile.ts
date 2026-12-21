@@ -25,7 +25,6 @@ export interface ContentQualityConfig {
   enabled: boolean;
   surfaces: Record<Surface, SurfaceState>;
   rules: Record<string, RuleState>;
-  terminology: Record<string, string[]>;
   exclusions: string[];
   maxFindingsPerToolCall: number;
   maxFindingsPerSession: number;
@@ -37,7 +36,6 @@ export interface ContentQualityProfile {
   /** Only the surfaces that are on, in catalog order. */
   surfaces: readonly Surface[];
   rules: Record<string, RuleState>;
-  terminology: Record<string, string[]>;
   exclusions: string[];
   maxFindingsPerToolCall: number;
   maxFindingsPerSession: number;
@@ -54,7 +52,6 @@ export const defaultContentQualityConfig: ContentQualityConfig = {
     docstring: "on",
   },
   rules: {},
-  terminology: {},
   exclusions: [],
   maxFindingsPerToolCall: 3,
   maxFindingsPerSession: 12,
@@ -80,13 +77,6 @@ export function resolveProfile(config: ContentQualityConfig): ContentQualityProf
     rules[rule.id] = onSurfaces.has(rule.surface) ? resolved : "off";
   }
 
-  const terminology: Record<string, string[]> = {};
-  for (const [term, variants] of Object.entries(config.terminology ?? {})) {
-    if (Array.isArray(variants)) {
-      terminology[term] = variants.filter((entry): entry is string => typeof entry === "string");
-    }
-  }
-
   const exclusions = [...DEFAULT_EXCLUDED_PATH_GLOBS];
   const seen = new Set(exclusions);
   for (const glob of config.exclusions ?? []) {
@@ -100,7 +90,6 @@ export function resolveProfile(config: ContentQualityConfig): ContentQualityProf
     enabled: config.enabled !== false,
     surfaces,
     rules,
-    terminology,
     exclusions,
     maxFindingsPerToolCall: budget(
       config.maxFindingsPerToolCall,
