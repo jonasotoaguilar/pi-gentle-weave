@@ -13,20 +13,20 @@ metadata:
 
 Load for a single PR, a possible chain, or merge/fix/rebase.
 
-Call `await tools.pr_publish({...})` in codemode. Reading this file appends the active mode as a `mode active: <mode>` line at the end of the read result; that line is the only source of the mode. The Decision Gates table is the only place the mode rule is stated.
+Call `await tools.pr_publish({...})` in codemode. Reading this file appends `mode active: <mode>` at the end; that line is the only source of the mode. Only the Decision Gates table states the mode rule.
 
 ## Hard Rules
 
 - `single-pr`: exactly one conventional commit (title = its subject). Chains: one commit = one layer (`type/slug`); non-conventional/merge refused.
 - Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --numstat <base>...<branch>`, lockfile excluded); more than one commit below it: squash to one commit for single-pr.
-- `pr_publish` only publishes; anything after a PR exists is plain `git`/`gh` work ([merge-and-fix.md](references/merge-and-fix.md)).
-- `pr_publish` runs `gh stack` for chains; without it, `single-pr` still works and chains refuse. Direct `gh stack` only for merge/fix/rebase, from a stack member (source exits 2).
+- `pr_publish` only publishes; after a PR exists it's plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
+- `pr_publish` runs `gh stack`; without it only `single-pr` works. Direct `gh stack` only for merge/fix/rebase, from a stack member (source exits 2).
 - Exit 9 (stacks disabled): report + recommend single PR; never hand-build/force it.
 - If the work or branch lives in a worktree, pass `workspace` with that path; leave it empty only when the work is in the primary checkout.
 
 ## Decision Gates
 
-The active mode decides the strategy; the tool refuses one the mode forbids:
+The active mode decides the strategy; the tool refuses forbidden strategies:
 
 | mode active | strategy |
 | --- | --- |
@@ -37,11 +37,12 @@ The active mode decides the strategy; the tool refuses one the mode forbids:
 
 | Situation | Action |
 | --- | --- |
-| Fix, rebase, conflict or merge | Read [references/merge-and-fix.md](references/merge-and-fix.md) first |
+| Merge a PR or chain | Read [references/merge.md](references/merge.md) first |
+| Fix, rebase or conflict | Read [references/rebase-fix.md](references/rebase-fix.md) first |
 
 ### Single-pr path
 
-`body` is mandatory for `single-pr`: exactly `[whatAndWhy, tested]` — what changed for the user and why, then how it was tested (commands/systems actually run, with evidence). Fill both from the work itself; no template reading needed. The tool assembles the body from the repo checklist sections, `checks`, `Type` marking and `Closes #N`, and labels it.
+`body` is mandatory for `single-pr`: exactly `[whatAndWhy, tested]` — what changed for the user and why, then how it was tested (commands/systems actually run, with evidence) — no template reading needed. The tool assembles the body from the repo checklist sections, `checks`, `Type` marking and `Closes #N`, and labels it.
 
 ### Chain build
 
@@ -52,12 +53,13 @@ The active mode decides the strategy; the tool refuses one the mode forbids:
 1. Build with the strategy the mode table selects: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"], workspace: "<worktree path>" })` (+`checks`/`body?` per path above).
 2. Read summary; CI waits per PR; do not dump bodies.
 3. On `code=3` follow reference conflicts.
-4. After a fix or new work on an existing PR: follow [merge-and-fix.md](references/merge-and-fix.md) (post-commit comment-vs-edit rule, single PR vs chain, tracked `gh stack` vs plain-`gh` chain).
+4. After a fix or new work on an existing PR: follow [rebase-fix.md](references/rebase-fix.md) (comment-vs-edit rule, tracked vs plain-`gh` chain).
 
 ## Output Contract
 
-Report strategy/order/PRs, main PR, drafts, blockers; merge/fix: path, target, checks.
+Report strategy/order/PRs, main PR, drafts, blockers; fix: path, target, checks.
 
 ## References
 
-- [merge-and-fix.md](references/merge-and-fix.md) — merge/fix/rebase, exit codes.
+- [merge.md](references/merge.md) — merge PR or chain, exit codes.
+- [rebase-fix.md](references/rebase-fix.md) — fix, rebase, conflicts, exit codes.

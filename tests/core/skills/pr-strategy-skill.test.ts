@@ -112,8 +112,11 @@ describe("pr-strategy skill package", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
     expect(text).toContain("tools.pr_publish");
     expect(text).toContain("codemode");
-    expect(text).toContain("references/merge-and-fix.md");
-    expect(existsSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"))).toBe(true);
+    expect(text).toContain("references/merge.md");
+    expect(text).toContain("references/rebase-fix.md");
+    expect(existsSync(path.join(SKILL_DIR, "references", "merge.md"))).toBe(true);
+    expect(existsSync(path.join(SKILL_DIR, "references", "rebase-fix.md"))).toBe(true);
+    expect(existsSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"))).toBe(false);
   });
 
   it("keeps SKILL.md within the style-guide budget", () => {
@@ -191,9 +194,11 @@ describe("pr-strategy skill package", () => {
 
   it("states the post-commit comment-vs-edit rule once, with no refresh anywhere (S14/S15)", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"), "utf8");
+    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge.md"), "utf8");
+    const fix = readFileSync(path.join(SKILL_DIR, "references", "rebase-fix.md"), "utf8");
     expect(text).not.toMatch(/refresh/i);
     expect(merge).not.toMatch(/refresh/i);
+    expect(fix).not.toMatch(/refresh/i);
     for (const needle of [
       "gh pr comment",
       "gh pr edit",
@@ -202,10 +207,10 @@ describe("pr-strategy skill package", () => {
       "git rebase --onto",
       "git push --force-with-lease",
     ]) {
-      expect(`${text}\n${merge}`, needle).toContain(needle);
+      expect(`${text}\n${merge}\n${fix}`, needle).toContain(needle);
     }
     expect(text).not.toContain("Never hand-edit per-layer PR bodies");
-    const workflow = `${text}\n${merge}`;
+    const workflow = `${text}\n${merge}\n${fix}`;
     const count = (needle: string) => workflow.split(needle).length - 1;
     expect(count("gh pr comment")).toBe(1);
     expect(count("gh pr edit")).toBe(1);
@@ -216,7 +221,7 @@ describe("pr-strategy skill package", () => {
   });
 
   it("requires confirmed non-membership and chained bases before manual rebase (S15)", () => {
-    const reference = readFileSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"), "utf8");
+    const reference = readFileSync(path.join(SKILL_DIR, "references", "rebase-fix.md"), "utf8");
     const detection = reference.split("### Chain:")[1]?.split("## Conflicts")[0] ?? "";
     const routes = detection.split("\n").filter((line) => line.startsWith("- **"));
     expect(routes).toHaveLength(3);
@@ -284,7 +289,7 @@ describe("pr-strategy skill package", () => {
     expect(text).toContain("commands/systems actually run");
     expect(text).toContain("`Closes #N`");
     expect(text).toContain("labels it");
-    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"), "utf8");
+    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge.md"), "utf8");
     // Single-PR merge defers to the repository merge policy; no unconditional --merge.
     expect(merge).toContain("plain `gh pr merge <pr-number>`");
     expect(merge).not.toContain("`gh pr merge <pr-number> --merge`");
@@ -325,7 +330,7 @@ describe("pr-strategy skill package", () => {
     expect(existsSync(path.join(SKILL_DIR, "references", "single-pr.md"))).toBe(false);
     expect(text).not.toContain("references/single-pr.md");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
-    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"), "utf8");
+    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge.md"), "utf8");
     expect(merge).toContain("pr_publish` only publishes");
     expect(merge).not.toContain("chained_pr");
     expect(merge).toMatch(/single-pr[^\n]*gh pr merge|gh pr merge/);
@@ -333,7 +338,7 @@ describe("pr-strategy skill package", () => {
 
   it("documents the workspace build field and its rule once (S17)", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge-and-fix.md"), "utf8");
+    const merge = readFileSync(path.join(SKILL_DIR, "references", "merge.md"), "utf8");
     const call = text.match(/`(await tools\.pr_publish\(\{[^`]*single-pr[^`]*)`/)?.[1] ?? "";
     expect(call).toContain("workspace:");
     expect(text).toContain(
