@@ -161,7 +161,7 @@ function registryEntry(
     enabled: true,
     available: true,
     path: skill.filePath,
-    hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+    hooks: { enabled: true, prompt: [], pretool: {}, posttool: {}, readFirst: [] },
     ...overrides,
   };
 }
@@ -196,6 +196,7 @@ describe("skill registry wiring", () => {
         prompt: ["rocket launch"],
         pretool: { bash: ["git push"] },
         posttool: { bash: ["gh pr create"], read: ["**/*.md"] },
+        readFirst: [],
       },
     });
     expect(registry[beta.filePath]).toEqual({
@@ -203,7 +204,7 @@ describe("skill registry wiring", () => {
       enabled: true,
       available: true,
       path: beta.filePath,
-      hooks: { enabled: true, prompt: [], pretool: {}, posttool: {} },
+      hooks: { enabled: true, prompt: [], pretool: {}, posttool: {}, readFirst: [] },
     });
     const messages = skillHookMessages(pi);
     expect(messages).toHaveLength(1);
@@ -623,6 +624,7 @@ describe("skill registry wiring", () => {
         prompt: ["deleted phrase"],
         pretool: { bash: ["deleted-tool"] },
         posttool: {},
+        readFirst: [],
       },
     });
     expect(skillHookMessages(pi)).toHaveLength(0);
@@ -1159,6 +1161,86 @@ describe("skill registry wiring", () => {
     expect(skillHookMessages(pi)[0]?.content).toBe(
       `Skill hook \u00b7 prompt\nRead and follow the skill \`child-prompt-skill\`: \`${skill.filePath}\``,
     );
+  });
+});
+
+describe("readFirst tool gate", () => {
+  it("blocks comments_audit until the skill SKILL.md was read, then passes (S2)", async () => {
+    const gated = makeSkill("audit-gated", {
+      enabled: true,
+      prompt: [],
+      pretool: {},
+      posttool: {},
+      readFirst: ["comments_audit"],
+    });
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [gated], "hello");
+    const fireAudit = (id: string, extra: Record<string, unknown> = {}) =>
+      pi.fire(
+        "tool_call",
+        {
+          type: "tool_call",
+          toolName: "comments_audit",
+          toolCallId: id,
+          input: {},
+          ...extra,
+        },
+        ctx,
+      );
+    const expected = {
+      block: true,
+      reason: `Read and follow the skill \`audit-gated\`: \`${gated.filePath}\``,
+    };
+    expect(await fireAudit("rf-1")).toEqual(expected);
+    // The refusal does not settle: a second identical call is blocked again.
+    expect(await fireAudit("rf-2")).toEqual(expected);
+    // A nested codemode call (parentToolCallId set) is blocked the same way.
+    expect(await fireAudit("rf-3", { parentToolCallId: "parent-codemode-1" })).toEqual(expected);
+    // A successful read of the SKILL.md opens the gate.
+    await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "read",
+        toolCallId: "rf-read-1",
+        input: { path: gated.filePath },
+        content: [],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(await fireAudit("rf-4")).toBeUndefined();
+  });
+
+  it("uses the real shipped content-quality manifest: comments_audit blocked until skills/content-quality/SKILL.md is read (S3)", async () => {
+    const skillDir = join(process.cwd(), "skills", "content-quality");
+    const filePath = join(skillDir, "SKILL.md");
+    const skill = { name: "content-quality", filePath, baseDir: skillDir };
+    const { pi, ctx } = await startSession();
+    await beforeStart(pi, ctx, [skill], "hello");
+    const fireAudit = (id: string) =>
+      pi.fire(
+        "tool_call",
+        { type: "tool_call", toolName: "comments_audit", toolCallId: id, input: {} },
+        ctx,
+      );
+    expect(await fireAudit("cq-rf-1")).toEqual({
+      block: true,
+      reason: `Read and follow the skill \`content-quality\`: \`${filePath}\``,
+    });
+    await pi.fire(
+      "tool_result",
+      {
+        type: "tool_result",
+        toolName: "read",
+        toolCallId: "cq-rf-read-1",
+        input: { path: filePath },
+        content: [],
+        isError: false,
+      },
+      ctx,
+    );
+    expect(await fireAudit("cq-rf-2")).toBeUndefined();
   });
 });
 
