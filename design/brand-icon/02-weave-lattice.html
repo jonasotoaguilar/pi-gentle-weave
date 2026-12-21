@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-gentle-weave icon — Weave lattice</title><style>
+  :root {
+    --ink:#0b0b10; --panel:#15121a; --line:#2a2130;
+    --text:#efe6ee; --muted:#9a8fa3; --dim:#6b6172;
+    --pink:#F095C8; --pink-hi:#FFD3EC; --plate:#1A1218;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(900px 620px at 18% 8%, #241a27 0%, transparent 62%), var(--ink);
+    color:var(--text); font-family:var(--mono); padding:28px 32px 34px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; gap:16px; margin-bottom:20px; }
+  h1 { font-size:16px; margin:0; font-weight:600; }
+  .tag { font-size:11px; color:var(--muted); text-align:right; max-width:560px; }
+  .grid { display:grid; grid-template-columns: 560px minmax(0,1fr); gap:24px; align-items:start; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; }
+  .hero { display:flex; gap:20px; align-items:center; }
+  .hero .big { line-height:0; }
+  .sizes { display:flex; align-items:flex-end; gap:18px; margin-top:22px; padding-top:18px; border-top:1px solid var(--line); }
+  .sizes .s { display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .sizes .n { font-size:10px; color:var(--dim); }
+  .light { background:#f6f3f8; border-radius:14px; padding:16px; margin-top:18px; }
+  .light .sizes { border-top:1px solid #e3dce8; margin-top:14px; padding-top:14px; }
+  .light .n { color:#7a7085; }
+  h2 { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 12px; font-weight:600; }
+  p { font-size:13px; line-height:1.6; color:var(--text); margin:0 0 12px; }
+  ul { margin:0; padding-left:18px; color:var(--muted); font-size:12.5px; line-height:1.65; }
+  li { margin-bottom:6px; }
+  .verdict { margin-top:14px; font-size:12px; color:var(--pink); }
+  .stacks { display:grid; gap:14px; margin-top:18px; }
+  .lock { display:flex; align-items:center; gap:14px; padding:14px 18px; border-radius:12px; }
+  .lock.dark { background:var(--plate); border:1px solid var(--line); }
+  .lock.light { background:#f6f3f8; }
+  .lock .wm { font-size:20px; letter-spacing:.02em; font-weight:600; }
+  .lock.dark .wm { color:#f4e7f1; }
+  .lock.light .wm { color:#1A1218; }
+  .swatches { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+  .sw { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
+  .sw i { width:14px; height:14px; border-radius:4px; display:inline-block; border:1px solid #ffffff22; }
+</style></head>
+<body>
+<header><h1>pi-gentle-weave icon — Direction: Weave lattice</h1><div class="tag">Two warp and two weft threads in a plain weave</div></header>
+<div class="grid">
+  <section class="card">
+    <div class="hero"><div class="big"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="pi-gentle-weave hero-weave">
+  <defs>
+    <linearGradient id="hero-weave-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="hero-weave-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="hero-weave-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="hero-weave-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#hero-weave-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#hero-weave-plateClip)"><g filter="url(#hero-weave-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#hero-weave-pink)" stroke-width="26" stroke-linecap="round"/></g></svg></div></div>
+    <div class="sizes"><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="128" height="128" role="img" aria-label="pi-gentle-weave d-weave-128">
+  <defs>
+    <linearGradient id="d-weave-128-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-128-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-128-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-128-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-128-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-128-plateClip)"><g filter="url(#d-weave-128-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-128-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">128</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="64" height="64" role="img" aria-label="pi-gentle-weave d-weave-64">
+  <defs>
+    <linearGradient id="d-weave-64-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-64-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-64-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-64-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-64-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-64-plateClip)"><g filter="url(#d-weave-64-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-64-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">64</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="48" height="48" role="img" aria-label="pi-gentle-weave d-weave-48">
+  <defs>
+    <linearGradient id="d-weave-48-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-48-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-48-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-48-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-48-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-48-plateClip)"><g filter="url(#d-weave-48-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-48-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">48</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="32" height="32" role="img" aria-label="pi-gentle-weave d-weave-32">
+  <defs>
+    <linearGradient id="d-weave-32-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-32-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-32-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-32-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-32-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-32-plateClip)"><g filter="url(#d-weave-32-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-32-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">32</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="24" height="24" role="img" aria-label="pi-gentle-weave d-weave-24">
+  <defs>
+    <linearGradient id="d-weave-24-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-24-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-24-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-24-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-24-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-24-plateClip)"><g filter="url(#d-weave-24-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-24-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">24</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="16" height="16" role="img" aria-label="pi-gentle-weave d-weave-16">
+  <defs>
+    <linearGradient id="d-weave-16-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="d-weave-16-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="d-weave-16-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="d-weave-16-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#d-weave-16-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#d-weave-16-plateClip)"><g filter="url(#d-weave-16-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#d-weave-16-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">16</span></div></div>
+    <div class="light">
+      <div class="sizes" style="margin-top:0;padding-top:0;border-top:none"><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="48" height="48" role="img" aria-label="pi-gentle-weave l-weave-48">
+  <defs>
+    <linearGradient id="l-weave-48-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="l-weave-48-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="l-weave-48-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="l-weave-48-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#l-weave-48-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#l-weave-48-plateClip)"><g filter="url(#l-weave-48-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#l-weave-48-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">48</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="32" height="32" role="img" aria-label="pi-gentle-weave l-weave-32">
+  <defs>
+    <linearGradient id="l-weave-32-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="l-weave-32-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="l-weave-32-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="l-weave-32-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#l-weave-32-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#l-weave-32-plateClip)"><g filter="url(#l-weave-32-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#l-weave-32-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">32</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="24" height="24" role="img" aria-label="pi-gentle-weave l-weave-24">
+  <defs>
+    <linearGradient id="l-weave-24-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="l-weave-24-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="l-weave-24-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="l-weave-24-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#l-weave-24-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#l-weave-24-plateClip)"><g filter="url(#l-weave-24-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#l-weave-24-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">24</span></div><div class="s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="16" height="16" role="img" aria-label="pi-gentle-weave l-weave-16">
+  <defs>
+    <linearGradient id="l-weave-16-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="l-weave-16-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="l-weave-16-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="l-weave-16-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#l-weave-16-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#l-weave-16-plateClip)"><g filter="url(#l-weave-16-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#l-weave-16-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="n">16</span></div></div>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>Direction</h2>
+      <p>Four threads crossing over and under in alternating order: the loom pattern the plugin runs — worktrees, workers, skills and PRs woven into one fabric.</p>
+      <ul><li>Geometric and unmistakable as a weave; every crossing alternates over/under.</li><li>Strongest small-size silhouette: bars never merge, reads at 16-24 px.</li><li>Risk: a woven grid reads as a hashtag or a keyboard key at a glance.</li><li>Less organic than the rest of the Gentle family, which is drawn with glowing curves.</li></ul>
+      <div class="verdict">Most legible tiny; highest hashtag misread risk.</div>
+    </div>
+    <div class="stacks">
+      <div class="lock dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="56" height="56" role="img" aria-label="pi-gentle-weave ld-weave">
+  <defs>
+    <linearGradient id="ld-weave-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="ld-weave-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="ld-weave-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="ld-weave-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#ld-weave-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#ld-weave-plateClip)"><g filter="url(#ld-weave-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#ld-weave-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="wm">pi-gentle-weave</span></div>
+      <div class="lock light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="56" height="56" role="img" aria-label="pi-gentle-weave ll-weave">
+  <defs>
+    <linearGradient id="ll-weave-pink" gradientUnits="userSpaceOnUse" x1="48" y1="36" x2="212" y2="226">
+      <stop offset="0" stop-color="#FFD3EC"/>
+      <stop offset="0.45" stop-color="#F095C8"/>
+      <stop offset="1" stop-color="#D86FAE"/>
+    </linearGradient>
+    <radialGradient id="ll-weave-plateShade" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#261A22"/>
+      <stop offset="0.55" stop-color="#1A1218"/>
+      <stop offset="1" stop-color="#120C11"/>
+    </radialGradient>
+    <filter id="ll-weave-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="ll-weave-plateClip">
+      <rect x="8" y="8" width="240" height="240" rx="56"/>
+    </clipPath>
+  </defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#ll-weave-plateShade)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#3A2230" stroke-width="1.5" opacity="0.9"/><g clip-path="url(#ll-weave-plateClip)"><g filter="url(#ll-weave-glow)" opacity="0.55"><path d="M62 96 L194 96" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="#F095C8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M62 96 L194 96" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M62 160 L194 160" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 62 L96 194" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 62 L160 194" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M96 82.0 L96 110.0" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M146.0 96 L174.0 96" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M82.0 160 L110.0 160" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="#1A1218" stroke-width="36" stroke-linecap="butt"/>
+  <path d="M160 146.0 L160 174.0" fill="none" stroke="url(#ll-weave-pink)" stroke-width="26" stroke-linecap="round"/></g></svg><span class="wm">pi-gentle-weave</span></div>
+    </div>
+    <div class="swatches"><span class="sw"><i style="background:#1A1218"></i>plate #1A1218</span><span class="sw"><i style="background:#3A2230"></i>rim #3A2230</span><span class="sw"><i style="background:#F095C8"></i>pink #F095C8</span><span class="sw"><i style="background:#FFD3EC"></i>pink-hi #FFD3EC</span><span class="sw"><i style="background:#D86FAE"></i>pink-lo #D86FAE</span></div>
+  </section>
+</div>
+</body></html>

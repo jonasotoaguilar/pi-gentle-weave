@@ -22,6 +22,24 @@ Three complementary Pi TUI surfaces expose workspace state without writing files
 (`alt+p`) inspects changes and inserts paths/comments; `/odd` (`alt+o`) reads ODD documents across
 worktrees.
 
+## Screens
+
+`/workspace` — the manager over the project's worktrees and candidates, with scope `all projects`, the
+status tags (`in progress`, `finished`, `unfinished`) and the counts under `all`.
+
+![The /workspace panel: ODD workspaces grouped by project, tags for in progress, finished and unfinished, ages on the right and the key legend at the bottom](../../../assets/screenshots/workspace-panel.png)
+
+`/odd` — the ODD reader across every worktree: fixed header facts (`tasks 5/6 · specs 6 · log 5 ·
+workspace: main`), done/pending task markers, styled Markdown on the right and AND search.
+
+![The /odd panel reading odd/tasks/content-quality-refinements.md: the task list on the left, the header facts, specs, tasks and log on the right](../../../assets/screenshots/odd-panel.jpg)
+
+`/files` — review the changes without leaving the terminal: every changed file with its status and
+added-line marks, a line-focused preview, and `c` writing a comment on a marked line (here
+"pon el logo a la izquierda" on the README header).
+
+![The /files panel: changed files on the left, the selected README diff on the right with a line comment attached to the added header](../../../assets/screenshots/files-panel.png)
+
 ## Components (C4 level 3)
 
 ```mermaid

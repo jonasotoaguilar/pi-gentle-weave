@@ -1,4 +1,5 @@
-# pi-gentle-weave
+<!-- Gentle Hub listing icon: <img src="docs/public/brand/icon-256.png" alt="pi-gentle-weave"> -->
+<h1><img src="docs/public/brand/icon-256.png" alt="pi-gentle-weave" width="64" height="64" valign="middle"> pi-gentle-weave</h1>
 
 The automatic development workflow for [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell)
 and Pi: it weaves the whole loop — route and isolate work, run parallel workers in private
@@ -6,6 +7,8 @@ worktrees, review changes, enforce comment standards, govern skills, and publish
 PRs — without changing how Gentle Shell works. No extra prompts are injected into your workflow and
 nothing is manual: the routing, isolation, quality checks and publication hooks run behind the
 scenes.
+
+<img width="100%" alt="pi-gentle-weave demo: the invisible workflow — where it runs, what it can touch, how it is reviewed, how it ships" src="assets/video/weave-demo.gif">
 
 > **Status: pre-release.** Install from the public repository until the npm release
 > (`pi-gentle-weave`); every Pi-facing test currently runs against a fake host. See
@@ -143,6 +146,10 @@ flowchart TD
   `.gitignore`), or enable it again when you do want it tracked.
 - **`/skills`**, **`/content-quality`**, **`/pr-strategy`** — see below; **`/workspace-status`**
   reports diagnostics.
+
+![The /workspace manager: every ODD workspace of every project with live state, tags (in progress, finished, unfinished) and counts under all](assets/screenshots/workspace-panel.png)
+
+![The /odd reader: ODD documents across worktrees, with fixed header facts, task markers and the workspace where the document was born](assets/screenshots/odd-panel.jpg)
 
 ### 3. Skills you actually control
 
