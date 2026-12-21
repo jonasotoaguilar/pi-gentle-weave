@@ -511,11 +511,6 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
       filesSkipped++;
       continue;
     }
-    const language = profileForPath(file);
-    if (language === null) {
-      filesSkipped++;
-      continue;
-    }
     const text = candidate.text ?? safeRead(input.deps, file);
     if (text === null || byteLength(text) > maxFileBytes) {
       filesSkipped++;
@@ -526,8 +521,15 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
       filesSkipped++;
       continue;
     }
-    filesScanned++;
+    // The repo-wide text view also holds files without a language profile (docs): a comment
+    // naming a doc file, or a symbol documented only there, is not a missing reference.
     fileTexts[file] = text;
+    const language = profileForPath(file);
+    if (language === null) {
+      filesSkipped++;
+      continue;
+    }
+    filesScanned++;
     const scanned = scan(language, text);
     densities.push(computeCommentDensity(file, text, language, scanned));
     allItems.push(
