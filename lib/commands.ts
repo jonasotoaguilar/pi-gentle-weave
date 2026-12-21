@@ -638,7 +638,6 @@ async function runContentQuality(
   }
 }
 
-
 async function runStatus(_args: string, ctx: PiCommandContext, deps: CommandDeps): Promise<void> {
   const state = deps.state();
   if (state === null) {
