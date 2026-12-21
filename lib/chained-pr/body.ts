@@ -23,7 +23,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { COMMIT_TYPES, type CommitType } from "./commits.ts";
-import { parseDescriptionSections } from "./description.ts";
+import { parseDescriptionSections, reflowParagraphs } from "./description.ts";
 import type { Layer } from "./layers.ts";
 
 export type ChainStrategy = "stacked-to-main" | "feature-branch-chain" | "single-pr";
@@ -427,9 +427,12 @@ function checklistTextForMainPr(input: {
 
 function singleDescriptionSections(layer: LayerBodyLayer): string {
   const parsed = parseDescriptionSections(layer.commit.body ?? "");
+  const whatAndWhy = parsed.whatAndWhy === null ? null : reflowParagraphs(parsed.whatAndWhy);
+  const howItWasTested =
+    parsed.howItWasTested === null ? null : reflowParagraphs(parsed.howItWasTested);
   return [
-    `## What and why\n\n${parsed.whatAndWhy ?? NOT_PROVIDED}`,
-    `## How it was tested\n\n${parsed.howItWasTested ?? NOT_PROVIDED}`,
+    `## What and why\n\n${whatAndWhy ?? NOT_PROVIDED}`,
+    `## How it was tested\n\n${howItWasTested ?? NOT_PROVIDED}`,
   ].join("\n\n");
 }
 
@@ -463,7 +466,10 @@ export function normalizeChainBody(body: unknown): [string, string] | undefined 
 
 /** Tracker description sections from the whole-chain body. */
 function chainDescriptionSections(body: readonly [string, string]): string {
-  return [`## What and why\n\n${body[0]}`, `## How it was tested\n\n${body[1]}`].join("\n\n");
+  return [
+    `## What and why\n\n${reflowParagraphs(body[0])}`,
+    `## How it was tested\n\n${reflowParagraphs(body[1])}`,
+  ].join("\n\n");
 }
 
 function baseSections(input: {
@@ -674,8 +680,8 @@ export interface RenderSinglePrBodyInput {
   checklistSections?: readonly ChecklistSection[];
   /** Checklist items to mark; mandatory when the repo template has checklist sections. */
   checks?: readonly CheckInput[];
-  /** The single commit's type, used for the `Type` marking. */
-  commitType: CommitType;
+  /** Commit types present in the published PR, used for the `Type` marking. */
+  commitTypes: readonly CommitType[];
   /** Linked issue; referenced with `Closes #N` when supplied. */
   issueNumber?: number | null;
 }
@@ -693,6 +699,6 @@ export function renderSinglePrBody(input: RenderSinglePrBodyInput): string {
     issueNumber: input.issueNumber,
     description: chainDescriptionSections(body),
   });
-  const checklist = checklistTextForMainPr({ ...input, commitTypes: [input.commitType] });
+  const checklist = checklistTextForMainPr({ ...input, commitTypes: input.commitTypes });
   return `${head}\n\n---\n\n${checklist}\n`;
 }

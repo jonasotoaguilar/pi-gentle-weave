@@ -21,6 +21,7 @@ import {
   type ChainStrategy,
   type CheckInput,
   type ChecklistSection,
+  checklistItemTexts,
   extractChecklistSections,
   type FileStat,
   findPullRequestTemplate,
@@ -555,10 +556,11 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
   const repoTemplate = findPullRequestTemplate(cwd)?.content ?? null;
   const checklistSections = repoTemplate ? extractChecklistSections(repoTemplate) : [];
   if (checklistSections.length > 0 && input.checks === undefined) {
+    const items = checklistItemTexts(checklistSections);
     return fail(
-      "`checks` is required (mandatory) when the repository PR template has checklist sections " +
-        `(${checklistSections.map((s) => s.title).join(", ")}); pass checks for the items that passed ` +
-        "(an empty array when none passed); checklist marks are never guessed",
+      "`checks` is required when the repository PR template has checklist sections: pass the items that " +
+        "passed by exact text (an empty array when none passed; checklist marks are never guessed). " +
+        `Available items: ${items.map((item) => JSON.stringify(item)).join(", ")}`,
     );
   }
   if (input.checks !== undefined) {
@@ -692,37 +694,31 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
         : { sha, subject, body };
     });
 
-  if (strategy === "single-pr" && rawCommits.length !== 1) {
+  if (strategy === "single-pr" && rawCommits.length === 0) {
     return fail(
-      rawCommits.length > 1
-        ? `single-pr requires exactly one commit since ${base}, but branch "${branch}" has ${rawCommits.length} commits; squash them into one commit or use a chain strategy (stacked-to-main or feature-branch-chain)`
-        : `single-pr requires exactly one commit since ${base}, but branch "${branch}" has 0 commits`,
+      `single-pr requires at least one commit since ${base}, but branch "${branch}" has 0 commits`,
     );
   }
 
   let layers: Layer[];
   try {
     const parsed = parseCommits(rawCommits);
-    if (strategy === "single-pr") {
-      const commit = parsed[0] as (typeof parsed)[number];
-      layers = [
-        {
-          index: 0,
-          position: 1,
-          branch,
-          title: commit.subject,
-          sourceBranch: branch,
-          commit,
-          sha: commit.sha,
-          type: commit.type,
-          scope: commit.scope,
-          breaking: commit.breaking,
-          description: commit.description,
-        },
-      ];
-    } else {
-      layers = planLayers(parsed, branch);
-    }
+    layers =
+      strategy === "single-pr"
+        ? parsed.map((commit, index) => ({
+            index,
+            position: index + 1,
+            branch,
+            title: commit.subject,
+            sourceBranch: branch,
+            commit,
+            sha: commit.sha,
+            type: commit.type,
+            scope: commit.scope,
+            breaking: commit.breaking,
+            description: commit.description,
+          }))
+        : planLayers(parsed, branch);
   } catch (error) {
     const message =
       error instanceof InvalidCommitsError || error instanceof Error
@@ -749,7 +745,7 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
         `${layer.sha} "${layer.title}": missing ${missing.map((name) => `"${name}"`).join(", ")}`,
     );
     return fail(
-      `every commit in the chain must have a complete description with both the "What and why" and "How it was tested" sections and a Risk trailer (e.g. "Risk: none" or "Risk: medium"); amend the offending commit(s), then retry:\n${lines.join("\n")}`,
+      `every commit to publish must have a complete description with both the "What and why" and "How it was tested" sections and a Risk trailer (e.g. "Risk: none" or "Risk: medium"); fix the offending commit(s), then retry:\n${lines.join("\n")}`,
     );
   }
 
@@ -829,7 +825,10 @@ async function publishSinglePr(
     originalHeadSha,
   } = ctx;
   const partial: Partial<ChainOutcome> = { strategy: "single-pr", branch, base, warnings };
-  const layer = layers[0] as Layer;
+  const firstLayer = layers[0] as Layer;
+  const headLayer = layers[layers.length - 1] as Layer;
+  const singleTitle = layers.length === 1 ? firstLayer.title : deriveTrackerTitle(branch, layers);
+  const commitTypes = [...new Set(layers.map((entry) => entry.type))];
   const body = chainBody as [string, string];
 
   // The Risk-trailer strip rewrites the head commit, so an already-pushed
@@ -841,7 +840,7 @@ async function publishSinglePr(
   // by another publisher between lookup and push is refused instead of
   // being fast-forwarded. An existing remote tip on an unrewritten head
   // keeps the plain (fast-forward) push.
-  let pushArgs = ["push", remote, `${layer.sha}:refs/heads/${branch}`];
+  let pushArgs = ["push", remote, `${headLayer.sha}:refs/heads/${branch}`];
   const tipRes = await runner.git(["ls-remote", remote, `refs/heads/${branch}`], cwd);
   if (tipRes.code !== 0) {
     // A failed remote lookup (network, auth, fetch-URL) proves nothing
@@ -860,12 +859,12 @@ async function publishSinglePr(
       .map((l) => l.trim())
       .find((l) => l.split(/\s+/)[1] === `refs/heads/${branch}`);
     if (tipLine) {
-      if (originalHeadSha && layer.sha !== originalHeadSha) {
+      if (originalHeadSha && headLayer.sha !== originalHeadSha) {
         pushArgs = [
           "push",
           `--force-with-lease=refs/heads/${branch}:${originalHeadSha}`,
           remote,
-          `${layer.sha}:refs/heads/${branch}`,
+          `${headLayer.sha}:refs/heads/${branch}`,
         ];
       }
     } else {
@@ -873,7 +872,7 @@ async function publishSinglePr(
         "push",
         `--force-with-lease=refs/heads/${branch}:`,
         remote,
-        `${layer.sha}:refs/heads/${branch}`,
+        `${headLayer.sha}:refs/heads/${branch}`,
       ];
     }
   }
@@ -891,7 +890,7 @@ async function publishSinglePr(
     repoTemplate,
     ...(checklistSections.length > 0 ? { checklistSections } : {}),
     ...(checks !== undefined ? { checks } : {}),
-    commitType: layer.type,
+    commitTypes,
     issueNumber: input.issue ?? null,
   });
   const tempDir = mkdtempSync(join(tmpdir(), "chained-pr-"));
@@ -910,7 +909,7 @@ async function publishSinglePr(
         "--head",
         branch,
         "--title",
-        layer.title,
+        singleTitle,
         "--body-file",
         file,
       ],
@@ -954,8 +953,8 @@ async function publishSinglePr(
   }
   const label = pickLabel({
     availableLabels,
-    type: layer.type,
-    breaking: layer.breaking,
+    type: firstLayer.type,
+    breaking: layers.some((entry) => entry.breaking),
     issueLabels,
   });
   if (label) {
@@ -969,7 +968,7 @@ async function publishSinglePr(
     branch,
     base,
     mainPr: { number, branch },
-    prs: [{ number, branch, title: layer.title }],
+    prs: [{ number, branch, title: singleTitle }],
     warnings,
   };
 }

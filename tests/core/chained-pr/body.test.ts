@@ -817,3 +817,44 @@ describe("renderTrackerBody", () => {
     expect(body).toContain("Closes #42");
   });
 });
+
+describe("description reflow in rendered PR bodies", () => {
+  it("reflows a hard-wrapped commit description in a layer body to full width", () => {
+    const layers = planLayers(
+      [
+        {
+          sha: SHAS[0] as string,
+          subject: "feat(core): add the core",
+          body: "What and why:\nThe core wraps its prose\nacross two lines.\n\nHow it was tested:\nRan the focused suite\non Node 24.",
+        },
+        {
+          sha: SHAS[1] as string,
+          subject: "fix(cli): repair the cli",
+          body: BODIES[1] as string,
+        },
+      ],
+      "feature/big",
+    );
+    const body = renderLayerBody({
+      layers,
+      layer: layers[0] as (typeof layers)[number],
+      sourceBranch: "feature/big",
+      strategy: "stacked-to-main",
+    });
+    expect(body).toContain("## What and why\n\nThe core wraps its prose across two lines.");
+    expect(body).toContain("## How it was tested\n\nRan the focused suite on Node 24.");
+  });
+
+  it("reflows multi-line body strings for single-pr and tracker bodies", async () => {
+    const { renderSinglePrBody } = await import("../../../lib/chained-pr/body.ts");
+    const rendered = renderSinglePrBody({
+      body: ["First line\nsecond line.", "Ran\nsuite."],
+      commitTypes: ["feat", "fix"],
+      repoTemplate: "## Type\n\n- [ ] `feat` — new behavior\n- [ ] `fix` — bug fix\n",
+    });
+    expect(rendered).toContain("## What and why\n\nFirst line second line.");
+    expect(rendered).toContain("## How it was tested\n\nRan suite.");
+    expect(rendered).toContain("- [x] `feat` — new behavior");
+    expect(rendered).toContain("- [x] `fix` — bug fix");
+  });
+});

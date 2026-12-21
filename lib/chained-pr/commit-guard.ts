@@ -27,11 +27,22 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { CONVENTIONAL_COMMIT_RE, CONVENTIONAL_SUBJECT_FORMAT } from "./commits.ts";
-import { hasRiskTrailer, missingDescriptionSections } from "./description.ts";
+import {
+  hasRiskTrailer,
+  missingDescriptionSections,
+  wrappedParagraphSections,
+} from "./description.ts";
 
 interface Heredoc {
   delimiter: string;
   stripTabs: boolean;
+  /** Body lines captured for the heredoc (empty until the body is read). */
+  body: string;
+}
+
+interface ShellSegment {
+  tokens: string[];
+  heredocs: Heredoc[];
 }
 
 function expandTilde(path: string): string {
@@ -49,11 +60,12 @@ function expandTilde(path: string): string {
  * `git commit` text inside them is never mistaken for a command.
  * Unterminated quotes consume the rest of the input as one token.
  */
-function tokenizeShell(command: string): string[][] {
-  const segments: string[][] = [];
+function tokenizeShell(command: string): ShellSegment[] {
+  const segments: ShellSegment[] = [];
   let tokens: string[] = [];
   let token: string[] | null = null;
   const heredocs: Heredoc[] = [];
+  let segmentHeredocs: Heredoc[] = [];
 
   const flushToken = (): void => {
     if (token !== null) {
@@ -63,8 +75,9 @@ function tokenizeShell(command: string): string[][] {
   };
   const flushSegment = (): void => {
     flushToken();
-    if (tokens.length > 0) segments.push(tokens);
+    if (tokens.length > 0) segments.push({ tokens, heredocs: segmentHeredocs });
     tokens = [];
+    segmentHeredocs = [];
   };
   const startToken = (): void => {
     if (token === null) token = [];
@@ -132,22 +145,27 @@ function tokenizeShell(command: string): string[][] {
     if (ch === "\n") {
       flushSegment();
       i += 1;
-      // Skip heredoc bodies queued on the line that just ended.
+      // Read heredoc bodies queued on the line that just ended. Each body stays on
+      // its heredoc so a `-F -` commit message fed by a quoted heredoc can be
+      // validated like `-m` / `-F <path>`.
       while (heredocs.length > 0 && i < n) {
         const heredoc = heredocs[0] as Heredoc;
         let matched = false;
+        const collected: string[] = [];
         while (i < n) {
           const end = command.indexOf("\n", i);
           const lineEnd = end === -1 ? n : end;
           let line = command.slice(i, lineEnd);
-          if (heredoc.stripTabs) line = line.replace(/^\t+/, "");
+          if (heredoc.stripTabs) line = line.replace(/^\t+/g, "");
           if (line.replace(/\r$/, "") === heredoc.delimiter) {
             matched = true;
             i = end === -1 ? n : end + 1;
             break;
           }
+          collected.push(line);
           i = end === -1 ? n : end + 1;
         }
+        heredoc.body = collected.length > 0 ? `${collected.join("\n")}\n` : "";
         heredocs.shift();
         if (!matched) break;
       }
@@ -221,7 +239,9 @@ function tokenizeShell(command: string): string[][] {
         const delimiter = parts.join("");
         if (delimiter) {
           tokens.push(delimiter);
-          heredocs.push({ delimiter, stripTabs });
+          const heredoc: Heredoc = { delimiter, stripTabs, body: "" };
+          heredocs.push(heredoc);
+          segmentHeredocs.push(heredoc);
         }
         continue;
       }
@@ -489,13 +509,14 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
  * The subject description (after `: `) is distinct from the body sections.
  */
 export const FINAL_COMMIT_FORMAT =
-  `pass the message with -m (or -F <path>; -F - reads stdin and cannot be verified); ` +
+  `pass the message with -m, -F <path>, or -F - with a quoted heredoc (<<'EOF' ... EOF); ` +
   `subject ${CONVENTIONAL_SUBJECT_FORMAT}; ` +
-  `body sections "What and why:" and "How it was tested:" with non-empty content under each heading; ` +
+  `body sections "What and why:" and "How it was tested:" with non-empty content under each heading, ` +
+  `each paragraph on one line (no hard-wrapped prose lines); ` +
   `trailing "Risk:" line in the final paragraph, preceded by a blank line (e.g. "Risk: none")`;
 
 const VERIFY_HINT =
-  'pass the message with -m (or -F <path>) with a conventional subject, "What and why:" and "How it was tested:" body sections, and a trailing "Risk:" line';
+  'pass the message with -m, -F <path>, or -F - with a heredoc (<<\'EOF\' ... EOF) with a conventional subject, "What and why:" and "How it was tested:" body sections, and a trailing "Risk:" line';
 
 function validateMessage(message: string, label: string): string[] {
   const violations: string[] = [];
@@ -514,6 +535,12 @@ function validateMessage(message: string, label: string): string[] {
   if (!hasRiskTrailer(message)) {
     violations.push(
       `${label}: body is missing a Risk trailer; add a trailing "Risk:" line in the final paragraph, preceded by a blank line (e.g. "Risk: none")`,
+    );
+  }
+  const wrapped = wrappedParagraphSections(message);
+  if (wrapped.length > 0) {
+    violations.push(
+      `${label}: body section${wrapped.length > 1 ? "s" : ""} ${quoteList(wrapped)} hard-wrap prose across lines; write each paragraph as one line so the PR body renders at full width`,
     );
   }
   return violations;
@@ -536,6 +563,7 @@ function validateInvocation(
   invocation: CommitInvocation,
   effectiveCwd: string,
   label: string,
+  stdin: string | null = null,
 ): string[] {
   const violations: string[] = [];
 
@@ -552,9 +580,13 @@ function validateInvocation(
   for (const file of invocation.files) {
     hasMessageSource = true;
     if (file === "-") {
+      if (stdin !== null && stdin.trim() !== "") {
+        parts.push(stdin);
+        continue;
+      }
       unverifiable = true;
       violations.push(
-        `${label}: -F - reads the commit message from stdin, which cannot be verified; ${VERIFY_HINT}`,
+        `${label}: -F - reads the commit message from stdin without a heredoc the guard can read; pass the message in a quoted heredoc on the same command (git commit -F - <<'EOF' ... EOF) or use -m / -F <path>`,
       );
       continue;
     }
@@ -777,7 +809,8 @@ function collectViolations(
   let commitIndex = startIndex;
   let prIndex = startPrIndex;
 
-  for (const tokens of segments) {
+  for (const segment of segments) {
+    const tokens = segment.tokens;
     const start = commandIndex(tokens);
     const head = tokens[start];
     if (head === undefined) continue;
@@ -854,7 +887,9 @@ function collectViolations(
       invocationCwd = isAbsolute(target) ? target : resolve(effectiveCwd, target);
     }
     const invocation = parseCommitArgs(parsed.rest);
-    violations.push(...validateInvocation(invocation, invocationCwd, label));
+    const heredoc = segment.heredocs[segment.heredocs.length - 1];
+    const stdin = heredoc?.body ?? null;
+    violations.push(...validateInvocation(invocation, invocationCwd, label, stdin));
   }
   return { violations, prViolations, commitIndex, prIndex };
 }

@@ -12,6 +12,7 @@ configuration defaults and development checks (`npm ci`, `npm test`, `npm run ty
 - [System context (C4 level 1)](architecture/c4-context.md) → [Containers (C4 level 2)](architecture/c4-containers.md).
 - [Design](design.md) — behavior, flows and states; [Architecture module map](architecture.md) — modules, durable state layout, invariants.
 - [Configuration](configuration.md), [Compatibility](compatibility.md), [Testing](testing.md), [Releasing](releasing.md), [LLM-facing messages](llm-messages.md), [Authoring tools, guards, messages and skills](authoring.md).
+- [LLM design skill](skills/llm-design/SKILL.md) — general rules for everything an LLM reads or calls: tools, schemas, outputs, skills, guards, reminders, and the token/effectiveness trade-off.
 - Historical: [ODD-first workspaces analysis](odd-workspaces-analysis.md) records the original design analysis; current behavior lives in the feature docs below. The product specification is [PRD.md](../PRD.md).
 
 ## Features
