@@ -3,10 +3,11 @@ title: Content Quality — README
 owner: TBD
 sources:
   - lib/content-quality/**
+  - lib/content-quality-panel.ts
   - extensions/pi-workspaces.ts
   - skills/content-quality/**
   - benchmarks/content-quality/**
-verified: e011f95
+verified: b134d53
 status: current
 ---
 
@@ -141,9 +142,17 @@ marker `off` → disabled, no marker (`never`) → the resolved config value. Cl
 (`# pi-workspaces content-quality: on|off`) in the repository's **common** git `info/exclude`
 (`resolveCommonExcludePath` via `git rev-parse --git-common-dir`), so linked worktrees share
 it, it is never tracked (never a `.gitignore`, never a global excludes file), and outside a
-git repository every form fails readably without writing. `/content-quality` (no args or
-`status`, `on`, `off`, `reset`) is registered in `lib/commands.ts` with `/odd-tracked`'s
-notice conventions; the extension caches the effective state per session
+git repository every form fails readably without writing. `/content-quality` with no
+args (or whitespace) opens the `Content quality` selector panel
+(`lib/content-quality-panel.ts`, mounted by `lib/commands.ts:runContentQuality`) in
+Pi's input slot, mirroring `/odd-tracked` exactly: a rounded border frame with the
+title and `esc`, a `hooks:` status row plus a muted `source:` detail row, both options
+(`Enable`/`Disable comment quality hooks for this repository`) with the focused one
+on a `▸` band, and the legend `↑↓ · enter select · esc cancel` (`↑↓`/`j`/`k` move,
+`enter` applies, `esc`/`ctrl+c` cancel with no effect); `on`, `off`, `reset` and
+`status` remain direct text modes, and a host without `ui.custom` falls back to the
+text status notice. It is registered in `lib/commands.ts` with `/odd-tracked`'s notice
+conventions; the extension caches the effective state per session
 (`extensions/pi-workspaces.ts`, resolved at `session_start` and updated by the command, so a
 mid-session toggle applies to the next write with no restart and no per-tool-result git spawn;
 child sessions resolve the same marker for their worktree cwd through the common dir).
