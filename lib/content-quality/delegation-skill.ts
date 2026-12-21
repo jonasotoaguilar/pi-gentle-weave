@@ -21,12 +21,45 @@ function skillBullet(skillPath: string): string {
   return `- \`${skillPath}\``;
 }
 
+const SKILL_FILE_SUFFIX = "/SKILL.md";
+
+function lastSegment(value: string): string {
+  const trimmed = value.replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+}
+
+/** Skill name of a SKILL.md path: the directory that holds the file. */
+function skillNameOf(skillPath: string): string {
+  const trimmed = skillPath.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  return slash <= 0 ? "" : lastSegment(trimmed.slice(0, slash));
+}
+
+/**
+ * Whether a section bullet names this skill's SKILL.md under any root or worktree. Only a
+ * `- <absolute path>` bullet counts, and the path must end in `/SKILL.md`, so a backup file or
+ * prose inside the section never suppresses the canonical bullet.
+ */
+function listsSkill(line: string, skillName: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("- ")) return false;
+  const token = trimmed
+    .slice(2)
+    .trim()
+    .replace(/^[`'"]+/, "")
+    .replace(/[`'"]+$/, "")
+    .replace(/\/+$/, "");
+  if (!token.startsWith("/") || !token.endsWith(SKILL_FILE_SUFFIX)) return false;
+  return lastSegment(token.slice(0, -SKILL_FILE_SUFFIX.length)) === skillName;
+}
+
 /**
  * Ensure the prompt lists the skill path under `## Skills to load before work`.
  *
  * Without the heading the section is appended at the end of the prompt; when the heading exists
- * the bullet joins its existing list, or the prompt is returned unchanged if the path is already
- * listed there.
+ * the bullet joins its existing list, or the prompt is returned unchanged if the section already
+ * lists this skill. Identity is the skill name (the directory holding its `SKILL.md`), so a path
+ * rewritten to another worktree or copied to another root still counts as the same skill.
  */
 export function ensureSkillInDelegationPrompt(prompt: string, skillPath: string): string {
   const lines = prompt.split("\n");
@@ -44,7 +77,12 @@ export function ensureSkillInDelegationPrompt(prompt: string, skillPath: string)
     }
   }
   const section = lines.slice(headingIndex + 1, endIndex);
-  if (section.some((line) => line.includes(skillPath))) return prompt;
+  const skillName = skillNameOf(skillPath);
+  const listed =
+    skillName === ""
+      ? section.some((line) => line.includes(skillPath))
+      : section.some((line) => listsSkill(line, skillName));
+  if (listed) return prompt;
   let insertAt = endIndex;
   while (insertAt > headingIndex + 1 && (lines[insertAt - 1] ?? "").trim() === "") insertAt -= 1;
   lines.splice(insertAt, 0, bullet);
