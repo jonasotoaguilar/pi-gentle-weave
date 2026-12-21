@@ -1,22 +1,12 @@
-# Merge, fix and rebase a chain
+# Fix, rebase and unblock a PR or chain
 
-Read this when merging, correcting, rebasing or unblocking a chain; the tool schema covers the build arguments. `pr_publish` only publishes: everything after a PR exists is plain `git`/`gh` work.
+Read this when correcting, rebasing or unblocking work on an existing PR or chain; the tool schema covers the build arguments. `pr_publish` only publishes: everything after a PR exists is plain `git`/`gh` work. Merging lives in [merge.md](merge.md).
 
 ## Current branch
 
-- `gh stack init` leaves the worktree on the top layer branch. `view`, `submit` and `merge` resolve the stack from the current branch: run them from a stack member (any layer, or the feature tracker when it is the stack trunk). The original source branch is not a member; `gh stack view` from it exits 2.
+- Run stack operations from a stack member: `gh stack init` leaves the worktree on the top layer branch, and the original source branch is not a member (`gh stack view` from it exits 2).
 - Never run bare interactive forms (`gh stack submit`, `init`, `view`, `switch`, `modify`): pass `--auto`/`--json`/`--yes` as shown.
 - A `pr_publish` build runs from the session cwd unless `workspace` names the worktree holding the branch; then every git/gh operation of the build runs from that path.
-
-## Merge a single PR
-
-A `single-pr` PR is not a stack: merge it with plain `gh pr merge <pr-number>` once required checks are green (explicit user authorization required), following the repository's merge policy (merge commit, squash or rebase as the repo uses).
-
-## Merge the whole chain (explicit user authorization, required checks green)
-
-- **stacked-to-main**: verify target and included PRs with `gh stack view --json`, then `gh stack merge <top-pr-number> --yes --merge` (omit `--merge` when the repository uses a merge queue). This atomically lands the stack on the default branch. Never merge members individually.
-- **feature-branch-chain**: `gh stack merge <top-layer-pr-number> --yes --merge` lands the layers into the tracker; then `gh pr ready <tracker-pr-number>`, wait for required checks, and `gh pr merge <tracker-pr-number> --merge`.
-- Members must be open (non-draft); branch protection and merge queue are evaluated by GitHub and cannot be bypassed. Confirm with `gh stack view --json`; a queued merge is not merged. Stop and re-read state on rejection.
 
 ## After a commit on an existing PR (fix or new work)
 
@@ -47,7 +37,6 @@ Never auto-resolve. `gh stack rebase --upstack` exits 3 and stops mid-flight; `g
 
 ## Exit codes
 
-- `9`: stacked PRs disabled/unavailable in the repository — stop, report, recommend a single PR; never build a chain by hand.
 - `3`: rebase conflict (above).
 - `Sync aborted` (exit 0): divergence; report.
-- `2`: not part of a stack — read the message: "is not part of a stack" is a confirmed non-member (single PR merges with ordinary `gh pr merge`; a plain-`gh` chain follows the manual rebase above), any other exit-2 message is a lookup error and stops the flow.
+- `2`: not part of a stack — read the message: "is not part of a stack" is a confirmed non-member (a plain-`gh` chain follows the manual rebase above), any other exit-2 message is a lookup error and stops the flow.
