@@ -200,6 +200,80 @@ describe("reflowParagraphs", () => {
       "Add automatic session expiration to prevent users from keeping invalid sessions active indefinitely.\n\n- refresh token rotation\n- expired sessions\n\n```\nnpm test\n```",
     );
   });
+
+  it("keeps a trailing-backslash hard break as a single backslash", () => {
+    expect(reflowParagraphs("Line one\\\nline two")).toBe("Line one\\\nline two");
+  });
+
+  it("keeps code fences longer than three characters intact", () => {
+    const input = ["````", "```", "one", "two", "````"].join("\n");
+    expect(reflowParagraphs(input)).toBe(input);
+  });
+
+  it("keeps GFM tables without outer pipes on their own lines", () => {
+    const table = ["Test | Result", "--- | ---", "unit | passed"].join("\n");
+    expect(reflowParagraphs(table)).toBe(table);
+  });
+
+  it("still joins prose that contains a pipe when it is not a table", () => {
+    expect(reflowParagraphs("Use the pipe | operator\nto chain commands")).toBe(
+      "Use the pipe | operator to chain commands",
+    );
+  });
+
+  it("does not mistake a mismatched header and delimiter for a table", () => {
+    const input = "A | B | C\n--- | ---\nthis | remains\nwrapped prose";
+    expect(reflowParagraphs(input)).toBe(input.replaceAll("\n", " "));
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual(["What and why"]);
+  });
+
+  it("preserves GFM body rows with one cell and no pipes", () => {
+    const input = "A | B\n--- | ---\nfirst cell only\nsecond cell only";
+    expect(reflowParagraphs(input)).toBe(input);
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual([]);
+  });
+
+  it("counts only unescaped table separators", () => {
+    const table = "East \\| West | North\n:--- | ---:\none | two";
+    expect(reflowParagraphs(table)).toBe(table);
+    expect(wrappedParagraphSections(`What and why:\n${table}`)).toEqual([]);
+
+    const prose = "East \\| West\n:--- | ---:\nwrapped\nprose";
+    expect(reflowParagraphs(prose)).toBe(prose.replaceAll("\n", " "));
+    expect(wrappedParagraphSections(`What and why:\n${prose}`)).toEqual(["What and why"]);
+  });
+
+  it("detects wrapped prose after a table and thematic break", () => {
+    const input = "| East | West |\n| --- | --- |\n| one | two |\n***\nwrapped\nprose";
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual(["What and why"]);
+  });
+
+  it("does not use a blockquote as a table header", () => {
+    const input = "> East | West\n--- | ---\nplain one\nplain two";
+    expect(reflowParagraphs(input)).toBe("> East | West\n--- | --- plain one plain two");
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual(["What and why"]);
+  });
+
+  it("does not use an indented code line as a table header", () => {
+    const input = "    > Alpha | Beta\n:--- | ---:\nafterward one\nafterward two";
+    expect(reflowParagraphs(input)).toBe(
+      "    > Alpha | Beta\n:--- | ---: afterward one afterward two",
+    );
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual(["What and why"]);
+  });
+
+  it.each(["    ", "\t", " \t"])("excludes code-indent table headers: %j", (indent) => {
+    const header = `${indent}Alpha | Beta`;
+    const input = `${header}\n:--- | ---:\nplain one\nplain two`;
+    expect(reflowParagraphs(input)).toBe(`${header}\n:--- | ---: plain one plain two`);
+    expect(wrappedParagraphSections(`What and why:\n${input}`)).toEqual(["What and why"]);
+  });
+
+  it.each(["#", "##", "###", "## Notes"])("ends the table at the ATX heading %s", (heading) => {
+    const table = "| Fruit | Count |\n| :-- | --: |\n| pear | 4 |";
+    const input = `${table}\n${heading}\nplain one\nplain two`;
+    expect(reflowParagraphs(input)).toBe(`${table}\n${heading}\nplain one plain two`);
+  });
 });
 
 describe("wrappedParagraphSections", () => {
@@ -210,4 +284,25 @@ describe("wrappedParagraphSections", () => {
     const clean = "What and why:\nOne full line.\n\nHow it was tested:\n- npm test";
     expect(wrappedParagraphSections(clean)).toEqual([]);
   });
+
+  it("ignores fences longer than three characters and tables without outer pipes", () => {
+    const fenced =
+      "What and why:\n````\n```\nline one\nline two\n````\n\nHow it was tested:\n- npm test";
+    expect(wrappedParagraphSections(fenced)).toEqual([]);
+    const table =
+      "What and why:\nTest | Result\n--- | ---\nunit | passed\n\nHow it was tested:\n- npm test";
+    expect(wrappedParagraphSections(table)).toEqual([]);
+  });
+
+  it.each(["#", "##", "###", "## Notes"])(
+    "detects wrapped prose in a description section after %s",
+    (heading) => {
+      const table = "Tool | State\n:--- | ---:\nnode | ready";
+      const prefix = `${table}\n${heading}\nHow it was tested:\n`;
+      expect(wrappedParagraphSections(`${prefix}First part\nsecond part`)).toEqual([
+        "How it was tested",
+      ]);
+      expect(wrappedParagraphSections(`${prefix}First part second part`)).toEqual([]);
+    },
+  );
 });
