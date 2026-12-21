@@ -41,6 +41,7 @@ describe("/pr-strategy command (S10)", () => {
     const commands = setup();
     expect(commands.has("pr-strategy")).toBe(true);
     expect(commands.get("pr-strategy")?.description).toMatch(/pr-strategy|strategy/i);
+    expect(commands.get("pr-strategy")?.description ?? "").not.toMatch(/↑↓|\benter\b|\besc\b/);
   });
 
   it("applies a mode argument directly, persists it and reports it", async () => {
@@ -192,6 +193,18 @@ describe("/pr-strategy command (S10)", () => {
     expect([...plain(selected)].length).toBe(80);
     // S16: the arrows are always labelled.
     expect(plain(lines.at(-2) ?? "")).toContain("↑↓ navigate · enter select · esc cancel");
+    panel.dispose();
+  });
+
+  it("blank separator row sits between the last option and the legend", () => {
+    const panel = createPrStrategyPanel({ mode: "ask" });
+    const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+    const rows = panel.render(90).map((line) => line.replace(ansi, ""));
+    const legendAt = rows.findIndex((line) =>
+      line.includes("↑↓ navigate · enter select · esc cancel"),
+    );
+    expect(legendAt).toBeGreaterThan(0);
+    expect(rows[legendAt - 1]).toMatch(/^│\s+│$/);
     panel.dispose();
   });
 

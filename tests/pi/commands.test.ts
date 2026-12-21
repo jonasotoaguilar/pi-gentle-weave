@@ -63,6 +63,16 @@ describe("workspace command surface", () => {
     ]);
   });
 
+  it("command descriptions state what each command does, without its panel's keybindings", async () => {
+    const { pi } = await startInPrimary();
+    const keybinding = /↑|↓|\benter\b|\besc\b|\bctrl\+|\bj\/k\b/;
+    for (const [name, command] of pi.commands) {
+      const description = command.description ?? "";
+      expect(description, name).not.toBe("");
+      expect(description, name).not.toMatch(keybinding);
+    }
+  });
+
   it("alt+e runs /workspace even while a turn is running: looking never waits", async () => {
     const { pi, ctx } = await startInPrimary();
     const shortcut = pi.shortcuts.get("alt+e");

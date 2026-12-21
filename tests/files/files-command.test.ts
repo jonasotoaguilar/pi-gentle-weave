@@ -59,8 +59,10 @@ describe("/files registration", () => {
     const command = commands.get("files");
     expect(typeof command?.handler).toBe("function");
     expect(command?.description).toContain("files");
-    expect(command?.description).toContain("ctrl+e");
+    expect(command?.description).toContain("live preview");
+    expect(command?.description ?? "").not.toMatch(/\benter\b|\bctrl\+e\b/);
     expect([...shortcuts.keys()]).toEqual(["alt+p"]);
+    expect(shortcuts.get("alt+p")?.description ?? "").not.toMatch(/\benter\b|\bctrl\+e\b/);
   });
 
   it("says so in one honest line on a host without an overlay", async () => {

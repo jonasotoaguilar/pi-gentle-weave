@@ -292,9 +292,9 @@ export function createPrStrategyPanel(
     const legend = frameRow(
       `${legendText}${" ".repeat(Math.max(0, inner - measure(helpers, legendText)))}`,
     );
-    const body = [frameTop(w), statusRow, blank, ...options, legend, frameBottom(w)];
+    const body = [frameTop(w), statusRow, blank, ...options, blank, legend, frameBottom(w)];
     if (body.length <= available) return body;
-    // Shrink like /odd-tracked: drop the blank separator first, keeping the
+    // Shrink like /odd-tracked: drop the blank separators first, keeping the
     // frame, status, every option and the legend visible whenever they fit.
     const shrunk = [frameTop(w), statusRow, ...options, legend, frameBottom(w)];
     if (shrunk.length <= available) return shrunk;

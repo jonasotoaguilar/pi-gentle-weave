@@ -343,7 +343,7 @@ export function registerSkillsCommand(
   };
   host.registerCommand("skills", {
     description:
-      "Show the available skills from the global and project registries: enter opens a skill, enter in its detail opens its hooks, g toggles it globally, p toggles it for this project, h toggles its hooks, o toggles its hooks for this project",
+      "Show the available skills from the global and project registries and toggle them or their hooks globally and per project",
     handler,
   });
 }
