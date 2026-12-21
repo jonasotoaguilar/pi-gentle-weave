@@ -7,7 +7,7 @@ sources:
   - extensions/files.ts
   - extensions/odd.ts
   - lib/**
-verified: f060f31
+verified: 8387412
 status: current
 ---
 
@@ -22,7 +22,7 @@ local: a SQLite registry, Git worktrees/refs, lock files, and optional filesyste
 flowchart LR
     user(["Developer"])
     subgraph pi["Pi host process"]
-        ext["<b>pi-workspaces extension</b><br/>extensions/pi-workspaces.ts<br/>extensions/files.ts<br/>extensions/odd.ts"]
+        ext["<b>pi-gentle-weave extension</b><br/>extensions/pi-workspaces.ts<br/>extensions/files.ts<br/>extensions/odd.ts<br/>extensions/chained-pr.ts"]
         core["Pure core modules<br/>lib/lifecycle, lib/odd, lib/reconcile,<br/>lib/delegation, lib/cleanup, lib/provision"]
         tui["TUI & commands<br/>lib/tui, lib/files, lib/odd-panel,<br/>lib/commands, lib/manager"]
         registry[("SQLite registry<br/>registry.db")]
