@@ -161,6 +161,24 @@ describe("commitGuardViolations message validation", () => {
     expect(reason).toMatch(/pass the message with -m \(or -F <path>/);
     expect(reason).toContain("-F -");
   });
+
+  it("states the blank-line trailer-block rule for Risk in the violation and in the final format", () => {
+    const reason =
+      commitGuardBlockReason(
+        `git commit -m ${shellQuote("feat(core): x\n\nWhat and why:\nAdd.\n\nHow it was tested:\nTests.\nRisk: none")}`,
+        dir,
+      ) ?? "";
+    expect(reason).toContain("missing a Risk trailer");
+    expect(reason).toMatch(/preceded by a blank line/);
+    const formatLine = reason.split("\n").at(-1) ?? "";
+    expect(formatLine).toMatch(/preceded by a blank line/);
+  });
+
+  it("states that each body section needs non-empty content, not just the headings", () => {
+    const msg = "feat(core): x\n\nWhat and why:\n\nHow it was tested:\n\nRisk: none";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(msg)}`, dir);
+    expect(violations.join("\n")).toMatch(/non-empty content/);
+  });
 });
 
 describe("commitGuardViolations -m/-F flag forms", () => {

@@ -491,8 +491,8 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
 export const FINAL_COMMIT_FORMAT =
   `pass the message with -m (or -F <path>; -F - reads stdin and cannot be verified); ` +
   `subject ${CONVENTIONAL_SUBJECT_FORMAT}; ` +
-  `body sections "What and why:" and "How it was tested:"; ` +
-  `trailing "Risk:" line (e.g. "Risk: none")`;
+  `body sections "What and why:" and "How it was tested:" with non-empty content under each heading; ` +
+  `trailing "Risk:" line in the final paragraph, preceded by a blank line (e.g. "Risk: none")`;
 
 const VERIFY_HINT =
   'pass the message with -m (or -F <path>) with a conventional subject, "What and why:" and "How it was tested:" body sections, and a trailing "Risk:" line';
@@ -508,12 +508,12 @@ function validateMessage(message: string, label: string): string[] {
   const missing = missingDescriptionSections(message);
   if (missing.length > 0) {
     violations.push(
-      `${label}: body is missing the ${quoteList(missing)} body section${missing.length > 1 ? "s" : ""}; add the "What and why:" and "How it was tested:" body sections`,
+      `${label}: body is missing the ${quoteList(missing)} body section${missing.length > 1 ? "s" : ""}; add the "What and why:" and "How it was tested:" body sections, each with non-empty content under its heading`,
     );
   }
   if (!hasRiskTrailer(message)) {
     violations.push(
-      `${label}: body is missing a Risk trailer; add a trailing "Risk:" line (e.g. "Risk: none")`,
+      `${label}: body is missing a Risk trailer; add a trailing "Risk:" line in the final paragraph, preceded by a blank line (e.g. "Risk: none")`,
     );
   }
   return violations;
