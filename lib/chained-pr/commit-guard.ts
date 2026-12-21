@@ -489,6 +489,7 @@ function parseCommitArgs(args: readonly string[]): CommitInvocation {
  * The subject description (after `: `) is distinct from the body sections.
  */
 export const FINAL_COMMIT_FORMAT =
+  `pass the message with -m (or -F <path>; -F - reads stdin and cannot be verified); ` +
   `subject ${CONVENTIONAL_SUBJECT_FORMAT}; ` +
   `body sections "What and why:" and "How it was tested:"; ` +
   `trailing "Risk:" line (e.g. "Risk: none")`;
