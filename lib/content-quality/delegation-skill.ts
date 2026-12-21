@@ -21,7 +21,7 @@ function skillBullet(skillPath: string): string {
   return `- \`${skillPath}\``;
 }
 
-const SKILL_FILE_TOKEN = /([^\s`'"()]+)\/SKILL\.md/g;
+const SKILL_FILE_SUFFIX = "/SKILL.md";
 
 function lastSegment(value: string): string {
   const trimmed = value.replace(/\/+$/, "");
@@ -35,12 +35,22 @@ function skillNameOf(skillPath: string): string {
   return slash <= 0 ? "" : lastSegment(trimmed.slice(0, slash));
 }
 
-/** Whether a line names a SKILL.md path of this skill, under any root or worktree. */
+/**
+ * Whether a section bullet names this skill's SKILL.md under any root or worktree. Only a
+ * `- <path>` bullet counts, and the path must end in `/SKILL.md`, so a backup file or a prose
+ * mention inside the section never suppresses the canonical bullet.
+ */
 function listsSkill(line: string, skillName: string): boolean {
-  for (const match of line.matchAll(SKILL_FILE_TOKEN)) {
-    if (lastSegment(match[1] ?? "") === skillName) return true;
-  }
-  return false;
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("- ")) return false;
+  const token = trimmed
+    .slice(2)
+    .trim()
+    .replace(/^[`'"]+/, "")
+    .replace(/[`'"]+$/, "")
+    .replace(/\/+$/, "");
+  if (!token.endsWith(SKILL_FILE_SUFFIX)) return false;
+  return lastSegment(token.slice(0, -SKILL_FILE_SUFFIX.length)) === skillName;
 }
 
 /**

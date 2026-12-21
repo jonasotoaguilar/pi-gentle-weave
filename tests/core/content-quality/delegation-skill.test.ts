@@ -28,8 +28,14 @@ describe("ensureSkillInDelegationPrompt", () => {
     expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(prompt);
   });
 
-  it("treats a path rewritten to the child worktree as the same skill", () => {
-    const prompt = `Spec\n\n${SKILLS_TO_LOAD_HEADING}\n- /wt/.workers/2866/skills/content-quality/SKILL.md\n- \`/wt/.pi/skills/content-quality/SKILL.md\`\n\n## Steps\n1. Do it.`;
+  it.each([
+    "/wt/.workers/2866/skills/content-quality/SKILL.md",
+    "`/wt/.pi/skills/content-quality/SKILL.md`",
+    "'/wt/skills/content-quality/SKILL.md'",
+    '"/wt/skills/content-quality/SKILL.md"',
+    "/wt/skills/content-quality/SKILL.md/",
+  ])("treats a path rewritten to the child worktree as the same skill: %s", (token) => {
+    const prompt = `Spec\n\n${SKILLS_TO_LOAD_HEADING}\n- ${token}\n\n## Steps\n1. Do it.`;
     expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(prompt);
   });
 
@@ -38,6 +44,18 @@ describe("ensureSkillInDelegationPrompt", () => {
     expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(
       `${SKILLS_TO_LOAD_HEADING}\n- \`/wt/skills/other-skill/SKILL.md\`\n- \`${SKILL_PATH}\`\n`,
     );
+  });
+
+  it("does not count a backup file or a prose mention as listing the skill", () => {
+    for (const line of [
+      "- `/wt/skills/content-quality/SKILL.md.bak`",
+      "Previous location (not to be loaded): /wt/skills/content-quality/SKILL.md",
+    ]) {
+      const prompt = `${SKILLS_TO_LOAD_HEADING}\n${line}\n`;
+      expect(ensureSkillInDelegationPrompt(prompt, SKILL_PATH)).toBe(
+        `${prompt}- \`${SKILL_PATH}\`\n`,
+      );
+    }
   });
 
   it("does not treat a path outside the section as listed", () => {
