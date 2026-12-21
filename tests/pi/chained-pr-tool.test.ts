@@ -676,15 +676,16 @@ describe("pr_publish tool extension", () => {
     expect(layerBody).not.toContain("Tool chain why.");
   });
 
-  it("the pr-strategy skill documents the optional chain body (S5)", () => {
+  it("the pr-strategy skill documents the mandatory chain body (S5)", () => {
     const skill = readFileSync(
       new URL("../../skills/pr-strategy/SKILL.md", import.meta.url),
       "utf8",
     );
-    expect(skill).toContain("body?");
+    expect(skill).not.toContain("body?");
     expect(skill).toContain("`body`");
-    expect(skill).toMatch(/only for[^\n]{0,30}feature-branch-chain/);
+    expect(skill).toMatch(/mandatory for `feature-branch-chain`/);
     expect(skill).toContain("whole chain");
+    expect(skill).toContain("total change");
   });
 
   it("fails build without checks when the repo template has checklist sections", async () => {
@@ -741,6 +742,8 @@ describe("pr_publish tool extension", () => {
     };
     expect(schema.properties.strategy?.enum).toContain("single-pr");
     expect(schema.properties.body?.description).toMatch(/single-pr/);
+    expect(schema.properties.body?.description).toMatch(/feature-branch-chain/);
+    expect(schema.properties.body?.description).toMatch(/mandatory/i);
   });
 
   it("requires body for single-pr at the tool boundary", async () => {
@@ -748,6 +751,13 @@ describe("pr_publish tool extension", () => {
     await expect(
       execute(definition, { branch: "feat/x", strategy: "single-pr" }, "/tmp"),
     ).rejects.toThrow(/body/);
+  });
+
+  it("requires body for feature-branch-chain at the tool boundary", async () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    await expect(
+      execute(definition, { branch: "feat/x", strategy: "feature-branch-chain" }, "/tmp"),
+    ).rejects.toThrow(/body is mandatory for feature-branch-chain/);
   });
 });
 
@@ -914,7 +924,15 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     expect(singleText).toContain("requires exactly one commit");
     expect(singleText).not.toContain("mode active: stacked-main");
     await expect(
-      execute(definition, { branch: "feat/modes", strategy: "feature-branch-chain" }, repo.dir),
+      execute(
+        definition,
+        {
+          branch: "feat/modes",
+          strategy: "feature-branch-chain",
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
+        repo.dir,
+      ),
     ).rejects.toThrow(/\/pr-strategy/);
     expect(fake.bodies.size).toBe(0);
   });
@@ -927,7 +945,15 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       execute(definition, { branch: "feat/modes", strategy: "stacked-to-main" }, repo.dir),
     ).rejects.toThrow(/gh stack is unavailable/);
     await expect(
-      execute(definition, { branch: "feat/modes", strategy: "feature-branch-chain" }, repo.dir),
+      execute(
+        definition,
+        {
+          branch: "feat/modes",
+          strategy: "feature-branch-chain",
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
+        repo.dir,
+      ),
     ).rejects.toThrow(/single-pr works without it/);
     await expect(execute(definition, { action: "refresh" }, repo.dir)).rejects.toThrow(/action/);
     expect(fake.calls).toHaveLength(0);
@@ -981,7 +1007,11 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     await expect(
       execute(
         definition,
-        { branch: "feat/cargo-lock", strategy: "feature-branch-chain" },
+        {
+          branch: "feat/cargo-lock",
+          strategy: "feature-branch-chain",
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
         repo.dir,
       ),
     ).rejects.toThrow(/candidate/);

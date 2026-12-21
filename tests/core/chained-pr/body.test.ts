@@ -659,56 +659,19 @@ describe("renderLayerBody with feature-branch-chain", () => {
 });
 
 describe("renderTrackerBody", () => {
-  it("without body: compact one-line-per-layer list, no per-layer prose, with issue link, checklist, and the nested diagram", () => {
+  it("without body: refused, body is mandatory for the tracker", () => {
     const layers = makeLayers();
-    const body = renderTrackerBody({
-      layers,
-      sourceBranch: "feature/big",
-      strategy: "feature-branch-chain",
-      trackerBranch: "feature/big-tracker",
-      trackerPrNumber: 10,
-      baseBranch: "main",
-      issueNumber: 42,
-    });
-    expect(body).toContain("## Linked Issue\n\nCloses #42");
-    expect(body.indexOf("## Linked Issue")).toBeLessThan(body.indexOf("## What and why"));
-    // Compact fallback (S3): one line per layer, no per-layer prose.
-    expect(body).toContain("- #11 feat(core): add the core");
-    expect(body).toContain("- #12 fix(cli): repair the cli");
-    expect(body).toContain("- #13 docs: document the thing");
-    for (const marker of ["why-core", "why-cli", "why-docs"]) expect(body).not.toContain(marker);
-    for (const marker of ["tested-core", "tested-cli", "tested-docs"])
-      expect(body).not.toContain(marker);
-    expect(body).not.toContain("### feat(core): add the core");
-    // generic checklist (no repo template), at the very end after the generated block
-    expect(body).toContain("## Checklist");
-    expect(body).toContain("- [ ] Formatting checked");
-    expect(body.indexOf("## Checklist")).toBeGreaterThan(
-      body.indexOf("<!-- chained-pr:generated -->"),
-    );
-    expect(body.trimEnd().endsWith("- [ ] No unrelated changes outside the requested scope")).toBe(
-      true,
-    );
-    expect(body).not.toContain("## Layers");
-    expect(body).toContain("#11 add the core");
-    expect(body).toContain("#12 repair the cli");
-    expect(body).toContain("#13 document the thing");
-    expect(body).toContain("feat(core): add the core");
-    // Tracker PR row, not Main PR
-    expect(body).toContain("| Tracker PR | #10 (this tracker PR) |");
-    expect(body).not.toContain("| Main PR |");
-    // nested overview with 📍 on the tracker
-    expect(body).toContain(
-      [
-        "```text",
-        "main",
-        "    📍 #10 feature/big-tracker (tracker, draft)",
-        "        └── #11 add the core",
-        "            └── #12 repair the cli",
-        "                └── #13 document the thing",
-        "```",
-      ].join("\n"),
-    );
+    expect(() =>
+      renderTrackerBody({
+        layers,
+        sourceBranch: "feature/big",
+        strategy: "feature-branch-chain",
+        trackerBranch: "feature/big-tracker",
+        trackerPrNumber: 10,
+        baseBranch: "main",
+        issueNumber: 42,
+      } as never),
+    ).toThrow(/body must be exactly two non-empty strings \[whatAndWhy, tested\]/);
   });
 
   it("marks repo checklist sections from checks and replaces the generic checklist", () => {
@@ -723,6 +686,7 @@ describe("renderTrackerBody", () => {
       issueNumber: 42,
       repoTemplate: REPO_TEMPLATE,
       checks: [{ item: "Adds or bumps dependencies: which and why:", note: "Added serde." }],
+      body: ["Whole-chain why.", "Whole-chain tested."],
     });
     expect(body).toContain("## Security");
     expect(body).toContain("- [x] Adds or bumps dependencies: which and why: Added serde.");
@@ -740,6 +704,7 @@ describe("renderTrackerBody", () => {
       baseBranch: "main",
       repoTemplate: REALISTIC_TEMPLATE,
       checks: [{ item: "Lint, type check and tests pass locally" }],
+      body: ["Whole-chain why.", "Whole-chain tested."],
     });
     expect(body).toContain("- [x] `feat` — new behavior");
     expect(body).toContain("- [x] `fix` — bug fix");
@@ -759,11 +724,12 @@ describe("renderTrackerBody", () => {
         trackerPrNumber: 10,
         repoTemplate: REPO_TEMPLATE,
         checks: [{ item: "Nope" }],
+        body: ["Whole-chain why.", "Whole-chain tested."],
       }),
     ).toThrow(/Nope/);
   });
 
-  it("without body: layer prose never leaks into the compact fallback", () => {
+  it("with body: layer prose never leaks into the tracker sections", () => {
     const layers = makeLayers();
     const partial = layers.map((layer, i) =>
       i === 1
@@ -776,8 +742,10 @@ describe("renderTrackerBody", () => {
       trackerBranch: "feature/big-tracker",
       trackerPrNumber: 10,
       baseBranch: "main",
+      body: ["Whole-chain why.", "Whole-chain tested."],
     });
-    expect(body).toContain("- #12 fix(cli): repair the cli");
+    expect(body).toContain("## What and why\n\nWhole-chain why.");
+    expect(body).toContain("## How it was tested\n\nWhole-chain tested.");
     expect(body).not.toContain("why-cli only.");
     expect(body).not.toContain("_Not provided in the commit description._");
     expect(body).not.toContain("## Linked Issue");
@@ -843,6 +811,7 @@ describe("renderTrackerBody", () => {
       baseBranch: "main",
       issueNumber: 42,
       repoTemplate: "# Repo tracker template\nKeep me\n",
+      body: ["Whole-chain why.", "Whole-chain tested."],
     });
     expect(body).not.toContain("Keep me");
     expect(body).toContain("Closes #42");

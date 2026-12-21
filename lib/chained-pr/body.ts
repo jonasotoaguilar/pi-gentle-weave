@@ -112,11 +112,10 @@ export interface RenderTrackerBodyInput {
   /** Checklist items to mark on the tracker (the main PR). */
   checks?: readonly CheckInput[];
   /**
-   * Optional whole-chain body: exactly two non-empty sections
-   * `[whatAndWhy, tested]` for the tracker. Without it the tracker
-   * falls back to a compact one-line-per-layer list.
+   * Whole-chain body: exactly two non-empty sections `[whatAndWhy, tested]`
+   * for the tracker. Mandatory for `feature-branch-chain`.
    */
-  body?: readonly [string, string];
+  body: readonly [string, string];
 }
 
 /** Candidate repo PR template paths, in priority order. */
@@ -467,23 +466,6 @@ function chainDescriptionSections(body: readonly [string, string]): string {
   return [`## What and why\n\n${body[0]}`, `## How it was tested\n\n${body[1]}`].join("\n\n");
 }
 
-/**
- * Compact tracker fallback without a chain body (S3): one line per
- * layer (`#PR subject`, PR number when known), no per-layer prose;
- * test evidence lives on each layer PR.
- */
-function compactDescriptionSections(layers: readonly LayerBodyLayer[]): string {
-  const lines = layers.map((layer) => {
-    const subject = layer.title.replace(/\s*\n\s*/g, " ").trim();
-    const prefix = layer.prNumber != null ? `#${layer.prNumber} ` : "";
-    return `- ${prefix}${subject}`;
-  });
-  return [
-    `## What and why\n\n${lines.join("\n") || NOT_PROVIDED}`,
-    "## How it was tested\n\nSee the layer PRs listed above for per-layer test evidence.",
-  ].join("\n\n");
-}
-
 function baseSections(input: {
   isMainPr: boolean;
   issueNumber?: number | null | undefined;
@@ -670,12 +652,11 @@ export function renderTrackerBody(input: RenderTrackerBodyInput): string {
   ];
 
   const chainBody = normalizeChainBody(input.body);
+  if (!chainBody) throw new Error(CHAIN_BODY_SHAPE_ERROR);
   const head = baseSections({
     isMainPr: true,
     issueNumber: input.issueNumber,
-    description: chainBody
-      ? chainDescriptionSections(chainBody)
-      : compactDescriptionSections(layers),
+    description: chainDescriptionSections(chainBody),
   });
   const checklist = checklistTextForMainPr({
     ...input,
