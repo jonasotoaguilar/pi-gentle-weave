@@ -33,6 +33,7 @@ const CANONICAL_HOOKS = {
   prompt: [],
   pretool: { bash: PRETOOL_BASH },
   posttool: {},
+  readFirst: ["pr_publish"],
 };
 
 const SECTION_ORDER = [
@@ -98,6 +99,7 @@ describe("pr-strategy skill package", () => {
     expect(parsed?.read).toEqual([]);
     expect(parsed?.write).toEqual([]);
     expect(parsed?.edit).toEqual([]);
+    expect(parsed?.readFirst).toEqual(["pr_publish"]);
   });
 
   it("copies the complete skill hooks object into the registry hooks entry", () => {
@@ -119,7 +121,7 @@ describe("pr-strategy skill package", () => {
       const entry = (updated.global as Record<string, { hooks?: unknown }> | null | undefined)?.[
         SKILL_FILE
       ];
-      expect(entry?.hooks).toEqual({ ...CANONICAL_HOOKS, readFirst: [] });
+      expect(entry?.hooks).toEqual(CANONICAL_HOOKS);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
