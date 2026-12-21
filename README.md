@@ -47,22 +47,51 @@ Once published on npm the same two commands are `pi install npm:pi-gentle-weave`
 `extensions/`, the `skills/` directory and a single `lib/` directory; Pi loads them directly (no build
 step, no launcher).
 
+## What it adds on top of Gentle Shell
+
+Nothing in this package changes Gentle Shell: no prompt is injected, no agent or system prompt is
+rewritten, and Gentle Shell's own skills, delegation and chained PRs keep working as they are.
+Everything arrives through Pi hooks, Gentle Shell's delegation interception and new codemode tools:
+
+- **Commits and PRs built from the commits.** Every `git commit` must carry a conventional subject
+  plus `What and why:`, `How it was tested:` and a `Risk:` trailer, so history is informative on its
+  own; `pr_publish` then turns those commits into quality PRs — one PR or a chain, per-layer bodies
+  written from the commit descriptions — in a single tool call and one turn.
+- **Skill hooks for models that skip the skill.** A model that already reads the skill sees no
+  change; a smaller model that would ignore it is refused once and forced to read it before the
+  tool runs (`pretool`, `posttool`, `prompt`, `readFirst`).
+- **Isolated workers for real parallelism.** The orchestrator delegates with `subagent_run` exactly
+  as before; the plugin gives every managed worker its own child worktree born from a parent
+  snapshot, so parallel workers never collide even when they edit the same file or symbol. When a
+  worker finishes, the orchestrator integrates the delta into its checkout, continues the worker in
+  the same isolated worktree, or discards it.
+- **Content quality, an add-on Gentle Shell does not have.** Comment and docstring standards
+  evaluated on agent writes. It ships off by default because it does change how workers write
+  comments; enable it per repository or globally.
+
 ## The workflow it weaves
 
 ```mermaid
 flowchart TD
-  prompt[Prompt in a session] --> active["Active in the primary checkout and every worktree: /workspace · /odd · /files · /skills · /content-quality · /pr-strategy"]
-  active --> odd{Writing an ODD?}
-  odd -- yes --> route[Create or reuse the ODD worktree and branch, then continue the session there]
-  odd -- no --> stay[Stay in the current worktree, or in the primary checkout behind the write guard]
-  route --> work[Edit and commit]
-  stay --> work
-  work --> guards["On every write: skill reminders, comment feedback when enabled, git commit and gh pr create guards"]
-  guards --> delegate{Delegate a worker from a worktree?}
-  delegate -- yes --> child[Private child worktree from a parent snapshot]
-  child --> candidate[Retained candidate: integrate or discard]
-  candidate --> work
-  delegate -- no --> publish["pr_publish from any branch: single PR or chained PRs"]
+  prompt[Prompt in the orchestrator session] --> edit[Orchestrator edits files]
+  edit --> pw{Where is the write?}
+  pw -- odd/tasks document --> route[pi-gentle-weave creates or reuses the ODD worktree and branch, redirects the write]
+  pw -- primary checkout on its principal branch --> guard[pi-gentle-weave write guard refuses, naming the next step]
+  pw -- worktree, or gitignored target --> applied[Write runs]
+  route --> applied
+  applied --> hooks[pi-gentle-weave hooks on tool calls: skill reminders and readFirst, comment feedback when enabled]
+  hooks --> edit
+  edit --> commit[Orchestrator runs git commit]
+  commit --> commitGuard[pi-gentle-weave bash guard checks the message, refuses or lets git commit]
+  commitGuard --> publish[Orchestrator calls pr_publish]
+  publish --> pub[pi-gentle-weave publishes one PR or a chain]
+  edit -. subagent_run worker .-> iso[pi-gentle-weave intercepts the launch: child worktree from a parent snapshot]
+  iso --> worker[Worker edits in its child worktree]
+  worker --> retain[Delta retained on a private ref as a candidate]
+  retain --> decide{Orchestrator decides}
+  decide -- integrate, never a commit --> edit
+  decide -- continue in the same worktree --> worker
+  decide -- discard --> edit
 ```
 
 ### 1. Automatic routing: ODD first
