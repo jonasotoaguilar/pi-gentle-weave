@@ -17,39 +17,49 @@ export interface RunResult {
 }
 
 export interface ChainRunner {
-  git(args: readonly string[], cwd: string): Promise<RunResult>;
+  git(args: readonly string[], cwd: string, env?: Record<string, string>): Promise<RunResult>;
   gh(args: readonly string[], cwd: string): Promise<RunResult>;
 }
 
 const MAX_BUFFER = 10 * 1024 * 1024;
 
-function run(file: string, args: readonly string[], cwd: string): Promise<RunResult> {
+function run(
+  file: string,
+  args: readonly string[],
+  cwd: string,
+  env?: Record<string, string>,
+): Promise<RunResult> {
   return new Promise((resolve) => {
-    execFile(file, [...args], { cwd, maxBuffer: MAX_BUFFER }, (error, stdout, stderr) => {
-      const out = String(stdout ?? "");
-      const err = String(stderr ?? "");
-      if (!error) {
-        resolve({ stdout: out, stderr: err, code: 0 });
-        return;
-      }
-      const code = (error as { code?: unknown }).code;
-      if (typeof code === "number") {
-        resolve({ stdout: out, stderr: err, code });
-      } else {
-        // e.g. ENOENT (binary missing) or maxBuffer exceeded.
-        resolve({
-          stdout: out,
-          stderr: err.trim().length > 0 ? err : error.message,
-          code: 1,
-        });
-      }
-    });
+    execFile(
+      file,
+      [...args],
+      { cwd, maxBuffer: MAX_BUFFER, env: env ? { ...process.env, ...env } : process.env },
+      (error, stdout, stderr) => {
+        const out = String(stdout ?? "");
+        const err = String(stderr ?? "");
+        if (!error) {
+          resolve({ stdout: out, stderr: err, code: 0 });
+          return;
+        }
+        const code = (error as { code?: unknown }).code;
+        if (typeof code === "number") {
+          resolve({ stdout: out, stderr: err, code });
+        } else {
+          // e.g. ENOENT (binary missing) or maxBuffer exceeded.
+          resolve({
+            stdout: out,
+            stderr: err.trim().length > 0 ? err : error.message,
+            code: 1,
+          });
+        }
+      },
+    );
   });
 }
 
 /** Default runner backed by real `git`/`gh` binaries. */
 export const defaultChainRunner: ChainRunner = {
-  git: (args, cwd) => run("git", args, cwd),
+  git: (args, cwd, env) => run("git", args, cwd, env),
   gh: (args, cwd) => run("gh", args, cwd),
 };
 

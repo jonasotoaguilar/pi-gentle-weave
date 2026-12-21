@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import * as hiddenSkillsModule from "../../../lib/skills/hidden-skills.ts";
 import {
-  CHAINED_PR_SKILL_NAME,
   hiddenSkillForPrompt,
   hiddenSkillNames,
+  PR_STRATEGY_SKILL_NAME,
   SUPERSEDED_BRANCH_PR_SKILL_NAME,
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
   SUPERSEDED_SKILL_NAMES,
@@ -13,13 +14,15 @@ describe("hidden skill names (S12)", () => {
     expect(SUPERSEDED_CHAINED_PR_SKILL_NAME).toBe("gentle-ai-chained-pr");
     expect(SUPERSEDED_BRANCH_PR_SKILL_NAME).toBe("gentle-ai-branch-pr");
     expect(SUPERSEDED_SKILL_NAMES).toEqual(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]);
-    expect(CHAINED_PR_SKILL_NAME).toBe("chained-pr");
+    expect(PR_STRATEGY_SKILL_NAME).toBe("pr-strategy");
+    // S12 round 7: the old CHAINED_PR_SKILL_NAME alias must not be exported/used.
+    expect("CHAINED_PR_SKILL_NAME" in hiddenSkillsModule).toBe(false);
   });
 
-  it("hides both superseded skills only when chained-pr is loaded", () => {
+  it("hides both superseded skills only when pr-strategy is loaded", () => {
     expect(
       hiddenSkillNames([
-        { name: "chained-pr" },
+        { name: "pr-strategy" },
         { name: "gentle-ai-chained-pr" },
         { name: "gentle-ai-branch-pr" },
       ]),
@@ -27,7 +30,7 @@ describe("hidden skill names (S12)", () => {
     expect(
       hiddenSkillNames([{ name: "gentle-ai-chained-pr" }, { name: "gentle-ai-branch-pr" }]),
     ).toEqual(new Set<string>());
-    expect(hiddenSkillNames([{ name: "chained-pr" }])).toEqual(
+    expect(hiddenSkillNames([{ name: "pr-strategy" }])).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
     expect(hiddenSkillNames([{ name: "gentle-ai-branch-pr" }])).toEqual(new Set<string>());
@@ -36,15 +39,15 @@ describe("hidden skill names (S12)", () => {
   it("matches by exact name regardless of path fields", () => {
     expect(
       hiddenSkillNames([
-        { name: "chained-pr", filePath: "/any/where/SKILL.md" },
+        { name: "pr-strategy", filePath: "/any/where/SKILL.md" },
         { name: "gentle-ai-chained-pr", filePath: "/totally/other/SKILL.md" },
         { name: "gentle-ai-branch-pr", filePath: "/elsewhere/SKILL.md" },
       ]),
     ).toEqual(new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]));
-    expect(hiddenSkillNames([{ name: "chained-pr-2" }])).toEqual(new Set<string>());
-    expect(hiddenSkillNames([{ name: "xchained-pr" }])).toEqual(new Set<string>());
-    expect(hiddenSkillNames([{ name: "Chained-Pr" }])).toEqual(new Set<string>());
-    expect(hiddenSkillNames([{ name: "gentle-ai-branch-pr-2" }, { name: "chained-pr" }])).toEqual(
+    expect(hiddenSkillNames([{ name: "pr-strategy-2" }])).toEqual(new Set<string>());
+    expect(hiddenSkillNames([{ name: "xpr-strategy" }])).toEqual(new Set<string>());
+    expect(hiddenSkillNames([{ name: "Pr-Strategy" }])).toEqual(new Set<string>());
+    expect(hiddenSkillNames([{ name: "gentle-ai-branch-pr-2" }, { name: "pr-strategy" }])).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
   });
@@ -53,9 +56,9 @@ describe("hidden skill names (S12)", () => {
     expect(hiddenSkillNames([])).toEqual(new Set<string>());
     expect(hiddenSkillNames(null)).toEqual(new Set<string>());
     expect(hiddenSkillNames(undefined)).toEqual(new Set<string>());
-    expect(hiddenSkillNames("chained-pr")).toEqual(new Set<string>());
+    expect(hiddenSkillNames("pr-strategy")).toEqual(new Set<string>());
     expect(hiddenSkillNames([null, 42, {}, { name: 7 }, { name: "" }])).toEqual(new Set<string>());
-    expect(hiddenSkillNames([{ name: "chained-pr" }, null, { name: 7 }])).toEqual(
+    expect(hiddenSkillNames([{ name: "pr-strategy" }, null, { name: 7 }])).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
     expect(hiddenSkillNames(null, { ghStackAvailable: false })).toEqual(new Set<string>());
@@ -63,11 +66,11 @@ describe("hidden skill names (S12)", () => {
 
   it("hides both superseded skills when gh stack is available or unspecified", () => {
     expect(
-      hiddenSkillNames([{ name: "chained-pr" }, { name: "gentle-ai-chained-pr" }], {
+      hiddenSkillNames([{ name: "pr-strategy" }, { name: "gentle-ai-chained-pr" }], {
         ghStackAvailable: true,
       }),
     ).toEqual(new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]));
-    expect(hiddenSkillNames([{ name: "chained-pr" }], {})).toEqual(
+    expect(hiddenSkillNames([{ name: "pr-strategy" }], {})).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
   });
@@ -75,12 +78,16 @@ describe("hidden skill names (S12)", () => {
   it("hides our chained-pr instead when gh stack is unavailable (fallback toggle)", () => {
     expect(
       hiddenSkillNames(
-        [{ name: "chained-pr" }, { name: "gentle-ai-chained-pr" }, { name: "gentle-ai-branch-pr" }],
+        [
+          { name: "pr-strategy" },
+          { name: "gentle-ai-chained-pr" },
+          { name: "gentle-ai-branch-pr" },
+        ],
         { ghStackAvailable: false },
       ),
-    ).toEqual(new Set(["chained-pr"]));
-    expect(hiddenSkillNames([{ name: "chained-pr" }], { ghStackAvailable: false })).toEqual(
-      new Set(["chained-pr"]),
+    ).toEqual(new Set(["pr-strategy"]));
+    expect(hiddenSkillNames([{ name: "pr-strategy" }], { ghStackAvailable: false })).toEqual(
+      new Set(["pr-strategy"]),
     );
     // Without our skill loaded there is nothing to toggle: superseded stay visible.
     expect(

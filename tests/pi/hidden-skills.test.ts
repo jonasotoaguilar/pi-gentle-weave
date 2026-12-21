@@ -152,7 +152,7 @@ describe("hidden superseded skill (S12)", () => {
   it("hides both superseded skills by name in the primary session and mutes their triggers (S12)", async () => {
     // The gentle skills live under unrelated directory names: hiding must match by name.
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "somewhere-else/entirely");
-    const ours = makeSkill("chained-pr");
+    const ours = makeSkill("pr-strategy");
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest, "elsewhere-entirely");
     const { pi, ctx } = await startSession();
 
@@ -164,7 +164,7 @@ describe("hidden superseded skill (S12)", () => {
     >;
     expect(contextSkills.map((skill) => skill.name)).toEqual([
       "gentle-ai-chained-pr",
-      "chained-pr",
+      "pr-strategy",
       "gentle-ai-branch-pr",
     ]);
     // Each superseded skill stays in the host list marked disableModelInvocation so Pi omits
@@ -202,10 +202,10 @@ describe("hidden superseded skill (S12)", () => {
       name: "gentle-ai-branch-pr",
       enabled: false,
     });
-    expect(readRegistry()[ours.filePath]).toMatchObject({ name: "chained-pr", enabled: true });
+    expect(readRegistry()[ours.filePath]).toMatchObject({ name: "pr-strategy", enabled: true });
   });
 
-  it("keeps both superseded skills visible and their triggers firing when chained-pr is absent (S12)", async () => {
+  it("keeps both superseded skills visible and their triggers firing when pr-strategy is absent (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     const { pi, ctx } = await startSession();
@@ -220,7 +220,7 @@ describe("hidden superseded skill (S12)", () => {
     ]);
     expect(contextSkills[0]).toBe(gentle);
     expect(contextSkills[1]).toBe(branchPr);
-    // With our chained-pr skill absent nothing is hidden and the registry entries stay enabled.
+    // With our pr-strategy skill absent nothing is hidden and the registry entries stay enabled.
     expect(readRegistry()[gentle.filePath]).toMatchObject({
       name: "gentle-ai-chained-pr",
       enabled: true,
@@ -240,9 +240,9 @@ describe("hidden superseded skill (S12)", () => {
     expect(dirname(gentle.baseDir)).toContain("skills");
   });
 
-  it("restores both fallback skills and pretool hooks when chained-pr disappears (S12)", async () => {
+  it("restores both fallback skills and pretool hooks when pr-strategy disappears (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "relocated");
-    const ours = makeSkill("chained-pr");
+    const ours = makeSkill("pr-strategy");
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest, "relocated-branch");
     const { pi, ctx } = await startSession();
 
@@ -277,7 +277,7 @@ describe("hidden superseded skill (S12)", () => {
 
   it("hides both superseded skills in a child session without running the registry refresh (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr");
+    const ours = makeSkill("pr-strategy");
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     try {
@@ -290,7 +290,7 @@ describe("hidden superseded skill (S12)", () => {
       >;
       expect(contextSkills.map((skill) => skill.name)).toEqual([
         "gentle-ai-chained-pr",
-        "chained-pr",
+        "pr-strategy",
         "gentle-ai-branch-pr",
       ]);
       expect(contextSkills[0]).toMatchObject({
@@ -311,9 +311,9 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("hides our chained-pr and restores both superseded skills when gh stack is unavailable", async () => {
+  it("hides our pr-strategy and restores both superseded skills when gh stack is unavailable", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "somewhere-else/entirely");
-    const ours = makeSkill("chained-pr", {
+    const ours = makeSkill("pr-strategy", {
       prompt: ["our chained phrase"],
       bash: [{ when: "before", match: ["ours-special-command"] }],
     });
@@ -335,10 +335,10 @@ describe("hidden superseded skill (S12)", () => {
       name: "gentle-ai-branch-pr",
       enabled: false,
     });
-    expect(readRegistry()[ours.filePath]).toMatchObject({ name: "chained-pr", enabled: true });
+    expect(readRegistry()[ours.filePath]).toMatchObject({ name: "pr-strategy", enabled: true });
 
     // Phase 2 (gh stack unavailable): the toggle flips — ours is hidden instead (the
-    // chained_pr tools are unavailable without gh stack) and both superseded skills
+    // pr_publish tools are unavailable without gh stack) and both superseded skills
     // stay visible with enabled:true registry entries and firing triggers.
     setGhStackProbeForTests(() => false);
     const event = makeBeforeStartEvent([gentle, ours, branchPr], "hello");
@@ -349,7 +349,7 @@ describe("hidden superseded skill (S12)", () => {
     >;
     expect(contextSkills.map((skill) => skill.name)).toEqual([
       "gentle-ai-chained-pr",
-      "chained-pr",
+      "pr-strategy",
       "gentle-ai-branch-pr",
     ]);
     // Superseded skills are untouched originals; ours is the hidden clone.
@@ -358,7 +358,7 @@ describe("hidden superseded skill (S12)", () => {
     expect(contextSkills[2]).toBe(branchPr);
     expect(Object.hasOwn(branchPr, "disableModelInvocation")).toBe(false);
     expect(contextSkills[1]).toMatchObject({
-      name: "chained-pr",
+      name: "pr-strategy",
       filePath: ours.filePath,
       disableModelInvocation: true,
     });
@@ -387,7 +387,7 @@ describe("hidden superseded skill (S12)", () => {
     });
   });
 
-  it("hides our chained-pr when gh stack is unavailable even with piWorkspaces disabled", async () => {
+  it("hides our pr-strategy when gh stack is unavailable even with piWorkspaces disabled", async () => {
     setGhStackProbeForTests(() => false);
     for (const child of [undefined, "1"] as const) {
       if (child === "1") process.env.GENTLE_PI_AGENTS_CHILD = "1";
@@ -406,7 +406,7 @@ describe("hidden superseded skill (S12)", () => {
           gentleBranchManifest,
           `disabled-branch-${child ?? "primary"}`,
         );
-        const ours = makeSkill("chained-pr", { prompt: ["x"] }, `disabled-${child ?? "primary"}`);
+        const ours = makeSkill("pr-strategy", { prompt: ["x"] }, `disabled-${child ?? "primary"}`);
         const event = makeBeforeStartEvent([gentle, ours, branchPr], "hello");
         await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
         await pi.fire("before_agent_start", event, ctx);
@@ -415,11 +415,11 @@ describe("hidden superseded skill (S12)", () => {
           SkillFixture & { disableModelInvocation?: boolean }
         >;
         // gh stack absence flips the toggle even when piWorkspaces is disabled: our
-        // chained-pr is hidden instead (name-only, no registry updates, state still null)
+        // pr-strategy is hidden instead (name-only, no registry updates, state still null)
         // and both superseded skills stay visible untouched.
         expect(skills.map((skill) => skill.name)).toEqual([
           "gentle-ai-chained-pr",
-          "chained-pr",
+          "pr-strategy",
           "gentle-ai-branch-pr",
         ]);
         expect(skills[0]).toBe(gentle);
@@ -427,7 +427,7 @@ describe("hidden superseded skill (S12)", () => {
         expect(skills[2]).toBe(branchPr);
         expect(Object.hasOwn(branchPr, "disableModelInvocation")).toBe(false);
         expect(skills[1]).toMatchObject({
-          name: "chained-pr",
+          name: "pr-strategy",
           filePath: ours.filePath,
           disableModelInvocation: true,
         });
@@ -441,9 +441,9 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("hides our chained-pr and keeps both superseded skills visible in a child session when gh stack is unavailable", async () => {
+  it("hides our pr-strategy and keeps both superseded skills visible in a child session when gh stack is unavailable", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr", { prompt: ["our chained phrase"] });
+    const ours = makeSkill("pr-strategy", { prompt: ["our chained phrase"] });
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
     setGhStackProbeForTests(() => false);
@@ -457,7 +457,7 @@ describe("hidden superseded skill (S12)", () => {
       >;
       expect(contextSkills.map((skill) => skill.name)).toEqual([
         "gentle-ai-chained-pr",
-        "chained-pr",
+        "pr-strategy",
         "gentle-ai-branch-pr",
       ]);
       // gh stack unavailable flips the toggle in the child too: ours is the hidden one
@@ -467,7 +467,7 @@ describe("hidden superseded skill (S12)", () => {
       expect(contextSkills[2]).toBe(branchPr);
       expect(Object.hasOwn(branchPr, "disableModelInvocation")).toBe(false);
       expect(contextSkills[1]).toMatchObject({
-        name: "chained-pr",
+        name: "pr-strategy",
         filePath: ours.filePath,
         disableModelInvocation: true,
       });
@@ -480,7 +480,7 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("keeps both superseded skills visible in a child session when chained-pr is absent (S12)", async () => {
+  it("keeps both superseded skills visible in a child session when pr-strategy is absent (S12)", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     process.env.GENTLE_PI_AGENTS_CHILD = "1";
@@ -503,7 +503,7 @@ describe("hidden superseded skill (S12)", () => {
 
   it("never fires hidden superseded triggers in a child built from the read-only registry when the host catalog is empty", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr", {
+    const ours = makeSkill("pr-strategy", {
       bash: [{ when: "before", match: ["ours-child-cmd"] }],
     });
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
@@ -527,7 +527,7 @@ describe("hidden superseded skill (S12)", () => {
       // Ours and an unrelated keeper stay trigger-active from the same registry.
       expect(await fireBash(pi, ctx, "ours-child-cmd --go", "child-hidden-3")).toEqual({
         block: true,
-        reason: `Read and follow the skill \`chained-pr\`: \`${ours.filePath}\``,
+        reason: `Read and follow the skill \`pr-strategy\`: \`${ours.filePath}\``,
       });
       expect(await fireBash(pi, ctx, "keeper-child-cmd --go", "child-hidden-4")).toEqual({
         block: true,
@@ -545,9 +545,9 @@ describe("hidden superseded skill (S12)", () => {
     }
   });
 
-  it("never fires our chained-pr trigger in a child when gh stack is unavailable", async () => {
+  it("never fires our pr-strategy trigger in a child when gh stack is unavailable", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr", {
+    const ours = makeSkill("pr-strategy", {
       bash: [{ when: "before", match: ["ours-child-cmd"] }],
     });
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
@@ -579,7 +579,7 @@ describe("hidden superseded skill (S12)", () => {
 
   it("syncs existing fallback registry entries in a delegated child", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest);
-    const ours = makeSkill("chained-pr");
+    const ours = makeSkill("pr-strategy");
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     const { pi, ctx } = await startSession();
     try {
@@ -621,7 +621,7 @@ describe("hidden superseded skill (S12)", () => {
 
   it("syncs existing fallback registry entries in a piWorkspaces-disabled session", async () => {
     const gentle = makeSkill("gentle-ai-chained-pr", gentleManifest, "disabled-sync-gentle");
-    const ours = makeSkill("chained-pr", undefined, "disabled-sync-ours");
+    const ours = makeSkill("pr-strategy", undefined, "disabled-sync-ours");
     const branchPr = makeSkill("gentle-ai-branch-pr", gentleBranchManifest, "disabled-sync-branch");
     const disabledCtx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });
     // No registry file exists yet: a disabled-session fire creates none.
@@ -684,7 +684,7 @@ describe("hidden superseded skill (S12)", () => {
   });
 
   it("does not re-enable superseded entries when the child catalog is empty", async () => {
-    const ours = makeSkill("chained-pr");
+    const ours = makeSkill("pr-strategy");
     const legacy = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branch = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     seedRegistry({
@@ -699,8 +699,8 @@ describe("hidden superseded skill (S12)", () => {
     expect(readFileSync(registryFile, "utf8")).toBe(before);
   });
 
-  it("keeps child fallbacks visible when chained-pr is retained but unavailable", async () => {
-    const ours = makeSkill("chained-pr");
+  it("keeps child fallbacks visible when pr-strategy is retained but unavailable", async () => {
+    const ours = makeSkill("pr-strategy");
     const legacy = makeSkill("gentle-ai-chained-pr", gentleManifest);
     const branch = makeSkill("gentle-ai-branch-pr", gentleBranchManifest);
     seedRegistry({
