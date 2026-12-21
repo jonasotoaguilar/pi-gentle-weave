@@ -456,6 +456,7 @@ describe("publishChain feature-branch-chain", () => {
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
       issue: 7,
+      body: ["Whole-chain why for the tracker.", "Whole-chain tested evidence."],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);
@@ -515,16 +516,15 @@ describe("publishChain feature-branch-chain", () => {
     expect(layerPrs.every((p) => p.draft === false)).toBe(true);
     expect(fake.prByBranch.get(trackerBranch)?.draft).toBe(true);
 
-    // Tracker body carries the issue; children do not.
+    // The tracker body carries the whole-chain body and the issue; children do not.
     const trackerBody = fake.bodies.get(trackerNumber) ?? "";
     expect(trackerBody).toContain("#102 add the core");
     expect(trackerBody).toContain("#103 add the api");
     expect(trackerBody).not.toContain("## Layers");
     expect(trackerBody).toContain("Closes #7");
-    // Without `body` (S3): compact one-line-per-layer list, no per-layer prose.
-    expect(trackerBody).toContain("- #102 feat(core): add the core");
-    expect(trackerBody).toContain("- #103 feat(api): add the api");
-    expect(trackerBody).toContain("- #104 docs: document the guide");
+    expect(trackerBody).toContain("## What and why\n\nWhole-chain why for the tracker.");
+    expect(trackerBody).toContain("## How it was tested\n\nWhole-chain tested evidence.");
+    expect(trackerBody).not.toContain("- #102 feat(core): add the core");
     expect(trackerBody).not.toContain("Add the core module.");
     expect(trackerBody).not.toContain("Add the api module.");
     expect(trackerBody).not.toContain("Document the guide.");
@@ -572,6 +572,23 @@ describe("publishChain feature-branch-chain", () => {
     const layerBody = fake.bodies.get(102) ?? "";
     expect(layerBody).toContain("Add the core module.");
     expect(layerBody).not.toContain("Whole-chain why");
+  });
+
+  it("rejects a missing body for feature-branch-chain in preflight, creating nothing", async () => {
+    const { dir } = makeRepo();
+    makeSourceBranch(dir, { commits: THREE_COMMITS });
+    const fake = new FakeGhRunner();
+    const outcome = await publishChain({
+      cwd: dir,
+      branch: "feature/big-chain",
+      strategy: "feature-branch-chain",
+      runner: fake,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toMatch(/body.*mandatory for feature-branch-chain/i);
+    expect(branchExists(dir, "feature/big-chain-tracker")).toBe(false);
+    expect(branchExists(dir, "feat/add-the-core")).toBe(false);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
   });
 
   it("rejects a malformed body in preflight, creating nothing", async () => {
@@ -699,6 +716,7 @@ describe("publishChain commit description preflight", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      body: ["Whole-chain why.", "Whole-chain tested."],
       runner: fake,
     });
     expect(outcome.ok).toBe(false);
@@ -879,6 +897,7 @@ describe("publishChain checks", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      body: ["Whole-chain why.", "Whole-chain tested."],
       checks: [{ item: "cargo test" }],
       runner: fake,
     });
@@ -1088,6 +1107,7 @@ describe("publishChain checks", () => {
         cwd: dir,
         branch: "feature/big-chain",
         strategy,
+        body: ["Whole-chain why.", "Whole-chain tested."],
         checks: [],
         runner,
       });
@@ -1118,6 +1138,7 @@ describe("publishChain checks", () => {
         cwd: dir,
         branch: "feature/big-chain",
         strategy,
+        body: ["Whole-chain why.", "Whole-chain tested."],
         checks: [{ item: "Breaking change", note: "Public command renamed" }],
         runner,
       });
@@ -1138,6 +1159,7 @@ describe("publishChain checks", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "feature-branch-chain",
+      body: ["Whole-chain why.", "Whole-chain tested."],
       checks: [{ item: "cargo fmt" }],
       runner: fake,
     });

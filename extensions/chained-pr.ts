@@ -233,7 +233,8 @@ function optionalChecks(value: unknown): CheckInput[] | undefined {
 
 function optionalChainBody(value: unknown): [string, string] | undefined {
   // An explicit `null` is a malformed body, validated like any other
-  // non-pair value; only an absent body means "no chain body".
+  // non-pair value; only an absent body means "no chain body" (refused
+  // for single-pr and feature-branch-chain, ignored for stacked-to-main).
   if (value === null) invalid(CHAIN_BODY_SHAPE_ERROR);
   if (value === undefined) return undefined;
   try {
@@ -347,11 +348,11 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
     label: "Publish PR",
     exposure: "codemode",
     description:
-      "Publish a single PR (strategy single-pr: exactly one conventional commit, body mandatory, body assembled from the repo PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
+      "Publish a single PR (strategy single-pr: exactly one conventional commit, body mandatory, body assembled from the repo PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
       "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and, when read, ends with the live active-mode line naming the current mode. The tool refuses a strategy that contradicts the active mode.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
-      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch + strategy to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call.`,
+      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch + strategy to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call (feature-branch-chain body mandatory for the whole chain; stacked-to-main ignores body).`,
       "pr_publish only publishes; fixes on a published PR are plain commits pushed with git/gh (see the pr-strategy skill).",
       "The active pr-strategy mode decides the strategy: see the pr-strategy skill for the decision rule; reading the skill ends with the live active-mode line naming the current mode.",
     ],
@@ -368,7 +369,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "single-pr: publish the branch's single commit as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue. feature-branch-chain: draft tracker carries the issue; layers stack on it.",
+            "single-pr: publish the branch's single commit as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
         },
         workspace: {
           type: "string",
@@ -391,7 +392,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
           maxItems: 2,
           items: { type: "string" },
           description:
-            "Mandatory for single-pr, optional for feature-branch-chain: exactly two non-empty strings [whatAndWhy, tested] — what changed and why, and how it was tested. For single-pr it is the whole PR's summary; for feature-branch-chain the whole chain's, used as the tracker PR's What and why / How it was tested. Ignored for stacked-to-main.",
+            "Mandatory for single-pr and feature-branch-chain, optional and ignored for stacked-to-main: exactly two non-empty strings [whatAndWhy, tested] — what changed and why, and how it was tested. For single-pr it is the whole PR's summary; for feature-branch-chain it is the whole chain's summary, written thinking about the total change, and becomes the tracker PR's What and why / How it was tested.",
         },
         checks: {
           type: "array",
@@ -444,6 +445,11 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         if (strategy === "single-pr" && body === undefined) {
           invalid(
             "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
+          );
+        }
+        if (strategy === "feature-branch-chain" && body === undefined) {
+          invalid(
+            "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
           );
         }
         // Mode enforcement (S11) and the gh-stack gate (S13) run before any

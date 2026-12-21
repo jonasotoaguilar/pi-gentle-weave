@@ -210,9 +210,19 @@ describe("pr-strategy mode enforcement (S11)", () => {
     const fake = new FakeGhRunner();
     const definition = prPublishToolDefinition({ runner: fake });
     const exec = (strategy: string) =>
-      definition.execute("c1", { branch: "feature/small-chain", strategy }, undefined, undefined, {
-        cwd: dir,
-      } as never);
+      definition.execute(
+        "c1",
+        {
+          branch: "feature/small-chain",
+          strategy,
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
+        undefined,
+        undefined,
+        {
+          cwd: dir,
+        } as never,
+      );
     setPrStrategyMode(dir, "feature-main");
     await expect(exec("feature-branch-chain")).rejects.toThrow(/mode active: feature-main/);
     await expect(exec("feature-branch-chain")).rejects.toThrow(/single-pr/);
@@ -248,7 +258,11 @@ describe("pr-strategy mode enforcement (S11)", () => {
     const definition = prPublishToolDefinition({ runner: fake });
     const result = await definition.execute(
       "c1",
-      { branch: "feature/big-candidate", strategy: "feature-branch-chain" },
+      {
+        branch: "feature/big-candidate",
+        strategy: "feature-branch-chain",
+        body: ["Whole chain why.", "Whole chain tested."],
+      },
       undefined,
       undefined,
       { cwd: dir } as never,
@@ -277,7 +291,11 @@ describe("pr-strategy mode enforcement (S11)", () => {
     await expect(
       definition.execute(
         "c1",
-        { branch: "feature/lock-only", strategy: "feature-branch-chain" },
+        {
+          branch: "feature/lock-only",
+          strategy: "feature-branch-chain",
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
         undefined,
         undefined,
         { cwd: dir } as never,
@@ -313,7 +331,11 @@ describe("pr-strategy mode enforcement (S11)", () => {
     await expect(
       definition.execute(
         "c1",
-        { branch: "feature/big-chain", strategy: "feature-branch-chain" },
+        {
+          branch: "feature/big-chain",
+          strategy: "feature-branch-chain",
+          body: ["Whole chain why.", "Whole chain tested."],
+        },
         undefined,
         undefined,
         { cwd: dir } as never,

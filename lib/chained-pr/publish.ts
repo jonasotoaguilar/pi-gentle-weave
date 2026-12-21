@@ -56,9 +56,9 @@ export interface PublishChainInput {
   /** Repo-template checklist items to mark on the main PR only. */
   checks?: readonly CheckInput[];
   /**
-   * Optional whole-chain body: exactly two non-empty sections
-   * `[whatAndWhy, tested]`. Used only by `feature-branch-chain`
-   * (tracker sections); ignored for `stacked-to-main`.
+   * Whole-chain body: exactly two non-empty sections `[whatAndWhy, tested]`.
+   * Mandatory for `single-pr` and `feature-branch-chain`; optional and
+   * ignored for `stacked-to-main`.
    */
   body?: readonly [string, string];
   runner?: ChainRunner;
@@ -539,6 +539,13 @@ async function preflight(input: PublishChainInput, runner: ChainRunner): Promise
     return fail(
       "`body` is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested] " +
         "describing the whole PR (what changed and why, and how it was tested)",
+    );
+  }
+  if (strategy === "feature-branch-chain" && !chainBody) {
+    return fail(
+      "`body` is mandatory for feature-branch-chain: pass exactly two non-empty strings " +
+        "[whatAndWhy, tested] describing the whole chain (what the total change does and why, " +
+        "and how it was tested); it becomes the tracker PR's What and why / How it was tested",
     );
   }
 
@@ -1276,7 +1283,7 @@ export async function publishChain(input: PublishChainInput): Promise<ChainOutco
           repoTemplate,
           ...(checklistSections.length > 0 ? { checklistSections } : {}),
           ...(checks !== undefined ? { checks } : {}),
-          ...(chainBody ? { body: chainBody } : {}),
+          body: chainBody as [string, string],
         });
         const edited = await writeBody(runner, cwd, trackerPr.number, body, tempDir);
         if (edited.code !== 0) {

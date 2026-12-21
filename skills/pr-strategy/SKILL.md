@@ -19,14 +19,14 @@ Call `await tools.pr_publish({...})` in codemode. Reading this file appends `mod
 
 - `single-pr`: exactly one conventional commit (title = its subject). Chains: one commit = one layer (`type/slug`); non-conventional/merge refused.
 - Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --numstat <base>...<branch>`, lockfile excluded); more than one commit below it: squash to one commit for single-pr.
-- `pr_publish` only publishes; after a PR exists it's plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
+- `pr_publish` only publishes; then it's plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
 - `pr_publish` runs `gh stack`; without it only `single-pr` works. Direct `gh stack` only for merge/fix/rebase, from a stack member (source exits 2).
 - Exit 9 (stacks disabled): report + recommend single PR; never hand-build/force it.
 - If the work or branch lives in a worktree, pass `workspace` with that path; leave it empty only when the work is in the primary checkout.
 
 ## Decision Gates
 
-The active mode decides the strategy; the tool refuses forbidden strategies:
+The mode decides the strategy; the tool refuses forbidden ones:
 
 | mode active | strategy |
 | --- | --- |
@@ -46,11 +46,11 @@ The active mode decides the strategy; the tool refuses forbidden strategies:
 
 ### Chain build
 
-`checks` is mandatory when the repo PR template has checklist sections (pass only the items that passed, `note` for items ending in `:`, `checks: []` when none passed) and must be omitted otherwise. Checklists appear only on the main PR (last layer for `stacked-to-main`, tracker for `feature-branch-chain`), at the end of the body with `Type` marked. `body?`: fill only for `feature-branch-chain`, exactly `[whatAndWhy, tested]` for the whole chain (ignored for `stacked-to-main`). No `body` → one tracker line per layer.
+`checks` is mandatory when the repo PR template has checklist sections (pass only the items that passed, `note` for items ending in `:`, `checks: []` when none passed) and must be omitted otherwise. Checklists appear only on the main PR (last layer for `stacked-to-main`, tracker for `feature-branch-chain`), at the end of the body with `Type` marked. `body`: mandatory for `feature-branch-chain`, optional (ignored) for `stacked-to-main`; exactly `[whatAndWhy, tested]` for the whole chain, written for the total change; becomes the tracker's What and why / How it was tested.
 
 ## Execution Steps
 
-1. Build with the strategy the mode table selects: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"], workspace: "<worktree path>" })` (+`checks`/`body?` per path above).
+1. Build with the strategy the mode table selects: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"], workspace: "<worktree path>" })` (+`checks`/`body` per path above).
 2. Read summary; CI waits per PR; do not dump bodies.
 3. On `code=3` follow reference conflicts.
 4. After a fix or new work on an existing PR: follow [rebase-fix.md](references/rebase-fix.md) (comment-vs-edit rule, tracked vs plain-`gh` chain).
