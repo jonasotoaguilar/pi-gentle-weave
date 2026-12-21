@@ -28,6 +28,7 @@ import { formatFileInsertion, formatFileNotes } from "../lib/files/files-insert.
 import { createFilesPickerView } from "../lib/files/files-picker-view.ts";
 import { LOCAL_MAIN, loadScopeDetail, REMOTE_MAIN } from "../lib/files/files-scope-detail.ts";
 import { createFilesScopeView } from "../lib/files/files-scope-view.ts";
+import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { resolveRepository } from "../lib/git/repository.ts";
 import { runGit } from "../lib/git/runner.ts";
 import { listWorktrees } from "../lib/git/worktrees.ts";
@@ -852,5 +853,10 @@ function registerFilesSurface(pi: FilesHost) {
 }
 
 export default function filesExtension(pi: FilesHost) {
+  // gentle-pi is a hard requirement: without it the whole package stays off.
+  if (!requireGentlePi({ host: pi as never, argv: process.argv })) {
+    warnMissingGentlePi(pi);
+    return;
+  }
   registerFilesSurface(pi);
 }

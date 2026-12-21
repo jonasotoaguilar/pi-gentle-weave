@@ -8,6 +8,26 @@ worker agents in private Git worktrees, and reconciles their results back into t
 workspace. Existing delegation tools (Gentle Shell) keep owning orchestration; this package owns the
 workspace lifecycle.
 
+## Requirements
+
+- **gentle-pi is required.** Delegation (`subagent_run`, `subagent_continue`), the question and
+  choice UI (`ask_user_question`, `ask_user_choice`) and the panel helpers (`gentle_design`,
+  `gentle_guide`, `gentle_todo`) all come from it. Install it in Pi with
+  `pi install npm:gentle-pi` (then restart Pi). The extension checks for gentle-pi before loading
+  anything: when it is missing the whole plugin stays off (no commands, tools, shortcuts or hooks)
+  and a warning at session start names that install command.
+- **Gentle Shell's isolated home**: the `gentle-shell` launcher always loads its own copy of
+  gentle-pi, so on first run the isolated home (`~/.gentle-shell/agent`) only needs companion
+  packages. Pi's package commands are reached through the launcher: `gentle-shell install npm:<package>`,
+  `gentle-shell remove ...`, `gentle-shell list`, `gentle-shell update ...` run Pi's own commands
+  against that home (add `--link` before the subcommand to target your own `~/.pi/agent`,
+  e.g. `gentle-shell --link install npm:pi-intercom`). In a plain Pi the same command is
+  `pi install npm:<package>`.
+- Install this extension (once published) with
+  `pi install npm:@jonasotoaguilar/pi-workspaces`, or in Gentle Shell's isolated home with
+  `gentle-shell install npm:@jonasotoaguilar/pi-workspaces`; without gentle-pi it stays disabled
+  as described above.
+
 > **Status: pre-release, not published.** No version is on npm yet, no compatibility or benchmark
 > result about a real runtime is claimed, and every Pi-facing test runs against a fake host. See
 > [docs/compatibility.md](docs/compatibility.md) for the capability matrix and the limits of this
