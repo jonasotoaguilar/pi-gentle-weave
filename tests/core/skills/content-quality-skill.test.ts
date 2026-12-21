@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -7,8 +7,9 @@ import { parseManifestObject, parseTriggersManifest } from "../../../lib/skills/
 
 const SKILL_DIR = fileURLToPath(new URL("../../../skills/content-quality", import.meta.url));
 const SKILL_FILE = path.join(SKILL_DIR, "SKILL.md");
-const REFERENCE = "comments-and-docstrings.md";
-const REFERENCE_FILE = path.join(SKILL_DIR, "references", REFERENCE);
+const SOURCES_FILE = fileURLToPath(
+  new URL("../../../docs/features/content-quality/sources.md", import.meta.url),
+);
 
 /** Exact citation URLs required where a rule claims guidance/experimental evidence. */
 const REQUIRED_URLS = [
@@ -56,44 +57,41 @@ const SECTION_ORDER = [
   "## Decision Gates",
   "## Execution Steps",
   "## Output Contract",
-  "## References",
 ];
 
 const RULE_ID_PATTERN = /CQ-(?:COM|DST|UI|CLI|TXT|TOOL|DOC|AGT)-\d{3}/g;
 
+/** The concrete rule the skill must state for every catalog rule id. */
+const RULE_PROBES: Record<string, RegExp> = {
+  "CQ-COM-001": /commented-out code/i,
+  "CQ-COM-002": /decorative banners/i,
+  "CQ-COM-003": /TODO\/FIXME\/XXX\/HACK/,
+  "CQ-COM-004": /Add a fact the reader cannot recover/i,
+  "CQ-COM-005": /never the change or the session/i,
+  "CQ-COM-006": /out-of-scope symbol or missing path/i,
+  "CQ-COM-007": /One fact, one home/i,
+  "CQ-COM-008": /comments left unchanged[\s\S]*beside code you just changed/i,
+  "CQ-COM-009": /planning ids or PRD section references/i,
+  "CQ-DST-001": /Update a docstring when an identifier beside it changes/i,
+  "CQ-DST-003": /contract the signature[\s\S]*cannot carry/i,
+};
+
 function skillText(): string {
   return readFileSync(SKILL_FILE, "utf8");
+}
+
+function sourcesText(): string {
+  return readFileSync(SOURCES_FILE, "utf8");
 }
 
 function frontMatter(text: string): string {
   return /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
 }
 
-function referenceText(): string {
-  return readFileSync(REFERENCE_FILE, "utf8");
-}
-
 function ruleById(id: string): RuleDescriptor {
   const rule = RULES.find((candidate) => candidate.id === id);
   if (!rule) throw new Error(`unknown catalog rule ${id}`);
   return rule;
-}
-
-/** The `## Surface checklist` section of the reference (to the next heading or EOF). */
-function checklistSection(text: string): string {
-  const start = text.indexOf("\n## Surface checklist");
-  if (start === -1) return "";
-  const rest = text.slice(start + 1);
-  const next = rest.indexOf("\n## ", 1);
-  return next === -1 ? rest : rest.slice(0, next);
-}
-
-function sourcesSection(text: string): string {
-  const start = text.indexOf("\n## Sources and tiers");
-  if (start === -1) return "";
-  const rest = text.slice(start + 1);
-  const next = rest.indexOf("\n## ", 1);
-  return next === -1 ? rest : rest.slice(0, next);
 }
 
 describe("content-quality skill package", () => {
@@ -136,7 +134,7 @@ describe("content-quality skill package", () => {
 
   it("ships hooks/triggers.json with only the comments_audit readFirst gate (S3)", () => {
     const manifestFile = path.join(SKILL_DIR, "hooks", "triggers.json");
-    expect(existsSync(manifestFile)).toBe(true);
+    expect(readdirSync(path.join(SKILL_DIR, "hooks"))).toContain("triggers.json");
     const text = readFileSync(manifestFile, "utf8");
     const doc = JSON.parse(text) as Record<string, unknown>;
     expect(Object.keys(doc).sort()).toEqual([
@@ -173,47 +171,39 @@ describe("content-quality skill package", () => {
   });
 
   it("states the comments-only scope and carries no restatement of removed surfaces", () => {
-    for (const text of [skillText(), referenceText()]) {
-      expect(text).toMatch(/code comments? (?:are|is) the whole scope|code comment or docstring/i);
-      expect(text).not.toMatch(/out of scope/i);
-      expect(text).not.toMatch(/architecture-docs/);
-      expect(text).not.toMatch(/user-facing|agent-facing|CLI conventions/i);
-    }
-  });
-
-  it("links exactly one reference from SKILL.md and every link resolves to a shipped file", () => {
     const text = skillText();
-    const links = [...text.matchAll(/\]\((references\/[^)\s]+)\)/g)].map((match) => match[1] ?? "");
-    expect(new Set(links)).toEqual(new Set(["references/comments-and-docstrings.md"]));
-    for (const link of links) {
-      expect(existsSync(path.join(SKILL_DIR, link)), link).toBe(true);
-    }
-    expect(readdirSync(path.join(SKILL_DIR, "references"))).toEqual([REFERENCE]);
+    expect(text).toMatch(/code comments? (?:are|is) the whole scope|code comment or docstring/i);
+    expect(text).not.toMatch(/out of scope/i);
+    expect(text).not.toMatch(/architecture-docs/);
+    expect(text).not.toMatch(/user-facing|agent-facing|CLI conventions/i);
+    expect(text).toMatch(/TODO\/FIXME\/XXX\/HACK/);
   });
 
-  it("catalog parity: every one of the 11 rule ids appears in the one reference checklist", () => {
+  it("ships as one self-contained SKILL.md with no reference files", () => {
+    expect(readdirSync(SKILL_DIR).sort()).toEqual(["SKILL.md", "hooks"]);
+    expect(skillText()).not.toMatch(/\]\(references\//);
+  });
+
+  it("catalog parity: every catalog rule is represented by a stated rule in SKILL.md", () => {
     expect(RULES).toHaveLength(11);
-    const checklist = checklistSection(referenceText());
-    expect(checklist).not.toBe("");
+    const text = skillText();
     for (const rule of RULES) {
-      expect(checklist, `${rule.id} in checklist`).toContain(rule.id);
+      const probe = RULE_PROBES[rule.id];
+      expect(probe, `${rule.id} probe`).toBeInstanceOf(RegExp);
+      expect(text, `${rule.id} in SKILL.md`).toMatch(probe as RegExp);
     }
+    expect(Object.keys(RULE_PROBES).sort()).toEqual(RULES.map((rule) => rule.id).sort());
   });
 
-  it("catalog parity: no unknown or removed rule id appears in SKILL.md or the reference", () => {
+  it("catalog parity: no unknown or removed rule id appears in SKILL.md", () => {
     const known = new Set(RULES.map((rule) => rule.id));
-    for (const text of [skillText(), referenceText()]) {
-      for (const id of text.match(RULE_ID_PATTERN) ?? []) {
-        expect(known.has(id), id).toBe(true);
-      }
+    for (const id of skillText().match(RULE_ID_PATTERN) ?? []) {
+      expect(known.has(id), id).toBe(true);
     }
-    const found = new Set(referenceText().match(RULE_ID_PATTERN) ?? []);
-    expect([...found].sort()).toEqual(RULES.map((rule) => rule.id).sort());
   });
 
-  it("carries the audit-corrected tiers and exact citations in Sources and tiers", () => {
-    const sources = sourcesSection(referenceText());
-    expect(sources).not.toBe("");
+  it("keeps the audit-corrected tiers and exact citations in the maintainer sources doc", () => {
+    const sources = sourcesText();
     for (const url of REQUIRED_URLS) {
       expect(sources, url).toContain(url);
     }
@@ -234,22 +224,17 @@ describe("content-quality skill package", () => {
         expect(line, `${rule.id} cites a URL`).toMatch(/https:\/\//);
       }
     }
-    // The reference states the tier policy itself.
     expect(sources).toMatch(/editorial/);
     expect(sources).toMatch(/never presented as sourced/);
-    // Research consensus: markers, fragile paths, stale comments, tiers labelled honestly.
-    const reference = referenceText();
-    expect(reference).toMatch(/TODO\/FIXME\/XXX\/HACK/);
-    expect(reference).not.toContain("CQ-DST-002");
-    expect(reference).not.toMatch(/sibling sections/i);
+    expect(sources).not.toContain("CQ-DST-002");
+    expect(sources).not.toMatch(/sibling sections/i);
     expect(sources).toMatch(/vendor/i);
     expect(sources).toMatch(/practitioner/i);
     expect(sources).toMatch(/experimental/i);
-    expect(sources).toMatch(/editorial/i);
   });
 
   it("has no CLI-only, agent/guard, docs, or user-facing sections and no forbidden upstream names", () => {
-    const corpus = [skillText(), referenceText()];
+    const corpus = [skillText(), sourcesText()];
     for (const text of corpus) {
       expect(text).not.toMatch(/clig\.dev|diataxis|martinfowler|pi-code-intelligence/i);
       expect(text).not.toMatch(/^## .*(\bCLI\b|\bagent\b|\btool\b|\bguard\b|\bdocs\b|UI copy)/im);

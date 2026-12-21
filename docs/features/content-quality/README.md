@@ -29,7 +29,7 @@ local-only reference); this document describes what the implemented module does.
 
 ```mermaid
 flowchart TB
-    skill["skills/content-quality/SKILL.md<br/>principles + one decision gate"] --> refs["references/comments-and-docstrings.md<br/>the single reference"]
+    skill["skills/content-quality/SKILL.md<br/>single-file rules + decision gates"]
     event["tool_result event<br/>write · edit · multiedit · apply_patch · patch · str_replace"] --> wiring["extensions/pi-workspaces.ts<br/>applyContentQualityFeedback (fail-open)"]
     wiring --> run["lib/content-quality/run.ts<br/>evaluateToolResult"]
     run --> changes["extract/changes.ts<br/>changed hunks"]
@@ -266,13 +266,12 @@ a review prompt, never a defect claim.
 
 ## Preventive skill
 
-`skills/content-quality/SKILL.md` carries the principles as imperatives, project-convention
-precedence and a single decision gate into one reference
-(`references/comments-and-docstrings.md`: placement, added-fact test, comment-style
-modalities, per-language doc conventions, surface checklist, and a "Sources and tiers"
-section with the exact citation URLs). `hooks/triggers.json` ships a `readFirst` gate:
-`comments_audit` is refused until the skill is read. A parity test keeps
-every catalog rule id in the one reference and its checklist.
+`skills/content-quality/SKILL.md` is the whole skill: a single compact, self-contained file written
+for an LLM reader (imperative hard rules, decision gates, per-language doc conventions, execution
+steps, output contract and the repo-wide audit entry point). It is the only skill file the agent
+loads; the rule evidence and citations live out of the agent context in
+[sources.md](sources.md). `hooks/triggers.json` ships a `readFirst` gate: `comments_audit` is
+refused until the skill is read. A parity test keeps every catalog rule represented in the skill.
 
 ## Configuration
 
