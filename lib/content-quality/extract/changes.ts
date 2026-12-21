@@ -9,9 +9,10 @@
  * hosts use, in `input.patch`: unified diffs (`diff --git` sections with `@@` hunks)
  * and the `*** Begin Patch` / `*** Update File:` format. Anything else returns `[]`.
  *
- * `codemode` and all other tools return `[]` for now: nested tool visibility is
- * unverified (proposal section 11.1), so a nested edit inside a codemode script is
- * not yet mapped to hunks here.
+ * `codemode` itself returns `[]` at the top level: it has no hunks of its own. Edits
+ * a script makes through nested `edit`/`write` calls arrive as their own `tool_result`
+ * events with `parentToolCallId` and pass through these adapters like direct calls.
+ * `bash`-mediated writes expose no old/new text and stay unobserved.
  */
 
 export interface ChangedHunk {
@@ -185,7 +186,8 @@ export function changesFromToolResult(event: ToolResultEventLike): ChangedHunk[]
       }
     }
     default:
-      // codemode nested-call visibility is unverified (proposal section 11.1).
+      // Top-level codemode and non-write tools carry no hunks; nested edit/write calls
+      // arrive as their own tool_result events.
       return [];
   }
 }
