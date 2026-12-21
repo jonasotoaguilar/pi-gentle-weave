@@ -20,6 +20,7 @@ import { isDirectiveComment, isExcludedPath } from "./classify/exclusions.ts";
 import { classify } from "./classify/surface.ts";
 import { detectFindings } from "./detect/registry.ts";
 import type { Finding } from "./detect/types.ts";
+import type { ChangedHunk } from "./extract/changes.ts";
 import { type LanguageProfile, profileForPath } from "./extract/languages.ts";
 import { scan } from "./extract/lexer.ts";
 import type { ExtractedComment, ExtractedString, LexerResult } from "./extract/types.ts";
@@ -47,6 +48,8 @@ export interface AuditMetadata {
   /** Branch name, or `unknown` outside git / detached HEAD. */
   branch: string;
   dirty: boolean;
+  /** Git ref the diff-mode audit compared against, when set. */
+  base?: string;
 }
 
 export interface AuditLimits {
@@ -64,6 +67,8 @@ export interface RunCommentAuditInput {
   metadata: AuditMetadata;
   deps?: AuditDeps;
   limits?: AuditLimits;
+  /** Diff hunks (diff mode): when provided, hunk-only rules run against them. */
+  hunks?: readonly ChangedHunk[];
 }
 
 export interface FileDensity {
@@ -451,8 +456,8 @@ function compareAuditFindings(a: AuditFinding, b: AuditFinding): number {
 /**
  * Run the repo-wide audit over the supplied candidates. Files are processed in sorted path
  * order; excluded paths, profile-less files, generated files, oversized files (256 KiB by
- * default) and unreadable paths are skipped and counted. Hunk-only rules are never run:
- * detect receives a profile with CQ-COM-008/CQ-DST-001 forced off and no hunks.
+ * default) and unreadable paths are skipped and counted. Without hunks, hunk-only rules
+ * are never run (forced off, listed as not evaluated); with hunks they run normally.
  */
 export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
   const profile = input.profile;
@@ -473,6 +478,9 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
         ? input.metadata.branch
         : "unknown",
     dirty: input.metadata?.dirty === true,
+    ...(typeof input.metadata?.base === "string" && input.metadata.base !== ""
+      ? { base: input.metadata.base }
+      : {}),
   };
 
   const candidates: { file: string; text?: string }[] = [];
@@ -546,13 +554,21 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
     );
   }
 
-  const detectProfile: ContentQualityProfile = {
-    ...auditProfile,
-    rules: {
-      ...auditProfile.rules,
-      ...Object.fromEntries(HUNK_ONLY_RULE_IDS.map((ruleId) => [ruleId, "off" as const])),
-    },
-  };
+  const hasHunks = input.hunks !== undefined;
+  const candidateFiles = new Set(Object.keys(fileTexts));
+  // Diff mode: only hunks for candidate files reach the detectors.
+  const hunks: ChangedHunk[] = hasHunks
+    ? (input.hunks ?? []).filter((hunk) => candidateFiles.has(hunk.file))
+    : [];
+  const detectProfile: ContentQualityProfile = hasHunks
+    ? auditProfile
+    : {
+        ...auditProfile,
+        rules: {
+          ...auditProfile.rules,
+          ...Object.fromEntries(HUNK_ONLY_RULE_IDS.map((ruleId) => [ruleId, "off" as const])),
+        },
+      };
   const fileExists = (path: string): boolean =>
     Object.hasOwn(fileTexts, path) || safeExists(input.deps, path);
   const readFile = (path: string): string | null =>
@@ -560,7 +576,7 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
 
   const catalogFindings: AuditFinding[] = detectFindings({
     items: allItems,
-    hunks: [],
+    hunks,
     profile: detectProfile,
     fileExists,
     readFile,
@@ -589,12 +605,13 @@ export function runCommentAudit(input: RunCommentAuditInput): AuditResult {
     countsByRule[finding.ruleId] = (countsByRule[finding.ruleId] ?? 0) + 1;
   }
 
-  const evaluatedRuleIds = FILE_SCOPE_RULE_IDS.filter((ruleId) =>
-    isRuleEnabled(auditProfile, ruleId),
-  );
-  const notEvaluatedRuleIds = RULES.filter((rule) => HUNK_ONLY_RULE_IDS.includes(rule.id)).map(
-    (rule) => rule.id,
-  );
+  const evaluatedRuleIds = [
+    ...FILE_SCOPE_RULE_IDS.filter((ruleId) => isRuleEnabled(auditProfile, ruleId)),
+    ...(hasHunks ? HUNK_ONLY_RULE_IDS.filter((ruleId) => isRuleEnabled(auditProfile, ruleId)) : []),
+  ];
+  const notEvaluatedRuleIds = hasHunks
+    ? []
+    : RULES.filter((rule) => HUNK_ONLY_RULE_IDS.includes(rule.id)).map((rule) => rule.id);
 
   return {
     metadata,
@@ -636,6 +653,7 @@ export function formatAuditReport(result: AuditResult): string {
     "",
     `- Date: ${metadata.now}`,
     `- Commit: ${metadata.commit} (branch ${metadata.branch}, ${metadata.dirty ? "dirty" : "clean"})`,
+    ...(metadata.base !== undefined ? [`- Base: ${metadata.base}`] : []),
     `- Files scanned: ${result.filesScanned}`,
     `- Files skipped: ${result.filesSkipped}`,
     `- Rules evaluated: ${result.evaluatedRuleIds.join(", ") || "none"}`,
@@ -744,11 +762,18 @@ export function summarizeAudit(result: AuditResult, reportPath: string): AuditSu
   } else {
     textLines.push("Top files by findings: none");
   }
-  textLines.push(
-    `report: ${reportPath}`,
-    `Read the report selectively; hunk-only rules ${result.notEvaluatedRuleIds.join(", ") || "none"} are edit-time only and were not evaluated.`,
-    "Advisory only: no code was edited and nothing was blocked.",
-  );
+  const diffMode = result.metadata.base !== undefined || result.notEvaluatedRuleIds.length === 0;
+  textLines.push(`report: ${reportPath}`);
+  if (diffMode) {
+    textLines.push(
+      `Read the report selectively; diff mode${result.metadata.base !== undefined ? ` against base ${result.metadata.base}` : ""}: hunk-only rules were evaluated from the diff.`,
+    );
+  } else {
+    textLines.push(
+      `Read the report selectively; hunk-only rules ${result.notEvaluatedRuleIds.join(", ") || "none"} are edit-time only and were not evaluated.`,
+    );
+  }
+  textLines.push("Advisory only: no code was edited and nothing was blocked.");
 
   return {
     text: textLines.join("\n"),

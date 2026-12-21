@@ -28,6 +28,7 @@ import {
   runCommentAudit,
   summarizeAudit,
 } from "./audit.ts";
+import type { ChangedHunk } from "./extract/changes.ts";
 import { contentQualityDeps } from "./host-deps.ts";
 import type { ContentQualityProfile } from "./policy/profile.ts";
 
@@ -285,10 +286,166 @@ export interface FilesystemAuditInput {
   root: string;
   path?: string;
   out?: string;
+  /** Optional git ref: audit only files changed relative to it (working tree + untracked). */
+  base?: string;
   profile: ContentQualityProfile;
   limits?: AuditLimits;
   /** ISO timestamp override (tests); defaults to now. */
   now?: string;
+}
+
+/** Run git at `root`, throwing a clear base-labelled error on failure (bounded timeout). */
+function gitRequired(root: string, args: readonly string[], base: string): string {
+  try {
+    return execFileSync("git", [...args], {
+      cwd: root,
+      timeout: GIT_TIMEOUT_MS,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 32 * 1024 * 1024,
+    });
+  } catch {
+    throw new Error(
+      `comments_audit base ${JSON.stringify(base)}: git command failed (${args.join(" ")}).`,
+    );
+  }
+}
+
+function validateBaseRef(base: string): void {
+  if (base === "" || base.trim() !== base || /\s/.test(base) || base.startsWith("-")) {
+    throw new Error(`comments_audit invalid base ref: ${JSON.stringify(base)}`);
+  }
+}
+
+/** Repo top and root-relative prefix, for mapping repo-relative git paths onto `root`. */
+function repoPrefix(root: string, base: string): { top: string; prefix: string } {
+  const top = gitRequired(root, ["rev-parse", "--show-toplevel"], base).trim();
+  if (top === "")
+    throw new Error(`comments_audit base ${JSON.stringify(base)}: not a git repository.`);
+  const realTop = realRootOf(top);
+  const relRoot = relative(realTop, realRootOf(root));
+  if (isOutside(relRoot)) {
+    throw new Error(
+      `comments_audit base ${JSON.stringify(base)}: workspace is outside the repository.`,
+    );
+  }
+  return { top: realTop, prefix: relRoot === "" ? "" : `${toPosix(relRoot)}/` };
+}
+
+function stripPrefix(entry: string, prefix: string): string | null {
+  if (prefix === "") return entry;
+  return entry.startsWith(prefix) ? entry.slice(prefix.length) : null;
+}
+
+/** Changed files relative to `base`: tracked diff vs base, union untracked, root-relative. */
+function changedFilesRelativeToBase(root: string, base: string): Set<string> {
+  const { top, prefix } = repoPrefix(root, base);
+  const changed = new Set<string>();
+  const diffOut = gitRequired(top, ["diff", "--name-only", "-z", base], base);
+  for (const entry of diffOut.split("\0")) {
+    if (entry === "") continue;
+    const rel = stripPrefix(entry, prefix);
+    if (rel !== null && rel !== "") changed.add(rel);
+  }
+  const untrackedOut = gitRequired(top, ["ls-files", "--others", "--exclude-standard", "-z"], base);
+  for (const entry of untrackedOut.split("\0")) {
+    if (entry === "") continue;
+    const rel = stripPrefix(entry, prefix);
+    if (rel !== null && rel !== "") changed.add(rel);
+  }
+  return changed;
+}
+
+interface DiffHunkDraft {
+  file: string;
+  oldLines: string[];
+  newLines: string[];
+}
+
+function flushDiffHunk(draft: DiffHunkDraft | null, out: ChangedHunk[]): void {
+  if (draft === null || draft.file === "") return;
+  if (draft.oldLines.length === 0 && draft.newLines.length === 0) return;
+  const oldText = draft.oldLines.join("\n");
+  const newText = draft.newLines.join("\n");
+  out.push({ file: draft.file, added: newText, oldText, newText });
+}
+
+function diffPath(raw: string): string {
+  let value = raw.trim();
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+  // Drop a trailing tab+timestamp git may append outside `--git` headers.
+  value = value.split("\t")[0] ?? value;
+  if (value === "/dev/null") return "";
+  if (value.startsWith("b/")) return value.slice(2);
+  if (value.startsWith("a/")) return value.slice(2);
+  return value;
+}
+
+/** Parse `git diff --unified=20` output into hunks (context+added / context+removed); binary skipped. */
+function parseDiffHunks(diffText: string, prefix: string): ChangedHunk[] {
+  const hunks: ChangedHunk[] = [];
+  let pendingFile = "";
+  let currentFile = "";
+  let binary = false;
+  let draft: DiffHunkDraft | null = null;
+  const flush = (): void => {
+    if (!binary) flushDiffHunk(draft, hunks);
+    draft = null;
+  };
+  for (const line of diffText.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      binary = false;
+      currentFile = "";
+      const parts = line.slice("diff --git ".length).trim().split(/\s+/);
+      pendingFile = diffPath(parts[parts.length - 1] ?? "");
+      continue;
+    }
+    if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+      binary = true;
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      flush();
+      const target = diffPath(line.slice(4));
+      currentFile = target !== "" ? target : pendingFile;
+      continue;
+    }
+    if (line.startsWith("--- ")) continue;
+    if (line.startsWith("@@")) {
+      flush();
+      if (currentFile === "" && pendingFile !== "") currentFile = pendingFile;
+      const rel = stripPrefix(currentFile, prefix);
+      draft = {
+        file: rel ?? "",
+        oldLines: [],
+        newLines: [],
+      };
+      continue;
+    }
+    if (draft === null || binary) continue;
+    if (line.startsWith("\\")) continue;
+    const marker = line[0];
+    const body = line.slice(1);
+    if (marker === "+") draft.newLines.push(body);
+    else if (marker === "-") draft.oldLines.push(body);
+    else if (marker === " ") {
+      draft.oldLines.push(body);
+      draft.newLines.push(body);
+    }
+  }
+  flush();
+  return hunks.filter((hunk) => hunk.file !== "");
+}
+
+function collectDiffHunks(root: string, base: string): ChangedHunk[] {
+  const { top, prefix } = repoPrefix(root, base);
+  const diffText = gitRequired(
+    top,
+    ["diff", "--unified=20", "--no-color", "--no-ext-diff", base, "--"],
+    base,
+  );
+  return parseDiffHunks(diffText, prefix);
 }
 
 export interface FilesystemAuditRun {
@@ -304,13 +461,36 @@ export interface FilesystemAuditRun {
  */
 export function runFilesystemCommentAudit(input: FilesystemAuditInput): FilesystemAuditRun {
   const root = resolve(input.root);
-  const files = collectAuditFiles(root, input.path);
+  let files = collectAuditFiles(root, input.path);
+  let hunks: ChangedHunk[] | undefined;
+  if (input.base !== undefined) {
+    validateBaseRef(input.base);
+    // Verify the ref resolves to a commit before any file work or report write.
+    try {
+      execFileSync("git", ["rev-parse", "--verify", `${input.base}^{commit}`], {
+        cwd: root,
+        timeout: GIT_TIMEOUT_MS,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 32 * 1024 * 1024,
+      });
+    } catch {
+      throw new Error(
+        `comments_audit invalid base ref: ${JSON.stringify(input.base)} is not a commit in this repository.`,
+      );
+    }
+    const changed = changedFilesRelativeToBase(root, input.base);
+    files = files.filter((file) => changed.has(file));
+    const collected = new Set(files);
+    hunks = collectDiffHunks(root, input.base).filter((hunk) => collected.has(hunk.file));
+  }
   const git = gitMetadata(root);
   const metadata: AuditMetadata = {
     now: input.now ?? new Date().toISOString(),
     commit: git.commit,
     branch: git.branch,
     dirty: git.dirty,
+    ...(input.base !== undefined ? { base: input.base } : {}),
   };
   const result = runCommentAudit({
     files,
@@ -318,6 +498,7 @@ export function runFilesystemCommentAudit(input: FilesystemAuditInput): Filesyst
     metadata,
     deps: contentQualityDeps(root),
     ...(input.limits !== undefined ? { limits: input.limits } : {}),
+    ...(hunks !== undefined ? { hunks } : {}),
   });
   const report = formatAuditReport(result);
   const reportPath = writeAuditReport(root, input.out ?? DEFAULT_AUDIT_REPORT_PATH, report);
