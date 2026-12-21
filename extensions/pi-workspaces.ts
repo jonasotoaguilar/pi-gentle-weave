@@ -19,6 +19,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGentleShellAdapter, nativeDelegationMode } from "../lib/adapter/index.ts";
 import {
@@ -42,6 +43,7 @@ import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import { commentsAuditToolDefinition } from "../lib/content-quality/audit-tool.ts";
+import { injectSkillIntoDelegationInput } from "../lib/content-quality/delegation-skill.ts";
 import {
   createContentQualityState,
   resetContentQualityState,
@@ -105,6 +107,7 @@ import {
   processStartMarker,
 } from "../lib/registry/index.ts";
 import { checkRequirements, type RequirementsResult } from "../lib/requirements.ts";
+import { MANAGED_ROLES } from "../lib/roles/index.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
@@ -573,22 +576,60 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
+  /** Cached profile refreshed on cwd change; returns the active profile only. */
+  async function activeContentQualityProfile(cwd: string): Promise<ContentQualityProfile | null> {
+    if (cwd !== contentQualityCwd) {
+      contentQualityCwd = cwd;
+      try {
+        contentQualityMarker = (await readContentQualityToggle(cwd)).state;
+      } catch {
+        contentQualityMarker = "never";
+      }
+      refreshContentQualityProfile();
+    }
+    const profile = contentQualityProfile;
+    return profile !== null && profile.enabled ? profile : null;
+  }
+
+  /**
+   * Ensure a worker delegation prompt lists the content-quality skill while its hooks are active.
+   * Runs after delegation interception so the intercepted prompt path rewrite cannot replace the
+   * skill's absolute path; fail-open like every other content-quality hook.
+   */
+  async function applyContentQualityDelegationSkill(
+    event: { toolName: string; input: unknown },
+    ctx: PiContext,
+  ): Promise<void> {
+    try {
+      if (state === null) return;
+      if ((await activeContentQualityProfile(ctx.cwd)) === null) return;
+      const skillPath = resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "skills",
+        "content-quality",
+        "SKILL.md",
+      );
+      if (!existsSync(skillPath)) return;
+      const current = state;
+      injectSkillIntoDelegationInput({
+        toolName: event.toolName,
+        toolInput: event.input,
+        isWorkerAgent: (agent) => MANAGED_ROLES.includes(current.adapter.classify({ agent })),
+        skillPath,
+      });
+    } catch {
+      // Content Quality skill injection is advisory; a failure never alters the delegation.
+    }
+  }
+
   async function applyContentQualityFeedback(
     event: PiToolResultEvent,
     ctx: PiContext,
   ): Promise<void> {
     try {
-      if (ctx.cwd !== contentQualityCwd) {
-        contentQualityCwd = ctx.cwd;
-        try {
-          contentQualityMarker = (await readContentQualityToggle(ctx.cwd)).state;
-        } catch {
-          contentQualityMarker = "never";
-        }
-        refreshContentQualityProfile();
-      }
-      const profile = contentQualityProfile;
-      if (profile === null || !profile.enabled) return;
+      const profile = await activeContentQualityProfile(ctx.cwd);
+      if (profile === null) return;
       if (!isWriteCapableTool(event.toolName)) return;
       if (event.isError === true) return;
       const plan = evaluateToolResult(
@@ -1439,7 +1480,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         notifyOnce(ctx, `delegation:${notice.message}`, notice);
       },
     });
-    return blocked ?? undefined;
+    if (blocked !== null) return blocked;
+    await applyContentQualityDelegationSkill(event, ctx);
+    return undefined;
   });
 
   host.on("tool_result", async (event, ctx) => {
