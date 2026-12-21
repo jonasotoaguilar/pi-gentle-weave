@@ -4,6 +4,7 @@ import {
   missingDescriptionSections,
   parseDescriptionSections,
   parseTrailerBlock,
+  stripRiskTrailer,
 } from "../../../lib/chained-pr/description.ts";
 
 describe("parseDescriptionSections", () => {
@@ -152,6 +153,23 @@ describe("parseTrailerBlock and Risk trailer", () => {
     expect(parseTrailerBlock(riskThenProse)).toEqual([]);
     expect(hasRiskTrailer(proseThenRisk)).toBe(false);
     expect(hasRiskTrailer(riskThenProse)).toBe(false);
+  });
+
+  it("stripRiskTrailer removes only the Risk trailer, keeps sections and other trailers, and is idempotent (S6)", () => {
+    const message =
+      "feat(core): add the core\n\nWhat and why:\nAdd the core module.\n\nHow it was tested:\nRan core tests.\n\nRisk: medium\nCo-authored-by: Test <test@example.test>";
+    const stripped = stripRiskTrailer(message);
+    expect(stripped).not.toMatch(/^Risk:/m);
+    expect(stripped).toContain("What and why:\nAdd the core module.");
+    expect(stripped).toContain("How it was tested:\nRan core tests.");
+    expect(stripped).toContain("Co-authored-by: Test <test@example.test>");
+    expect(stripped.startsWith("feat(core): add the core")).toBe(true);
+    // Idempotent: stripping an already-clean message changes nothing.
+    expect(stripRiskTrailer(stripped)).toBe(stripped);
+    // A Risk-only trailer block disappears entirely, with no dangling blanks.
+    const riskOnly = stripRiskTrailer(`${message.split("\n\nRisk:")[0]}\n\nRisk: medium\n`);
+    expect(riskOnly.endsWith("Ran core tests.")).toBe(true);
+    expect(stripRiskTrailer(riskOnly)).toBe(riskOnly);
   });
 
   it("accepts an indented continuation and rejects an empty Risk value", () => {

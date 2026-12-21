@@ -11,6 +11,18 @@ import { openFilesAt } from "../extensions/files.ts";
 import { openOddPanel } from "../extensions/odd.ts";
 import type { PiCommandContext, PiCommandDefinition, PiHost } from "./api.ts";
 import {
+  getPrStrategyMode,
+  isPrStrategyMode,
+  PR_STRATEGY_MODES,
+  type PrStrategyMode,
+  prStrategyModeLine,
+  setPrStrategyMode,
+} from "./chained-pr/pr-strategy-mode.ts";
+import {
+  createPrStrategyPanel,
+  type PrStrategyPanelComponent,
+} from "./chained-pr/pr-strategy-panel.ts";
+import {
   type ContentQualityToggleState,
   clearContentQualityToggle,
   effectiveHooksEnabled,
@@ -290,6 +302,133 @@ async function runOddTracked(args: string, ctx: PiCommandContext): Promise<void>
 }
 
 // ---------------------------------------------------------------------------
+// `/pr-strategy` (S10): select the strategy mode `pr_publish` honours. With
+// a `ask|single-pr|stacked-main|feature-main` argument the mode applies
+// directly and persists per repository; with no argument the selector panel
+// opens in the input slot like `/odd-tracked`; without a custom UI the
+// active mode is reported in a notice. Works with or without `gh stack`.
+// ---------------------------------------------------------------------------
+
+type PrStrategyDone = (value?: unknown) => void;
+type PrStrategyCustomFactory = (
+  hostTui: unknown,
+  theme: unknown,
+  keybindings: unknown,
+  done: PrStrategyDone,
+) => PrStrategyPanelComponent;
+
+interface PrStrategyUiShape {
+  notify?: (message: string, kind?: "info" | "warning" | "error") => void;
+  custom?: (factory: PrStrategyCustomFactory) => Promise<unknown>;
+}
+
+function prStrategyNotify(
+  ctx: PiCommandContext,
+  message: string,
+  kind: "info" | "warning" | "error",
+): boolean {
+  try {
+    const notify = (ctx.ui as PrStrategyUiShape | undefined)?.notify;
+    if (typeof notify !== "function") return false;
+    notify.call(ctx.ui, message, kind);
+    return true;
+  } catch {
+    // A stale context cannot show UI; the caller returns the message instead.
+    return false;
+  }
+}
+
+function applyPrStrategyMode(cwd: string, mode: PrStrategyMode): { ok: boolean; message: string } {
+  try {
+    setPrStrategyMode(cwd, mode);
+    return { ok: true, message: `pr-strategy: ${prStrategyModeLine(mode)}` };
+  } catch (error) {
+    const message = String((error && (error as { message?: unknown }).message) || error).split(
+      "\n",
+    )[0];
+    return { ok: false, message: `pr-strategy mode could not be changed: ${message}` };
+  }
+}
+
+async function runPrStrategy(args: string, ctx: PiCommandContext): Promise<string | undefined> {
+  const cwd = typeof ctx.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : process.cwd();
+  const raw = args.trim().toLowerCase();
+  if (raw !== "") {
+    if (!isPrStrategyMode(raw)) {
+      const message = `pr-strategy: unknown mode "${args.trim()}". Valid modes: ${PR_STRATEGY_MODES.join(", ")}.`;
+      const notified = prStrategyNotify(ctx, message, "error");
+      // No ui channel on this host: never throw the result away — return it.
+      return notified ? undefined : message;
+    }
+    const result = applyPrStrategyMode(cwd, raw);
+    const notified = prStrategyNotify(ctx, result.message, result.ok ? "info" : "error");
+    return notified ? undefined : result.message;
+  }
+  const current = getPrStrategyMode(cwd);
+  const ui = ctx.ui as unknown as PrStrategyUiShape | undefined;
+  // S10 headless host: a no-op `ui.custom` with `hasUI === false` (or no UI
+  // at all) must never be called — report the active mode in a notice instead.
+  const noUiSurface =
+    (ctx as { hasUI?: unknown }).hasUI === false || ctx.ui === null || ctx.ui === undefined;
+  if (noUiSurface || typeof ui?.custom !== "function") {
+    const message = `pr-strategy: ${prStrategyModeLine(current)} — open /pr-strategy in an interactive session to change it`;
+    const notified = prStrategyNotify(ctx, message, "info");
+    // With ui.notify the notice is the report; with no ui channel at all,
+    // return the status text so the result is never silently swallowed.
+    return notified ? undefined : message;
+  }
+  const custom = ui.custom;
+  const helpers = await oddTrackedTuiHelpers();
+  const holder: { view: PrStrategyPanelComponent | null } = { view: null };
+  let settled = false;
+  try {
+    await custom(
+      (hostTui: unknown, theme: unknown, _keybindings: unknown, done: PrStrategyDone) => {
+        const finish = (value?: unknown) => {
+          if (settled) return;
+          settled = true;
+          try {
+            done(value);
+          } catch {
+            // A settled panel is not a failed command.
+          } finally {
+            oddTrackedRepaint(hostTui, true);
+          }
+        };
+        holder.view = createPrStrategyPanel({
+          mode: current,
+          theme,
+          helpers: helpers as never,
+          rowsAvailable: () => panelRowsForTerminal(hostTui),
+          requestRender: () => oddTrackedRepaint(hostTui),
+          onClose: () => finish(undefined),
+          applyMode: async (mode) => {
+            const result = applyPrStrategyMode(cwd, mode);
+            return {
+              ok: result.ok,
+              message: result.message,
+              kind: result.ok ? ("info" as const) : ("error" as const),
+            };
+          },
+          notify: (message, kind) => prStrategyNotify(ctx, message, kind ?? "info"),
+        });
+        return holder.view;
+      },
+    );
+  } catch (err) {
+    const detail = String((err && (err as { message?: unknown }).message) || err).split("\n")[0];
+    const message = `pr-strategy: the panel could not open: ${detail}`;
+    const notified = prStrategyNotify(ctx, message, "error");
+    return notified ? undefined : message;
+  } finally {
+    try {
+      holder.view?.dispose();
+    } catch {
+      // Disposal is best-effort on the way out.
+    }
+  }
+}
+
 // `/content-quality` (T13): toggles the automatic comment-feedback hooks for
 // this repository via the per-repo marker in the common git `info/exclude`
 // (`lib/content-quality/toggle.ts`), mirroring `/odd-tracked` conventions —
@@ -513,7 +652,7 @@ const COMMANDS: Readonly<
     string,
     {
       description: string;
-      handler: (args: string, ctx: PiCommandContext, deps: CommandDeps) => Promise<void>;
+      handler: (args: string, ctx: PiCommandContext, deps: CommandDeps) => Promise<unknown>;
     }
   >
 > = {
@@ -526,6 +665,11 @@ const COMMANDS: Readonly<
     description:
       "Toggle whether odd/ is versioned in this repository via a local info/exclude rule (never edits .gitignore): ↑↓/j/k choose, enter applies, esc cancels",
     handler: (args, ctx) => runOddTracked(args, ctx),
+  },
+  "pr-strategy": {
+    description:
+      "Select the pr-strategy mode pr_publish honours (ask, single-pr, stacked-main, feature-main): ↑↓/j/k choose, enter applies, esc cancels; /pr-strategy <mode> applies directly",
+    handler: (args, ctx) => runPrStrategy(args, ctx),
   },
   "content-quality": {
     description:
@@ -548,7 +692,11 @@ export function registerWorkspaceCommands(host: PiHost, deps: CommandDeps): void
   for (const [name, definition] of Object.entries(COMMANDS)) {
     const command: PiCommandDefinition = {
       description: definition.description,
-      handler: (args, ctx) => definition.handler(args, ctx, resolved),
+      // The host type is void, but a handler may return its status text for
+      // hosts without a ui channel (round 7); the cast keeps that runtime
+      // result reachable instead of discarding it.
+      handler: ((args, ctx) =>
+        definition.handler(args, ctx, resolved)) as PiCommandDefinition["handler"],
     };
     host.registerCommand(name, command);
   }

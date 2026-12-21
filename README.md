@@ -46,16 +46,17 @@ workspace lifecycle.
   matching tool call once pointing at the skill (as the tool's own block error), `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
   activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions run the non-prompt skill hooks (`pretool` block-once, read-settling, `posttool` steering) even when Pi's skills catalog is hidden by Gentle Shell (`systemPromptOptions.skills` emptied): the trigger set is built from the host list when present and from the parent's existing registry documents read-only — the global registry plus the parent workspace's project registry (resolved via the child workspace's parent record, falling back to the repository primary path, never the child's own cwd project registry) — deriving manifests from the registry (falling back to a skill's on-disk `hooks/triggers.json` only when it has no registry entry). Prompt-phase hooks (`prompt` matching and `/skill:` settling) are disabled in children, because child messages come from the parent agent, not the user. Children never refresh or write registries — registry refresh/writes and workspace routing/guards stay primary-only; piWorkspaces-disabled sessions skip the triggers entirely. Both still sync existing superseded entries' `enabled` flags to the toggle (never creating a registry file when none exists); the chained-PR compatibility filter applies the gh-stack skill toggle by name in children too (hiding the superseded skills behind ours, or ours behind them when `gh stack` is missing), and hidden skills never fire triggers in children, computed over host and registry names combined.
-- Ships the codemode-exposed `chained_pr` tool and its `chained-pr` skill for chained/stacked PRs:
-  call it from codemode as `tools.chained_pr`; one call turns a branch of conventional commits into
+- Ships the codemode-exposed `pr_publish` tool and its `pr-strategy` skill for chained/stacked PRs:
+  call it from codemode as `tools.pr_publish`; one call turns a branch of conventional commits into
   layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
   or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
   silent best-effort type labels (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` →
   `documentation`), and writes per-layer PR bodies in a second pass (commit description, Chain
   Context with `#PR` tags and 📍 diagram, then the repository checklist sections at the very end
   with `Type` auto-marked from the commit type; `checks` is mandatory when the repo template has
-  checklist sections). The same skill covers the single-PR path (conventional PR title, repository
-  template or generic fallback, plain `gh pr create`). Always-active bash guards require every
+  checklist sections). The same tool's `single-pr` strategy publishes a one-commit branch as a
+  single PR (commit subject as title, mandatory `body`, body assembled from the repository
+  template or generic fallback). Always-active bash guards require every
   `git commit` to carry a conventional subject, `What and why:` / `How it was tested:` body
   sections and a `Risk:` trailer, and every `gh pr create` to carry a conventional `--title`/`-t`;
   their errors list every violation together with the final format. While this skill is
@@ -65,9 +66,9 @@ workspace lifecycle.
   effective-skills block drops its on-disk duplicates), their registry entries are set to
   `enabled: false` regardless of their paths (and restored to `enabled: true` once our skill
   is gone), and their triggers are muted. When `gh stack` is missing the toggle flips — the
-  `chained_pr` tools are unavailable, so our `chained-pr` skill is hidden by name instead
-  and the superseded skills stay visible and enabled; `/skill:` still works and Gentle
-  Shell itself is never modified.
+  chain strategies refuse with a stack-unavailable error and our `pr-strategy`
+  skill is hidden by name instead, so the superseded skills stay visible and enabled;
+  `/skill:` still works and Gentle Shell itself is never modified.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
@@ -171,6 +172,7 @@ Each command opens its own panel; every workspace and conversation action is a k
 | `/odd` (also `alt+o`) | Opens the ODD reader across every worktree of the project: fixed header data for the focused document (`tasks x/n · specs n · log n`), done/pending task row markers, origin workspace label instead of a flat `main`, and space-separated AND search; close and reopen to refresh. |
 | `/skills` | Opens the skill registry as a bottom section in Pi's input slot (the editor is replaced while it is open), framed with theme tokens: `╭─ Skills … esc ─╮`. It lists the `available` skills from the global (`<pi config root>/skills/skills.json`: `~/.pi`, or `~/.gentle-shell` under Gentle Shell's isolated Pi) and project (`<cwd>/.pi/skills/skills.json`, or `<cwd>/.gentle-shell/skills/skills.json` there) registries, one row per skill with a `global` / `project` scope tag, `disabled` / `hooks off` markers and a `project` override marker when one applies. `↑↓ navigate`, `enter` opens the detail (scope, effective `enabled` state with both scope values, skill path, and a `hooks` subsection with only the `prompt` / `pretool` / `posttool` totals), `esc` goes back to the list and closes from it. In the detail `g` toggles the global entry's `enabled`, `p` writes/toggles the project override in the project registry (`<cwd>/.pi/skills/skills.json`, or `<cwd>/.gentle-shell/skills/skills.json` under Gentle Shell; only `{ name, path, enabled }` when minimal; the project value wins for that cwd), `h` (or `t`) toggles only the owning entry's hooks, `o` writes/toggles the project hooks override in the project registry (only `{ name, path, hooks: { enabled } }` when minimal; the project value wins for that cwd, so the skill stays in context and its hooks simply do not fire here), and `enter` opens a separate scrollable hooks view listing the configured rules read-only (no hook editing or creation; `esc` returns to the detail). `available` is automatic and cannot be changed from the panel. |
 | `/odd-tracked` | Opens a selector in Pi's input slot (`╭─ ODD versioning … esc ─╮`, framed like `/skills`) showing whether `odd/` is versioned here — `versioning: on`, `versioning: off (disabled for this repository)`, or `versioning: never (ignored by gitignore)` when a project `.gitignore` or global excludes file ignores `odd/` (that policy is named and never edited) — with `Enable odd versioning for this repository` / `Disable odd versioning for this repository` below (`↑↓`/`j`/`k`, `enter` applies, `esc`/`ctrl+c` cancels). Disable records one marked `/odd/` rule in the common `info/exclude` (resolved through Git, so linked worktrees share it) and untracks tracked `odd/` files, leaving them on disk; Enable removes only that marked rule and stages regular files under `odd/` (never symlinks, and it refuses while a shared `odd/tasks` symlink would be exposed). `/odd-tracked on|off` applies directly without the panel. |
+| `/pr-strategy` | Opens a selector in Pi's input slot (`╭─ PR strategy … esc ─╮`, framed like `/odd-tracked`) showing the active `pr_publish` strategy mode — `mode: ask` (default), `single-pr`, `stacked-main` or `feature-main`, with the active mode marked — (`↑↓`/`j`/`k`, `enter` applies, `esc`/`ctrl+c` cancels). The mode persists per repository in the git common dir, is injected into every turn (`mode active: <mode>`), and the tool refuses a strategy it forbids. `/pr-strategy <mode>` applies directly without the panel; an unknown mode errors naming the valid modes. The command works with or without `gh stack`. |
 
 `Enter` on a closed workspace row restores it after a short confirmation, and the extension imports
 existing started Pi sessions non-destructively once per start, with a single notice only when

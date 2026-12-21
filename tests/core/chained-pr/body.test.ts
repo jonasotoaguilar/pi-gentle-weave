@@ -7,7 +7,6 @@ import {
   extractChecklistSections,
   findPullRequestTemplate,
   GENERIC_CHECKLIST_ITEMS,
-  markedChecksFromBody,
   markTypeCheckbox,
   renderChainDiagram,
   renderChecklistSections,
@@ -277,67 +276,6 @@ describe("renderChecklistSections", () => {
     const rendered = renderChecklistSections(sections, []);
     expect(rendered).not.toContain("[x]");
     expect(rendered).toContain("- [ ] One change per PR");
-  });
-});
-
-describe("markedChecksFromBody", () => {
-  const sections = extractChecklistSections(REPO_TEMPLATE);
-
-  it("round-trips rendered marks and notes", () => {
-    const rendered = renderChecklistSections(sections, [
-      { item: "One change per PR" },
-      { item: "Adds or bumps dependencies: which and why:", note: "Added serde." },
-      { item: "Starts processes or opens network connections", note: "Spawns the gh CLI." },
-    ]);
-    expect(markedChecksFromBody(sections, rendered)).toEqual([
-      { item: "One change per PR" },
-      { item: "Adds or bumps dependencies: which and why:", note: "Added serde." },
-      { item: "Starts processes or opens network connections", note: "Spawns the gh CLI." },
-    ]);
-  });
-
-  it("ignores unchecked items and checked items that match no known item", () => {
-    const body = "- [ ] One change per PR\n- [x] Somebody else's item\n- [X] None of the above\n";
-    expect(markedChecksFromBody(sections, body)).toEqual([{ item: "None of the above" }]);
-  });
-
-  it("in Type, skips only type-labelled rows and recovers other checks with notes", () => {
-    const typeSections = extractChecklistSections(
-      "## Type\n\n- [ ] `test` — tests only\n- [ ] `refactor` / `test` / `chore` — no behavior change\n- [ ] Breaking change\n\n## Test plan\n\n- [ ] Run integration tests\n",
-    );
-    const body = [
-      "## Type",
-      "",
-      "- [x] `test` — tests only",
-      "- [x] `refactor` / `test` / `chore` — no behavior change",
-      "- [x] Breaking change — Public command renamed",
-      "",
-      "## Test plan",
-      "",
-      "- [ ] Run integration tests",
-      "",
-    ].join("\n");
-    expect(markedChecksFromBody(typeSections, body)).toEqual([
-      { item: "Breaking change", note: "Public command renamed" },
-    ]);
-  });
-
-  it("prefers the longest matching item prefix", () => {
-    const custom = extractChecklistSections("## C\n\n- [ ] CI\n- [ ] CI passes\n");
-    expect(markedChecksFromBody(custom, "- [x] CI passes — all green\n- [x] CI\n")).toEqual([
-      { item: "CI passes", note: "all green" },
-      { item: "CI" },
-    ]);
-  });
-
-  it("preserves meaningful spaces inside a Type-only checklist note", () => {
-    const sections = extractChecklistSections("## Type\n\n- [ ] Breaking change\n");
-    const checks = [{ item: "Breaking change", note: "Use `old  command` during migration" }];
-    const published = renderChecklistSections(sections, checks);
-    expect(published).toContain("- [x] Breaking change — Use `old  command` during migration");
-    expect(renderChecklistSections(sections, markedChecksFromBody(sections, published))).toBe(
-      published,
-    );
   });
 });
 
@@ -682,7 +620,7 @@ describe("renderLayerBody with feature-branch-chain", () => {
       expect(body).not.toContain("| Main PR |");
       if (index === 0) {
         expect(body).toContain("| Base | `feature/big-tracker` |");
-        expect(body).toContain("| Depends on | #10 |");
+        expect(body).toContain("| Depends on | — |");
         expect(body).toContain("| Follow-up | #12 |");
       }
       if (index === 1) expect(body).toContain("| Depends on | #11 |");
@@ -721,7 +659,7 @@ describe("renderLayerBody with feature-branch-chain", () => {
 });
 
 describe("renderTrackerBody", () => {
-  it("aggregates all layers with issue link, checklist, and the nested diagram", () => {
+  it("without body: compact one-line-per-layer list, no per-layer prose, with issue link, checklist, and the nested diagram", () => {
     const layers = makeLayers();
     const body = renderTrackerBody({
       layers,
@@ -734,10 +672,14 @@ describe("renderTrackerBody", () => {
     });
     expect(body).toContain("## Linked Issue\n\nCloses #42");
     expect(body.indexOf("## Linked Issue")).toBeLessThan(body.indexOf("## What and why"));
-    // aggregated description sections from every layer commit
-    for (const marker of ["why-core", "why-cli", "why-docs"]) expect(body).toContain(marker);
+    // Compact fallback (S3): one line per layer, no per-layer prose.
+    expect(body).toContain("- #11 feat(core): add the core");
+    expect(body).toContain("- #12 fix(cli): repair the cli");
+    expect(body).toContain("- #13 docs: document the thing");
+    for (const marker of ["why-core", "why-cli", "why-docs"]) expect(body).not.toContain(marker);
     for (const marker of ["tested-core", "tested-cli", "tested-docs"])
-      expect(body).toContain(marker);
+      expect(body).not.toContain(marker);
+    expect(body).not.toContain("### feat(core): add the core");
     // generic checklist (no repo template), at the very end after the generated block
     expect(body).toContain("## Checklist");
     expect(body).toContain("- [ ] Formatting checked");
@@ -821,7 +763,7 @@ describe("renderTrackerBody", () => {
     ).toThrow(/Nope/);
   });
 
-  it("uses placeholders for layers whose commit lacks a section, per section", () => {
+  it("without body: layer prose never leaks into the compact fallback", () => {
     const layers = makeLayers();
     const partial = layers.map((layer, i) =>
       i === 1
@@ -835,9 +777,59 @@ describe("renderTrackerBody", () => {
       trackerPrNumber: 10,
       baseBranch: "main",
     });
-    expect(body).toContain("why-cli only.");
-    expect(body).toContain("_Not provided in the commit description._");
+    expect(body).toContain("- #12 fix(cli): repair the cli");
+    expect(body).not.toContain("why-cli only.");
+    expect(body).not.toContain("_Not provided in the commit description._");
     expect(body).not.toContain("## Linked Issue");
+  });
+
+  it("with body: the tracker uses exactly the two chain sections (S2)", () => {
+    const layers = makeLayers();
+    const body = renderTrackerBody({
+      layers,
+      sourceBranch: "feature/big",
+      strategy: "feature-branch-chain",
+      trackerBranch: "feature/big-tracker",
+      trackerPrNumber: 10,
+      baseBranch: "main",
+      issueNumber: 42,
+      body: ["Whole-chain why.", "Whole-chain tested."],
+    });
+    expect(body).toContain("## What and why\n\nWhole-chain why.");
+    expect(body).toContain("## How it was tested\n\nWhole-chain tested.");
+    expect(body.indexOf("## What and why")).toBeLessThan(body.indexOf("## How it was tested"));
+    expect(body.indexOf("## How it was tested")).toBeLessThan(
+      body.indexOf("<!-- chained-pr:generated -->"),
+    );
+    for (const marker of ["why-core", "why-cli", "tested-core", "tested-docs"])
+      expect(body).not.toContain(marker);
+    // Generated blocks unchanged.
+    expect(body).toContain("## Chain Context");
+    expect(body).toContain("| Tracker PR | #10 (this tracker PR) |");
+    expect(body).toContain("## Checklist");
+    expect(body).toContain("Closes #42");
+  });
+
+  it("rejects a malformed chain body naming the expected shape", () => {
+    const layers = makeLayers();
+    const base = {
+      layers,
+      sourceBranch: "feature/big",
+      trackerBranch: "feature/big-tracker",
+      trackerPrNumber: 10,
+    };
+    expect(() => renderTrackerBody({ ...base, body: ["only one"] as never })).toThrow(
+      /body must be exactly two non-empty strings \[whatAndWhy, tested\]/,
+    );
+    expect(() => renderTrackerBody({ ...base, body: ["a", "b", "c"] as never })).toThrow(
+      /body must be exactly two non-empty strings/,
+    );
+    expect(() => renderTrackerBody({ ...base, body: ["a", "  "] as never })).toThrow(
+      /body must be exactly two non-empty strings/,
+    );
+    expect(() => renderTrackerBody({ ...base, body: "nope" as never })).toThrow(
+      /body must be exactly two non-empty strings/,
+    );
   });
 
   it("does not leak repo template prose that is not a checklist section", () => {
