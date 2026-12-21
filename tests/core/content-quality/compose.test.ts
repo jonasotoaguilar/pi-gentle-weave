@@ -52,6 +52,20 @@ describe("composeFeedback", () => {
     expect(CONTENT_QUALITY_HEADER).toBe("Comments — advisory, keep what applies.");
   });
 
+  it("includes the file path only when the message covers more than one file", () => {
+    const single = composeFeedback({ reported: [finding()] }, [finding()], RULES_BY_ID);
+    expect(single).toContain("- error L12 ");
+    expect(single).not.toContain("src/retry.ts");
+
+    const multi = [
+      finding(),
+      finding({ ruleId: "CQ-COM-004", file: "src/other.ts", startLine: 3 }),
+    ];
+    const message = composeFeedback({ reported: multi }, multi, RULES_BY_ID);
+    expect(message).toContain("- error src/retry.ts:L12 ");
+    expect(message).toMatch(/- (error|warning|info) src\/other\.ts:L3 /);
+  });
+
   it("returns null when there are no findings", () => {
     expect(composeFeedback({ reported: [] }, [], RULES_BY_ID)).toBeNull();
     expect(composeFeedback({ reported: [] }, undefined, RULES_BY_ID)).toBeNull();
@@ -127,7 +141,7 @@ describe("composeFeedback", () => {
     expect(lines).toHaveLength(3);
     for (const line of lines) {
       expect(line.trim().split(/\s+/).length).toBeLessThanOrEqual(60);
-      expect(line).toMatch(/^- (error|warning|info) L\d+ /);
+      expect(line).toMatch(/^- (error|warning|info) (?:[^\s:]+:)?L\d+ /);
     }
     expect(message).not.toContain("CQ-");
   });
