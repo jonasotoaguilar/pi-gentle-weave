@@ -103,14 +103,7 @@ function matchSectionHeading(line: string): { key: SectionKey; inline: string } 
   return null;
 }
 
-/**
- * Parse the `What and why` / `How it was tested` sections out of a
- * commit message body. Section content runs until the next recognized
- * heading or any other markdown heading, and is returned trimmed
- * (internal formatting preserved). Missing sections and sections
- * with empty content yield `null`.
- */
-export function parseDescriptionSections(body: string): DescriptionSections {
+function collectSections(body: string): Record<SectionKey, string[]> {
   const collected: Record<SectionKey, string[]> = { whatAndWhy: [], howItWasTested: [] };
   let current: SectionKey | null = null;
   const lines = body.replace(/\r\n/g, "\n").split("\n");
@@ -133,11 +126,116 @@ export function parseDescriptionSections(body: string): DescriptionSections {
     }
     collected[current].push(line);
   }
+  return collected;
+}
+
+/**
+ * Parse the `What and why` / `How it was tested` sections out of a
+ * commit message body. Section content runs until the next recognized
+ * heading or any other markdown heading, and is returned trimmed
+ * (internal formatting preserved). Missing sections and sections
+ * with empty content yield `null`.
+ */
+export function parseDescriptionSections(body: string): DescriptionSections {
+  const collected = collectSections(body);
   const finish = (key: SectionKey): string | null => {
     const text = collected[key].join("\n").trim();
     return text.length > 0 ? text : null;
   };
   return { whatAndWhy: finish("whatAndWhy"), howItWasTested: finish("howItWasTested") };
+}
+
+/** Lines that carry their own markdown block shape and are never joined. */
+const BLOCK_LINE_RE = /^(?:\s*(?:[-*+]|\d+[.)])\s|\s{2,}|\t|\||>|#{1,6}\s)/;
+
+/** Whether a section's lines contain prose hard-wrapped across consecutive lines. */
+function hasHardWrappedParagraphs(lines: readonly string[]): boolean {
+  let fence: string | null = null;
+  let previousPlain: string | null = null;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const fenceMatch = /^(```|~~~)/.exec(trimmed);
+    if (fence !== null) {
+      if (trimmed.startsWith(fence)) fence = null;
+      previousPlain = null;
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1] ?? null;
+      previousPlain = null;
+      continue;
+    }
+    if (trimmed === "" || BLOCK_LINE_RE.test(raw)) {
+      previousPlain = null;
+      continue;
+    }
+    if (previousPlain !== null && !/(?: {2,}|\\)$/.test(previousPlain)) return true;
+    previousPlain = raw;
+  }
+  return false;
+}
+
+/**
+ * Names of the description sections whose prose is hard-wrapped across lines.
+ * The commit guard rejects them: PR bodies rendered from the commit would keep
+ * the manual line breaks and render narrow instead of at full width.
+ */
+export function wrappedParagraphSections(body: string): string[] {
+  const collected = collectSections(body);
+  const wrapped: string[] = [];
+  for (const section of SECTION_NAMES) {
+    if (hasHardWrappedParagraphs(collected[section.key])) wrapped.push(section.name);
+  }
+  return wrapped;
+}
+
+/**
+ * Join soft-wrapped prose lines into their paragraph so rendered PR bodies use
+ * the full width. Blank lines, fenced code, lists, tables, quotes, headings and
+ * indented lines keep their line structure; an explicit markdown hard break
+ * (two trailing spaces or a trailing backslash) is kept as a line break.
+ */
+export function reflowParagraphs(text: string): string {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let fence: string | null = null;
+  let buffer: string[] = [];
+  const flush = (): void => {
+    if (buffer.length === 0) return;
+    let merged = (buffer[0] as string).trim();
+    for (let index = 1; index < buffer.length; index += 1) {
+      const previous = buffer[index - 1] as string;
+      const current = (buffer[index] as string).trim();
+      if (/ {2,}$/.test(previous)) merged += `  \n${current}`;
+      else if (previous.endsWith("\\")) merged += `\\\n${current}`;
+      else merged += ` ${current}`;
+    }
+    out.push(merged);
+    buffer = [];
+  };
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const fenceMatch = /^(```|~~~)/.exec(trimmed);
+    if (fence !== null) {
+      out.push(raw);
+      if (trimmed.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      flush();
+      fence = fenceMatch[1] ?? null;
+      out.push(raw);
+      continue;
+    }
+    if (trimmed === "" || BLOCK_LINE_RE.test(raw)) {
+      flush();
+      out.push(raw);
+      continue;
+    }
+    buffer.push(raw);
+  }
+  flush();
+  return out.join("\n");
 }
 
 /**

@@ -4,7 +4,9 @@ import {
   missingDescriptionSections,
   parseDescriptionSections,
   parseTrailerBlock,
+  reflowParagraphs,
   stripRiskTrailer,
+  wrappedParagraphSections,
 } from "../../../lib/chained-pr/description.ts";
 
 describe("parseDescriptionSections", () => {
@@ -178,5 +180,34 @@ describe("parseTrailerBlock and Risk trailer", () => {
       { key: "Risk", value: "item 3 (reason continued)" },
     ]);
     expect(hasRiskTrailer("feat: x\n\nRisk: ")).toBe(false);
+  });
+});
+
+describe("reflowParagraphs", () => {
+  it("joins soft-wrapped prose lines into a full-width paragraph and keeps blocks", () => {
+    const input = [
+      "Add automatic session expiration to prevent users from",
+      "keeping invalid sessions active indefinitely.",
+      "",
+      "- refresh token rotation",
+      "- expired sessions",
+      "",
+      "```",
+      "npm test",
+      "```",
+    ].join("\n");
+    expect(reflowParagraphs(input)).toBe(
+      "Add automatic session expiration to prevent users from keeping invalid sessions active indefinitely.\n\n- refresh token rotation\n- expired sessions\n\n```\nnpm test\n```",
+    );
+  });
+});
+
+describe("wrappedParagraphSections", () => {
+  it("flags hard-wrapped prose in a section but not lists or code fences", () => {
+    const wrapped =
+      "What and why:\nLine one\nline two continues.\n\nHow it was tested:\n- npm test\n- lint";
+    expect(wrappedParagraphSections(wrapped)).toEqual(["What and why"]);
+    const clean = "What and why:\nOne full line.\n\nHow it was tested:\n- npm test";
+    expect(wrappedParagraphSections(clean)).toEqual([]);
   });
 });

@@ -140,7 +140,7 @@ export function strategyRefusalForMode(
       return (
         `strategy "${strategy}" refused in mode active: ask: a chain requires a chain candidate ` +
         `(>2 commits AND >400 authored changed lines, lockfiles excluded);${counts} ` +
-        `Non-candidates go single-pr directly: use strategy "single-pr" (squash to one commit if needed), ` +
+        `Non-candidates go single-pr directly: use strategy "single-pr", ` +
         `or change the mode with /pr-strategy (valid modes: ${PR_STRATEGY_MODES.join(", ")}).`
       );
     }
@@ -148,7 +148,7 @@ export function strategyRefusalForMode(
       return (
         `strategy "${strategy}" contradicts the active pr-strategy mode ` +
         `(${prStrategyModeLine(mode)}):${counts} ` +
-        `In "${mode}" mode a non-candidate uses single-pr: use strategy "single-pr" (squash to one commit if needed). ` +
+        `In "${mode}" mode a non-candidate uses single-pr: use strategy "single-pr". ` +
         `Change the mode with /pr-strategy (valid modes: ${PR_STRATEGY_MODES.join(", ")}) or choose a strategy the mode allows.`
       );
     }

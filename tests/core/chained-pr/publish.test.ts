@@ -692,7 +692,7 @@ describe("publishChain commit description preflight", () => {
     expect(outcome.error).toContain(shas[1] as string);
     expect(outcome.error).toContain('"feat(api): add the api"');
     expect(outcome.error).toContain("How it was tested");
-    expect(outcome.error).toMatch(/amend/i);
+    expect(outcome.error).toMatch(/fix the offending commit/i);
     // No mutation on failure: no layer/tracker branches, no stack, no PRs.
     expect(branchExists(dir, "feat/add-the-core")).toBe(false);
     expect(branchExists(dir, "feat/add-the-api")).toBe(false);
@@ -969,7 +969,9 @@ describe("publishChain checks", () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.error).toMatch(/checks/);
     expect(outcome.error).toMatch(/required|mandatory/i);
-    expect(outcome.error).toContain("Checklist");
+    expect(outcome.error).toContain("Available items:");
+    expect(outcome.error).toContain('"cargo fmt"');
+    expect(outcome.error).toContain('"cargo test"');
     expect(branchExists(dir, "feat/add-the-core")).toBe(false);
     expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
     expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
@@ -1316,8 +1318,9 @@ describe("publishChain single-pr (S7)", () => {
     expect(git(dir, "ls-remote", "origin", "feat/single-one").trim()).toBe("");
   });
 
-  it("refuses more than one commit, telling to squash or use a chain strategy", async () => {
+  it("publishes a branch with several commits as one PR without rewriting the commit count", async () => {
     const { dir } = makeRepo();
+    writeRepoTemplate(dir, REALISTIC_TEMPLATE);
     makeSourceBranch(dir, {
       branch: "feat/two",
       commits: [
@@ -1325,19 +1328,22 @@ describe("publishChain single-pr (S7)", () => {
         ["b.ts", "fix: second", "b\n", BODY_API],
       ],
     });
-    const fake = new FakeGhRunner();
+    const fake = new FakeGhRunner({ labels: ["enhancement"] });
     const outcome = await publishChain({
       cwd: dir,
       branch: "feat/two",
       strategy: "single-pr",
+      checks: [],
       body: ["Why.", "Tested."],
       runner: fake,
     });
-    expect(outcome.ok).toBe(false);
-    expect(outcome.error).toMatch(/exactly one|one commit/);
-    expect(outcome.error).toMatch(/squash/);
-    expect(outcome.error).toMatch(/chain/);
-    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.prs).toHaveLength(1);
+    expect(outcome.prs[0]?.title).toBe("feat: two");
+    const body = fake.bodies.get(outcome.prs[0]?.number as number) ?? "";
+    expect(body).toContain("- [x] `feat` — new behavior");
+    expect(body).toContain("- [x] `fix` — bug fix");
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(1);
   });
 
   it("publishes an already-pushed branch by leased force push of the Risk-stripped head (B2)", async () => {

@@ -684,8 +684,7 @@ describe("pr_publish tool extension", () => {
     expect(skill).not.toContain("body?");
     expect(skill).toContain("`body`");
     expect(skill).toMatch(/mandatory for `feature-branch-chain`/);
-    expect(skill).toContain("whole chain");
-    expect(skill).toContain("total change");
+    expect(skill).toContain("ignored by `stacked-to-main`");
   });
 
   it("fails build without checks when the repo template has checklist sections", async () => {
@@ -885,7 +884,7 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     // The injected line is exactly `mode active: <mode>` — no decision rule.
     expect(firstBlocks[1]?.text).toBe("mode active: stacked-main");
     // Other files and other tools are untouched.
-    expect(readFile("skills/pr-strategy/assets/PULL_REQUEST_TEMPLATE.md")).toBeUndefined();
+    expect(readFile("skills/pr-strategy/references/merge.md")).toBeUndefined();
     expect(readFile("README.md")).toBeUndefined();
     expect(
       fire(
@@ -904,13 +903,11 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     expect(blocksOf(second)[1]?.text).toBe("mode active: ask");
   });
 
-  it("stacked-main mode allows single-pr for a non-candidate and refuses the other chain", async () => {
+  it("stacked-main mode publishes single-pr for a non-candidate and refuses the chain strategy", async () => {
     const repo = chainRepo();
     setPrStrategyMode(repo.dir, "stacked-main");
     const fake = new FakeGhRunner();
     const definition = prPublishToolDefinition({ runner: fake });
-    // single-pr is the non-candidate path in this mode: the tool accepts the strategy and
-    // fails only on the one-commit rule of the three-commit fixture, never on the mode.
     const single = await execute(
       definition,
       {
@@ -920,9 +917,10 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       },
       repo.dir,
     );
+    expect((single.details as { ok: boolean }).ok).toBe(true);
     const singleText = JSON.stringify(single);
-    expect(singleText).toContain("requires exactly one commit");
     expect(singleText).not.toContain("mode active: stacked-main");
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(1);
     await expect(
       execute(
         definition,
@@ -934,7 +932,6 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
         repo.dir,
       ),
     ).rejects.toThrow(/\/pr-strategy/);
-    expect(fake.bodies.size).toBe(0);
   });
 
   it("chain strategies refuse without gh stack while single-pr still publishes (S13)", async () => {

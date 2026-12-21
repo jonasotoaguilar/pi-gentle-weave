@@ -348,7 +348,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
     label: "Publish PR",
     exposure: "codemode",
     description:
-      "Publish a single PR (strategy single-pr: exactly one conventional commit, body mandatory, body assembled from the repo PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
+      "Publish a single PR (strategy single-pr: the branch as one PR, body mandatory, body assembled from the repository PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. A branch is a chain candidate with more than 2 commits and more than 400 authored changed lines since base (lockfiles excluded); chain modes publish a candidate as a chain and anything else as single-pr. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
       "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and, when read, ends with the live active-mode line naming the current mode. The tool refuses a strategy that contradicts the active mode.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
@@ -363,13 +363,13 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         branch: {
           type: "string",
           description:
-            "Branch whose conventional commits become layers (for single-pr, the branch carrying the single commit).",
+            "Branch to publish; a chain strategy turns each commit since base into one layer branch.",
         },
         strategy: {
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "single-pr: publish the branch's single commit as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
+            "single-pr: publish the branch as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
         },
         workspace: {
           type: "string",
@@ -397,7 +397,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         checks: {
           type: "array",
           description:
-            "Checklist items from the repository PR template to mark on the main PR only. Mandatory when the repo template has checklist sections: pass every item that passed (empty array when none passed); publish fails in preflight when omitted while checklist sections exist. Each item must match a checklist item in the repo template exactly; unlisted items stay unchecked. Omit only when the repo template has no checklist sections.",
+            "Checklist items to mark on the main PR only. Mandatory when the repository PR template has checklist sections: pass only the items that passed by their exact text (empty array when none passed); when omitted, the refusal lists the exact available items. Omit when the repository has no checklist sections; an unknown item fails listing the available ones.",
           items: {
             type: "object",
             additionalProperties: false,
@@ -405,7 +405,8 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
             properties: {
               item: {
                 type: "string",
-                description: "Exact text of the repo template checklist item to mark.",
+                description:
+                  "Exact checklist item text to mark; the refusal lists the available items.",
               },
               note: {
                 type: "string",
