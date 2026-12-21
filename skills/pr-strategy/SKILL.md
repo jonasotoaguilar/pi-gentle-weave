@@ -17,7 +17,7 @@ Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish
 
 - The mode decides the strategy; the tool refuses a strategy that contradicts the mode or the branch's chain candidacy and names the allowed one.
 - `pr_publish` only publishes; after a PR exists it is plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
-- Chains need `gh stack`; without it only `single-pr` works. Exit 9: report and recommend `single-pr`; never hand-build a stack.
+- Chains publish with `gh stack` when installed, otherwise plain `gh`; `pr_publish` chooses automatically and its output names the backend (`backend: gh stack` or `backend: gh`) — record it for merge. Exit 9: falls back to plain `gh`.
 - Pass `workspace` with the worktree path when the branch lives in a worktree; omit it only when the work is in the primary checkout.
 
 ## Decision Gates
@@ -57,7 +57,7 @@ Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --num
 
 ## Output Contract
 
-Report strategy, PR numbers and order, drafts, and blockers.
+Report strategy, backend (`gh stack` or `gh`), PR numbers and order, drafts, and blockers.
 
 ## References
 

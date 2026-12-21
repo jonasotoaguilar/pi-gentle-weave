@@ -45,11 +45,11 @@ workspace lifecycle.
   for that cwd only, the skill staying visible); `available: false` turns its hooks off automatically. `pretool` refuses the
   matching tool call once pointing at the skill (as the tool's own block error), `readFirst` refuses every call to a named tool until that skill's `SKILL.md` was read in the session, `posttool` steers a
   reminder after the tool, and `prompt` matches the user's prompt; `prompt` and `posttool`
-  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions run the non-prompt skill hooks (`pretool` block-once, read-settling, `posttool` steering) even when Pi's skills catalog is hidden by Gentle Shell (`systemPromptOptions.skills` emptied): the trigger set is built from the host list when present and from the parent's existing registry documents read-only — the global registry plus the parent workspace's project registry (resolved via the child workspace's parent record, falling back to the repository primary path, never the child's own cwd project registry) — deriving manifests from the registry (falling back to a skill's on-disk `hooks/triggers.json` only when it has no registry entry). Prompt-phase hooks (`prompt` matching and `/skill:` settling) are disabled in children, because child messages come from the parent agent, not the user. Children never refresh or write registries — registry refresh/writes and workspace routing/guards stay primary-only; piWorkspaces-disabled sessions skip the triggers entirely. Both still sync existing superseded entries' `enabled` flags to the toggle (never creating a registry file when none exists); the chained-PR compatibility filter applies the gh-stack skill toggle by name in children too (hiding the superseded skills behind ours, or ours behind them when `gh stack` is missing), and hidden skills never fire triggers in children, computed over host and registry names combined.
+  activations also show apart in the TUI as a `Skill hook · <trigger> · <skill>` block. Delegated child sessions run the non-prompt skill hooks (`pretool` block-once, read-settling, `posttool` steering) even when Pi's skills catalog is hidden by Gentle Shell (`systemPromptOptions.skills` emptied): the trigger set is built from the host list when present and from the parent's existing registry documents read-only — the global registry plus the parent workspace's project registry (resolved via the child workspace's parent record, falling back to the repository primary path, never the child's own cwd project registry) — deriving manifests from the registry (falling back to a skill's on-disk `hooks/triggers.json` only when it has no registry entry). Prompt-phase hooks (`prompt` matching and `/skill:` settling) are disabled in children, because child messages come from the parent agent, not the user. Children never refresh or write registries — registry refresh/writes and workspace routing/guards stay primary-only; piWorkspaces-disabled sessions skip the triggers entirely. Both still sync existing superseded entries' `enabled` flags to the toggle (never creating a registry file when none exists); the chained-PR compatibility filter hides the superseded skills by name in children too (always while our `pr-strategy` skill is present — no flip; `gh stack` is optional extra compatibility, not a requirement), and hidden skills never fire triggers in children, computed over host and registry names combined.
 - Ships the codemode-exposed `pr_publish` tool and its `pr-strategy` skill for chained/stacked PRs:
   call it from codemode as `tools.pr_publish`; one call turns a branch of conventional commits into
-  layer branches at cumulative SHAs, builds the chain with `gh stack` (stacked to the default branch,
-  or a draft tracker for a feature-branch chain), opens PRs ready for review with draft fallback and
+  layer branches at cumulative SHAs, builds the chain with `gh stack` when available and falls back to plain `gh` (stacked to the default branch,
+  or a draft tracker for a feature-branch chain), reports the backend directly (`backend: gh stack` or `backend: gh`), opens PRs ready for review with draft fallback and
   silent best-effort type labels (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` →
   `documentation`), and writes per-layer PR bodies in a second pass (commit description reflowed
   to full-width paragraphs, Chain Context with `#PR` tags and 📍 diagram, then the repository checklist
@@ -62,15 +62,15 @@ workspace lifecycle.
   sections written one paragraph per line (no hard-wrapped prose) and a `Risk:` trailer, accept the
   message via `-m`, `-F <path>` or a quoted-heredoc `-F -`, and require every `gh pr create` to carry
   a conventional `--title`/`-t`; their errors list every violation together with the final format. While this skill is
-  loaded and `gh stack` is available, the superseded `gentle-ai-chained-pr` and
-  `gentle-ai-branch-pr` stay out of the agent context by name: their host entries are marked
+  loaded, the superseded `gentle-ai-chained-pr` and
+  `gentle-ai-branch-pr` always stay out of the agent context by name: their host entries are marked
   `disableModelInvocation` (so Pi omits them from `<available_skills>` and Gentle Shell's
   effective-skills block drops its on-disk duplicates), their registry entries are set to
   `enabled: false` regardless of their paths (and restored to `enabled: true` once our skill
-  is gone), and their triggers are muted. When `gh stack` is missing the toggle flips — the
-  chain strategies refuse with a stack-unavailable error and our `pr-strategy`
-  skill is hidden by name instead, so the superseded skills stay visible and enabled;
-  `/skill:` still works and Gentle Shell itself is never modified.
+  is gone), and their triggers are muted. `gh stack` is optional extra compatibility, not a requirement: when it is missing, the
+  chain strategies publish with plain `gh` (the output reports `backend: gh`) and our
+  `pr-strategy` skill is never hidden for that reason — there is no flip; `/skill:` still
+  works and Gentle Shell itself is never modified.
 - Reminds once per session when a `bash` `git commit` exceeds 400 authored changed lines (added +
   deleted, lock files excluded), in English with the 400/800 limits; it never blocks, and the reset
   happens only on `session_compact`.
