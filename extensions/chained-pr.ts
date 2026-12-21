@@ -36,6 +36,7 @@ import {
   type PrStrategyMode,
   prStrategyModeLine,
   publishChain,
+  repoChecklistLine,
   strategyRefusalForMode,
   validatePublishWorkspace,
 } from "../lib/chained-pr/index.ts";
@@ -122,10 +123,11 @@ export function isPrStrategySkillReadPath(rawPath: string, cwd: string): boolean
 }
 
 /**
- * Appends the live `mode active: <mode>` line to the model-visible result of
- * reading the pr-strategy skill, so the agent sees the active mode when it
- * loads the skill without any per-turn system prompt mutation. Never throws
- * and never touches any other tool result.
+ * Appends the live `mode active: <mode>` line and the repo template's
+ * `checks` line (exact checklist items, or the pass `[]` note) to the
+ * model-visible result of reading the pr-strategy skill, so the agent sees
+ * both when it loads the skill without any per-turn system prompt mutation.
+ * Never throws and never touches any other tool result.
  */
 export function prStrategySkillModeHook(
   event: PiToolResultEvent,
@@ -142,8 +144,11 @@ export function prStrategySkillModeHook(
     const cwd = typeof ctx?.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : process.cwd();
     if (!isPrStrategySkillReadPath(rawPath, cwd)) return undefined;
     if (!Array.isArray(event.content)) return undefined;
-    const line = prStrategyModeLine(getPrStrategyMode(cwd));
-    return { content: [...event.content, { type: "text", text: line }] };
+    const appended = [
+      { type: "text" as const, text: prStrategyModeLine(getPrStrategyMode(cwd)) },
+      { type: "text" as const, text: repoChecklistLine(cwd) },
+    ];
+    return { content: [...event.content, ...appended] };
   } catch {
     return undefined;
   }
@@ -394,7 +399,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         checks: {
           type: "array",
           description:
-            "Checklist items to mark on the main PR only. Mandatory when the repository PR template has checklist sections: pass only the items that passed by their exact text (empty array when none passed); when omitted, the refusal lists the exact available items. Omit when the repository has no checklist sections; an unknown item fails listing the available ones.",
+            "Checklist items to mark on the main PR only. Mandatory on every call: pass only the items that passed by their exact text, or [] when none passed or the repository PR template has no checklist sections; when omitted, the refusal lists the exact available items. An unknown item fails listing the available ones.",
           items: {
             type: "object",
             additionalProperties: false,

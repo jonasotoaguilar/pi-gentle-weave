@@ -91,6 +91,7 @@ describe("post-publish verifier regressions (pass 6)", () => {
       cwd: dir,
       branch: "feature/big-chain",
       strategy: "stacked-to-main",
+      checks: [],
       runner: fake,
     });
     expect(outcome.ok).toBe(true);

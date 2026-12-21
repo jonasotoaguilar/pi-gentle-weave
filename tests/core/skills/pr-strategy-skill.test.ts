@@ -190,7 +190,8 @@ describe("pr-strategy skill package", () => {
     expect(text).toContain("ignored by `stacked-to-main`");
     expect(text).toContain("`[{ item, note? }]`");
     expect(text).toContain("`[]` if none passed");
-    expect(text).toContain("omit when it reports no checklist");
+    expect(text).toContain("pass only those that passed");
+    expect(text).toContain("says the repo has no checklist sections and then pass `[]`");
     expect(text).toContain("On a checklist refusal, retry with the passed items it lists.");
     expect(text).toContain("`Closes #N`");
   });

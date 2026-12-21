@@ -332,6 +332,21 @@ export function checklistItemTexts(sections: readonly ChecklistSection[]): strin
 }
 
 /**
+ * One-line hint appended to the pr-strategy skill read: the repo template's
+ * exact checklist items for `pr_publish` `checks`, or the pass `[]` note when
+ * the template has no checklist sections.
+ */
+export function repoChecklistLine(repoRoot: string): string {
+  const template = findPullRequestTemplate(repoRoot);
+  const sections = template ? extractChecklistSections(template.content) : [];
+  const items = checklistItemTexts(sections);
+  if (items.length === 0) {
+    return "pr_publish `checks`: the repo PR template has no checklist sections; pass []";
+  }
+  return `pr_publish \`checks\`: exact items from the repo PR template (pass only those that passed, [] if none): ${JSON.stringify(items)}`;
+}
+
+/**
  * Render checklist sections with `checks` marked (`- [x]`). A note is
  * appended after the item text: directly when the item ends in `:`
  * (`item: note`), with an em dash otherwise (`item — note`). Items

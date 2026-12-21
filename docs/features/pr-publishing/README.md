@@ -53,7 +53,7 @@ lines get a non-blocking reminder (400/800 limits, reset on `session_compact`).
 ## `pr_publish`
 
 Invoked from codemode as `await tools.pr_publish({...})` with
-`{ branch, strategy, body?, checks?, issue?, base?, workspace? }`:
+`{ branch, strategy, body?, checks, issue?, base?, workspace? }`:
 
 | Strategy | Effect |
 |---|---|
@@ -62,8 +62,10 @@ Invoked from codemode as `await tools.pr_publish({...})` with
 | `feature-branch-chain` | Creates a draft tracker PR carrying the issue and the whole-chain body, with one layer PR per commit stacked on it. `body` is mandatory and becomes the tracker's What and why / How it was tested. |
 
 - PR bodies are assembled from the repository's PR template (or a generic fallback), and `checks`
-  is mandatory when the template has checklist sections: only items that passed are passed by their
-  exact text, and a refusal lists the available items. Per-layer bodies put the commit description in
+  is mandatory on every call: only items that passed are passed by their exact text, or `[]` when
+  none passed or the repository PR template has no checklist sections. The line injected when the
+  pr-strategy skill is read lists the exact items (or says to pass `[]`), and a refusal lists the
+  available items. Per-layer bodies put the commit description in
   full-width paragraphs, a Chain Context section (`#PR` tags and diagram) and the repository checklist
   at the end, with the `Type` checkbox marked from the commit types. Type labels are best-effort
   (`feat`/`perf` → `enhancement`, `fix` → `bug`, `docs` → `documentation`).

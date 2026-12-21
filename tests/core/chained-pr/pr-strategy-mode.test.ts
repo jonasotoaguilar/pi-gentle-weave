@@ -339,6 +339,7 @@ describe("pr-strategy mode enforcement (S11)", () => {
       {
         branch: "feature/big-candidate",
         strategy: "feature-branch-chain",
+        checks: [],
         body: ["Whole chain why.", "Whole chain tested."],
       },
       undefined,

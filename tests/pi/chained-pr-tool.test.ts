@@ -317,7 +317,7 @@ describe("pr_publish commit description guard", () => {
     const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
     const result = await execute(
       definition,
-      { branch: "feat/guard-unaffected", strategy: "stacked-to-main" },
+      { branch: "feat/guard-unaffected", strategy: "stacked-to-main", checks: [] },
       repo.dir,
     );
     expect((result.details as { ok: boolean }).ok).toBe(true);
@@ -529,7 +529,7 @@ describe("pr_publish tool extension", () => {
     const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
-      { branch: "feat/tool-demo", strategy: "stacked-to-main" },
+      { branch: "feat/tool-demo", strategy: "stacked-to-main", checks: [] },
       repo.dir,
     );
     const text = textOf(result);
@@ -565,7 +565,7 @@ describe("pr_publish tool extension", () => {
     const definition = prPublishToolDefinition({ runner: gh });
     const result = await execute(
       definition,
-      { branch: "feat/disabled", strategy: "stacked-to-main" },
+      { branch: "feat/disabled", strategy: "stacked-to-main", checks: [] },
       repo.dir,
     );
     const text = textOf(result);
@@ -675,6 +675,7 @@ describe("pr_publish tool extension", () => {
       {
         branch: "feat/tool-body",
         strategy: "feature-branch-chain",
+        checks: [],
         body: ["Tool chain why.", "Tool chain tested."],
       },
       repo.dir,
@@ -794,7 +795,7 @@ describe("pr_publish workspace (S17)", () => {
       const definition = prPublishToolDefinition({ runner: fake });
       const result = await execute(
         definition,
-        { branch: "feat/tool-workspace", strategy: "stacked-to-main", workspace: wt },
+        { branch: "feat/tool-workspace", strategy: "stacked-to-main", workspace: wt, checks: [] },
         dir,
       );
       expect((result.details as { ok: boolean }).ok).toBe(true);
@@ -893,10 +894,13 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     setPrStrategyMode(repo.dir, "stacked-main");
     const first = readFile("skills/pr-strategy/SKILL.md");
     const firstBlocks = blocksOf(first);
-    expect(firstBlocks).toHaveLength(2);
+    expect(firstBlocks).toHaveLength(3);
     expect(firstBlocks[0]).toEqual({ type: "text", text: "# PR Strategy" });
     // The injected line is exactly `mode active: <mode>` — no decision rule.
     expect(firstBlocks[1]?.text).toBe("mode active: stacked-main");
+    expect(firstBlocks[2]?.text).toBe(
+      "pr_publish `checks`: the repo PR template has no checklist sections; pass []",
+    );
     // Other files and other tools are untouched.
     expect(readFile("skills/pr-strategy/references/merge.md")).toBeUndefined();
     expect(readFile("README.md")).toBeUndefined();
@@ -917,6 +921,51 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     expect(blocksOf(second)[1]?.text).toBe("mode active: ask");
   });
 
+  it("reading the pr-strategy skill appends the repo template's exact checklist items", () => {
+    const repo = chainRepo();
+    writeRepoTemplate(repo.dir, "## Summary\n\nProse only, no checklist.\n");
+    type ToolResultHandler = (
+      event: {
+        toolName: string;
+        input: unknown;
+        content: readonly unknown[];
+        isError?: boolean;
+      },
+      ctx: unknown,
+    ) => { content?: readonly unknown[] } | undefined;
+    const handlers: ToolResultHandler[] = [];
+    prPublishExtension({
+      registerTool: () => {},
+      on: (event: string, handler: ToolResultHandler) => {
+        if (event === "tool_result") handlers.push(handler);
+      },
+    } as never);
+    const fire = handlers[0] as ToolResultHandler;
+    const readSkill = () =>
+      fire(
+        {
+          toolName: "read",
+          input: { path: "skills/pr-strategy/SKILL.md" },
+          content: [{ type: "text", text: "# PR Strategy" }],
+          isError: false,
+        },
+        { cwd: repo.dir },
+      );
+    const checklistLine = (result: { content?: readonly unknown[] } | undefined) =>
+      ((result?.content ?? []) as { type: string; text: string }[])[2]?.text;
+    expect(checklistLine(readSkill())).toBe(
+      "pr_publish `checks`: the repo PR template has no checklist sections; pass []",
+    );
+    writeFileSync(
+      join(repo.dir, ".github", "PULL_REQUEST_TEMPLATE.md"),
+      "## Type\n\n- [ ] `feat` — new behavior\n- [ ] `docs` — documentation only\n\n## Test plan\n\n- [ ] Lint, type check and tests pass locally\n",
+      "utf8",
+    );
+    expect(checklistLine(readSkill())).toBe(
+      'pr_publish `checks`: exact items from the repo PR template (pass only those that passed, [] if none): ["`feat` — new behavior","`docs` — documentation only","Lint, type check and tests pass locally"]',
+    );
+  });
+
   it("stacked-main mode publishes single-pr for a non-candidate and refuses the chain strategy", async () => {
     const repo = chainRepo();
     setPrStrategyMode(repo.dir, "stacked-main");
@@ -927,6 +976,7 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       {
         branch: "feat/modes",
         strategy: "single-pr",
+        checks: [],
         body: ["Whole why.", "Whole tested."],
       },
       repo.dir,
@@ -956,7 +1006,7 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     setPrStrategyMode(repo.dir, "ask");
     const first = await execute(
       definition,
-      { branch: "feat/modes", strategy: "stacked-to-main" },
+      { branch: "feat/modes", strategy: "stacked-to-main", checks: [] },
       repo.dir,
     );
     expect((first.details as { ok: boolean; backend?: string }).ok).toBe(true);
@@ -978,6 +1028,7 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
       {
         branch: "feat/one",
         strategy: "single-pr",
+        checks: [],
         body: ["Whole why.", "Whole tested."],
       },
       one.dir,
