@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import prPublishExtension from "../../extensions/chained-pr.ts";
 import filesExtension from "../../extensions/files.ts";
 import oddExtension from "../../extensions/odd.ts";
@@ -19,6 +22,38 @@ function tool(name: string, source = "npm:other", path = "/x/other/tool.ts") {
     sourceInfo: { source, path, scope: "user", origin: "package" },
   };
 }
+
+/** The Pi extension host before the runtime binds its actions: every probe throws. */
+function unboundHost() {
+  return {
+    getAllTools: () => {
+      throw new Error("Extension runtime not initialized.");
+    },
+    getCommands: () => {
+      throw new Error("Extension runtime not initialized.");
+    },
+    getSettings: () => {
+      throw new Error("Extension runtime not initialized.");
+    },
+  };
+}
+
+const isolatedAgentDirs: string[] = [];
+
+function isolateAgentDir(settings?: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), "pi-gentle-weave-agent-"));
+  isolatedAgentDirs.push(dir);
+  if (settings !== undefined) {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
+  }
+  vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+  return dir;
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const dir of isolatedAgentDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 describe("gentle-pi requirement probe", () => {
   it("is absent on a plain host with no gentle-pi tool, command, package or arg", () => {
@@ -103,6 +138,56 @@ describe("gentle-pi requirement probe", () => {
       }),
     ).toBe(true);
   });
+
+  it("detects gentle-pi from the on-disk settings package while the runtime actions are unbound", () => {
+    expect(
+      gentlePiPresent({
+        host: unboundHost(),
+        argv: ["pi"],
+        settingsPackages: ["git:github.com/Gentleman-Programming/gentle-shell"],
+      }),
+    ).toBe(true);
+  });
+
+  it("detects gentle-pi from the installed package.json name when the settings spec does not name it", () => {
+    expect(
+      gentlePiPresent({
+        host: unboundHost(),
+        argv: ["pi"],
+        agentDir: "/agent",
+        settingsPackages: ["git:github.com/someone/fork-pi"],
+        readPackageName: (dir) =>
+          dir === "/agent/git/github.com/someone/fork-pi" ? "gentle-pi" : undefined,
+      }),
+    ).toBe(true);
+  });
+
+  it("reads the Pi settings files from disk when the runtime actions are unbound", () => {
+    const readFileText = (path: string) =>
+      path === "/agent/settings.json"
+        ? JSON.stringify({
+            packages: ["npm:pi-btw", "git:github.com/Gentleman-Programming/gentle-shell"],
+          })
+        : undefined;
+    expect(
+      requireGentlePi({
+        host: unboundHost(),
+        argv: ["pi"],
+        agentDir: "/agent",
+        cwd: "/repo",
+        readFileText,
+      }),
+    ).toBe(true);
+    expect(
+      requireGentlePi({
+        host: unboundHost(),
+        argv: ["pi"],
+        agentDir: "/agent",
+        cwd: "/repo",
+        readFileText: () => JSON.stringify({ packages: ["npm:pi-btw"] }),
+      }),
+    ).toBe(false);
+  });
 });
 
 function recordingHost(options: { withGentlePi: boolean }) {
@@ -131,6 +216,7 @@ function recordingHost(options: { withGentlePi: boolean }) {
 
 describe("extension entry gate", () => {
   it("registers nothing but the startup warning when gentle-pi is absent", async () => {
+    isolateAgentDir({ packages: ["npm:pi-btw"] });
     const { host, commands, tools, shortcuts, handlers } = recordingHost({
       withGentlePi: false,
     });
@@ -152,13 +238,29 @@ describe("extension entry gate", () => {
   });
 
   it("loads the plugin normally when gentle-pi is present", () => {
+    isolateAgentDir({ packages: [] });
     const { host, commands } = recordingHost({ withGentlePi: true });
     piWorkspaces(host as never);
     expect(commands.has("workspace")).toBe(true);
     expect(commands.has("content-quality")).toBe(true);
   });
 
+  it("loads the plugin when gentle-pi is only in the on-disk settings and Pi has not bound its runtime actions yet", () => {
+    isolateAgentDir({ packages: ["git:github.com/Gentleman-Programming/gentle-shell"] });
+    const commands = new Map<string, unknown>();
+    const host = {
+      ...unboundHost(),
+      on: () => {},
+      registerCommand: (name: string, definition: unknown) => commands.set(name, definition),
+      registerTool: () => {},
+      registerShortcut: () => {},
+    };
+    piWorkspaces(host as never);
+    expect(commands.has("workspace")).toBe(true);
+  });
+
   it("keeps the sibling entries off too when gentle-pi is absent on a probeable host", () => {
+    isolateAgentDir({ packages: [] });
     for (const entry of [
       (host: unknown) => filesExtension(host as never),
       (host: unknown) => oddExtension(host),
