@@ -6,7 +6,7 @@ sources:
   - lib/**
   - package.json
   - tests/architecture.test.ts
-verified: 8387412
+verified: 770da56
 status: current
 ---
 
@@ -25,7 +25,28 @@ The package declares four Pi entry points in `package.json` (`pi.extensions`):
 `/skills`, `/content-quality`), `extensions/files.ts` (`/files`, `alt+p`, internal candidate target
 open), `extensions/odd.ts` (`/odd`, `alt+o`, ODD session association) and
 `extensions/chained-pr.ts` (`pr_publish`, commit and `gh pr create` guards, `/pr-strategy`). All shared logic lives in one `lib/` directory holding
-every module in its own subfolder. There is no `src/`, no `core/` versus `pi/` split and no
+every module in its own subfolder.
+
+```mermaid
+flowchart LR
+  subgraph entries["extensions/"]
+    W[pi-workspaces.ts]
+    F[files.ts]
+    O[odd.ts]
+    C[chained-pr.ts]
+  end
+  W --> surfaces["/workspace · /workspace-status · /skills · /content-quality"]
+  W --> wiring[hooks, write guard, delegation and routing]
+  F --> filesCmd["/files (alt+p)"]
+  O --> oddCmd["/odd (alt+o)"]
+  C --> prCmd["pr_publish · commit and gh pr create guards · /pr-strategy"]
+  W --> lib["lib/: pure modules, never importing Pi"]
+  F --> lib
+  O --> lib
+  C --> lib
+```
+
+There is no `src/`, no `core/` versus `pi/` split and no
 directory named after the host inside a host plugin. The pure modules are Pi-independent TypeScript
 (Node >= 22.19, `node:sqlite`, the Git CLI) and never import Pi; `tests/architecture.test.ts` enforces
 that rule over the module directories instead of encoding it in the directory names. The files in
