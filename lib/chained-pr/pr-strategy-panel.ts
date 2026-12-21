@@ -1,14 +1,17 @@
 /**
  * The `/pr-strategy` panel: a selector in Pi's input slot, modelled on
  * `/odd-tracked` (`lib/odd-tracked-panel.ts`) — rounded border frame carrying
- * the title and `esc`, a `mode:` status row, the four modes by their short
- * labels, the focused option on a `selectedBg` band with a `▸` marker,
- * and the lowercase legend `↑↓ navigate · enter select · esc cancel`.
+ * the title and `esc`, a `mode:` status row with a source line naming where
+ * the mode came from (`project override`, `global default`, `built-in default`),
+ * the four modes by their short labels, the focused option on a `selectedBg`
+ * band with a `▸` marker, and the lowercase legend `↑↓ navigate · enter project ·
+ * d global default · x clear override · esc cancel`.
  *
- * Pure-ish like the odd-tracked panel: the current mode, theme, TUI helpers,
- * row budget and callbacks are injected, and the only effect is the injected
- * `applyMode`. `esc`/`ctrl+c` close with no effect. Rendering and input
- * handling never throw.
+ * Pure-ish like the odd-tracked panel: the current mode, its source, theme, TUI
+ * helpers, row budget and callbacks are injected, and the only effects are the
+ * injected `applyMode` (project override), `applyGlobalMode` (user-wide default)
+ * and `clearProjectMode` (drop the repo override). `esc`/`ctrl+c` close with no
+ * effect. Rendering and input handling never throw.
  */
 
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: sanitizes terminal escape and control characters from status text
@@ -23,7 +26,11 @@ import {
   title,
 } from "../shared/tui-paint.ts";
 import { measure } from "../shared/view-layout.ts";
-import { PR_STRATEGY_MODES, type PrStrategyMode } from "./pr-strategy-mode.ts";
+import {
+  PR_STRATEGY_MODES,
+  type PrStrategyMode,
+  type PrStrategyModeSource,
+} from "./pr-strategy-mode.ts";
 
 export interface PrStrategyPanelOutcome {
   ok?: boolean;
@@ -34,6 +41,10 @@ export interface PrStrategyPanelOutcome {
 export interface PrStrategyPanelOptions {
   /** The currently active mode; shown in the status row and marked in the list. */
   mode?: PrStrategyMode;
+  /** Where the active mode came from: the repo override, the user-wide default, or the built-in mean. */
+  modeSource?: PrStrategyModeSource;
+  /** The user-wide default in force; shown beside a project override. */
+  globalMode?: PrStrategyMode;
   theme?: unknown;
   helpers?: {
     visibleWidth?: (text: string) => number;
@@ -45,6 +56,10 @@ export interface PrStrategyPanelOptions {
   requestRender?: () => void;
   onClose?: (outcome?: PrStrategyPanelOutcome) => void;
   applyMode?: (mode: PrStrategyMode) => Promise<PrStrategyPanelOutcome | string>;
+  /** `d`: persist the focused mode as the user-wide default. */
+  applyGlobalMode?: (mode: PrStrategyMode) => Promise<PrStrategyPanelOutcome | string>;
+  /** `x`: drop the repository override so it inherits the global default again. */
+  clearProjectMode?: () => Promise<PrStrategyPanelOutcome | string>;
   notify?: (message: string, kind?: "info" | "warning" | "error") => void;
 }
 
@@ -70,7 +85,9 @@ const MIN_PANEL_ROWS = 6;
 const DEFAULT_ROWS = 12;
 const FOOTER = Object.freeze([
   { key: "↑↓", text: "↑↓ navigate", short: "↑↓ navigate", priority: 100 },
-  { key: "enter", text: "enter select", short: "enter select", priority: 80 },
+  { key: "enter", text: "enter project", short: "enter project", priority: 80 },
+  { key: "d", text: "d global default", short: "d global", priority: 70 },
+  { key: "x", text: "x clear override", short: "x clear", priority: 50 },
   { key: "esc", text: "esc cancel", short: "esc cancel", priority: 60 },
 ]);
 
@@ -145,12 +162,28 @@ export function createPrStrategyPanel(
   const requestRender = typeof opts.requestRender === "function" ? opts.requestRender : null;
   const onClose = typeof opts.onClose === "function" ? opts.onClose : null;
   const applyMode = typeof opts.applyMode === "function" ? opts.applyMode : null;
+  const applyGlobalMode = typeof opts.applyGlobalMode === "function" ? opts.applyGlobalMode : null;
+  const clearProjectMode =
+    typeof opts.clearProjectMode === "function" ? opts.clearProjectMode : null;
   const notify = typeof opts.notify === "function" ? opts.notify : null;
   const current: PrStrategyMode = (PR_STRATEGY_MODES as readonly string[]).includes(
     String(opts.mode ?? ""),
   )
     ? (opts.mode as PrStrategyMode)
     : "ask";
+  const modeSource: PrStrategyModeSource =
+    opts.modeSource === "project" || opts.modeSource === "global" ? opts.modeSource : "default";
+  const globalMode: PrStrategyMode = (PR_STRATEGY_MODES as readonly string[]).includes(
+    String(opts.globalMode ?? ""),
+  )
+    ? (opts.globalMode as PrStrategyMode)
+    : "ask";
+  const sourceText =
+    modeSource === "project"
+      ? `source: project override · global: ${globalMode}`
+      : modeSource === "global"
+        ? "source: global default"
+        : "source: built-in default";
 
   let selected = Math.max(0, PR_STRATEGY_MODES.indexOf(current));
   let completed = false;
@@ -277,6 +310,7 @@ export function createPrStrategyPanel(
       ],
       inner,
     );
+    const sourceRow = composedRow([{ text: sourceText, role: "muted" }], inner);
     const blank = frameRow(" ".repeat(inner));
     const options = PR_STRATEGY_MODES.map((mode, at) =>
       composedRow(
@@ -292,10 +326,28 @@ export function createPrStrategyPanel(
     const legend = frameRow(
       `${legendText}${" ".repeat(Math.max(0, inner - measure(helpers, legendText)))}`,
     );
-    const body = [frameTop(w), statusRow, blank, ...options, blank, legend, frameBottom(w)];
+    const body = [
+      frameTop(w),
+      statusRow,
+      sourceRow,
+      blank,
+      ...options,
+      blank,
+      legend,
+      frameBottom(w),
+    ];
     if (body.length <= available) return body;
-    // Shrink like /odd-tracked: drop the blank separators first, keeping the
-    // frame, status, every option and the legend visible whenever they fit.
+    // Shrink like /odd-tracked: drop the blank separators, then the source row,
+    // keeping the frame, status, every option and the legend visible whenever they fit.
+    const withoutSeparators = [
+      frameTop(w),
+      statusRow,
+      sourceRow,
+      ...options,
+      legend,
+      frameBottom(w),
+    ];
+    if (withoutSeparators.length <= available) return withoutSeparators;
     const shrunk = [frameTop(w), statusRow, ...options, legend, frameBottom(w)];
     if (shrunk.length <= available) return shrunk;
     return shrunk.slice(0, Math.max(1, available));
@@ -348,10 +400,12 @@ export function createPrStrategyPanel(
     }
   }
 
-  function applySelected(): void {
+  function settle(
+    work: (() => Promise<PrStrategyPanelOutcome | string>) | null,
+    fallbackMessage: string,
+  ): void {
     if (completed || disposed || applying) return;
-    const mode = PR_STRATEGY_MODES[selected] ?? "ask";
-    if (applyMode === null) {
+    if (work === null) {
       close(undefined);
       return;
     }
@@ -359,7 +413,7 @@ export function createPrStrategyPanel(
     void (async () => {
       let outcome: PrStrategyPanelOutcome;
       try {
-        const raw = await applyMode(mode);
+        const raw = await work();
         outcome =
           typeof raw === "string"
             ? { ok: true, message: raw, kind: "info" }
@@ -374,7 +428,7 @@ export function createPrStrategyPanel(
         );
         outcome = {
           ok: false,
-          message: message === "" ? "pr-strategy mode could not be changed" : message,
+          message: message === "" ? fallbackMessage : message,
           kind: "error",
         };
       }
@@ -383,6 +437,33 @@ export function createPrStrategyPanel(
       if (outcome.message !== "") safeNotify(outcome.message, kind);
       close(outcome);
     })();
+  }
+
+  function selectedMode(): PrStrategyMode {
+    return PR_STRATEGY_MODES[selected] ?? "ask";
+  }
+
+  function applySelected(): void {
+    const mode = selectedMode();
+    settle(
+      applyMode === null ? null : () => applyMode(mode),
+      "pr-strategy mode could not be changed",
+    );
+  }
+
+  function applyGlobal(): void {
+    const mode = selectedMode();
+    settle(
+      applyGlobalMode === null ? null : () => applyGlobalMode(mode),
+      "pr-strategy global default could not be changed",
+    );
+  }
+
+  function clearOverride(): void {
+    settle(
+      clearProjectMode === null ? null : () => clearProjectMode(),
+      "pr-strategy project override could not be cleared",
+    );
   }
 
   function move(delta: number): void {
@@ -408,6 +489,8 @@ export function createPrStrategyPanel(
         return;
       }
       if (keyMatches(data, ["enter", "return"])) applySelected();
+      else if (data === "d") applyGlobal();
+      else if (data === "x") clearOverride();
     } catch {
       // Input handling never breaks the host session.
     }
