@@ -2,13 +2,12 @@
 //
 // One model-facing tool, `pr_publish`, drives the chained-PR core under `lib/chained-pr/`:
 // it publishes a single PR (`single-pr`, one commit) or splits a source branch's
-// conventional commits into layer branches, builds and publishes the `gh stack` chain
-// and writes per-layer PR bodies. It only publishes: later fixes on a published PR
-// are plain commits pushed with `git`/`gh`, per the `pr-strategy` skill. The
-// `/pr-strategy` mode is surfaced to the agent by a `tool_result` hook that
-// appends a `mode active: <mode>` line to the read of the pr-strategy skill,
-// and enforced by the tool before any mutation; the tool registers even without
-// `gh stack` so `single-pr` works there.
+// conventional commits into layer branches, publishes the chain with `gh stack` when
+// available or plain `gh` otherwise, and writes per-layer PR bodies. It only publishes:
+// later fixes on a published PR are plain commits pushed with `git`/`gh`, per the
+// `pr-strategy` skill. The `/pr-strategy` mode is surfaced to the agent by a
+// `tool_result` hook that appends a `mode active: <mode>` line to the read of the
+// pr-strategy skill, and enforced by the tool before any mutation.
 import { isAbsolute, resolve } from "node:path";
 import type {
   PiContext,
@@ -48,11 +47,7 @@ export const PR_PUBLISH_TOOL = "pr_publish";
 const STRATEGIES = ["stacked-to-main", "feature-branch-chain", "single-pr"] as const;
 
 export const GH_STACK_MISSING_WARNING =
-  "gh stack was not detected: single-pr publishing works without it, but chain strategies need it. Install it with: gh extension install github/gh-stack";
-
-/** Refusal for a chain strategy when `gh stack` is unavailable. */
-export const GH_STACK_UNAVAILABLE_ERROR =
-  "gh stack is unavailable: chain strategies (stacked-to-main, feature-branch-chain) need `gh stack`, but single-pr works without it. Install it with: gh extension install github/gh-stack";
+  "gh stack was not detected: pr_publish will publish chains with plain gh. Install it for stack features with: gh extension install github/gh-stack";
 
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface PrPublishHost {
@@ -159,8 +154,8 @@ export interface PrPublishToolDeps {
   /**
    * Explicit `gh stack` availability override for tests. When omitted the
    * extension consults {@link isGhStackAvailable}. The tool registers either
-   * way: `single-pr` works without `gh stack`, and chain strategies
-   * refuse with {@link GH_STACK_UNAVAILABLE_ERROR} instead of running.
+   * way: with `gh stack` chains publish with it, without it they publish with
+   * plain `gh`, and the output reports the backend used.
    */
   ghStackAvailable?: boolean | undefined;
   /**
@@ -261,6 +256,7 @@ function outcomeResult(outcome: ChainOutcome): PiToolExecutionResult {
       strategy: outcome.strategy,
       mainPr: outcome.mainPr ?? null,
       prs: outcome.prs,
+      backend: outcome.backend ?? null,
       code: outcome.code,
       recommendation: outcome.recommendation,
       draftFallback: outcome.draftFallback,
@@ -348,7 +344,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
     label: "Publish PR",
     exposure: "codemode",
     description:
-      "Publish a single PR (strategy single-pr: the branch as one PR, body mandatory, body assembled from the repository PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. A branch is a chain candidate with more than 2 commits and more than 400 authored changed lines since base (lockfiles excluded); chain modes publish a candidate as a chain and anything else as single-pr. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
+      "Publish a single PR (strategy single-pr: the branch as one PR, body mandatory, body assembled from the repository PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, per-layer bodies and the most specific repo type label. Chains publish with gh stack when it is installed on the system and with plain gh otherwise; the output reports the backend used (backend: gh stack or backend: gh). A branch is a chain candidate with more than 2 commits and more than 400 authored changed lines since base (lockfiles excluded); chain modes publish a candidate as a chain and anything else as single-pr. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; gh stack exit 9 falls back to plain gh. " +
       "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and, when read, ends with the live active-mode line naming the current mode. The tool refuses a strategy that contradicts the active mode.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
@@ -453,19 +449,12 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
             "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
           );
         }
-        // Mode enforcement and the gh-stack gate run before any
-        // git/gh mutation: a contradicting strategy or a chain without
-        // `gh stack` is refused here, and nothing has been touched yet. A
-        // chain strategy additionally requires a chain candidate (>2 commits
-        // AND >400 authored changed lines, lockfiles excluded): a
-        // non-candidate refuses in chain modes (pointing at single-pr) and
-        // in ask mode (naming the candidate rule), still before any mutation.
-        // S13 round 7: the gh-stack gate comes first for chain strategies,
-        // before the mode contradiction and before candidacy — a chain
-        // request without `gh stack` reports the stack error, not the mode.
-        if (deps.ghStackAvailable === false && strategy !== "single-pr") {
-          invalid(GH_STACK_UNAVAILABLE_ERROR);
-        }
+        // Mode enforcement runs before any git/gh mutation: a contradicting
+        // strategy is refused here and nothing has been touched yet. A chain
+        // strategy additionally requires a chain candidate (>2 commits AND
+        // >400 authored changed lines, lockfiles excluded): a non-candidate
+        // refuses in chain modes (pointing at single-pr) and in ask mode
+        // (naming the candidate rule), still before any mutation.
         // S17: a provided workspace must be a worktree of the session
         // repository; candidacy and publishing then run from that path.
         // The mode lookup stays per repository (git common dir), so a
@@ -515,6 +504,9 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
             ...(checks === undefined ? {} : { checks }),
             ...(body === undefined ? {} : { body }),
             ...(workspace === undefined ? {} : { workspace }),
+            ...(deps.ghStackAvailable === undefined
+              ? {}
+              : { ghStackAvailable: deps.ghStackAvailable }),
             ...(deps.runner === undefined ? {} : { runner: deps.runner }),
           }),
         );
@@ -533,9 +525,9 @@ export default function prPublishExtension(
   // The tool and the guard register independently: a host offering only one
   // of them still gets that one, and a host rejecting a registration never
   // breaks the extension load (the other registration still stands). The
-  // tool registers even without `gh stack` so `single-pr` works there;
-  // chain strategies then refuse with the stack-unavailable error. The
-  // always-active commit description guard registers regardless.
+  // tool registers with or without `gh stack`: chains use it when present
+  // and plain `gh` otherwise. The always-active commit description guard
+  // registers regardless.
   let ghStackAvailable = false;
   try {
     ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
