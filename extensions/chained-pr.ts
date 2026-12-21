@@ -5,19 +5,20 @@
 // conventional commits into layer branches, builds and publishes the `gh stack` chain
 // and writes per-layer PR bodies. It only publishes: later fixes on a published PR
 // are plain commits pushed with `git`/`gh`, per the `pr-strategy` skill. The
-// `/pr-strategy` mode is
-// surfaced to the agent every turn through a `before_agent_start` hook and enforced
-// by the tool before any mutation (S10/S11); the tool registers even without
+// `/pr-strategy` mode is surfaced to the agent by a `tool_result` hook that
+// appends a `mode active: <mode>` line to the read of the pr-strategy skill,
+// and enforced by the tool before any mutation (S10/S11); the tool registers even without
 // `gh stack` so `single-pr` works there (S13).
+import { isAbsolute, resolve } from "node:path";
 import type {
-  PiBeforeAgentStartEvent,
-  PiBeforeAgentStartResult,
   PiContext,
   PiSessionStartEvent,
   PiToolCallEvent,
   PiToolCallResult,
   PiToolDefinition,
   PiToolExecutionResult,
+  PiToolResultEvent,
+  PiToolResultResult,
 } from "../lib/api.ts";
 import {
   bashGuardBlockReason,
@@ -74,11 +75,11 @@ export interface PrPublishHostOn {
     handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
   ): unknown;
   (
-    event: "before_agent_start",
+    event: "tool_result",
     handler: (
-      event: PiBeforeAgentStartEvent,
+      event: PiToolResultEvent,
       ctx: PiContext,
-    ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
+    ) => Promise<PiToolResultResult | undefined> | PiToolResultResult | undefined,
   ): unknown;
 }
 
@@ -110,6 +111,43 @@ export function prPublishCommitGuard(
     const reason = bashGuardBlockReason(command, cwd);
     if (reason === null) return undefined;
     return { block: true, reason };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a `read` tool input path names the `pr-strategy` skill file (`.../pr-strategy/SKILL.md`). */
+export function isPrStrategySkillReadPath(rawPath: string, cwd: string): boolean {
+  const resolved = isAbsolute(rawPath) ? resolve(rawPath) : resolve(cwd, rawPath);
+  const parts = resolved.split(/[\\/]/);
+  const file = parts.pop();
+  const dir = parts.pop();
+  return file === "SKILL.md" && dir === "pr-strategy";
+}
+
+/**
+ * Appends the live `mode active: <mode>` line to the model-visible result of
+ * reading the pr-strategy skill, so the agent sees the active mode when it
+ * loads the skill without any per-turn system prompt mutation. Never throws
+ * and never touches any other tool result.
+ */
+export function prStrategySkillModeHook(
+  event: PiToolResultEvent,
+  ctx: PiContext,
+): PiToolResultResult | undefined {
+  try {
+    if (event?.toolName !== "read" || event.isError) return undefined;
+    const input =
+      event.input !== null && typeof event.input === "object" && !Array.isArray(event.input)
+        ? (event.input as Record<string, unknown>)
+        : {};
+    const rawPath = typeof input.path === "string" ? input.path.trim() : "";
+    if (rawPath.length === 0) return undefined;
+    const cwd = typeof ctx?.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : process.cwd();
+    if (!isPrStrategySkillReadPath(rawPath, cwd)) return undefined;
+    if (!Array.isArray(event.content)) return undefined;
+    const line = prStrategyModeLine(getPrStrategyMode(cwd));
+    return { content: [...event.content, { type: "text", text: line }] };
   } catch {
     return undefined;
   }
@@ -301,20 +339,21 @@ async function chainCandidacy(
 /** The tool definition `install` registers; kept separate so tests drive it without a host. */
 export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDefinition {
   // S12 (round 6): the static surface carries no mode text and no decision
-  // rule — the live `before_agent_start` mode line is the only mode text the
-  // tool surface emits, and the pr-strategy skill states the decision rule.
+  // rule — the `tool_result` hook appends the live `mode active: <mode>` line
+  // to the read of the pr-strategy skill (the only mode text emitted), and
+  // the skill states the decision rule.
   return {
     name: PR_PUBLISH_TOOL,
     label: "Publish PR",
     exposure: "codemode",
     description:
       "Publish a single PR (strategy single-pr: exactly one conventional commit, body mandatory, body assembled from the repo PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, gh stack chain, per-layer bodies and the most specific repo type label. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; exit 9 means the repository forbids stacks (use single-pr). " +
-      "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and the live active-mode line injected each turn names the current mode. The tool refuses a strategy that contradicts the active mode.",
+      "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and, when read, ends with the live active-mode line naming the current mode. The tool refuses a strategy that contradicts the active mode.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
       `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch + strategy to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call.`,
       "pr_publish only publishes; fixes on a published PR are plain commits pushed with git/gh (see the pr-strategy skill).",
-      "The active pr-strategy mode decides the strategy: see the pr-strategy skill for the decision rule; the live active-mode line injected each turn names the current mode.",
+      "The active pr-strategy mode decides the strategy: see the pr-strategy skill for the decision rule; reading the skill ends with the live active-mode line naming the current mode.",
     ],
     parameters: {
       type: "object",
@@ -508,18 +547,10 @@ export default function prPublishExtension(
     if (typeof host?.on === "function") {
       host.on("tool_call", prPublishCommitGuard);
       // Live mode surface (S11): the tool definition is static at
-      // registration, so every turn injects the current mode line read
-      // fresh from the session repository.
-      host.on("before_agent_start", (event, ctx) => {
-        try {
-          const cwd = typeof ctx?.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : process.cwd();
-          const base = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
-          const line = prStrategyModeLine(getPrStrategyMode(cwd));
-          return { systemPrompt: base === "" ? line : `${base}\n\n${line}` };
-        } catch {
-          return undefined;
-        }
-      });
+      // registration; the active mode travels with the read of the
+      // pr-strategy skill, appended to its tool result (append-only, so the
+      // cached prefix is never rewritten).
+      host.on("tool_result", prStrategySkillModeHook);
       if (!ghStackAvailable) {
         host.on("session_start", (_event, ctx) => {
           try {

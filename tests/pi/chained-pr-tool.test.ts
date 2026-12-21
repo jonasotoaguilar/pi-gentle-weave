@@ -835,31 +835,63 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     expect((definition.promptGuidelines ?? []).join("\n")).toContain("pr-strategy skill");
   });
 
-  it("before_agent_start injects the live mode line on every turn", async () => {
+  it("reading the pr-strategy skill appends the live mode line to the read result", async () => {
     const repo = chainRepo();
-    type BeforeStart = (
-      event: { systemPrompt: string },
+    type ToolResultHandler = (
+      event: {
+        toolName: string;
+        input: unknown;
+        content: readonly unknown[];
+        isError?: boolean;
+      },
       ctx: unknown,
-    ) => { systemPrompt?: string } | undefined;
-    const handlers: BeforeStart[] = [];
+    ) => { content?: readonly unknown[] } | undefined;
+    const handlers: ToolResultHandler[] = [];
     prPublishExtension({
       registerTool: () => {},
-      on: (event: string, handler: BeforeStart) => {
-        if (event === "before_agent_start") handlers.push(handler);
+      on: (event: string, handler: ToolResultHandler) => {
+        if (event === "tool_result") handlers.push(handler);
       },
     } as never);
     expect(handlers).toHaveLength(1);
-    const fire = handlers[0] as BeforeStart;
+    const fire = handlers[0] as ToolResultHandler;
+    const readFile = (path: string) =>
+      fire(
+        {
+          toolName: "read",
+          input: { path },
+          content: [{ type: "text", text: "# PR Strategy" }],
+          isError: false,
+        },
+        { cwd: repo.dir },
+      );
+    const blocksOf = (result: { content?: readonly unknown[] } | undefined) =>
+      (result?.content ?? []) as { type: string; text: string }[];
     setPrStrategyMode(repo.dir, "stacked-main");
-    const first = await fire({ systemPrompt: "BASE" }, { cwd: repo.dir });
-    expect(first?.systemPrompt).toContain("BASE");
-    // S11 round 7: the live injection is exactly `mode active: <mode>` — no decision rule.
-    expect(first?.systemPrompt?.trim().split("\n").at(-1)).toBe("mode active: stacked-main");
-    expect(first?.systemPrompt).not.toContain("chain candidate uses");
-    expect(first?.systemPrompt).not.toContain("otherwise single-pr");
+    const first = readFile("skills/pr-strategy/SKILL.md");
+    const firstBlocks = blocksOf(first);
+    expect(firstBlocks).toHaveLength(2);
+    expect(firstBlocks[0]).toEqual({ type: "text", text: "# PR Strategy" });
+    // The injected line is exactly `mode active: <mode>` — no decision rule.
+    expect(firstBlocks[1]?.text).toBe("mode active: stacked-main");
+    // Other files and other tools are untouched.
+    expect(readFile("skills/pr-strategy/assets/PULL_REQUEST_TEMPLATE.md")).toBeUndefined();
+    expect(readFile("README.md")).toBeUndefined();
+    expect(
+      fire(
+        {
+          toolName: "bash",
+          input: { path: "skills/pr-strategy/SKILL.md" },
+          content: [{ type: "text", text: "/bin/sh" }],
+          isError: false,
+        },
+        { cwd: repo.dir },
+      ),
+    ).toBeUndefined();
+    // Re-reading after a mode change carries the new mode.
     setPrStrategyMode(repo.dir, "ask");
-    const second = await fire({ systemPrompt: "BASE" }, { cwd: repo.dir });
-    expect(second?.systemPrompt?.trim().split("\n").at(-1)).toBe("mode active: ask");
+    const second = readFile("skills/pr-strategy/SKILL.md");
+    expect(blocksOf(second)[1]?.text).toBe("mode active: ask");
   });
 
   it("stacked-main mode allows single-pr for a non-candidate and refuses the other chain", async () => {
