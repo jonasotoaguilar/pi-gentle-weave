@@ -121,6 +121,16 @@ describe("odd-tracked panel rendering (S1/S5)", () => {
     expect(other).not.toContain("<bg:selectedBg>");
   });
 
+  it("blank separator row sits between the last option and the legend", () => {
+    const { panel } = makePanel();
+    const rows = panel.render(90).map((line) => stripAnsi(line));
+    const legendAt = rows.findIndex((line) =>
+      line.includes("↑↓ navigate · enter select · esc cancel"),
+    );
+    expect(legendAt).toBeGreaterThan(0);
+    expect(rows[legendAt - 1]).toMatch(/^│\s+│$/);
+  });
+
   it("compact fixed height within rowsAvailable", () => {
     const { panel } = makePanel();
     const rows = panel.render(90);
@@ -265,6 +275,7 @@ describe("odd-tracked command wiring via ctx.ui.custom (S1/S4/S5)", () => {
       { state: () => null },
     );
     expect(descriptions.get("odd-tracked") ?? "").toContain("odd/");
+    expect(descriptions.get("odd-tracked") ?? "").not.toMatch(/↑↓|\benter\b|\besc\b/);
   });
 
   it("mounts in the input slot (custom with no options), enter on Disable untracks odd and notifies", async () => {

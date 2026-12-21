@@ -126,19 +126,21 @@ const FRAME_ROLE = "border";
 const FRAME_SIDE = "│";
 // The shortest frame worth drawing, matching the picker view's minimum width.
 const MIN_WIDTH = 24;
-// Per-view total-row caps: the list spends 6 chrome rows (top rule,
-// two header rows, one blank row, legend, bottom rule) so a 12-row cap leaves
-// room for 5 skill rows plus the `↓ n more` hint; the detail and hooks views
-// may use up to 16 rows so their content stays legible.
-const LIST_MAX_ROWS = 12;
+// Per-view total-row caps: the list spends 7 chrome rows (top rule,
+// two header rows, one blank row, one blank row above the legend, legend,
+// bottom rule) so a 13-row cap leaves room for 5 skill rows plus the
+// `↓ n more` hint; the detail and hooks views may use up to 16 rows so their
+// content stays legible.
+const LIST_MAX_ROWS = 13;
 const DETAIL_MAX_ROWS = 16;
 const HOOKS_MAX_ROWS = 16;
 const DEFAULT_ROWS = 10;
-// List chrome: top rule, two header rows, one blank row, legend row, bottom rule.
-const LIST_CHROME_ROWS = 6;
-// Detail/hooks chrome: top rule, legend row, bottom rule.
-const DETAIL_CHROME_ROWS = 3;
-const HOOKS_CHROME_ROWS = 3;
+// List chrome: top rule, two header rows, one blank row, one blank row above the
+// legend, legend row, bottom rule.
+const LIST_CHROME_ROWS = 7;
+// Detail/hooks chrome: top rule, one blank row above the legend, legend row, bottom rule.
+const DETAIL_CHROME_ROWS = 4;
+const HOOKS_CHROME_ROWS = 4;
 const MIN_PANEL_ROWS = 5;
 // Fixed tool order for the read-only hook listing.
 const TOOLS = ["bash", "read", "write", "edit"] as const;
@@ -980,7 +982,13 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       const result = hooksBody(inner, bodyBudget, current);
       const footer = result.scrollable ? HOOKS_FOOTER : HOOKS_FOOTER_PLAIN;
       const titleText = `${TITLE} · ${sanitize(textOf(current.entry.name))} · hooks`;
-      return [frameTop(w, titleText), ...result.rows, legendFrame(inner, footer), frameBottom(w)];
+      return [
+        frameTop(w, titleText),
+        ...result.rows,
+        blankRow(inner),
+        legendFrame(inner, footer),
+        frameBottom(w),
+      ];
     }
     if (view === "detail") {
       const current = detail ?? focused();
@@ -992,6 +1000,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
         frameTop(w, titleText),
         ...rows,
         ...statusRow,
+        blankRow(inner),
         legendFrame(inner, DETAIL_FOOTER),
         frameBottom(w),
       ];
@@ -1004,6 +1013,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
       blankRow(inner),
       ...body,
       ...statusRow,
+      blankRow(inner),
       legendFrame(inner, LIST_FOOTER),
       frameBottom(w),
     ];

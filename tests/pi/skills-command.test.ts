@@ -359,7 +359,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
     expect(text).toContain("o toggle project hooks");
     expect(text).not.toContain("space toggle skill");
     expect(text).toContain("esc back");
-    expect(mount.component.render(120)).toHaveLength(12);
+    expect(mount.component.render(120)).toHaveLength(13);
     // Enter opens the separate hooks view listing every configured rule.
     mount.component.handleInput("\r");
     const hooksText = textOf(mount.component);
@@ -772,7 +772,7 @@ describe("/skills detail and toggles (S9, S10, S6)", () => {
 });
 
 describe("/skills scroll hints and refresh (S2, S4)", () => {
-  it("shows 5 skills at once in a 12-row list panel when rows allow (S2)", async () => {
+  it("shows 5 skills at once in a 13-row list panel with a blank row before the legend (S2)", async () => {
     const doc: RegistryDoc = {};
     for (let at = 0; at < 30; at += 1) {
       const skillPath = join(scratch, "many", `skill-${at}`, "SKILL.md");
@@ -790,7 +790,8 @@ describe("/skills scroll hints and refresh (S2, S4)", () => {
     const mounts: Mount[] = [];
     const { running, mount } = await openPanel(pi, mounts);
     const lines = mount.component.render(120);
-    expect(lines).toHaveLength(12);
+    expect(lines).toHaveLength(13);
+    expect(stripAnsi(lines.at(-3) ?? "")).toMatch(/^│\s+│$/);
     const text = textOf(mount.component);
     for (const name of ["skill-00", "skill-01", "skill-02", "skill-03", "skill-04"]) {
       expect(text).toContain(name);
@@ -902,6 +903,29 @@ describe("/skills scroll hints and refresh (S2, S4)", () => {
     if (mount === undefined) throw new Error("the skills mount is missing");
     expect(textOf(mount.component)).toContain("alpha-skill");
     mount.component.handleInput("\u001b");
+    await running;
+  });
+});
+
+describe("/skills legend separation", () => {
+  it("puts a blank row between the body and the legend in list, detail and hooks views", async () => {
+    const pi = installExtension();
+    const mounts: Mount[] = [];
+    const { running, mount } = await openPanel(pi, mounts);
+    const blankBeforeLegend = () => {
+      const rows = mount.component.render(120).map((line) => stripAnsi(line));
+      // The legend rides the row right above the bottom rule.
+      expect(rows.at(-2)).toMatch(/↑↓|enter|esc/);
+      expect(rows.at(-3)).toMatch(/^│\s+│$/);
+    };
+    blankBeforeLegend(); // list
+    mount.component.handleInput("\r"); // detail
+    blankBeforeLegend();
+    mount.component.handleInput("\r"); // hooks
+    blankBeforeLegend();
+    mount.component.handleInput("\u001b"); // hooks -> detail
+    mount.component.handleInput("\u001b"); // detail -> list
+    mount.component.handleInput("\u001b"); // close
     await running;
   });
 });

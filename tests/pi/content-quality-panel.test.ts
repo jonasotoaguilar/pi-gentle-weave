@@ -151,6 +151,16 @@ describe("content-quality panel rendering", () => {
     expect(plain[detailAt + 1]).toMatch(/^│\s+│$/);
   });
 
+  it("blank separator row sits between the last option and the legend", () => {
+    const { panel } = makePanel();
+    const rows = panel.render(90).map((line) => stripAnsi(line));
+    const legendAt = rows.findIndex((line) =>
+      line.includes("↑↓ navigate · enter select · esc cancel"),
+    );
+    expect(legendAt).toBeGreaterThan(0);
+    expect(rows[legendAt - 1]).toMatch(/^│\s+│$/);
+  });
+
   it("shrinks within a small row budget, keeping frame, status and both options", () => {
     const { panel } = makePanel({ rowsAvailable: () => 6 });
     const rows = panel.render(90);
@@ -330,14 +340,12 @@ describe("content-quality command wiring via ctx.ui.custom", () => {
     return readFile(marker.excludePath, "utf8").catch(() => "");
   }
 
-  it("registers /content-quality with a description mentioning the selector and direct modes", () => {
+  it("registers /content-quality with a description mentioning the selector and direct modes, without keybindings", () => {
     const { descriptions } = setup();
     const description = descriptions.get("content-quality") ?? "";
-    expect(description).toContain("↑↓/j/k choose");
-    expect(description).toContain("enter applies");
-    expect(description).toContain("esc cancels");
     expect(description).toContain("on|off|reset|status");
     expect(description).toContain("info/exclude marker");
+    expect(description).not.toMatch(/↑↓|\benter\b|\besc\b/);
   });
 
   it("no args mounts in the input slot with the current effective status; Enable writes the marker, notifies and refreshes the session gate", async () => {

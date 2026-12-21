@@ -329,9 +329,18 @@ export function createContentQualityPanel(
     const legend = frameRow(
       `${legendText}${" ".repeat(Math.max(0, inner - measure(helpers, legendText)))}`,
     );
-    const body = [frameTop(w), statusRow, ...detailRow, blank, ...options, legend, frameBottom(w)];
+    const body = [
+      frameTop(w),
+      statusRow,
+      ...detailRow,
+      blank,
+      ...options,
+      blank,
+      legend,
+      frameBottom(w),
+    ];
     if (body.length <= available) return body;
-    // Shrink in priority order: drop the blank separator, then the detail row,
+    // Shrink in priority order: drop the blank separators, then the detail row,
     // keeping the frame, the status and both options visible whenever they fit.
     const shrunk = [frameTop(w), statusRow, ...options, legend, frameBottom(w)];
     if (shrunk.length <= available) return shrunk;
