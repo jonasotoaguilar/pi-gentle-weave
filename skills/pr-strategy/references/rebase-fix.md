@@ -15,10 +15,10 @@ A plain commit and push on its branch updates the PR: no stack, no rebase machin
 
 ### Chain: detect how it was created
 
-Run `gh stack view --json` from a layer branch before touching anything:
+Run `gh stack view --json` from a layer branch before touching anything (or use the `backend: gh` recorded at publish time):
 
 - **Entry exists → tracked chain.** Locate the owning layer (`gh stack view --json`, `git log`, `git diff <base>..<layer> --stat`). `gh stack checkout <layer-branch>` and work in the worktree path it reports (with managed worktrees the branch may live elsewhere). Amend or add commits there, then `gh stack rebase --upstack` and `gh stack sync`; apply the comment-or-edit rule to each affected PR.
-- **Confirmed non-member (`gh stack view --json` exits 2 saying the current branch is not part of a stack) and the layer PR bases chain to another layer branch → plain-`gh` chain**: rebase manually, layer by layer from the bottom: `git rebase --onto <new-base> <old-base> <layer-branch>`, then push that layer with `git push --force-with-lease <remote> <layer-branch>` before the next layer (its base is the layer just pushed); then apply the comment-or-edit rule to each affected PR.
+- **Plain-`gh` chain (`backend: gh`): confirmed non-member (`gh stack view --json` exits 2 saying the current branch is not part of a stack) and the layer PR bases chain to another layer branch**: rebase manually, layer by layer from the bottom: `git rebase --onto <new-base> <old-base> <layer-branch>`, then push that layer with `git push --force-with-lease <remote> <layer-branch>` before the next layer (its base is the layer just pushed); then apply the comment-or-edit rule to each affected PR.
 - **Any other lookup outcome** (detached HEAD, a failing `gh stack view --json`, no entry whose PR bases are chained): other lookup errors stop and report; never assume a plain-`gh` chain and never rebase from an unproven detection.
 
 ## Conflicts (exit 3)

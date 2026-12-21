@@ -39,7 +39,6 @@ import type {
 } from "../lib/api.ts";
 import { bashBranchSwitchTargets, bashPathMentions, bashWriteTargets } from "../lib/bash-writes.ts";
 import { bootstrapSession } from "../lib/bootstrap.ts";
-import { isGhStackAvailable } from "../lib/chained-pr/gh-stack.ts";
 import { registerWorkspaceCommands } from "../lib/commands.ts";
 import { resolveConfig } from "../lib/config-host.ts";
 import { commentsAuditToolDefinition } from "../lib/content-quality/audit-tool.ts";
@@ -319,9 +318,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   /**
    * Name-only skill hiding for sessions without the enabled primary path: when our
-   * `pr-strategy` skill is present, clone the toggled skill(s) with
-   * `disableModelInvocation` so they leave the agent context — both superseded skills
-   * when `gh stack` is available, ours instead when it is not. Runs without a trigger
+   * `pr-strategy` skill is present, clone both superseded skills with
+   * `disableModelInvocation` so they leave the agent context. Runs without a trigger
    * session and skips the registry refresh, but still syncs EXISTING registry entries
    * for the superseded skills (by name) to this turn's toggle — `enabled: false` while
    * hidden, `enabled: true` while visible — reading the on-disk documents so no registry
@@ -330,7 +328,6 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   function hideSupersededSkills(
     rawSkills: unknown,
     systemPromptOptions: { skills?: unknown } | undefined,
-    ghStackAvailable: boolean,
     cwd?: string,
   ): void {
     try {
@@ -354,7 +351,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           .filter((entry) => entry.available === true && entry.enabled !== false)
           .map((entry) => ({ name: entry.name })),
       );
-      const hiddenNames = hiddenSkillNames([...rawSkills, ...registrySkills], { ghStackAvailable });
+      const hiddenNames = hiddenSkillNames([...rawSkills, ...registrySkills]);
       if (registries.length > 0) syncSupersededRegistryFlags(registries, hiddenNames);
       if (hiddenNames.size === 0) return;
       systemPromptOptions.skills = rawSkills.map((skill) =>
@@ -670,11 +667,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
    * Hidden (by name, over host + registry names combined) and effectively
    * disabled/unavailable/hooks-disabled names are pruned from the trigger session.
    */
-  function refreshChildSkillTriggers(
-    rawSkills: unknown,
-    cwd: string,
-    ghStackAvailable: boolean,
-  ): void {
+  function refreshChildSkillTriggers(rawSkills: unknown, cwd: string): void {
     try {
       if (triggerSession === null) return;
       const globalDoc = parseRegistry(readRegistryText(globalRegistryFile()));
@@ -716,9 +709,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           entryForPath(globalDoc, skill.filePath) ?? entryForPath(projectDoc, skill.filePath);
         return entry !== null && entry.available === true && entry.enabled !== false;
       });
-      const hiddenNames = hiddenSkillNames([...hostSkills, ...loadedRegistrySkills], {
-        ghStackAvailable,
-      });
+      const hiddenNames = hiddenSkillNames([...hostSkills, ...loadedRegistrySkills]);
       const owningEntry = (filePath: string) =>
         entryForPath(globalDoc, filePath) ?? entryForPath(projectDoc, filePath);
       const isInactive = (entry: ReturnType<typeof entryForPath>, filePath: string): boolean =>
@@ -1018,20 +1009,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("before_agent_start", async (event, ctx) => {
-    // The gh-stack probe decides the skill-hiding toggle for this turn (cached per
-    // process): with `gh stack` the superseded skills hide behind ours; without it the
-    // pr_publish tools cannot run, so ours hides instead and the superseded skills stay
-    // as the fallback. With no state there is no trigger session or registry refresh to
-    // run, but the name-only hiding still applies (disabled primary sessions alike) and
-    // existing superseded registry entries still sync to this turn's toggle.
-    const ghStackAvailable = isGhStackAvailable();
+    // With no state there is no trigger session or registry refresh to run, but the
+    // name-only hiding still applies (disabled primary sessions alike) and existing
+    // superseded registry entries still sync to this turn's toggle.
     if (state === null) {
-      hideSupersededSkills(
-        event.systemPromptOptions?.skills,
-        event.systemPromptOptions,
-        ghStackAvailable,
-        ctx.cwd,
-      );
+      hideSupersededSkills(event.systemPromptOptions?.skills, event.systemPromptOptions, ctx.cwd);
       return undefined;
     }
     const current = state;
@@ -1106,7 +1088,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
     // no registry or hook failure may break the turn or its system prompt.
     try {
-      // Name-based hiding: when our chained-PR skill is loaded, the toggled skill(s)
+      // Name-based hiding: when our chained-PR skill is loaded, the superseded skills
       // leave the agent context and their hooks stop firing, matched by name regardless of
       // path. The host entry stays in the list marked `disableModelInvocation` instead of
       // being dropped: dropping it made Gentle Shell's effective-skills block re-advertise
@@ -1118,20 +1100,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       // the primary path derives the same hidden set from the raw list captured here,
       // before any mutation, so `lastLoadedSkills` still replays the unfiltered host list.
       const rawSkills = event.systemPromptOptions?.skills;
-      // The gh-stack toggle: ours hides both superseded skills when `gh stack` is
-      // available; without it, ours is hidden instead and the superseded stay enabled.
       const hiddenNames = Array.isArray(rawSkills)
-        ? hiddenSkillNames(rawSkills, { ghStackAvailable })
+        ? hiddenSkillNames(rawSkills)
         : new Set<string>();
       if (isChildSession()) {
-        hideSupersededSkills(rawSkills, event.systemPromptOptions, ghStackAvailable, ctx.cwd);
+        hideSupersededSkills(rawSkills, event.systemPromptOptions, ctx.cwd);
         // Non-prompt skill hooks still run in children, built read-only from the host list
         // when present and the existing registry documents (never a registry refresh).
-        refreshChildSkillTriggers(
-          event.systemPromptOptions?.skills ?? rawSkills,
-          ctx.cwd,
-          ghStackAvailable,
-        );
+        refreshChildSkillTriggers(event.systemPromptOptions?.skills ?? rawSkills, ctx.cwd);
       } else if (triggerSession !== null) {
         if (Array.isArray(rawSkills)) {
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
@@ -1143,9 +1119,9 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           const documents = [updated.global, updated.project];
           // Keep the superseded skills' registry entries in sync with the toggle:
           // matched by name regardless of path, each entry is persisted `enabled: false`
-          // while it is the hidden one (our `pr-strategy` skill loaded with `gh stack`
-          // available), and restored to `enabled: true` when ours disappears or `gh stack`
-          // is unavailable. Our own entry is never toggled here, so a manual disable of
+          // while it is the hidden one (our `pr-strategy` skill is loaded), and restored
+          // to `enabled: true` when ours disappears. Our own entry is never toggled here,
+          // so a manual disable of
           // our skill survives. Other entries are never touched. Child and disabled
           // sessions run the same sync over the on-disk documents (see
           // hideSupersededSkills) without this registry refresh.

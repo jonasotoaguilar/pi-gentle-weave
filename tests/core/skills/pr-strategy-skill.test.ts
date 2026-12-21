@@ -213,7 +213,8 @@ describe("pr-strategy skill package", () => {
     const workflow = `${text}\n${merge}\n${fix}`;
     const count = (needle: string) => workflow.split(needle).length - 1;
     expect(count("gh pr comment")).toBe(1);
-    expect(count("gh pr edit")).toBe(1);
+    // Body edit in rebase-fix plus `--base` retargets in merge.md.
+    expect(count("gh pr edit")).toBeGreaterThanOrEqual(2);
     expect(workflow).toContain("`gh stack view --json`");
   });
 
@@ -227,6 +228,7 @@ describe("pr-strategy skill package", () => {
     expect(manual).toMatch(
       /exits 2 saying the current branch is not part of a stack.*and the layer PR bases chain to another layer branch.*git rebase --onto.*git push --force-with-lease/,
     );
+    expect(manual).toContain("backend: gh");
     expect(stop).toMatch(
       /Any other lookup outcome.*detached HEAD.*PR bases are chained.*stop and report.*never rebase/,
     );
@@ -235,9 +237,14 @@ describe("pr-strategy skill package", () => {
     );
   });
 
-  it("states the exit-9 instruction exactly once", () => {
+  it("states gh stack is optional with a plain-gh fallback and backend reporting", () => {
     const text = skillText();
+    expect(text).toContain("`backend: gh stack` or `backend: gh`");
+    expect(text).toContain("plain `gh`");
+    expect(text).toContain("falls back to plain `gh`");
     expect(text.split("Exit 9").length - 1).toBe(1);
+    expect(text).not.toContain("Chains need `gh stack`");
+    expect(text).not.toContain("never hand-build");
     expect(text).not.toContain("code=9");
   });
 
@@ -263,6 +270,20 @@ describe("pr-strategy skill package", () => {
     expect(merge).toContain("required checks are green");
     expect(merge).toContain("gh stack merge <top-pr-number> --yes --merge");
     expect(merge).toContain("gh pr ready <tracker-pr-number>");
+    // Both backends: stack chains merge with `gh stack merge` (plain
+    // `gh pr merge` is rejected for stack PRs); plain-`gh` chains merge
+    // bottom-up with explicit `--base` retargets and rebases as needed.
+    expect(merge).toContain("backend: gh stack");
+    expect(merge).toContain("backend: gh");
+    expect(merge).toContain("`gh pr merge` is rejected");
+    expect(merge).toContain("gh pr view <pr-number> --json baseRefName,headRefName,state");
+    expect(merge).toContain("gh pr edit <next-pr-number> --base");
+    expect(merge).toContain("git rebase --onto");
+    expect(merge).toContain("git push --force-with-lease");
+    expect(merge).toContain("gh pr merge <tracker-pr-number> --merge");
+    expect(merge).not.toContain("recommend single PR");
+    expect(merge).not.toContain("never build a chain by hand");
+    expect(merge).not.toContain("`9`:");
   });
 
   it("states each rule once and never names the hidden superseded skill", () => {

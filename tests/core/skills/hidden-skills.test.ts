@@ -61,39 +61,22 @@ describe("hidden skill names (S12)", () => {
     expect(hiddenSkillNames([{ name: "pr-strategy" }, null, { name: 7 }])).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
-    expect(hiddenSkillNames(null, { ghStackAvailable: false })).toEqual(new Set<string>());
   });
 
-  it("hides both superseded skills when gh stack is available or unspecified", () => {
-    expect(
-      hiddenSkillNames([{ name: "pr-strategy" }, { name: "gentle-ai-chained-pr" }], {
-        ghStackAvailable: true,
-      }),
-    ).toEqual(new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]));
-    expect(hiddenSkillNames([{ name: "pr-strategy" }], {})).toEqual(
+  it("always hides the superseded skills and never pr-strategy (no gh-stack toggle)", () => {
+    const hidden = hiddenSkillNames([
+      { name: "pr-strategy" },
+      { name: "gentle-ai-chained-pr" },
+      { name: "gentle-ai-branch-pr" },
+    ]);
+    expect(hidden).toEqual(new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]));
+    expect(hidden.has("pr-strategy")).toBe(false);
+    expect(hiddenSkillNames([{ name: "pr-strategy" }])).toEqual(
       new Set(["gentle-ai-chained-pr", "gentle-ai-branch-pr"]),
     );
-  });
-
-  it("hides our chained-pr instead when gh stack is unavailable (fallback toggle)", () => {
+    // Without our skill loaded there is nothing to hide: superseded stay visible.
     expect(
-      hiddenSkillNames(
-        [
-          { name: "pr-strategy" },
-          { name: "gentle-ai-chained-pr" },
-          { name: "gentle-ai-branch-pr" },
-        ],
-        { ghStackAvailable: false },
-      ),
-    ).toEqual(new Set(["pr-strategy"]));
-    expect(hiddenSkillNames([{ name: "pr-strategy" }], { ghStackAvailable: false })).toEqual(
-      new Set(["pr-strategy"]),
-    );
-    // Without our skill loaded there is nothing to toggle: superseded stay visible.
-    expect(
-      hiddenSkillNames([{ name: "gentle-ai-chained-pr" }, { name: "gentle-ai-branch-pr" }], {
-        ghStackAvailable: false,
-      }),
+      hiddenSkillNames([{ name: "gentle-ai-chained-pr" }, { name: "gentle-ai-branch-pr" }]),
     ).toEqual(new Set<string>());
   });
 
