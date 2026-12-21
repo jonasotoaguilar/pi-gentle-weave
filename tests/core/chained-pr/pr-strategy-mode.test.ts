@@ -1,20 +1,39 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  clearPrStrategyMode,
+  getGlobalPrStrategyMode,
   getPrStrategyMode,
+  globalPrStrategyModeFile,
   isChainCandidate,
   isPrStrategyMode,
   PR_STRATEGY_MODES,
   prStrategyModeFile,
   prStrategyModeLine,
+  prStrategyState,
+  setGlobalPrStrategyMode,
   setPrStrategyMode,
   strategyRefusalForMode,
 } from "../../../lib/chained-pr/pr-strategy-mode.ts";
 import { cleanupTempDirs, makeRepo, makeSourceBranch } from "./helpers.ts";
 
-afterEach(() => cleanupTempDirs());
+let previousGlobalFile: string | undefined;
+let globalDir: string;
+
+beforeEach(() => {
+  previousGlobalFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "pr-strategy-global-"));
+  process.env.PI_WORKSPACES_PR_STRATEGY_FILE = join(globalDir, "global.json");
+});
+
+afterEach(() => {
+  cleanupTempDirs();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  else process.env.PI_WORKSPACES_PR_STRATEGY_FILE = previousGlobalFile;
+});
 
 describe("pr-strategy mode store (S10)", () => {
   it("lists the four modes and defaults to ask when nothing is stored", () => {
@@ -62,6 +81,65 @@ describe("pr-strategy mode store (S10)", () => {
     expect(prStrategyModeLine("stacked-main")).toBe("mode active: stacked-main");
     expect(prStrategyModeLine("feature-main")).toBe("mode active: feature-main");
     expect(prStrategyModeLine("feature-main")).not.toContain("chain candidate uses");
+  });
+});
+
+describe("pr-strategy global default", () => {
+  it("points the global file at the explicit override when set, else the Pi agent dir", () => {
+    expect(globalPrStrategyModeFile()).toBe(process.env.PI_WORKSPACES_PR_STRATEGY_FILE);
+  });
+
+  it("a repository with no override inherits the global default, and a project override wins", () => {
+    expect(getGlobalPrStrategyMode()).toBe("ask");
+    setGlobalPrStrategyMode("feature-main");
+    expect(getGlobalPrStrategyMode()).toBe("feature-main");
+    const { dir } = makeRepo();
+    expect(prStrategyState(dir)).toEqual({
+      mode: "feature-main",
+      source: "global",
+      globalMode: "feature-main",
+      projectMode: null,
+    });
+    expect(getPrStrategyMode(dir)).toBe("feature-main");
+    setPrStrategyMode(dir, "single-pr");
+    expect(prStrategyState(dir)).toEqual({
+      mode: "single-pr",
+      source: "project",
+      globalMode: "feature-main",
+      projectMode: "single-pr",
+    });
+    expect(getPrStrategyMode(dir)).toBe("single-pr");
+  });
+
+  it("clearing the project override returns the repo to the global default", () => {
+    setGlobalPrStrategyMode("stacked-main");
+    const { dir } = makeRepo();
+    expect(clearPrStrategyMode(dir)).toBe(false);
+    setPrStrategyMode(dir, "single-pr");
+    expect(clearPrStrategyMode(dir)).toBe(true);
+    expect(prStrategyState(dir)).toMatchObject({ mode: "stacked-main", source: "global" });
+    expect(clearPrStrategyMode(dir)).toBe(false);
+  });
+
+  it("without a global file the source is the built-in default ask, and malformed global files are ignored", () => {
+    const { dir } = makeRepo();
+    expect(prStrategyState(dir)).toEqual({
+      mode: "ask",
+      source: "default",
+      globalMode: "ask",
+      projectMode: null,
+    });
+    const globalFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE as string;
+    writeFileSync(globalFile, "not json", "utf8");
+    expect(getPrStrategyMode(dir)).toBe("ask");
+    writeFileSync(globalFile, JSON.stringify({ mode: "bogus" }), "utf8");
+    expect(getPrStrategyMode(dir)).toBe("ask");
+  });
+
+  it("rejects an unknown global mode and refuses to clear outside a git repository", () => {
+    expect(() => setGlobalPrStrategyMode("bogus" as never)).toThrow(/unknown mode/);
+    const plain = mkdtempSync(join(tmpdir(), "pr-strategy-plain-global-"));
+    expect(() => clearPrStrategyMode(plain)).toThrow(/not a git repository/);
   });
 });
 
