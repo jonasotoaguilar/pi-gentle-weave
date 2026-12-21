@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type InstalledExtension, install } from "../../extensions/pi-workspaces.ts";
@@ -303,5 +304,60 @@ describe("content quality tool_result feedback", () => {
     } finally {
       delete process.env.GENTLE_PI_AGENTS_CHILD;
     }
+  });
+});
+
+describe("content quality delegation skill injection", () => {
+  const SKILL_PATH = fileURLToPath(
+    new URL("../../skills/content-quality/SKILL.md", import.meta.url),
+  );
+  const UNCAGED_WORKER = { rolePolicies: { worker: "untouched" } };
+
+  function fireSubagentRun(pi: FakePi, ctx: FakeContext, input: Record<string, unknown>) {
+    return pi.fire(
+      "tool_call",
+      { type: "tool_call", toolName: "subagent_run", toolCallId: "cq-run", input },
+      ctx,
+    );
+  }
+
+  it("adds the skills section with the absolute skill path to a worker task while active", async () => {
+    const { pi, ctx } = await startSession({
+      piWorkspaces: { contentQuality: { enabled: true }, ...UNCAGED_WORKER },
+    });
+    const input: Record<string, unknown> = { agent: "gentle-ai-worker", task: "Edit the module." };
+    const result = await fireSubagentRun(pi, ctx, input);
+    expect(result).toBeUndefined();
+    expect(input.task).toBe(
+      `Edit the module.\n\n## Skills to load before work\n- \`${SKILL_PATH}\`\n`,
+    );
+  });
+
+  it("adds the path to a task that already has the section", async () => {
+    const { pi, ctx } = await startSession({
+      piWorkspaces: { contentQuality: { enabled: true }, ...UNCAGED_WORKER },
+    });
+    const input = {
+      agent: "gentle-ai-worker",
+      task: "## Skills to load before work\n- `/other/SKILL.md`\n\n## Target\nEdit.",
+    };
+    await fireSubagentRun(pi, ctx, input);
+    expect(input.task).toContain(`- \`/other/SKILL.md\`\n- \`${SKILL_PATH}\`\n\n## Target`);
+  });
+
+  it("leaves the task untouched while the content-quality hook is inactive", async () => {
+    const { pi, ctx } = await startSession({ piWorkspaces: { ...UNCAGED_WORKER } });
+    const input = { agent: "gentle-ai-worker", task: "Edit the module." };
+    await fireSubagentRun(pi, ctx, input);
+    expect(input.task).toBe("Edit the module.");
+  });
+
+  it("leaves non-worker launches untouched", async () => {
+    const { pi, ctx } = await startSession({
+      piWorkspaces: { contentQuality: { enabled: true }, ...UNCAGED_WORKER },
+    });
+    const input = { agent: "gentle-ai-explore", task: "Map the module." };
+    await fireSubagentRun(pi, ctx, input);
+    expect(input.task).toBe("Map the module.");
   });
 });
