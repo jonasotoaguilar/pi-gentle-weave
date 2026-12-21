@@ -90,12 +90,14 @@ describe("comment classification", () => {
     expect(docs[0]?.location).toMatchObject({ startLine: 1, endLine: 2 });
   });
 
-  it("drops directive comments and generated files", () => {
+  it("emits directive comments as machine-handled directive items and drops generated files", () => {
     const directive = classifySource(
       "a.ts",
       "// biome-ignore lint: explanation given here\nconst value = 1;\n",
     );
-    expect(directive).toEqual([]);
+    expect(directive.map((item) => ({ surface: item.surface, subtype: item.subtype }))).toEqual([
+      { surface: "comment", subtype: "directive" },
+    ]);
 
     const generated = classifySource(
       "a.ts",
@@ -213,17 +215,17 @@ describe("docstring attachment per language", () => {
     expect(doc?.text).toBe("Does a thing well.");
   });
 
-  it("excludes machine directives of many languages while keeping ordinary comments", () => {
-    const dropped = classifySource(
-      "a.ts",
-      "// @ts-nocheck not authored prose here\nconst x = 1;\n",
-    );
-    expect(dropped).toEqual([]);
+  it("marks machine directives of many languages as directive items while keeping ordinary comments", () => {
+    const marked = classifySource("a.ts", "// @ts-nocheck not authored prose here\nconst x = 1;\n");
+    expect(marked.map((item) => ({ surface: item.surface, subtype: item.subtype }))).toEqual([
+      { surface: "comment", subtype: "directive" },
+    ]);
     const kept = classifySource(
       "a.ts",
       "// explains the chosen retry bound clearly\nconst x = 1;\n",
     );
     expect(kept.map((i) => i.surface)).toEqual(["comment"]);
+    expect(kept[0]?.subtype).not.toBe("directive");
   });
 });
 

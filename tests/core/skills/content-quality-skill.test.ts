@@ -72,6 +72,8 @@ const RULE_PROBES: Record<string, RegExp> = {
   "CQ-COM-007": /One fact, one home/i,
   "CQ-COM-008": /comments left unchanged[\s\S]*beside code you just changed/i,
   "CQ-COM-009": /planning ids or PRD section references/i,
+  "CQ-COM-010": /future-intent placeholder/i,
+  "CQ-COM-011": /check suppression without a stated reason/i,
   "CQ-DST-001": /Update a docstring when an identifier beside it changes/i,
   "CQ-DST-003": /contract the signature[\s\S]*cannot carry/i,
 };
@@ -185,7 +187,7 @@ describe("content-quality skill package", () => {
   });
 
   it("catalog parity: every catalog rule is represented by a stated rule in SKILL.md", () => {
-    expect(RULES).toHaveLength(11);
+    expect(RULES).toHaveLength(13);
     const text = skillText();
     for (const rule of RULES) {
       const probe = RULE_PROBES[rule.id];

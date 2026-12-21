@@ -367,6 +367,9 @@ export const RULES: readonly RuleDescriptor[] = [
           "introduced",
         ],
         references: ["task", "phase", "ticket"],
+        // Identifier-arrow change narration: a change verb within 60 chars before
+        // `a -> b` / `a \u2192 b` / `a => b` with identifier sides (detector boundary).
+        arrowPatterns: ["[A-Za-z_$][\\w$]*\\s*(?:->|\u2192|=>)\\s*[A-Za-z_$][\\w$]*"],
       },
     },
     excludes: [],
@@ -564,6 +567,78 @@ export const RULES: readonly RuleDescriptor[] = [
     excludes: [],
     fix: "State the fact itself; the feature document or the PRD already explains this reference.",
     message: "Planning reference in a comment: {match}. {fix}",
+  },
+  {
+    id: "CQ-COM-010",
+    surface: "comment",
+    kind: "suspect",
+    severity: "warning",
+    evidence: "editorial",
+    summary: "A comment must describe current behavior, not future intent.",
+    rationale:
+      "Google style timeless documentation https://developers.google.com/style/timeless-documentation + editorial: a placeholder for future work describes intent, not the artifact a reader meets today",
+    detector: {
+      strategy: "lexical",
+      params: {
+        // Future-intent placeholder patterns (regex sources, compiled case-insensitive).
+        // Runtime prose about later execution ("the retry runs later") matches none:
+        // every pattern names deferred implementation work.
+        patterns: [
+          "\\bwill be (?:added|implemented|handled|supported|extended)\\b(?:\\s+(?:later|in the future))?",
+          "\\bfuture (?:enhancement|extension|change|feature)\\b",
+          "\\b(?:add|handle) more (?:validation|cases|errors)\\b",
+          "\\bhandle additional cases\\b",
+          "\\bcan be extended later\\b",
+          "\\bnot yet (?:implemented|supported|handled)\\b",
+          "\\bto be implemented\\b",
+          "\\b(?:implement|add|handle)\\b[^.\\n]{0,40}?\\b(?:later|in the future)\\b",
+        ],
+      },
+    },
+    excludes: [],
+    fix: "Describe the current behavior, or implement the change and remove the placeholder.",
+    message: "Future-intent placeholder in a comment: {match}. {fix}",
+  },
+  {
+    id: "CQ-COM-011",
+    surface: "comment",
+    kind: "suspect",
+    severity: "warning",
+    evidence: "editorial",
+    summary: "A check-silencing comment must state why the check is silenced.",
+    rationale:
+      "Editorial practitioner rule: a suppression without a stated reason hides the check it silences from the next reader, who cannot tell a deliberate exemption from an overlooked failure",
+    detector: {
+      strategy: "lexical",
+      params: {
+        // Suppression directives (longest prefix wins, case-insensitive). A subset of
+        // DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES: machine directives that are not check
+        // suppressions (shebang, go:build, fmt:, cspell:) never fire.
+        directives: [
+          "nolint",
+          "eslint-disable",
+          "biome-ignore",
+          "@ts-expect-error",
+          "@ts-ignore",
+          "@ts-nocheck",
+          "type: ignore",
+          "noqa",
+          "pylint: disable",
+          "rubocop:disable",
+          "phpcs:",
+          "swiftlint:disable",
+          "ktlint",
+          "shellcheck disable",
+          "prettier-ignore",
+          "noinspection",
+          "v8 ignore",
+          "istanbul ignore",
+        ],
+      },
+    },
+    excludes: [],
+    fix: "State why the check is silenced (for example `-- reason`), or fix the check instead.",
+    message: "Check suppression without a reason: {match}. {fix}",
   },
   // Docstrings — CQ-DST
   {

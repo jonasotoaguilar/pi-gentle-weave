@@ -28,7 +28,9 @@ applies.
 - One fact, one home: the contract at the declaration, the local why beside the operation. Never
   repeat a fact in both a docstring and an inline comment.
 - Keep prose durable: no TODO/FIXME/XXX/HACK markers (do the work or track an issue and remove the
-  marker), no planning ids or PRD section references, no out-of-scope symbol or missing path.
+  marker), no planning ids or PRD section references, no out-of-scope symbol or missing path, no
+  future-intent placeholder ("will be added later"), no check suppression without a stated reason.
+  Change narration includes identifier arrows (`old -> new`) after a change verb.
 - Remove commented-out code, decorative banners, separators and author attributions.
 - Update a docstring when an identifier beside it changes. A docstring adds contract the signature
   cannot carry: parameter meaning, range, unit, format; returns and empty/null cases; thrown
@@ -43,7 +45,7 @@ applies.
 | Inline or block comment | State the local fact only, attached to the line or block below |
 | Docstring or doc comment | State the contract; follow the file's language convention |
 | Edit beside an existing comment | Verify it still matches; update or remove it |
-| Repo-wide audit | Run `tools.comments_audit` (optional `path`/`out`); read `.pi/comments/audit.md` selectively |
+| Repo-wide audit | Run `tools.comments_audit` (optional `path`/`out`/`base`); read `.pi/comments/audit.md` selectively |
 
 Language doc conventions: TS/JS JSDoc `/** */`; Python PEP 257 docstrings; Go `//`; Rust `///`
 outer and `//!` inner; Java/Kotlin/Scala Javadoc/KDoc/Scaladoc `/** */` with tags; C# XML `///`;

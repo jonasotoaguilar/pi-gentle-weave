@@ -44,7 +44,7 @@ const withConfig = (patch: Partial<ContentQualityConfig>): ContentQualityProfile
   resolveProfile({ ...defaultContentQualityConfig, enabled: true, ...patch });
 
 describe("detector registry", () => {
-  it("registers exactly the 11 detectors", () => {
+  it("registers exactly the 13 detectors", () => {
     expect(Object.keys(DETECTORS).sort()).toEqual([
       "CQ-COM-001",
       "CQ-COM-002",
@@ -55,6 +55,8 @@ describe("detector registry", () => {
       "CQ-COM-007",
       "CQ-COM-008",
       "CQ-COM-009",
+      "CQ-COM-010",
+      "CQ-COM-011",
       "CQ-DST-001",
       "CQ-DST-003",
     ]);
