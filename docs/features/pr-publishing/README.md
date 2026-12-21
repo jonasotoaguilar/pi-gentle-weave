@@ -95,6 +95,8 @@ Invoked from codemode as `await tools.pr_publish({...})` with
   clears the repo override, `esc`/`ctrl+c` cancel. Direct args: `/pr-strategy <mode>`,
   `/pr-strategy global <mode>`, `/pr-strategy reset`; an unknown argument is a usage error naming the
   valid modes and writing nothing. `/pr-strategy` without a custom UI reports the active mode.
+
+  ![The /pr-strategy panel: mode feature-main, source project override with global ask, and the four modes with Ask selected](../../../assets/screenshots/pr-strategy-panel.png)
 - **Enforcement:** `pr_publish` calls `strategyRefusalForMode(mode, strategy[, candidacy])` before any
   mutation, refusing a strategy the mode forbids (or an unproven candidate for chain strategies). The
   mode is also enforced when reading the skill: the `pr-strategy` skill's `SKILL.md` read result gets a
