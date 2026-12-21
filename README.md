@@ -93,8 +93,8 @@ workspace lifecycle.
   non-blocking feedback steered once per successful write-family tool call from the `tool_result`
   handler (10-rule catalog, change-only evaluation, session suppression, per-call and per-session
   caps, fail-open, no model calls; the feedback hooks are **off by default** — turn them on
-  per repository with `/content-quality` (no args opens the `Content quality` selector panel, like `/odd-tracked`; or direct `on`/`off`/`reset`/`status` modes; a local marker in the common
-  git `info/exclude`, shared by linked worktrees) or with config `contentQuality.enabled`,
+  per repository with `/content-quality` (no args opens the `Content quality` selector panel, like `/odd-tracked`; `enter` writes the per-repo marker in the common git `info/exclude`, shared by linked worktrees, `d` stores the user-wide default, `x` clears the marker; or direct `on`/`off`/`reset`/`global on|off`/`status` modes)
+  or with config `contentQuality.enabled`,
   while the skill and `comments_audit` always work), plus a codemode `comments_audit` tool that sweeps the
   whole repo into a dated, commit-stamped `.pi/comments/audit.md` report with per-file
   comment density and returns only a short summary. Configure with

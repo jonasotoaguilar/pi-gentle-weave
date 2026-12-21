@@ -5,12 +5,13 @@
  * carrying the title and `esc`, a dim `hooks:` label with a text value, a
  * muted detail row naming the source, the focused option on a `selectedBg`
  * band with a `▸` marker, and the lowercase legend
- * `↑↓ navigate · enter select · esc cancel`.
+ * `↑↓ navigate · enter project · d global default · x clear override · esc cancel`.
  *
  * Pure-ish like the skills panel: the status, theme, TUI helpers, row budget
- * and render/close callbacks are injected, and the only effect is the
- * injected `applyAction`. `esc`/`ctrl+c` close with no effect. Rendering and
- * input handling never throw.
+ * and render/close callbacks are injected, and the only effects are the
+ * injected `applyAction` (per-repository marker), `applyGlobalAction` (user-wide
+ * default) and `clearOverride` (drop the marker). `esc`/`ctrl+c` close with no
+ * effect. Rendering and input handling never throw.
  */
 
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: sanitizes terminal escape and control characters from status text
@@ -56,6 +57,12 @@ export interface ContentQualityPanelOptions {
   requestRender?: () => void;
   onClose?: (outcome?: ContentQualityPanelOutcome) => void;
   applyAction?: (action: ContentQualityAction) => Promise<ContentQualityPanelOutcome | string>;
+  /** `d`: persist the focused action as the user-wide default. */
+  applyGlobalAction?: (
+    action: ContentQualityAction,
+  ) => Promise<ContentQualityPanelOutcome | string>;
+  /** `x`: drop the per-repository marker so the repository inherits the user-wide default. */
+  clearOverride?: () => Promise<ContentQualityPanelOutcome | string>;
   notify?: (message: string, kind?: "info" | "warning" | "error") => void;
 }
 
@@ -82,7 +89,9 @@ const ACTION_LABELS: Record<ContentQualityAction, string> = {
 };
 const FOOTER = Object.freeze([
   { key: "↑↓", text: "↑↓ navigate", short: "↑↓ navigate", priority: 100 },
-  { key: "enter", text: "enter select", short: "enter select", priority: 80 },
+  { key: "enter", text: "enter project", short: "enter project", priority: 80 },
+  { key: "d", text: "d global default", short: "d global", priority: 70 },
+  { key: "x", text: "x clear override", short: "x clear", priority: 50 },
   { key: "esc", text: "esc cancel", short: "esc cancel", priority: 60 },
 ]);
 
@@ -172,6 +181,9 @@ export function createContentQualityPanel(
   const requestRender = typeof opts.requestRender === "function" ? opts.requestRender : null;
   const onClose = typeof opts.onClose === "function" ? opts.onClose : null;
   const applyAction = typeof opts.applyAction === "function" ? opts.applyAction : null;
+  const applyGlobalAction =
+    typeof opts.applyGlobalAction === "function" ? opts.applyGlobalAction : null;
+  const clearOverride = typeof opts.clearOverride === "function" ? opts.clearOverride : null;
   const notify = typeof opts.notify === "function" ? opts.notify : null;
   const rawStatus: ContentQualityPanelStatus =
     opts.status !== null && typeof opts.status === "object"
@@ -397,10 +409,12 @@ export function createContentQualityPanel(
     }
   }
 
-  function applySelected(): void {
+  function settle(
+    work: (() => Promise<ContentQualityPanelOutcome | string>) | null,
+    fallbackMessage: string,
+  ): void {
     if (completed || disposed || applying) return;
-    const action = ACTIONS[selected] ?? "on";
-    if (applyAction === null) {
+    if (work === null) {
       close(undefined);
       return;
     }
@@ -408,7 +422,7 @@ export function createContentQualityPanel(
     void (async () => {
       let outcome: ContentQualityPanelOutcome;
       try {
-        const raw = await applyAction(action);
+        const raw = await work();
         outcome =
           typeof raw === "string"
             ? { ok: true, message: raw, kind: "info" }
@@ -423,7 +437,7 @@ export function createContentQualityPanel(
         );
         outcome = {
           ok: false,
-          message: message === "" ? "content-quality hooks could not be changed" : message,
+          message: message === "" ? fallbackMessage : message,
           kind: "error",
         };
       }
@@ -432,6 +446,33 @@ export function createContentQualityPanel(
       if (outcome.message !== "") safeNotify(outcome.message, kind);
       close(outcome);
     })();
+  }
+
+  function selectedAction(): ContentQualityAction {
+    return ACTIONS[selected] ?? "on";
+  }
+
+  function applySelected(): void {
+    const action = selectedAction();
+    settle(
+      applyAction === null ? null : () => applyAction(action),
+      "content-quality hooks could not be changed",
+    );
+  }
+
+  function applyGlobal(): void {
+    const action = selectedAction();
+    settle(
+      applyGlobalAction === null ? null : () => applyGlobalAction(action),
+      "content-quality global default could not be changed",
+    );
+  }
+
+  function clearProjectOverride(): void {
+    settle(
+      clearOverride === null ? null : () => clearOverride(),
+      "content-quality override could not be cleared",
+    );
   }
 
   function move(delta: number): void {
@@ -457,6 +498,8 @@ export function createContentQualityPanel(
         return;
       }
       if (keyMatches(data, ["enter", "return"])) applySelected();
+      else if (data === "d") applyGlobal();
+      else if (data === "x") clearProjectOverride();
     } catch {
       // Input handling never breaks the host session.
     }

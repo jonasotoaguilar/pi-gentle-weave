@@ -7,7 +7,7 @@ sources:
   - extensions/pi-workspaces.ts
   - skills/content-quality/**
   - benchmarks/content-quality/**
-verified: b134d53
+verified: 970854d
 status: current
 ---
 
@@ -137,11 +137,13 @@ profile; only the package master switch `piWorkspaces.enabled=false` disables it
 | 1 | Built-in default (`defaultContentQualityConfig.enabled: false`) | Hooks off |
 | 2 | Global user settings (`piWorkspaces.contentQuality.enabled`) | On for every project |
 | 3 | Project settings (same key) | Overrides the global value |
-| 4 | Per-repo marker (`/content-quality on` / `off`) | Overrides both config directions |
+| 4 | User-wide default file (`<agent dir>/pi-workspaces-content-quality.json`, `PI_WORKSPACES_CONTENT_QUALITY_FILE` overrides the path) | On or off for every repository without a marker; default off when absent |
+| 5 | Per-repo marker (`/content-quality on` / `off`) | Overrides every layer below in both directions |
 
 Resolution is `lib/content-quality/toggle.ts:effectiveHooksEnabled`: marker `on` → enabled,
-marker `off` → disabled, no marker (`never`) → the resolved config value. Clearing the marker
-(`reset`) falls back to config. The marker is one managed comment line
+marker `off` → disabled, no marker (`never`) → the user-wide default file when present, else
+the resolved config value. Clearing the marker (`reset`, panel `x`) falls back to the
+user-wide default or config. The marker is one managed comment line
 (`# pi-workspaces content-quality: on|off`) in the repository's **common** git `info/exclude`
 (`resolveCommonExcludePath` via `git rev-parse --git-common-dir`), so linked worktrees share
 it, it is never tracked (never a `.gitignore`, never a global excludes file), and outside a
@@ -151,10 +153,11 @@ args (or whitespace) opens the `Content quality` selector panel
 Pi's input slot, mirroring `/odd-tracked` exactly: a rounded border frame with the
 title and `esc`, a `hooks:` status row plus a muted `source:` detail row, both options
 (`Enable`/`Disable comment quality hooks for this repository`) with the focused one
-on a `▸` band, and the legend `↑↓ navigate · enter select · esc cancel` (`↑↓`/`j`/`k` move,
-`enter` applies, `esc`/`ctrl+c` cancel with no effect); `on`, `off`, `reset` and
-`status` remain direct text modes, and a host without `ui.custom` falls back to the
-text status notice. It is registered in `lib/commands.ts` with `/odd-tracked`'s notice
+on a `▸` band, and the legend `↑↓ navigate · enter project · d global default · x clear override · esc cancel` (`↑↓`/`j`/`k` move,
+`enter` writes the per-repo marker, `d` stores the focused option as the user-wide default,
+`x` clears the per-repo marker, `esc`/`ctrl+c` cancel with no effect); `on`, `off`, `reset`,
+`global on|off` and `status` remain direct text modes, and a host without `ui.custom` falls
+back to the text status notice. It is registered in `lib/commands.ts` with `/odd-tracked`'s notice
 conventions; the extension caches the effective state per session
 (`extensions/pi-workspaces.ts`, resolved at `session_start` and updated by the command, so a
 mid-session toggle applies to the next write with no restart and no per-tool-result git spawn;

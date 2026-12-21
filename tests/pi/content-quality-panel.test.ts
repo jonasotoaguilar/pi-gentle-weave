@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerWorkspaceCommands, setOddTrackedTuiLoader } from "../../lib/commands.ts";
@@ -20,11 +22,16 @@ import { helpers, theme as plainTheme, stripAnsi } from "../files/helpers.ts";
 
 let prevGlobal: string | undefined;
 let prevNoSystem: string | undefined;
+let previousGlobalFile: string | undefined;
+let globalDir: string;
 beforeAll(() => {
   prevGlobal = process.env.GIT_CONFIG_GLOBAL;
   prevNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  previousGlobalFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
   process.env.GIT_CONFIG_GLOBAL = "/dev/null";
   process.env.GIT_CONFIG_NOSYSTEM = "1";
+  globalDir = mkdtempSync(join(tmpdir(), "content-quality-panel-global-"));
+  process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = join(globalDir, "global.json");
   setOddTrackedTuiLoader(async () => helpers);
 });
 afterAll(() => {
@@ -33,6 +40,9 @@ afterAll(() => {
   else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
   if (prevNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
   else process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+  else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousGlobalFile;
 });
 
 const markerTheme = {
@@ -93,7 +103,9 @@ describe("content-quality panel rendering", () => {
     expect(out).toContain("source: default off");
     expect(out).toContain("Enable comment quality hooks for this repository");
     expect(out).toContain("Disable comment quality hooks for this repository");
-    expect(out).toContain("↑↓ navigate · enter select · esc cancel");
+    expect(out).toContain(
+      "↑↓ navigate · enter project · d global default · x clear override · esc cancel",
+    );
     expect(out).not.toContain("move");
   });
 
@@ -154,11 +166,44 @@ describe("content-quality panel rendering", () => {
   it("blank separator row sits between the last option and the legend", () => {
     const { panel } = makePanel();
     const rows = panel.render(90).map((line) => stripAnsi(line));
-    const legendAt = rows.findIndex((line) =>
-      line.includes("↑↓ navigate · enter select · esc cancel"),
-    );
+    const legendAt = rows.findIndex((line) => line.includes("esc cancel"));
     expect(legendAt).toBeGreaterThan(0);
     expect(rows[legendAt - 1]).toMatch(/^│\s+│$/);
+  });
+
+  it("d sets the global default and x clears the override through their callbacks", async () => {
+    const calls: string[] = [];
+    const panel = createContentQualityPanel({
+      status: { effective: "on", source: "per-repo marker on · global: off", marker: "on" },
+      theme: plainTheme,
+      helpers,
+      applyGlobalAction: async (action: "on" | "off") => {
+        calls.push(`global:${action}`);
+        return { ok: true, message: `content-quality: global default ${action}` };
+      },
+      clearOverride: async () => {
+        calls.push("clear");
+        return { ok: true, message: "content-quality: removed the per-repo marker" };
+      },
+      notify: () => {},
+    });
+    panel.handleInput("d");
+    for (let i = 0; i < 100 && calls.length < 1; i += 1) await flush();
+    expect(calls[0]).toBe("global:on");
+    panel.dispose();
+    const clearing = createContentQualityPanel({
+      status: { effective: "on", source: "per-repo marker on", marker: "on" },
+      theme: plainTheme,
+      helpers,
+      clearOverride: async () => {
+        calls.push("clear");
+        return "content-quality: removed the per-repo marker";
+      },
+    });
+    clearing.handleInput("x");
+    for (let i = 0; i < 100 && calls.length < 2; i += 1) await flush();
+    expect(calls[1]).toBe("clear");
+    clearing.dispose();
   });
 
   it("shrinks within a small row budget, keeping frame, status and both options", () => {

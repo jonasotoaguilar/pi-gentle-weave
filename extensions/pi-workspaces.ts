@@ -58,6 +58,7 @@ import {
   type ContentQualityToggleState,
   effectiveHooksEnabled,
   readContentQualityToggle,
+  readGlobalContentQualityDefault,
 } from "../lib/content-quality/toggle.ts";
 import {
   attachNativeTaskId,
@@ -241,6 +242,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let contentQualityConfig: ContentQualityConfig | null = null;
   let contentQualityPackageEnabled = false;
   let contentQualityMarker: ContentQualityToggleState = "never";
+  let contentQualityGlobalDefault: boolean | null = null;
   let contentQualityCwd = "";
   // The last host-loaded skill list `before_agent_start` observed, so `/skills`
   // can refresh both registries from it before loading (skills-panel-redesign S4).
@@ -498,9 +500,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       contentQualityProfile = null;
       return;
     }
+    contentQualityGlobalDefault = readGlobalContentQualityDefault();
     const effective = effectiveHooksEnabled({
       marker: contentQualityMarker,
       configEnabled: contentQualityConfig.enabled,
+      globalDefault: contentQualityGlobalDefault,
     });
     contentQualityProfile = resolveProfile({ ...contentQualityConfig, enabled: effective });
   }
@@ -867,6 +871,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     contentQualityConfig = null;
     contentQualityPackageEnabled = false;
     contentQualityMarker = "never";
+    contentQualityGlobalDefault = null;
     contentQualityCwd = "";
     lastLoadedSkills = null;
     skillScopes = [];
