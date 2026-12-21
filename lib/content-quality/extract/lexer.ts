@@ -6,19 +6,20 @@
  *
  * Supported tricky cases: line and block comments (nested where the profile says
  * `nestable`, TypeScript template literals with `${}` interpolation (nested strings and
- * comments inside the expression are extracted), Go backtick and Rust `r#"..."#` raw
- * strings, Python triple-quoted strings and prefix strings (`r`, `f`, `b`, ...), and
+ * comments inside the expression are extracted), Go backtick and Rust `r"..."` /
+ * `r#"..."#` raw strings, Python triple-quoted strings and prefix strings (`r`, `f`,
+ * `b`, ...), C++ raw strings (`R"delim(...)delim"`), shell/PHP/Perl/Ruby heredoc bodies
+ * (masked until their closing tag, fail-open when the tag line is absent), and
  * JavaScript regex-vs-division for the common expression positions.
  *
  * Documented unsupported edges (fail-open by never emitting a guessed lexeme):
  * - A regex literal after `}` is treated as division (block-end vs object-end is
  *   ambiguous lexically); regexes are also not recognized after `)` or identifiers.
- * - C++ raw strings (`R"(...)"`), shell heredocs, and Rust byte-string prefixes beyond
- *   the plain quote are not specially handled; their inner quotes may tokenize plainly.
- * - Heredocs (shell, PHP nowdoc/heredoc, Perl, Ruby) and delimited literals
- *   (Ruby `%q{}`, Perl `q()`, Elixir sigils, Zig line strings) are not specially
- *   handled; their inner quotes may tokenize plainly, so comment tokens there can
- *   mislead. Interpolation forms other than `${}`, Python f-string `{}`, C# `{}`
+ * - Rust byte-string prefixes beyond the plain quote (`b"..."`, `br"..."` are only
+ *   special-cased for raw `br"..."`/`r"..."` forms) may tokenize plainly.
+ * - Delimited literals (Ruby `%q{}`, Perl `q()`, Elixir sigils, Zig line strings) are
+ *   not specially handled; their inner quotes may tokenize plainly, so comment tokens
+ *   there can mislead. Interpolation forms other than `${}`, Python f-string `{}`, C# `{}`
  *   and `#{}` (Ruby/Elixir) are masked as plain string text without recursion.
  * - PHP files are only scanned inside `<?php` / `<?=` regions: inline HTML between
  *   tags is skipped wholesale, so HTML comments there are never extracted, and a
@@ -160,6 +161,7 @@ class Scanner {
           continue;
         }
       }
+      if (profile.heredocs === true && this.tryHeredoc()) continue;
       if (this.tryComment()) continue;
       if (profile.id === "python" && this.tryPythonPrefixedString()) continue;
       if (profile.id === "rust" && this.tryRustRawString()) continue;
@@ -344,6 +346,65 @@ class Scanner {
     return true;
   }
 
+  /** Mask a shell/PHP/Perl/Ruby heredoc body until its closing tag line; fail open absent the tag. */
+  private tryHeredoc(): boolean {
+    const { text, profile } = this.state;
+    const i = this.state.i;
+    let php = false;
+    let tag = "";
+    let bodyStart = 0;
+    if (profile.phpContext === true) {
+      const match =
+        /^<<<[ \t]*(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|([A-Za-z_]\w*))[ \t]*\r?\n/.exec(
+          text.slice(i, i + 80),
+        );
+      if (match === null) return false;
+      php = true;
+      tag = match[1] ?? match[2] ?? match[3] ?? "";
+      bodyStart = i + match[0].length;
+    } else {
+      if (text[i + 2] === "<" || text[i - 1] === "<") return false;
+      const match = /^<<([-~]?)[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|\\?([A-Za-z_][A-Za-z0-9_]*))/.exec(
+        text.slice(i, i + 80),
+      );
+      if (match === null) return false;
+      tag = match[2] ?? match[3] ?? match[4] ?? "";
+      const lineEnd = text.indexOf("\n", i);
+      const rest = text.slice(i + match[0].length, lineEnd < 0 ? text.length : lineEnd);
+      if (!/^[ \t]*(?:$|[|;&<>)#]|[.,]\w*)/.test(rest)) return false;
+      if (lineEnd < 0) return false;
+      bodyStart = lineEnd + 1;
+    }
+    if (tag === "") return false;
+    let pos = bodyStart;
+    while (pos <= text.length) {
+      const nl = text.indexOf("\n", pos);
+      const lineEndPos = nl < 0 ? text.length : nl;
+      const line = text.slice(pos, lineEndPos);
+      const trimmed = line.trim();
+      const closing = php
+        ? trimmed === tag || trimmed === `${tag};` || trimmed === `${tag},`
+        : trimmed === tag;
+      if (closing) {
+        const tagAt = line.indexOf(tag);
+        const endOffset = tagAt < 0 ? pos : pos + tagAt + tag.length;
+        this.state.i = endOffset;
+        this.pushString({
+          text: text.slice(bodyStart, pos),
+          quoteKind: "raw",
+          start: i,
+          end: endOffset,
+          hasInterpolation: false,
+          isDocstring: false,
+        });
+        return true;
+      }
+      if (nl < 0) break;
+      pos = nl + 1;
+    }
+    return false;
+  }
+
   private parseLineComment(prefix: string, form: CommentForm): void {
     const { text } = this.state;
     const start = this.state.i;
@@ -424,7 +485,7 @@ class Scanner {
     const { text } = this.state;
     const i = this.state.i;
     if (i > 0 && isIdentChar(text[i - 1] ?? "")) return false;
-    const match = /^(?:br|r)(#+)"/.exec(text.slice(i, i + 32));
+    const match = /^(?:br|r)(#*)"/.exec(text.slice(i, i + 32));
     if (match === null) return false;
     if ((text[i] ?? "") !== "r" && text[i + 1] !== "r") return false;
     const hashes = match[1] ?? "";
