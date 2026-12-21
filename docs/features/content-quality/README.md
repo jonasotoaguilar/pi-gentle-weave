@@ -101,7 +101,10 @@ it if stale.`
 
 - **Where:** the existing `tool_result` handler, before the primary-only early return, so Worker
   child sessions receive feedback too. Successful write-family calls only; error results,
-  unsupported tools and `codemode` stay silent.
+  unsupported tools and the top-level `codemode` event stay silent. Edits a codemode script
+  makes through nested `edit`/`write` calls arrive as their own `tool_result` events (carrying
+  `parentToolCallId`) and get the same feedback; `bash`-mediated writes inside a script expose
+  no old/new text and are not observed.
 - **Delivery:** `host.sendMessage({customType: "pi-workspaces.content-quality", display: false},
   {deliverAs: "steer"})`, at most one message per tool call. The feedback is for the agent, not
   the human, so it is never painted in the UI. The tool result is never modified.
@@ -301,8 +304,9 @@ scoring and medians/ranges only. See `benchmarks/content-quality/README.md`.
 
 ## Limits and deferred work
 
-- **`codemode` nested tool events** are unverified in Pi 1.10; top-level `codemode` calls return no
-  hunks until a spike confirms nested visibility.
+- **`codemode` writes:** nested `edit`/`write` tool events are reviewed like direct calls;
+  the top-level `codemode` call itself has no hunks, and `bash`-mediated writes (for example
+  `sed -i` or heredoc redirects) inside a script are not visible to `tool_result` feedback.
 - **Deferred scopes:** user-facing text, CLI text specifics, agent-facing text and project
   docs are not implemented; see [deferred-scopes.md](deferred-scopes.md) for the preserved
   audit verdicts and citations. The semantic evaluator interface is not implemented.
