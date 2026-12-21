@@ -24,13 +24,13 @@ let skillsDir = "";
 beforeEach(() => {
   rmSync(join(root, "skills"), { recursive: true, force: true });
   skillsDir = join(root, "skills");
-  mkdirSync(join(skillsDir, "chained-pr", "references"), { recursive: true });
-  writeFileSync(join(skillsDir, "chained-pr", "SKILL.md"), "# chained-pr\n");
-  writeFileSync(join(skillsDir, "chained-pr", "references", "details.md"), "# details\n");
-  mkdirSync(join(skillsDir, "chained-pr", "assets"), { recursive: true });
-  writeFileSync(join(skillsDir, "chained-pr", "assets", "config.json"), "{}\n");
-  mkdirSync(join(skillsDir, "chained-pr", "scripts"), { recursive: true });
-  writeFileSync(join(skillsDir, "chained-pr", "scripts", "docs-check.mjs"), "// script\n");
+  mkdirSync(join(skillsDir, "pr-strategy", "references"), { recursive: true });
+  writeFileSync(join(skillsDir, "pr-strategy", "SKILL.md"), "# chained-pr\n");
+  writeFileSync(join(skillsDir, "pr-strategy", "references", "details.md"), "# details\n");
+  mkdirSync(join(skillsDir, "pr-strategy", "assets"), { recursive: true });
+  writeFileSync(join(skillsDir, "pr-strategy", "assets", "config.json"), "{}\n");
+  mkdirSync(join(skillsDir, "pr-strategy", "scripts"), { recursive: true });
+  writeFileSync(join(skillsDir, "pr-strategy", "scripts", "docs-check.mjs"), "// script\n");
   mkdirSync(join(skillsDir, "chained-pr-extra"), { recursive: true });
   writeFileSync(join(skillsDir, "chained-pr-extra", "SKILL.md"), "# other\n");
   writeFileSync(join(skillsDir, "standalone.md"), "# standalone\n");
@@ -38,33 +38,33 @@ beforeEach(() => {
 });
 
 const folderSkill = () => ({
-  name: "chained-pr",
-  filePath: join(skillsDir, "chained-pr", "SKILL.md"),
-  baseDir: join(skillsDir, "chained-pr"),
+  name: "pr-strategy",
+  filePath: join(skillsDir, "pr-strategy", "SKILL.md"),
+  baseDir: join(skillsDir, "pr-strategy"),
 });
 
 describe("skill file scopes: a skill owns its markdown documents inside its folder (S2, S4)", () => {
   it("owns the SKILL.md and markdown references inside its folder, never scripts, assets or the folder itself", () => {
     const scopes = skillFileScopes([folderSkill()]);
     const owner = (path: string) => skillFileOwner(path, skillsDir, scopes)?.name ?? null;
-    expect(owner(join(skillsDir, "chained-pr", "SKILL.md"))).toBe("chained-pr");
-    expect(owner(join(skillsDir, "chained-pr", "references", "details.md"))).toBe("chained-pr");
-    expect(owner(join(skillsDir, "chained-pr", "scripts", "docs-check.mjs"))).toBeNull();
-    expect(owner(join(skillsDir, "chained-pr", "assets", "config.json"))).toBeNull();
-    expect(owner(join(skillsDir, "chained-pr"))).toBeNull();
+    expect(owner(join(skillsDir, "pr-strategy", "SKILL.md"))).toBe("pr-strategy");
+    expect(owner(join(skillsDir, "pr-strategy", "references", "details.md"))).toBe("pr-strategy");
+    expect(owner(join(skillsDir, "pr-strategy", "scripts", "docs-check.mjs"))).toBeNull();
+    expect(owner(join(skillsDir, "pr-strategy", "assets", "config.json"))).toBeNull();
+    expect(owner(join(skillsDir, "pr-strategy"))).toBeNull();
     expect(owner(join(skillsDir, "chained-pr-extra", "SKILL.md"))).toBeNull();
-    expect(owner(join(skillsDir, "chained-pr", "..", "another.md"))).toBeNull();
+    expect(owner(join(skillsDir, "pr-strategy", "..", "another.md"))).toBeNull();
     expect(owner(join(root, "elsewhere.md"))).toBeNull();
   });
 
   it("resolves relative paths against the session cwd and symlinks before deciding", () => {
     const scopes = skillFileScopes([folderSkill()]);
-    const relative = join("skills", "chained-pr", "references", "details.md");
-    expect(skillFileOwner(relative, root, scopes)?.name).toBe("chained-pr");
+    const relative = join("skills", "pr-strategy", "references", "details.md");
+    expect(skillFileOwner(relative, root, scopes)?.name).toBe("pr-strategy");
     const real = realpathSync(root);
-    expect(skillFileOwner(join(root, "skills", "chained-pr", "SKILL.md"), root, scopes)?.path).toBe(
-      join(real, "skills", "chained-pr", "SKILL.md"),
-    );
+    expect(
+      skillFileOwner(join(root, "skills", "pr-strategy", "SKILL.md"), root, scopes)?.path,
+    ).toBe(join(real, "skills", "pr-strategy", "SKILL.md"));
   });
 
   it("a standalone .md skill owns only its own file, never its sibling files", () => {
@@ -87,13 +87,13 @@ describe("read limits on skill files: stripped so the whole file is read (S2)", 
   it("drops offset and limit from a read of the skill document or a reference inside it", () => {
     const scopes = skillFileScopes([folderSkill()]);
     const input: Record<string, unknown> = {
-      path: join(skillsDir, "chained-pr", "references", "details.md"),
+      path: join(skillsDir, "pr-strategy", "references", "details.md"),
       offset: 10,
       limit: 25,
     };
     const owner = stripSkillReadLimits(input, String(input.path), root, scopes);
-    expect(owner?.name).toBe("chained-pr");
-    expect(input).toEqual({ path: join(skillsDir, "chained-pr", "references", "details.md") });
+    expect(owner?.name).toBe("pr-strategy");
+    expect(input).toEqual({ path: join(skillsDir, "pr-strategy", "references", "details.md") });
     expect("offset" in input).toBe(false);
     expect("limit" in input).toBe(false);
   });
@@ -111,7 +111,7 @@ describe("read limits on skill files: stripped so the whole file is read (S2)", 
 
   it("names the path and the read tool in the bash refusal message (S1)", () => {
     const scopes = skillFileScopes([folderSkill()]);
-    const path = join(skillsDir, "chained-pr", "references", "details.md");
+    const path = join(skillsDir, "pr-strategy", "references", "details.md");
     const owner = skillFileOwner(path, root, scopes);
     if (owner === null) throw new Error("expected an owner");
     expect(skillReadGuardReason(owner)).toBe(

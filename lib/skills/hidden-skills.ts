@@ -1,11 +1,11 @@
 /**
  * Name-based hiding of the superseded Gentle Shell chained-PR skills (S12).
  *
- * This plugin ships its own chained-PR skill (`chained-pr`); when that skill is loaded, the
+ * This plugin ships its own PR-strategy skill (`pr-strategy`); when that skill is loaded, the
  * superseded `gentle-ai-chained-pr` and `gentle-ai-branch-pr` must leave the agent context and
- * their hooks must stop firing, so the agent only sees one chained-PR skill. The toggle flips
- * when `gh stack` is unavailable: the `chained_pr` tools cannot run without it, so our
- * `chained-pr` skill is hidden instead and the superseded skills stay visible/enabled as the
+ * their hooks must stop firing, so the agent only sees one PR-strategy skill. The toggle flips
+ * when `gh stack` is unavailable: chain strategies cannot run without it, so our
+ * `pr-strategy` skill is hidden instead and the superseded skills stay visible/enabled as the
  * fallback. Matching is by skill name only, never by path: registry entries are keyed by
  * resolved `SKILL.md` path, so a path filter would miss the same skill installed anywhere
  * else. Pure and Pi-independent; never throws.
@@ -17,14 +17,14 @@ export const SUPERSEDED_CHAINED_PR_SKILL_NAME = "gentle-ai-chained-pr";
 /** The superseded Gentle Shell branch-PR skill, hidden the same way as the chained-PR one. */
 export const SUPERSEDED_BRANCH_PR_SKILL_NAME = "gentle-ai-branch-pr";
 
-/** The superseded Gentle Shell skills this plugin's `chained-pr` skill replaces. */
+/** The superseded Gentle Shell skills this plugin's `pr-strategy` skill replaces. */
 export const SUPERSEDED_SKILL_NAMES: readonly string[] = [
   SUPERSEDED_CHAINED_PR_SKILL_NAME,
   SUPERSEDED_BRANCH_PR_SKILL_NAME,
 ];
 
-/** This plugin's own chained-PR skill; its presence toggles the superseded skills. */
-export const CHAINED_PR_SKILL_NAME = "chained-pr";
+/** This plugin's own PR-strategy skill; its presence toggles the superseded skills. */
+export const PR_STRATEGY_SKILL_NAME = "pr-strategy";
 
 function nameOf(value: unknown): string | null {
   try {
@@ -57,8 +57,8 @@ export function hiddenSkillForPrompt<T>(skill: T): T {
 /** Options for {@link hiddenSkillNames}. */
 export interface HiddenSkillNamesOptions {
   /**
-   * Whether the `gh stack` capability behind the `chained_pr` tools is available. When
-   * `false`, the toggle flips: our `chained-pr` skill is hidden instead of the superseded
+   * Whether the `gh stack` capability behind the `pr_publish` tools is available. When
+   * `false`, the toggle flips: our `pr-strategy` skill is hidden instead of the superseded
    * ones. Any other value (including omitted) means available.
    */
   ghStackAvailable?: boolean;
@@ -66,9 +66,9 @@ export interface HiddenSkillNamesOptions {
 
 /**
  * The set of skill names to hide for a host-loaded skill list: when a skill named
- * `chained-pr` is present (by name, regardless of its path), both superseded names
+ * `pr-strategy` is present (by name, regardless of its path), both superseded names
  * (`gentle-ai-chained-pr`, `gentle-ai-branch-pr`) when `gh stack` is available, or our own
- * `chained-pr` when it is not; an empty set otherwise. Malformed input fails open
+ * `pr-strategy` when it is not; an empty set otherwise. Malformed input fails open
  * (nothing hidden). Never throws.
  */
 export function hiddenSkillNames(
@@ -79,9 +79,9 @@ export function hiddenSkillNames(
   try {
     if (!Array.isArray(loadedSkills)) return hidden;
     for (const skill of loadedSkills) {
-      if (nameOf(skill) === CHAINED_PR_SKILL_NAME) {
+      if (nameOf(skill) === PR_STRATEGY_SKILL_NAME) {
         if (options?.ghStackAvailable === false) {
-          hidden.add(CHAINED_PR_SKILL_NAME);
+          hidden.add(PR_STRATEGY_SKILL_NAME);
         } else {
           for (const name of SUPERSEDED_SKILL_NAMES) hidden.add(name);
         }
