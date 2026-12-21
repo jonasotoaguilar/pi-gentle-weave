@@ -4,7 +4,7 @@
 // Shell offers: the rounded frame (`neon`) and the rail over a painted band
 // (`float`).
 //
-// Ported from `lib/shell-card.ts` of gentle-shell: the geometry, the chrome tables,
+// Ported from gentle-shell: the geometry, the chrome tables,
 // the tone roles and the collapsed/expanded heading behaviour, because this
 // package's two worktree tools draw their result cards with it.
 //
@@ -580,10 +580,10 @@ function cardBodyRows(rows, tone, theme, width, options, metrics) {
 //
 // Click-to-expand, host-driven. The installed Pi build delivers a click only to
 // the component that CLAIMED the press: `tui-alt-screen.js` records
-// `mousePressTarget` from the press dispatch (`if (result) … mousePressTarget =
+// the press target from the press dispatch (`if (result) … target =
 // result.target`) and, on release at the same cell, synthesizes a `click`
 // retargeted to that exact component. So the press must be handled or the click
-// never arrives — the host's own `MouseRegion` around a tool card reacts to
+// never arrives — the host's own mouse-region wrapper around a tool card reacts to
 // `click` alone and can never see one on its own.
 //
 // The whole drawn card is the area: `rows` is what `render` returned for the width

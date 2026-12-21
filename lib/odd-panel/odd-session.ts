@@ -2,15 +2,15 @@
 // The ODD documents THIS session wrote or edited.
 //
 // This is an ANNOTATION, never the source of truth. Which ODDs exist and where
-// each one lives is the grouped model's answer (lib/odd/odd-group.ts), and which copy of
+// each one lives is the grouped model's answer (lib/odd-panel/odd-group.ts), and which copy of
 // a name is newest belongs to the rail's row model's own election
-// (lib/odd/odd-rail-model.ts); this module only records "this session touched that
+// (lib/odd-panel/odd-rail-model.ts); this module only records "this session touched that
 // document", so the rail can show it first and refresh immediately instead of waiting
 // for its TTL. Nothing here decides existence, location or recency, and nothing here
 // reads the filesystem or Git: the rule is lexical, like the scan it annotates.
 //
 // What registers: a `write` or an `edit` whose target is a Markdown document
-// DIRECTLY under an `odd/tasks` directory — lib/odd/odd-docs.ts's scan rule
+// DIRECTLY under an `odd/tasks` directory — lib/odd-panel/odd-docs.ts's scan rule
 // (`<root>/odd/tasks/*.md`, non-recursive, regular files only, dotfiles skipped,
 // the suffix matched case-insensitively), applied to a path instead of a
 // directory. `read` never registers, and neither does any other tool; a `.md`
@@ -32,7 +32,7 @@
 // total: every malformed entry is skipped instead of thrown on.
 //
 // The event arrives normalized by the extension's own readers (`oddToolNameOf`,
-// `oddTouchedPaths`, `oddEventCwd` in extensions/odd-worktree-tools.ts), so there
+// `oddTouchedPaths`, `oddEventCwd` in extensions/odd.ts), so there
 // is no second tool-argument parser in this module: it accepts the same spellings
 // those readers accept one level up — `toolName`/`tool`/`name`, `paths`/`path` —
 // plus the call's `cwd` and `isError`. A FAILED call (`isError: true`) registers

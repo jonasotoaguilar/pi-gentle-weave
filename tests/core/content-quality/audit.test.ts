@@ -65,6 +65,21 @@ function densityFixture(prefix: string, codeLines: number, commentLines: number)
 }
 
 describe("runCommentAudit", () => {
+  it("counts a doc file without a language profile as an existing reference for comment paths", () => {
+    const text = [
+      "// The skill instructions live in `SKILL.md` beside the skill; see docs/guide.md.",
+      "export const x = 1;",
+      "",
+    ].join("\n");
+    const result = audit([
+      { file: "src/ref.ts", text },
+      { file: "SKILL.md", text: "# Skill\n" },
+      { file: "docs/guide.md", text: "# Guide\n" },
+    ]);
+    expect(result.filesScanned).toBe(1);
+    expect(result.findings.filter((finding) => finding.ruleId === "CQ-COM-006")).toEqual([]);
+  });
+
   it("runs file-scope rules over supplied files and skips excluded, generated, profile-less and oversized files", () => {
     const result = audit([
       { file: "src/bad.ts", text: BAD_TS },

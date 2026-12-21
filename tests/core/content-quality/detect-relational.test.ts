@@ -1,5 +1,5 @@
 /**
- * Relational/consistency detectors (T4): per-rule boundaries, evidence content, abstention
+ * Relational/consistency detectors: per-rule boundaries, evidence content, abstention
  * without optional collaborators, profile disabling, and deterministic ordering with T3 rules.
  */
 import { describe, expect, it } from "vitest";
@@ -93,6 +93,47 @@ describe("CQ-COM-004 restating comment", () => {
     expect(findings[0]?.evidence).toContain('"value"');
   });
 
+  it("does not fire when a catalogued constraint word is present, even if fully covered", () => {
+    const words = [
+      "never",
+      "must",
+      "only",
+      "keeps",
+      "keep",
+      "without",
+      "ensure",
+      "ensures",
+      "guarantee",
+      "guarantees",
+      "forbid",
+      "forbids",
+      "reject",
+      "rejects",
+      "refuse",
+      "refuses",
+      "instead",
+      "avoid",
+      "avoids",
+      "when",
+      "unless",
+      "while",
+      "until",
+      "so",
+    ];
+    for (const word of words) {
+      expect(
+        detect(com004Detector, [
+          item("comment", `retry count value ${word}`, {
+            context: {
+              adjacentCode: `const retryCountValue = lookupRetryCountValue(); ${word}`,
+            },
+          }),
+        ]),
+        word,
+      ).toEqual([]);
+    }
+  });
+
   it("does not fire when a rationale marker is present, even if covered", () => {
     expect(
       detect(com004Detector, [
@@ -116,6 +157,34 @@ describe("CQ-COM-004 restating comment", () => {
       ]),
     ).toEqual([]);
     expect(detect(com004Detector, [item("comment", "retry count value")])).toEqual([]);
+  });
+
+  it("does not count tokens that only appear in sibling comments inside the adjacent window", () => {
+    const adjacentCode = [
+      "commonDir: string;",
+      "/** Canonical absolute path of the checkout containing the queried directory. */",
+      "topLevel: string;",
+    ].join("\n");
+    expect(
+      detect(com004Detector, [
+        item("comment", "Canonical absolute path of the common directory.", {
+          location: { file: "a.ts", startLine: 1, endLine: 1 },
+          context: { adjacentCode },
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("honours a rationale marker on the adjacent line of the same comment block", () => {
+    const first = item("comment", "retry count value", {
+      location: { file: "a.ts", startLine: 1, endLine: 1 },
+      context: adjacent,
+    });
+    const second = item("comment", "because the cache resets on restart", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+      context: adjacent,
+    });
+    expect(detect(com004Detector, [first, second])).toEqual([]);
   });
 
   it("splits camel/snake identifiers in the comment before comparing", () => {
@@ -147,17 +216,41 @@ describe("CQ-COM-006 non-local reference", () => {
       context: { enclosingSymbol: "parseTokens" },
     });
 
-  it("flags a backticked identifier absent from the file outside the comment", () => {
-    const findings = detect(com006Detector, [comment()], { readFile: () => fileText });
+  it("flags a backticked identifier absent from the repo-wide text view outside the comment", () => {
+    const findings = detect(com006Detector, [comment()], {
+      readFile: () => fileText,
+      fileTexts: { "a.ts": fileText, "b.ts": "export const other = 1;\n" },
+    });
     expect(findings).toHaveLength(1);
     expect(findings[0]?.match).toBe("normalizeTokens");
     expect(findings[0]?.evidence).toContain("normalizeTokens");
   });
 
-  it("abstains without readFile and when the identifier exists elsewhere in the file", () => {
+  it("abstains from the symbol check without a repo-wide fileTexts view, even with readFile", () => {
+    expect(detect(com006Detector, [comment()], { readFile: () => fileText })).toEqual([]);
+    expect(
+      detect(com006Detector, [comment()], { readFile: () => fileText, fileTexts: {} }),
+    ).toEqual([]);
     expect(detect(com006Detector, [comment()])).toEqual([]);
+  });
+
+  it("accepts a symbol that exists elsewhere in the file or in any other file of fileTexts", () => {
     const withUse = `${fileText}export const again = normalizeTokens;\ndeclare const normalizeTokens: unknown;\n`;
-    expect(detect(com006Detector, [comment()], { readFile: () => withUse })).toEqual([]);
+    expect(
+      detect(com006Detector, [comment()], {
+        readFile: () => withUse,
+        fileTexts: { "a.ts": withUse },
+      }),
+    ).toEqual([]);
+    expect(
+      detect(com006Detector, [comment()], {
+        readFile: () => fileText,
+        fileTexts: {
+          "a.ts": fileText,
+          "lib/other.ts": "declare const normalizeTokens: unknown;\n",
+        },
+      }),
+    ).toEqual([]);
   });
 
   it("excludes the enclosing symbol's own name and common English words", () => {
@@ -165,7 +258,12 @@ describe("CQ-COM-006 non-local reference", () => {
       location: { file: "a.ts", startLine: 2, endLine: 2 },
       context: { enclosingSymbol: "parseTokens" },
     });
-    expect(detect(com006Detector, [own], { readFile: () => fileText })).toEqual([]);
+    expect(
+      detect(com006Detector, [own], {
+        readFile: () => fileText,
+        fileTexts: { "a.ts": fileText },
+      }),
+    ).toEqual([]);
   });
 
   it("flags camelCase and snake_case tokens, one finding per name", () => {
@@ -173,7 +271,10 @@ describe("CQ-COM-006 non-local reference", () => {
       location: { file: "a.ts", startLine: 2, endLine: 2 },
       context: { enclosingSymbol: "parseTokens" },
     });
-    const findings = detect(com006Detector, [c], { readFile: () => fileText });
+    const findings = detect(com006Detector, [c], {
+      readFile: () => fileText,
+      fileTexts: { "a.ts": fileText },
+    });
     expect(findings.map((f) => f.match).sort()).toEqual(["mergeQueueItems", "retry_policy_now"]);
   });
 
@@ -185,6 +286,118 @@ describe("CQ-COM-006 non-local reference", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.match).toBe("src/old.ts");
     expect(findings[0]?.evidence).toBe('path "src/old.ts" not found');
+  });
+
+  it("does not flag a path that exists repo-root-relative, only relative to the comment file", () => {
+    const c = item("comment", "Mirrors lib/shared/tui-paint.ts in this repo.", {
+      location: { file: "src/deep/a.ts", startLine: 2, endLine: 2 },
+    });
+    const findings = detect(com006Detector, [c], {
+      fileExists: (path) => path === "lib/shared/tui-paint.ts",
+    });
+    expect(findings).toEqual([]);
+  });
+
+  it("never qualifies dotted config or API keys or slash prose as paths", () => {
+    const c = item(
+      "comment",
+      "Reads ctx.ui and hooks.enabled plus contentQuality.enabled and event.input; supports read/write/edit with retry/count/value, S5/S9/S13 and fg/bg/bold tones.",
+      { location: { file: "a.ts", startLine: 2, endLine: 2 } },
+    );
+    expect(detect(com006Detector, [c])).toEqual([]);
+  });
+
+  it("flags a stale slash path with a known extension that is absent everywhere", () => {
+    const c = item("comment", "See lib/odd/odd-docs.ts for the previous layout.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    const findings = detect(com006Detector, [c]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.match).toBe("lib/odd/odd-docs.ts");
+  });
+
+  it("qualifies a slash path without an extension only when its first segment exists", () => {
+    const prose = item("comment", "Supports read/write/edit notes for callers.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    expect(detect(com006Detector, [prose], { fileExists: () => false })).toEqual([]);
+    const stale = item("comment", "Drafts live under odd/drafts in this repo.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    const findings = detect(com006Detector, [stale], {
+      fileExists: (path) => path === "odd",
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.match).toBe("odd/drafts");
+  });
+
+  it("does not qualify a dotted tool name whose suffix is a shell interpreter", () => {
+    const source =
+      "// a merge run through a codemode `tools.bash(...)` call has no top-level tool\n";
+    const c = item(
+      "comment",
+      "a merge run through a codemode `tools.bash(...)` call has no top-level tool",
+      {
+        location: { file: "a.ts", startLine: 1, endLine: 1 },
+      },
+    );
+    expect(detect(com006Detector, [c], { fileTexts: { "a.ts": source } })).toEqual([]);
+    const zsh = item("comment", "Dispatches through `tools.zsh(...)` for login shells.", {
+      location: { file: "a.ts", startLine: 1, endLine: 1 },
+    });
+    expect(detect(com006Detector, [zsh], { fileTexts: { "a.ts": source } })).toEqual([]);
+  });
+
+  it("accepts a bare filename that exists anywhere in the repo-wide text view", () => {
+    const c = item(
+      "comment",
+      "refused again until SKILL.md was read (unlike pretool, which settles).",
+      {
+        location: { file: "extensions/pi-workspaces.ts", startLine: 2, endLine: 2 },
+      },
+    );
+    expect(
+      detect(com006Detector, [c], {
+        fileTexts: {
+          "extensions/pi-workspaces.ts": "// refused again until SKILL.md was read\n",
+          "skills/content-quality/SKILL.md": "# skill\n",
+        },
+      }),
+    ).toEqual([]);
+    const stale = item("comment", "Mirrors old-layout.ts beside this file.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    expect(
+      detect(com006Detector, [stale], { fileTexts: { "a.ts": "// old-layout.ts\n" } }).map(
+        (f) => f.match,
+      ),
+    ).toEqual(["old-layout.ts"]);
+  });
+
+  it("does not flag external API names: qualified members, env constants, version placeholders, or plain backticked vocabulary", () => {
+    const located = (text: string) =>
+      item("comment", text, { location: { file: "a.ts", startLine: 2, endLine: 2 } });
+    const view = (text: string) => ({ "a.ts": `// ${text}\nexport const local = 1;\n` });
+    for (const text of [
+      "The former default conflicts with `tui.editor.cursorWordRight` (its third alias).",
+      "unclaimed where `app.model.cycleBackward` is the binding.",
+      "The env name follows the host convention (`GENTLE_PI_COMMANDS_KEY`, `GENTLE_PI_AGENTS_VIEW_KEY`).",
+      "Flow: git tag -a vX.Y.Z then push the release tag.",
+      "The accent role is `sky` and the extension groups under `gz`.",
+    ]) {
+      expect(detect(com006Detector, [located(text)], { fileTexts: view(text) }), text).toEqual([]);
+    }
+  });
+
+  it("qualifies a bare filename only with a known file extension", () => {
+    const stale = item("comment", "Mirrors old-layout.ts beside this file.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    expect(detect(com006Detector, [stale]).map((f) => f.match)).toEqual(["old-layout.ts"]);
+    const key = item("comment", "Uses config.values here.", {
+      location: { file: "a.ts", startLine: 2, endLine: 2 },
+    });
+    expect(detect(com006Detector, [key])).toEqual([]);
   });
 
   it("resolves paths relative to the comment file directory and stays silent when it exists", () => {

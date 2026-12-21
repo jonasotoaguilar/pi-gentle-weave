@@ -1,5 +1,5 @@
 /**
- * Skill trigger manifests and the in-session trigger state (S1, S5, S7).
+ * Skill trigger manifests and the in-session trigger state.
  *
  * Pure and Pi-independent: a skill may ship `hooks/triggers.json` next to its `SKILL.md`; the
  * manifest declares rules that fire when the user prompt, a bash command, or a read/write/edit
@@ -44,6 +44,7 @@ export interface TriggerManifest {
   write: TriggerRule[];
   edit: TriggerRule[];
   prompt: string[];
+  readFirst: string[];
 }
 
 /** The host-loaded skill shape the trigger index is built from. */
@@ -70,6 +71,8 @@ export interface IndexedSkill {
   write: IndexedRule[];
   edit: IndexedRule[];
   prompt: string[];
+  /** Raw tool names a call may not reach until this skill was read. */
+  readFirst: string[];
 }
 
 /** Alias kept for callers that think in terms of index entries. */
@@ -171,7 +174,7 @@ export function readManifestDefault(file: string): string | null {
 
 /** A manifest with no rules at all. */
 export function emptyManifest(): TriggerManifest {
-  return { bash: [], read: [], write: [], edit: [], prompt: [] };
+  return { bash: [], read: [], write: [], edit: [], prompt: [], readFirst: [] };
 }
 
 function parseToolRules(value: unknown): TriggerRule[] | null {
@@ -195,7 +198,13 @@ function parseToolRules(value: unknown): TriggerRule[] | null {
   return rules;
 }
 
-const CANONICAL_HOOK_KEYS = new Set<string>(["enabled", "prompt", "pretool", "posttool"]);
+const CANONICAL_HOOK_KEYS = new Set<string>([
+  "enabled",
+  "prompt",
+  "pretool",
+  "posttool",
+  "readFirst",
+]);
 
 /** One canonical `pretool`/`posttool` phase: tool kind → match strings. */
 function parseCanonicalPhase(value: unknown): Partial<Record<TriggerKind, string[]>> | null {
@@ -213,7 +222,7 @@ function parseCanonicalPhase(value: unknown): Partial<Record<TriggerKind, string
 
 /**
  * Canonical complete hooks object, identical in shape to the registry entry's `hooks`:
- * `{ enabled?, prompt, pretool, posttool }` (phases keyed by tool kind → match strings).
+ * `{ enabled?, prompt, pretool, posttool, readFirst? }` (phases keyed by tool kind → match strings).
  */
 function parseCanonicalManifestObject(document: Record<string, unknown>): TriggerManifest | null {
   for (const key of Object.keys(document)) {
@@ -228,6 +237,13 @@ function parseCanonicalManifestObject(document: Record<string, unknown>): Trigge
   if (prompt !== undefined) {
     if (!isStringArray(prompt)) return null;
     manifest.prompt = [...prompt];
+  }
+  const readFirst = document.readFirst;
+  if (readFirst !== undefined) {
+    if (!isStringArray(readFirst) || readFirst.some((name) => name.trim().length === 0)) {
+      return null;
+    }
+    manifest.readFirst = [...readFirst];
   }
   const pretool = parseCanonicalPhase(document.pretool);
   const posttool = parseCanonicalPhase(document.posttool);
@@ -253,7 +269,12 @@ export function parseManifestObject(document: unknown): TriggerManifest | null {
   try {
     if (!isPlainObject(document)) return null;
     const keys = Object.keys(document);
-    if (keys.some((key) => key === "pretool" || key === "posttool" || key === "enabled")) {
+    if (
+      keys.some(
+        (key) =>
+          key === "pretool" || key === "posttool" || key === "enabled" || key === "readFirst",
+      )
+    ) {
       return parseCanonicalManifestObject(document);
     }
     const allowed = new Set<string>([...KINDS, "prompt"]);
@@ -350,6 +371,7 @@ export function buildTriggerIndex(
         write: indexRules(manifest.write, false),
         edit: indexRules(manifest.edit, false),
         prompt: manifest.prompt.map((phrase) => foldText(phrase)),
+        readFirst: [...(manifest.readFirst ?? [])],
       });
     }
   } catch {
@@ -371,8 +393,26 @@ function hasTriggers(entry: IndexedSkill): boolean {
     toolHas(entry.read) ||
     toolHas(entry.write) ||
     toolHas(entry.edit) ||
-    entry.prompt.some((phrase) => phrase.trim().length > 0)
+    entry.prompt.some((phrase) => phrase.trim().length > 0) ||
+    (entry.readFirst ?? []).some((name) => name.trim().length > 0)
   );
+}
+
+/**
+ * Pending skills whose `readFirst` names `toolName` (exact match). Does NOT settle them:
+ * every matching call is refused again until the skill is read. Never throws.
+ */
+export function noteReadFirstCall(session: TriggerSession, toolName: string): IndexedSkill[] {
+  const matched: IndexedSkill[] = [];
+  try {
+    if (!session?.pending || typeof toolName !== "string" || toolName.length === 0) return matched;
+    for (const entry of session.pending.values()) {
+      if ((entry.readFirst ?? []).includes(toolName)) matched.push(entry);
+    }
+  } catch {
+    return [];
+  }
+  return matched;
 }
 
 /** Skills whose name the session has not seen yet, in input order. Never throws. */

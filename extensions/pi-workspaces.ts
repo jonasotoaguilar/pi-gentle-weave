@@ -1,5 +1,5 @@
 /**
- * Pi extension entry point (T8): wires the Pi-independent core into Pi 1.10.
+ * Pi extension entry point: wires the Pi-independent core into Pi 1.10.
  *
  * Event usage, per `docs/extensions.md` of the installed package:
  * - `session_start` / `session_shutdown`: bind or release the workspace runtime and lease.
@@ -141,6 +141,7 @@ import {
   noteBashCall,
   noteBashCommand,
   notePrompt,
+  noteReadFirstCall,
   noteSkillRead,
   noteToolCall,
   noteToolResult,
@@ -191,8 +192,8 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Sync EXISTING registry entries for the superseded skills with this turn's name toggle
- * (S12): matched by name regardless of path, each entry is persisted `enabled: false`
+ * Sync EXISTING registry entries for the superseded skills with this turn's name toggle:
+ * matched by name regardless of path, each entry is persisted `enabled: false`
  * while it is the hidden one and restored to `enabled: true` while it is visible, via
  * {@link setSkillFlag} (which refuses missing/invalid files and absent entries, so no
  * registry file is ever created here). Our own entry is never toggled, so a manual
@@ -231,7 +232,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   let commitReminderFired = false;
   const contentQualityState = createContentQualityState();
   let contentQualityProfile: ContentQualityProfile | null = null;
-  // Hooks toggle cache (T13): the resolved config plus the per-repo marker,
+  // Hooks toggle cache: the resolved config plus the per-repo marker,
   // resolved at session_start for the session cwd and updated in place by
   // `/content-quality`, so the running session sees a toggle at once (the
   // marker is re-read only when a tool result arrives from a different cwd).
@@ -405,6 +406,14 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   ): { block: true; reason: string } | undefined {
     try {
       if (triggerSession === null) return undefined;
+      // readFirst gate: every tool name, including nested codemode calls delivered
+      // with their real toolName. Refuses without settling, so a repeat call is
+      // refused again until SKILL.md was read (unlike pretool, which settles).
+      const gated = noteReadFirstCall(triggerSession, event.toolName);
+      if (gated.length > 0) {
+        const text = reminderText(gated);
+        if (text !== "") return { block: true, reason: text };
+      }
       let reminders: ReturnType<typeof noteBashCall> = [];
       if (event.toolName === "bash") {
         const command = inputString(event.input, "command");
@@ -727,13 +736,13 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     }
   }
 
-  /** Whether the recorded verdict (I9) puts this session in degraded mode. */
+  /** Whether the recorded verdict puts this session in degraded mode. */
   function degraded(): boolean {
     return state?.requirements?.degraded === true;
   }
 
   /**
-   * Re-probe Gentle Shell (I9): the adapter's tool inventory can change between turns as
+   * Re-probe Gentle Shell: the adapter's tool inventory can change between turns as
    * extensions load or unload, so the verdict is refreshed here and at session_start.
    * A missing Gentle Shell warns exactly once per session through the notice port.
    */
@@ -795,7 +804,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
 
   /**
    * Release this session's primary-checkout claim and return the checkout to the principal
-   * branch (S3). The helper owns the safety invariants: a non-owner releases nothing and
+   * branch. The helper owns the safety invariants: a non-owner releases nothing and
    * switches nothing, and the switch is a normal `git switch`, never forced.
    */
   async function settlePrimaryCheckout(
@@ -874,7 +883,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         retireStaleDelegations(boot.state.registry);
       }
       emit(ctx, boot.notices);
-      // Stale primary-claim reconciliation (S4): a dead owner's claim is reclaimed (returning
+      // Stale primary-claim reconciliation: a dead owner's claim is reclaimed (returning
       // its leftover branch to the principal when possible), and this session's own claim is
       // dropped when the human already returned the checkout to the principal branch. A live
       // other session's claim is left untouched by the helper.
@@ -887,7 +896,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // Reconciliation is advisory; a failure here never blocks the session start.
         }
       }
-      // Bootstrap already probed (I9) and recorded the verdict on state; warn once here,
+      // Bootstrap already probed and recorded the verdict on state; warn once here,
       // through the same once-per-session notice port as the before_agent_start re-probe.
       if (state.requirements?.degraded === true) {
         warnGentleShellMissing(ctx, state.requirements);
@@ -908,7 +917,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           })
           .catch(() => undefined);
       });
-      // Periodic auto-refresh (S1): while this session stays open, re-ask the cycle to fetch
+      // Periodic auto-refresh: while this session stays open, re-ask the cycle to fetch
       // on an interval so a PR merged on the remote fast-forwards local main without a new
       // session, a manual pull or a tool event. Non-forced, so the per-project TTL gates the
       // real work; detached (`unref`) so it never keeps the process alive, and cleared by
@@ -939,21 +948,21 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   });
 
   host.on("session_shutdown", async (_event, ctx) => {
-    // Return the primary checkout before closing anything (S3): the registry is still open
+    // Return the primary checkout before closing anything: the registry is still open
     // for the claim release here, and closeState afterwards is unchanged.
     if (state !== null) await settlePrimaryCheckout(state, ctx);
     closeState();
   });
 
   // The extension port does not declare `agent_settled`; the real host fires it when a turn
-  // fully settles, which is the documented point to dispatch the move command (I4).
+  // fully settles, which is the documented point to dispatch the move command.
   const onSettled = host.on as unknown as (
     event: string,
     handler: (event: unknown, ctx: PiContext) => unknown,
   ) => void;
   onSettled("agent_settled", async (_event, ctx) => {
     if (state === null) return;
-    // Adoption by effect (I6) runs first, behind the cheap gate, and never touches a pending
+    // Adoption by effect runs first, behind the cheap gate, and never touches a pending
     // move: when both happen in one turn the move still wins and adoption only registers.
     const scanDue = !degraded() && adoptionScanDue(state);
     state.bashTouched = false;
@@ -1056,7 +1065,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     // a user prompt then settles matching skills with a steered reminder. Fail-open throughout:
     // no registry or hook failure may break the turn or its system prompt.
     try {
-      // (S12) Name-based hiding: when our chained-PR skill is loaded, the toggled skill(s)
+      // Name-based hiding: when our chained-PR skill is loaded, the toggled skill(s)
       // leave the agent context and their hooks stop firing, matched by name regardless of
       // path. The host entry stays in the list marked `disableModelInvocation` instead of
       // being dropped: dropping it made Gentle Shell's effective-skills block re-advertise
@@ -1087,11 +1096,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           // Kept unfiltered: the `/skills` refresh replays exactly what the host loaded.
           lastLoadedSkills = rawSkills;
           const skills = rawSkills as SkillEntry[];
-          // (S1, S3, S5) Refresh both registries on every host-supplied list — even an empty
+          // Refresh both registries on every host-supplied list — even an empty
           // one, so skills Pi no longer loads flip to `available: false` and stop firing.
           const updated = updateSkillRegistries({ cwd: ctx.cwd, loadedSkills: rawSkills });
           const documents = [updated.global, updated.project];
-          // (S12) Keep the superseded skills' registry entries in sync with the toggle:
+          // Keep the superseded skills' registry entries in sync with the toggle:
           // matched by name regardless of path, each entry is persisted `enabled: false`
           // while it is the hidden one (our `pr-strategy` skill loaded with `gh stack`
           // available), and restored to `enabled: true` when ours disappears or `gh stack`
@@ -1108,11 +1117,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
           );
           const entryForSkill = (filePath: string) =>
             entryForPath(updated.global, filePath) ?? entryForPath(updated.project, filePath);
-          // (S4, S5) A skill effectively disabled for this cwd leaves the agent context but
+          // A skill effectively disabled for this cwd leaves the agent context but
           // stays loaded in Pi: the project override wins over the global entry, while
           // availability/hooks come from the owning entry. An invalid/unreadable document
           // (no boolean anywhere) never hides a skill.
-          // (S12) Hidden-by-name skills leave the context through `disableModelInvocation`
+          // Hidden-by-name skills leave the context through `disableModelInvocation`
           // instead of being removed from the host list, so neither Pi nor Gentle Shell's
           // effective-skills block advertises them.
           const keptForContext = skills.filter(
@@ -1137,7 +1146,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
               })
               .filter((skill) => skill !== null);
           }
-          // Prune skills that are no longer trigger-active (S4, S5, S6): the whole skill is
+          // Prune skills that are no longer trigger-active: the whole skill is
           // effectively disabled for this cwd (project override wins), only its hooks are
           // disabled, or it is no longer available. Removing the name from every trace lets a
           // mid-session re-enable re-index it on the next turn. A loaded skill with no
@@ -1170,7 +1179,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
             if (hiddenNames.has(entry.name) || isInactive(entry, entry.path))
               inactiveNames.add(entry.name);
           }
-          // (S12) A hidden name is never trigger-active, even if another trace saw it active.
+          // A hidden name is never trigger-active, even if another trace saw it active.
           for (const name of hiddenNames) {
             inactiveNames.add(name);
             activeNames.delete(name);
@@ -1230,7 +1239,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   host.on("tool_call", async (event, ctx) => {
     // Skill pretool rules run in delegated children too (before skipping everything else):
     // a match refuses this one call with the reminder and settles the skill. Workspace
-    // routing, write guards and delegation interception stay primary-only below (S2).
+    // routing, write guards and delegation interception stay primary-only below.
     if (isChildSession()) return skillPretoolBlock(event, ctx);
     if (state === null) return undefined;
     if (event.toolName === "subagent_cancel") {
@@ -1240,7 +1249,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         state.pendingCancels.set(event.toolCallId, taskId.trim());
       }
     }
-    // Cheap adoption gate (I6): any tool activity counts for a primary session, and a bash
+    // Cheap adoption gate: any tool activity counts for a primary session, and a bash
     // call counts anywhere, because either could have run `git worktree add` this turn.
     state.toolTouched = true;
     if (event.toolName === "bash") state.bashTouched = true;
@@ -1268,7 +1277,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       if (routed.block !== true) {
         await applyOddIdentity(state, host, ctx, routed.workspaceId);
         // Leaving the primary checkout for a worktree releases this session's claim and
-        // returns the checkout to the principal branch (S2/S3); a non-primary binding or a
+        // returns the checkout to the principal branch; a non-primary binding or a
         // non-owner claim is untouched by the settlement helper.
         if (wasPrimaryBound) await settlePrimaryCheckout(state, ctx);
         if (routed.kind === "created") announceOddWorktree(host, state, routed);
@@ -1309,7 +1318,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         protectedPaths.push(workspace.path);
       }
     }
-    // Primary-checkout claim (S1/S2): the first session to write or move branches in the primary
+    // Primary-checkout claim: the first session to write or move branches in the primary
     // checkout claims it atomically; a live other holder refuses worktree-only. The resolver is
     // only built with the full context (primary binding, registry, repository, branch facts) —
     // without it the guard keeps its pre-claim behavior and nothing is claimed. It runs only
@@ -1483,7 +1492,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       await adoptWorktreesFromBash(state, host, event.toolCallId);
     }
     // A successful bash branch switch in the primary checkout refreshes this session's own
-    // claim branch from the live HEAD, right after the switch completes (S5). Only the claim
+    // claim branch from the live HEAD, right after the switch completes. Only the claim
     // this session already owns is refreshed; another owner's claim is never taken here.
     if (
       event.toolName === "bash" &&
@@ -1528,8 +1537,8 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       }
     }
     // Only a command that can move a ref is worth asking the cycle about; anything else does
-    // not even look at the project window. The scan covers wrapped/nested tool inputs too
-    // (S2): a merge run through a codemode `tools.bash(...)` call has no top-level `bash`
+    // not even look at the project window. The scan covers wrapped/nested tool inputs too:
+    // a merge run through a codemode `tools.bash(...)` call has no top-level `bash`
     // tool name, so its input strings are searched for the merge-like command itself.
     if (toolInputMayHaveMerged(event)) {
       // A merge just ran: fetch now and fast-forward local main immediately instead of
@@ -1694,7 +1703,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
     commentsAuditToolDefinition({
       // Package master switch only: `piWorkspaces.enabled=false` disables
       // the audit (nothing is written); `contentQuality.enabled=false`
-      // alone never does (T13).
+      // alone never does.
       packageEnabled: () => {
         try {
           return resolveConfig(host.getSettings()).enabled;
@@ -1703,7 +1712,7 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
         }
       },
       profile: () => {
-        // Never gated by `contentQuality.enabled` (T13), so always an
+        // Never gated by `contentQuality.enabled`, so always an
         // active profile when the package itself is enabled.
         try {
           const config = resolveConfig(host.getSettings());
@@ -1747,7 +1756,7 @@ function oddWriteHost(host: PiHost): OddWriteHostPort {
   };
 }
 
-/** Host port for adoption (I6): Gentle Shell registration plus the UI notice port. */
+/** Host port for adoption: Gentle Shell registration plus the UI notice port. */
 function adoptionHost(host: PiHost, ctx: PiContext): AdoptionHostPort {
   return {
     ...oddWriteHost(host),

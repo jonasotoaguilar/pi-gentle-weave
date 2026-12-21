@@ -5,7 +5,7 @@
 // document a read, a write or an edit draws.
 //
 // The classification is about path components, never substrings: `skills` and `odd`
-// are folder names, so `lib/skillset/notes.md` and `docs/oddity.md` are ordinary
+// are folder names, so a skillset folder and an oddity filename are ordinary
 // files. Both separators are read, so a Windows path classifies like a POSIX one.
 //
 // The CONVENTION is the folder. Everything below a `skills` folder belongs to that
@@ -41,8 +41,8 @@ const MARKDOWN_NAME = /\.md$/i;
 
 // The three tools a file card claims, and the one source of that claim: this module
 // states which files wear an identity, and a card may only head a call whose path has
-// one. `../files/file-card.ts` registers exactly these, and the skill-read guard asks the
-// same identity so the two readers never disagree about which files are skills.
+// one. The skill-read guard asks the same identity, so the two readers never
+// disagree about which files are skills.
 const FILE_CARD_TOOLS = Object.freeze(["read", "edit", "write"]);
 
 /** The path's components, split on both separators so every platform reads the same path. */

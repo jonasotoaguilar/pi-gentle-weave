@@ -1,5 +1,5 @@
 /**
- * The `/pr-strategy` panel (S10): a selector in Pi's input slot, modelled on
+ * The `/pr-strategy` panel: a selector in Pi's input slot, modelled on
  * `/odd-tracked` (`lib/odd-tracked-panel.ts`) — rounded border frame carrying
  * the title and `esc`, a `mode:` status row, the four modes by their short
  * labels, the focused option on a `selectedBg` band with a `▸` marker,

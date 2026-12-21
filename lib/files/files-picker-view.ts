@@ -218,7 +218,7 @@ const ADDED_STATES = Object.freeze(["added", "new"]);
 //
 // The `⇄ altern` token is spelled plainly, with no destination suffix, leads every
 // legend it appears in, and outranks every other token so compaction at a narrow
-// width never drops it before a lower-priority token (S1, S2). The `ctrl+n` note key
+// width never drops it before a lower-priority token. The `ctrl+n` note key
 // is named only while a fully selected file holds the focus, so it is resolved per
 // paint from the constants below instead of living in the static legend.
 const TAB_SELECT_ENTRY = Object.freeze({

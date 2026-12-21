@@ -1,6 +1,6 @@
 ---
 name: content-quality
-description: "Trigger: write or edit a code comment, inline or block comment, docstring or doc comment in any language; also paraphrases about adding, fixing or removing a comment. Load before writing a comment a reader meets in code."
+description: "Trigger: write or edit a code comment, inline or block comment, docstring or doc comment in any language; also paraphrases about adding, fixing or removing a comment, or a repo-wide comment audit (`comments_audit`, auditing the project's comments). Load before writing a comment a reader meets in code or running a comment audit."
 license: Apache-2.0
 metadata:
   author: jonasotoaguilar
@@ -11,12 +11,9 @@ metadata:
 
 ## Activation Contract
 
-Load before writing or editing a code comment or docstring. Out of scope: documentation
-(README, ADR, guides — owned by the repository's `architecture-docs` skill), user-facing
-copy and error text, CLI conventions, and agent-facing text; those are project-specific or
-owned elsewhere and this skill does not cover them. Automatic edit feedback is opt-in
-(`/content-quality on` per repo or config `contentQuality.enabled`); this skill and
-`comments_audit` always work.
+Load before writing or editing a code comment or docstring, and before running a repo-wide
+comment audit. Automatic edit feedback is opt-in (`/content-quality on` per repo or config
+`contentQuality.enabled`); this skill and `comments_audit` always work.
 
 ## Hard Rules
 
@@ -27,8 +24,9 @@ owned elsewhere and this skill does not cover them. Automatic edit feedback is o
   a non-self-explanatory fact — why, constraint, or invariant, not what.
 - Code and tests outrank comments: never fix code to match a comment; a stale or
   unverifiable comment is a defect — update or delete it in the same change (vendor).
-- No rot in prose: no TODO/FIXME/XXX/HACK markers (tracked issue instead) and no fragile
-  path or symbol references.
+- No rot in prose: no TODO/FIXME/XXX/HACK markers (tracked issue instead), no planning ids
+  or PRD section references (the feature document or PRD already explains them), and no
+  fragile path or symbol references.
 - One home per fact (editorial): contract at the declaration, rationale at the local operation.
 - Public-API exception (narrow): a one-line purpose doc is welcome; no `@param` repeating types.
 - Project convention beats house style: match the repository's existing conventions and

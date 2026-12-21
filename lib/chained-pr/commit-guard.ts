@@ -250,7 +250,7 @@ const COMMAND_PREFIXES = new Set([
   "xargs",
 ]);
 
-/** Shell keywords that may precede a command inside a construct (S8). */
+/** Shell keywords that may precede a command inside a construct. */
 const SHELL_KEYWORDS = new Set([
   "if",
   "then",
@@ -730,7 +730,7 @@ function prCreateArgsIndex(args: readonly string[]): number {
 }
 
 function validatePrCreate(invocation: PrCreateInvocation, label: string): string[] {
-  // Help/info invocations create nothing, so they need no title (S8).
+  // Help/info invocations create nothing, so they need no title.
   if (invocation.hasHelp) return [];
   const violations: string[] = [];
   if (invocation.missingTitleValue) {
@@ -746,7 +746,7 @@ function validatePrCreate(invocation: PrCreateInvocation, label: string): string
     }
   } else {
     for (const title of invocation.titles) {
-      // Trim first so a whitespace-only description (`fix:  `) is rejected (S8).
+      // Trim first so a whitespace-only description (`fix:  `) is rejected.
       if (!CONVENTIONAL_COMMIT_RE.test(title.trim())) {
         violations.push(
           `${label}: title ${JSON.stringify(title)} is not a conventional title (expected ${CONVENTIONAL_SUBJECT_FORMAT})`,
@@ -789,7 +789,7 @@ function collectViolations(
       let nestedCommand: string | undefined;
       if (head === "eval") {
         // `eval` concatenates its arguments with single spaces, then parses the
-        // resulting string (S8/S10), so join the already-parsed token values
+        // resulting string, so join the already-parsed token values
         // verbatim; re-quoting would change the command Bash actually runs.
         // Bash `eval` also consumes a leading `--` option terminator, so
         // drop a single leading `--` before building the nested command.

@@ -1,5 +1,5 @@
 /**
- * Interactive `/workspace` component (PRD 4.6).
+ * Interactive `/workspace` component.
  *
  * Keyboard-only two-pane manager: the left pane lists persistent workspaces, the right pane lists
  * the root conversations of the focused workspace with its details above them. Focus decides the

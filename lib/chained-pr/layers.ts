@@ -5,7 +5,7 @@
  * `type/slug(description)` (branch-pr regex). Layers are created at
  * cumulative SHAs by the orchestrator; this module only plans names and
  * carries commit metadata. It never regroups commits and never applies
- * any changed-line budget (S4): slicing by lines belongs to the earlier
+ * any changed-line budget: slicing by lines belongs to the earlier
  * commit step, not here.
  */
 

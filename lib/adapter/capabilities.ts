@@ -1,6 +1,5 @@
 /**
- * Investigated Gentle Shell surfaces and the capability verdicts derived from them
- * (PRD section 5).
+ * Investigated Gentle Shell surfaces and the capability verdicts derived from them.
  *
  * A capability is only `supported` when the installed tool schema proves the adapter can
  * intercept that path. Everything else is declared `unsupported`, and `advertiseIsolation`
@@ -32,7 +31,7 @@ export interface InvestigatedSurface {
 }
 
 /**
- * Investigated Gentle Shell surfaces (PRD section 5). Reference data only: nothing reports it at
+ * Investigated Gentle Shell surfaces. Reference data only: nothing reports it at
  * runtime since `/workspace-status` stopped printing the pinned targets.
  * The pinned versions describe what was validated, not a guarantee about other revisions.
  */

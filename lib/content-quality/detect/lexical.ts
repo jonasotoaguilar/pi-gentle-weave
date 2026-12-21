@@ -35,14 +35,21 @@ function allMatches(text: string, pattern: RegExp): { text: string; index: numbe
 
 // ---------------------------------------------------------------------------
 // CQ-COM-002 — decorative banner / author attribution in a comment
+// Boundary: `@author` / `Author:` are attribution markers by themselves. The
+// `Added by` / `Created by` forms fire only with a person-like target — a
+// capitalised multi-word name, an `@handle`, an email, or a date — so ordinary
+// prose about code creating things ("created by the agent", "created by this
+// call", a backticked function name) never fires. The target shapes are
+// script-agnostic; the attribution verbs are the catalogued English vocabulary.
 // ---------------------------------------------------------------------------
 
 const BANNER_RUN = /([=\-*_#~^])\1{4,}/;
+const PERSON_LIKE_TARGET = String.raw`(?:[A-Z][A-Za-z'’.-]*(?:\s+[A-Z][A-Za-z'’.-]*)+|@[A-Za-z0-9_][\w.-]*|[^\s<>]+@[^\s<>]+\.[^\s<>]+|\d{4}-\d{2}-\d{2})`;
 const AUTHOR_PATTERNS: readonly RegExp[] = [
   /@author\b[^\n]*/i,
   /\bAuthor\s*:[^\n]*/,
-  /\bAdded by\s+[^\n]*/i,
-  /\bCreated by\s+[^\n]*/i,
+  new RegExp(`\\b[Aa]dded\\s+[Bb]y\\s+(?:${PERSON_LIKE_TARGET})`),
+  new RegExp(`\\b[Cc]reated\\s+[Bb]y\\s+(?:${PERSON_LIKE_TARGET})`),
   /\bby\s+[A-Z][A-Za-z'’.-]*(?:\s+[A-Z][A-Za-z'’.-]*)+\s*(?:,|—|--|-)\s*\d{4}-\d{2}-\d{2}\b/,
   /\b\d{4}-\d{2}-\d{2}\s+(?:by|—|--)\s*[A-Z][^\n]*/,
 ];
@@ -100,8 +107,12 @@ export const com002Detector: Detector = {
 
 // ---------------------------------------------------------------------------
 // CQ-COM-003 — any TODO/FIXME/XXX/HACK deferred-work marker in a comment
-// Boundary: word-boundary, case-insensitive; no issue-reference or owner exception —
-// the fix direction is to do the work or track it in an issue and remove the marker.
+// Boundary: word-boundary and case-sensitive — markers are the uppercase words in
+// the catalog, so a lowercase `todo` (an English word, or an ODD status name)
+// never fires. A marker adjacent to `/` is part of a slash-separated marker
+// vocabulary list naming the markers themselves, not deferred work, and never
+// fires. No issue-reference or owner exception — the fix direction is to do the
+// work or track it in an issue and remove the marker.
 // ---------------------------------------------------------------------------
 
 export const com003Detector: Detector = {
@@ -109,10 +120,13 @@ export const com003Detector: Detector = {
   detect(ctx) {
     const markers = paramStrings("CQ-COM-003", "markers");
     if (markers.length === 0) return [];
-    const markerPattern = new RegExp(`\\b(?:${markers.map(escapeRegExp).join("|")})\\b`, "gi");
+    const markerPattern = new RegExp(`\\b(?:${markers.map(escapeRegExp).join("|")})\\b`, "g");
     const findings: ReturnType<typeof findingFromItem>[] = [];
     for (const item of itemsOn(ctx, ["comment", "docstring"])) {
       for (const hit of allMatches(item.text, markerPattern)) {
+        const before = hit.index > 0 ? (item.text[hit.index - 1] ?? "") : "";
+        const after = item.text[hit.index + hit.text.length] ?? "";
+        if (before === "/" || after === "/") continue;
         findings.push(
           findingFromItem(
             "CQ-COM-003",
@@ -130,10 +144,82 @@ export const com003Detector: Detector = {
 
 // ---------------------------------------------------------------------------
 // CQ-COM-005 — session narration / context leak in a comment
-// Boundary: a past-tense change verb fires only in narration position — at the start of the
-// comment/line, or after `we`/`I` — so timeless uses ("the cache is updated when …",
-// "fixed-point arithmetic") never fire. Phrases and task/step/phase references fire anywhere.
+// Boundary: change-verb narration fires only at a sentence start — the start of the
+// comment/docstring text, or the first content line after a line ending in sentence
+// punctuation (`.`, `!`, `?`, `;`). A verb opening an arbitrary wrapped continuation
+// line never fires. An opening verb (or `we`/`I` + verb at a sentence start) counts
+// as narration only when its object is a determiner (the, a, an, this, that, our,
+// its, their, his, her, some, all, every) or a capitalised identifier/pronoun, so
+// modifier and contract uses (a removed-directory return description, a fixed argv,
+// an added/deleted count) never fire. Hits inside double-quoted or backticked
+// vocabulary never fire — a comment naming the detector's own example phrases
+// is vocabulary, not narration. A `Phase N` / `Step N` / `Task N` label at the
+// start of a line, optionally parenthesised and followed by `:`/`—`/`-`,
+// introduces a scenario (typically a test scenario) and never fires. Session
+// phrases from the catalog fire anywhere except inside double quotes or
+// backtick spans, while the bare unquoted word still fires. Timeless
+// uses ("the cache is updated when …", fixed-point arithmetic —
+// the verb pattern requires whitespace after the verb, so a hyphenated compound
+// never matches) never fire.
 // ---------------------------------------------------------------------------
+
+const OBJECT_DETERMINERS = new Set([
+  "the",
+  "a",
+  "an",
+  "this",
+  "that",
+  "our",
+  "its",
+  "their",
+  "his",
+  "her",
+  "some",
+  "all",
+  "every",
+]);
+
+function objectQualifies(tokenRaw: string): boolean {
+  const token = tokenRaw.replace(/^[`([{<'"“]+/, "").replace(/[`)\]}>'"’”.,;:!?]+$/, "");
+  if (OBJECT_DETERMINERS.has(token.toLowerCase())) return true;
+  return /^[A-Z][A-Za-z0-9_$]*$/.test(token);
+}
+
+/** Offsets of sentence-start positions: text start, and content-line starts after a sentence-ending line. */
+function sentenceStartOffsets(text: string): number[] {
+  const starts: number[] = [];
+  let offset = 0;
+  let seenContent = false;
+  let previousEndsSentence = true;
+  for (const line of text.split("\n")) {
+    if (line.trim() !== "") {
+      if (!seenContent || previousEndsSentence) {
+        const decoration = /^\s*(?:[*#]+\s*)?/.exec(line);
+        starts.push(offset + (decoration !== null ? decoration[0].length : 0));
+      }
+      seenContent = true;
+      previousEndsSentence = /[.!?;]\s*$/.test(line);
+    }
+    offset += line.length + 1;
+  }
+  return starts;
+}
+
+/** Ranges of double-quoted or backtick spans on each line; hits inside them are vocabulary, not narration. */
+function quotedRanges(text: string): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  for (const match of text.matchAll(/"[^"\n]*"|`[^`\n]*`/g)) {
+    ranges.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
+  }
+  return ranges;
+}
+
+/** True for a scenario label: line-start Step/Phase/Task N, optional paren, then `:`/`—`/`-`. */
+function isScenarioLabel(text: string, index: number): boolean {
+  const lineStart = text.lastIndexOf("\n", Math.max(0, index - 1)) + 1;
+  if (!/^\s*(?:[*#]+\s*)?$/.test(text.slice(lineStart, index))) return false;
+  return /^(?:step|phase|task)\s+#?\d+\s*(?:\([^)]*\)\s*)?[:\u2014-]/i.test(text.slice(index));
+}
 
 export const com005Detector: Detector = {
   ruleId: "CQ-COM-005",
@@ -146,16 +232,12 @@ export const com005Detector: Detector = {
         ? new RegExp(`\\b(?:${phrases.map(escapeRegExp).join("|")})\\b`, "i")
         : null;
     const verbList = verbs.map(escapeRegExp).join("|");
-    const narrationPatterns: readonly RegExp[] = [
-      // Change verb opening the comment or a line: "Changed the parser to …"
-      new RegExp(`^\\s*(?:${verbList})\\b[^\\n]{0,60}`, "mi"),
-      // First-person narration: "We changed …", "I fixed …"
-      new RegExp(`\\b(?:we|I)\\s+(?:now\\s+)?(?:${verbList})\\b[^\\n]{0,60}`, "i"),
-      // Session step/task references: "step 2", "phase 1", "task 42", "ODD T3"
-      /\bstep\s+\d+\b[^\n]{0,40}/i,
-      /\bphase\s+\d+\b[^\n]{0,40}/i,
-      /\btask\s+#?\d+\b[^\n]{0,40}/i,
-      /\bODD\s+T\d+\b[^\n]{0,40}/i,
+    const openingVerb = new RegExp(`^(${verbList})\\b\\s+(\\S+)`, "i");
+    const firstPersonVerb = new RegExp(`^(?:we|I)\\s+(?:now\\s+)?(${verbList})\\b\\s+(\\S+)`, "i");
+    const referencePatterns: readonly RegExp[] = [
+      /\bstep\s+\d+\b[^\n]{0,40}/gi,
+      /\bphase\s+\d+\b[^\n]{0,40}/gi,
+      /\btask\s+#?\d+\b[^\n]{0,40}/gi,
     ];
     for (const item of itemsOn(ctx, ["comment", "docstring"])) {
       const hits: { text: string; index: number; kind: string }[] = [];
@@ -164,23 +246,30 @@ export const com005Detector: Detector = {
           hits.push({ ...hit, kind: "session phrase" });
         }
       }
-      for (const pattern of narrationPatterns) {
-        const hit = firstMatch(item.text, [pattern]);
-        if (hit !== null) hits.push({ ...hit, kind: "change narration" });
+      for (const start of sentenceStartOffsets(item.text)) {
+        const rest = item.text.slice(start);
+        const line = rest.split("\n")[0] ?? "";
+        const verbHit = openingVerb.exec(rest) ?? firstPersonVerb.exec(rest);
+        if (verbHit !== null && objectQualifies(verbHit[2] ?? "")) {
+          hits.push({ text: line.slice(0, 120), index: start, kind: "change narration" });
+        }
+      }
+      for (const pattern of referencePatterns) {
+        for (const hit of allMatches(item.text, pattern)) {
+          if (/^(?:step|phase|task)\b/i.test(hit.text) && isScenarioLabel(item.text, hit.index)) {
+            continue;
+          }
+          hits.push({ ...hit, kind: "change narration" });
+        }
       }
       hits.sort((a, b) => a.index - b.index);
+      const quoted = quotedRanges(item.text);
       const seen = new Set<string>();
       for (const hit of hits) {
         const key = `${hit.index}:${hit.text}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        // "fixed-point" is a compound noun, not the verb "fixed"; the opening-verb pattern
-        // requires whitespace or punctuation after the verb form below via \b on \w then a
-        // following char that is not a hyphenated continuation handled by exclusion here.
-        if (/^fixed-/i.test(hit.text.trim()) && !/^(?:we|i)\s/i.test(hit.text.trim())) continue;
-        if (/^fixed\b/i.test(hit.text.trim()) && /^fixed-/i.test(item.text.slice(hit.index))) {
-          continue;
-        }
+        if (quoted.some((range) => hit.index >= range.start && hit.index < range.end)) continue;
         findings.push(
           findingFromItem(
             "CQ-COM-005",
@@ -191,6 +280,52 @@ export const com005Detector: Detector = {
           ),
         );
         break; // One finding per item: the first narration phrase is the evidence.
+      }
+    }
+    return findings;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// CQ-COM-009 — planning reference (ODD id or PRD section) cited inline
+// Boundary: the catalog patterns are case-sensitive, so lowercase never fires.
+// A bare id outside parentheses and without the `ODD` prefix never fires
+// (`S1`, `T1`, `I6` alone can be variables or units); a spaced `(S 5)` is not
+// an id, and `PRD` without a section number never fires. A parenthesised
+// group is the whole match, and overlapping hits (a bare PRD pattern inside
+// its own parentheses) collapse to the earliest, longest hit. The patterns
+// are language-agnostic: they run over the text of any classified
+// comment/docstring item regardless of comment syntax. One finding per
+// distinct hit, in text order.
+// ---------------------------------------------------------------------------
+
+export const com009Detector: Detector = {
+  ruleId: "CQ-COM-009",
+  detect(ctx) {
+    const patterns = paramStrings("CQ-COM-009", "patterns").map(
+      (source) => new RegExp(source, "g"),
+    );
+    const findings: ReturnType<typeof findingFromItem>[] = [];
+    for (const item of itemsOn(ctx, ["comment", "docstring"])) {
+      const hits: { text: string; index: number }[] = [];
+      for (const pattern of patterns) {
+        hits.push(...allMatches(item.text, pattern));
+      }
+      hits.sort((a, b) => a.index - b.index || b.text.length - a.text.length);
+      const accepted: { start: number; end: number }[] = [];
+      for (const hit of hits) {
+        const end = hit.index + hit.text.length;
+        if (accepted.some((span) => hit.index < span.end && end > span.start)) continue;
+        accepted.push({ start: hit.index, end });
+        findings.push(
+          findingFromItem(
+            "CQ-COM-009",
+            item,
+            hit.text,
+            `planning reference "${snippet(hit.text, 40)}" cites a document outside the code`,
+            hit.index,
+          ),
+        );
       }
     }
     return findings;

@@ -1,5 +1,5 @@
 /**
- * Discoverability of archived conversations (PRD 4.5.1).
+ * Discoverability of archived conversations.
  *
  * Archived workspaces keep their registry record and every conversation association, so a resume
  * can go through the existing missing-workspace recovery flow instead of opening the primary

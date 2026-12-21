@@ -1,5 +1,5 @@
 /**
- * ODD data shown by the manager (PRD 4.6), read once when the manager opens.
+ * ODD data shown by the manager, read once when the manager opens.
  *
  * Progress comes from the real Gentle Shell ODD task files through `lib/odd/`: a workspace's
  * active/primary/associated documents are parsed once per load, a retained document of an archived

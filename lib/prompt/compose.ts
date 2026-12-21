@@ -1,5 +1,5 @@
 /**
- * Additive, idempotent system prompt composition (PRD section 11).
+ * Additive, idempotent system prompt composition.
  *
  * The base prompt is preserved byte-for-byte: a role block is inserted at an exact
  * deterministic anchor, and every composition writes a versioned marker line so a second

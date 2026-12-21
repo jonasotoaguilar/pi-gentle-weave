@@ -1,5 +1,5 @@
 /**
- * Reopening a closed workspace whose path exists on disk again (S7).
+ * Reopening a closed workspace whose path exists on disk again.
  *
  * The workspace record, ODD metadata, sessions and kept branch stay durable; when the same
  * worktree path reappears (recreated by restore, by the plugin or by the user), reconciliation

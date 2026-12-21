@@ -102,7 +102,7 @@ describe("pr-strategy skill package", () => {
       const entry = (updated.global as Record<string, { hooks?: unknown }> | null | undefined)?.[
         SKILL_FILE
       ];
-      expect(entry?.hooks).toEqual(CANONICAL_HOOKS);
+      expect(entry?.hooks).toEqual({ ...CANONICAL_HOOKS, readFirst: [] });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -167,7 +167,7 @@ describe("pr-strategy skill package", () => {
     expect(text).toContain("git diff --numstat");
     expect(text).toContain("lockfile");
     // single-pr requires exactly one commit: >1 commit below the candidate threshold must
-    // squash to one commit for single-pr; the rule is stated once (S11/S12 dedupe).
+    // squash to one commit for single-pr; the rule is stated once.
     expect(text).toContain("more than one commit below it: squash to one commit for single-pr");
     expect(text.match(/> 2 commits/g) ?? []).toHaveLength(1);
     expect(text).not.toContain("or pick a chain");
@@ -300,14 +300,14 @@ describe("pr-strategy skill package", () => {
 
   it("does not teach commit format, but states the single-PR conventional title path", () => {
     const text = readFileSync(SKILL_FILE, "utf8");
-    // Skill is read at delivery time: no commit-format teaching (S2).
+    // Skill is read at delivery time: no commit-format teaching.
     expect(text).not.toMatch(/Risk trailer/);
     expect(text).not.toMatch(/`Risk:`/);
     expect(text).not.toMatch(/bash commit guard/);
     expect(text).not.toMatch(/Commits need a conventional/);
     expect(text).not.toMatch(/amend the commit message/);
     expect(text).not.toMatch(/refuses the chain listing offenders/);
-    // Superseded by S7: the single commit's subject is the conventional PR title (S1 path now via the tool).
+    // The single commit's subject is the conventional PR title.
     expect(text).toContain("exactly one conventional commit (title = its subject)");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(4000);
   });

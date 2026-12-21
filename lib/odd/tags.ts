@@ -1,5 +1,5 @@
 /**
- * Workspace tag model (S14).
+ * Workspace tag model.
  *
  * `close` means the worktree path is gone or the workspace was closed; `finished` means the
  * associated ODD has a parsed task table with every task done; `active` is the default and only
@@ -56,7 +56,7 @@ export const computeWorkspaceTags = workspaceTags;
 
 export type WorkspaceTagCounts = Record<WorkspaceTag, number>;
 
-/** Counts per tag across a set of states, for the panel header (S18). */
+/** Counts per tag across a set of states, for the panel header. */
 export function countWorkspaceTags(states: readonly WorkspaceTagState[]): WorkspaceTagCounts {
   return states.reduce<WorkspaceTagCounts>(
     (counts, state) => ({

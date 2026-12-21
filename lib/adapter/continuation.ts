@@ -1,5 +1,5 @@
 /**
- * Continuation of a finished delegation (PRD section 5).
+ * Continuation of a finished delegation.
  *
  * A continued worker must never silently replay its earlier reads. The retained workspace is
  * resumed while any prior change is still pending, conflicted, integrating or failed; it is

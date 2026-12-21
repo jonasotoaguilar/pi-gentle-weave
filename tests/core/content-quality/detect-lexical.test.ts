@@ -3,6 +3,7 @@ import {
   com002Detector,
   com003Detector,
   com005Detector,
+  com009Detector,
 } from "../../../lib/content-quality/detect/lexical.ts";
 import type { DetectContext, Detector } from "../../../lib/content-quality/detect/types.ts";
 import type { ContentItem } from "../../../lib/content-quality/extract/types.ts";
@@ -59,6 +60,35 @@ describe("CQ-COM-002 banner / attribution", () => {
     expect(findings[1]?.evidence).toContain("author attribution");
   });
 
+  it("flags only attributions with a person-like target (name, handle, email, or date)", () => {
+    const findings = run(com002Detector, [
+      item("comment", "Added by Jane Doe"),
+      item("comment", "Created by Jane Doe"),
+      item("comment", "Created by @jane_doe"),
+      item("comment", "Added by jane@acme.com"),
+      item("comment", "by Jane Doe \u2014 2024-01-01"),
+    ]);
+    expect(findings.map((f) => f.match)).toEqual([
+      "Added by Jane Doe",
+      "Created by Jane Doe",
+      "Created by @jane_doe",
+      "Added by jane@acme.com",
+      "by Jane Doe \u2014 2024-01-01",
+    ]);
+  });
+
+  it("does not flag prose " + "`Created by ...`" + " without a person-like target", () => {
+    expect(
+      run(com002Detector, [
+        item("comment", "Created by the agent with retry support."),
+        item("comment", "Created by whichever module loads first."),
+        item("comment", "Created by `createOrReuseOddWorkspace` for every call."),
+        item("comment", "The pool is created by this call when the cache is cold."),
+        item("comment", "Added by the loader during startup."),
+      ]),
+    ).toEqual([]);
+  });
+
   it("does not flag license headers or a short dash run inside prose", () => {
     expect(
       run(com002Detector, [
@@ -70,16 +100,27 @@ describe("CQ-COM-002 banner / attribution", () => {
 });
 
 describe("CQ-COM-003 deferred-work markers", () => {
-  it("flags any TODO/FIXME/XXX/HACK marker, case-insensitively, at a word boundary", () => {
+  it("flags uppercase TODO/FIXME/XXX/HACK markers case-sensitively, at a word boundary", () => {
     const findings = run(com003Detector, [
       item("comment", "TODO: handle empty input"),
-      item("comment", "fixme: handle empty input"),
+      item("comment", "FIXME: handle empty input"),
       item("comment", "XXX handle empty input"),
-      item("comment", "hack: handle empty input"),
+      item("comment", "HACK: handle empty input"),
     ]);
-    expect(findings.map((f) => f.match)).toEqual(["TODO", "fixme", "XXX", "hack"]);
+    expect(findings.map((f) => f.match)).toEqual(["TODO", "FIXME", "XXX", "HACK"]);
     expect(findings[0]).toMatchObject({ ruleId: "CQ-COM-003" });
     expect(findings[0]?.evidence).toContain("TODO");
+  });
+
+  it("does not flag lowercase marker words or a slash-separated marker vocabulary list", () => {
+    expect(
+      run(com003Detector, [
+        item("comment", "fixme: lowercase prose is not a marker"),
+        item("comment", "hack: lowercase prose is not a marker"),
+        item("comment", "Maintain a todo list for the ODD status names."),
+        item("comment", "The deferred-work vocabulary is TODO/FIXME/XXX/HACK here."),
+      ]),
+    ).toEqual([]);
   });
 
   it("flags markers even with an issue reference, ticket key, URL or owner", () => {
@@ -93,7 +134,7 @@ describe("CQ-COM-003 deferred-work markers", () => {
   });
 
   it("does not flag marker substrings inside other words", () => {
-    expect(run(com003Detector, [item("comment", "methodology todoist shack")])).toEqual([]);
+    expect(run(com003Detector, [item("comment", "methodology TODOIST shack")])).toEqual([]);
   });
 });
 
@@ -112,12 +153,207 @@ describe("CQ-COM-005 session narration", () => {
     expect(c[0]?.evidence).toContain("step 2");
   });
 
+  it("flags sentence-start narration after sentence-ending punctuation on an earlier line", () => {
+    const findings = run(com005Detector, [
+      item("comment", "Retries are capped at three.\nChanged the parser to enforce the cap."),
+      item("comment", "We changed the parser to reject empty tokens."),
+      item("comment", "It sorts after previously created ids, so callers stay stable."),
+      item("comment", "Removed Windows support from the launcher."),
+    ]);
+    expect(findings).toHaveLength(4);
+  });
+
+  it("does not flag change verbs on wrapped continuation lines", () => {
+    expect(
+      run(com005Detector, [
+        item("comment", "The parser was\nchanged the tokens yesterday."),
+        item("comment", "The file was modified last.\ncreated is never a candidate."),
+        item("comment", "Callers stay simple because\nwe added before it was ready."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag modifier or contract uses of a change verb at a sentence start", () => {
+    expect(
+      run(com005Detector, [
+        item("comment", "Removed directory, or null when the workspace is missing."),
+        item("comment", "Fixed argv handling for the delegated child."),
+        item("comment", "Fixed tool order in the system prompt."),
+        item("comment", "Added/deleted line counts are reported in the summary."),
+        item("comment", "Deleted between listing and read when the file vanished."),
+        item("comment", "Created integration, or null when no host is present."),
+        item("comment", "We added before it was ready."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag narration inside double-quoted vocabulary or plain scenario labels", () => {
+    expect(
+      run(com005Detector, [
+        item(
+          "comment",
+          'The vocabulary names "We changed the parser", "step 2", "phase 1", "task 42" and "ODD T3".',
+        ),
+        item("comment", "Phase 1 (gh stack available): ours hides both superseded skills."),
+        item("comment", "Phase 2 (gh stack unavailable): the toggle flips instead."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag a session phrase quoted in backticks, but flags the bare phrase", () => {
+    expect(
+      run(com005Detector, [
+        item(
+          "comment",
+          "Session phrases fire anywhere except inside backticks (a mid-sentence `previously` still fires).",
+        ),
+      ]),
+    ).toEqual([]);
+    const bare = run(com005Detector, [
+      item("comment", "It sorts after previously created ids, so callers stay stable."),
+    ]);
+    expect(bare).toHaveLength(1);
+    expect(bare[0]?.match.toLowerCase()).toContain("previously");
+  });
+
+  it("no longer flags an ODD T# reference (CQ-COM-009 owns planning references)", () => {
+    expect(
+      run(com005Detector, [item("comment", "Enabled under ODD T3 for legacy hosts.")]),
+    ).toEqual([]);
+    const owned = run(com009Detector, [item("comment", "Enabled under ODD T3 for legacy hosts.")]);
+    expect(owned.map((f) => f.match)).toEqual(["ODD T3"]);
+    expect(owned[0]).toMatchObject({ ruleId: "CQ-COM-009" });
+  });
+
+  it("still flags step/phase/task references after the ODD move", () => {
+    expect(
+      run(com005Detector, [item("comment", "Keep this ordering (phase 2 of the rollout).")]),
+    ).toHaveLength(1);
+    expect(
+      run(com005Detector, [item("comment", "Keep this ordering (task 7 of the rollout).")]),
+    ).toHaveLength(1);
+  });
+
   it("does not flag timeless phrasing or fixed-point arithmetic", () => {
     expect(
       run(com005Detector, [
         item("comment", "The cache is updated whenever the file changes on disk."),
         item("comment", "Fixed-point arithmetic keeps the rounding deterministic."),
         item("comment", "Retries are capped because the server resets idle connections."),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("CQ-COM-009 planning references", () => {
+  it("flags every parenthesised ODD id shape as the whole group", () => {
+    const cases: [string, string][] = [
+      ["Handle the empty case (S5) before returning.", "(S5)"],
+      ["Retry once (T4) when the store is cold.", "(T4)"],
+      ["The toggle hides stale rows (I9).", "(I9)"],
+      ["The log note is inherited (L2).", "(L2)"],
+      ["Both gates apply (S8/S10) here.", "(S8/S10)"],
+      ["Both gates apply (S10/S11) here.", "(S10/S11)"],
+      ["The figures come from (S1, S5, S7) above.", "(S1, S5, S7)"],
+      ["Spaced group ( S5 ) still counts.", "( S5 )"],
+    ];
+    for (const [text, expected] of cases) {
+      const findings = run(com009Detector, [item("comment", text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+      expect(findings[0]?.evidence, text).toContain(expected);
+    }
+  });
+
+  it("flags ODD-prefixed ids anywhere", () => {
+    const cases: [string, string][] = [
+      ["Enabled under ODD T3 for legacy hosts.", "ODD T3"],
+      ["Implements ODD S5 for the empty case.", "ODD S5"],
+      ["Tracked as ODD I3 in the plan.", "ODD I3"],
+      ["Noted in ODD L2 alongside the gate.", "ODD L2"],
+    ];
+    for (const [text, expected] of cases) {
+      expect(
+        run(com009Detector, [item("comment", text)]).map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+    }
+  });
+
+  it("flags PRD section references in every shape", () => {
+    const cases: [string, string][] = [
+      ["Follows PRD 4.5.1 for the retry cap.", "PRD 4.5.1"],
+      ["Follows PRD 4.5 for the retry cap.", "PRD 4.5"],
+      ["Follows (PRD 4.5.1) for the retry cap.", "(PRD 4.5.1)"],
+      ["Follows PRD section 4.5.1 for the retry cap.", "PRD section 4.5.1"],
+      ["Follows PRD section 4.5 for the retry cap.", "PRD section 4.5"],
+    ];
+    for (const [text, expected] of cases) {
+      expect(
+        run(com009Detector, [item("comment", text)]).map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+    }
+  });
+
+  it("flags a parenthesised note that opens with an id list and continues with text as one hit", () => {
+    const cases: [string, string][] = [
+      ["Adoption by effect (I6; specs S4, S7, S10).", "(I6; specs S4, S7, S10)"],
+      ["Whether a scan is due (I6 cheap check): only on activity.", "(I6 cheap check)"],
+      [
+        "Surface (S11 round 7 \u2014 the mode name only; the skill holds the rule).",
+        "(S11 round 7 \u2014 the mode name only; the skill holds the rule)",
+      ],
+      ["Repo audit (T12, pure core): runs the pipeline.", "(T12, pure core)"],
+      ["Directives (T9 matrix) are excluded.", "(T9 matrix)"],
+      ["Rows derive from documents (S5 inverted): empty rows drop.", "(S5 inverted)"],
+      ["Rows shown under them (S8/C5).", "(S8/C5)"],
+      ["Write route (I3; specs S2, S3, S4, S10).", "(I3; specs S2, S3, S4, S10)"],
+      ["Worktrees seen at start (I6 baseline).", "(I6 baseline)"],
+      ["Shared list does not carry it (S11 round 7).", "(S11 round 7)"],
+      ["The rule is stated once (S11/S12 dedupe).", "(S11/S12 dedupe)"],
+      ["The title (S1 path now via the tool).", "(S1 path now via the tool)"],
+    ];
+    for (const [text, expected] of cases) {
+      const findings = run(com009Detector, [item("comment", text)]);
+      expect(
+        findings.map((f) => f.match),
+        text,
+      ).toEqual([expected]);
+      expect(findings[0]?.evidence, text).toContain(expected.slice(0, 30));
+    }
+  });
+
+  it("fires on docstrings as well as comments, once per distinct hit", () => {
+    const findings = run(com009Detector, [
+      item("docstring", "Handles the empty case (S5); see PRD 4.5.1."),
+    ]);
+    expect(findings.map((f) => f.match)).toEqual(["(S5)", "PRD 4.5.1"]);
+  });
+
+  it("does not flag bare ids, lowercase forms, spaced ids, or a bare PRD mention", () => {
+    expect(
+      run(com009Detector, [
+        item("comment", "The S1 slot and T1 worker drain into I6 and L3 queues."),
+        item("comment", "Lowercase (s5), odd t3 and prd 4.5.1 never count."),
+        item("comment", "A spaced (S 5) group is not an id."),
+        item("comment", "See the PRD for the details of this section."),
+        item("comment", "Retries are capped because the server resets idle connections."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("does not flag a spaced or word-like id, a section word, or an over-long trailing note", () => {
+    const longNote = `(S5 ${"word ".repeat(30).trim()})`;
+    expect(
+      run(com009Detector, [
+        item("comment", "A spaced (S 5) group is not an id."),
+        item("comment", "See (section 5) for the layout."),
+        item("comment", "The bare S1 slot drains into the queue."),
+        item("comment", "Glued tokens (xS5) and (S5x) and wordS5 stay prose."),
+        item("comment", `A long note ${longNote} never becomes one hit.`),
       ]),
     ).toEqual([]);
   });

@@ -1,10 +1,10 @@
 /**
- * `comments_audit` tool definition (T12): a codemode-only, advisory repo-wide comment
+ * `comments_audit` tool definition: a codemode-only, advisory repo-wide comment
  * audit that writes `.pi/comments/audit.md` and returns only a short summary (totals,
  * top files, report path) so the agent reads the report selectively instead of flooding
  * its context. It never edits code, never blocks, and never throws: an escaping
  * path/out and any internal failure come back as short text. The audit is NOT
- * gated by `contentQuality.enabled` (T13): the hooks toggle only silences
+ * gated by `contentQuality.enabled`: the hooks toggle only silences
  * automatic edit/write feedback, so the audit runs with an active profile.
  * It IS gated by the package master switch (`piWorkspaces.enabled`): with
  * the package disabled it returns `{ ok: false, disabled: true }` and
@@ -112,7 +112,7 @@ export function commentsAuditToolDefinition(deps: CommentsAuditToolDeps): PiTool
         } catch {
           profile = null;
         }
-        // Not gated by `contentQuality.enabled` (T13): audit with the configured
+        // Not gated by `contentQuality.enabled`: audit with the configured
         // rules/surfaces on an active profile; fall back to the active defaults
         // when no profile is available (a throwing provider).
         const auditProfile: ContentQualityProfile =

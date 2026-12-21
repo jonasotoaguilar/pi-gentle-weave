@@ -90,7 +90,7 @@ rules: [llm-messages.md](llm-messages.md).
 | Primary-checkout write guard | `lib/guard.ts`, `lib/bash-writes.ts`, wired in `extensions/pi-workspaces.ts` `tool_call` | Blocks write-family tools and detected bash write targets in the protected primary checkout on its principal branch; one live session at a time claims primary-checkout writes and branch switches (`lib/registry/primary-claim.ts`), other sessions get a worktree-only refusal, and the owner's claim is released with automatic normal return to the principal branch on session close or leaving the checkout (`lib/primary-checkout.ts`). Reads, ignored targets, other worktrees and delegated children stay allowed. Bash detection is heuristic: redirections, chains, heredocs, file utilities, mutating git and literal inline Python/Node writes; dynamic targets stay a documented limitation. |
 | ODD write route | `lib/odd-route.ts` before the guard | Creating/reusing an ODD workspace, rewriting `event.input.path` into the workspace, registering the target and adding the note; a failed creation blocks the write with the cause. The primary checkout's own delegation-parent record (`primary:<repoId>`) is never an addressed workspace, so a write into the primary checkout stays with the guard. |
 | Skill read guard | `lib/skills/skill-files.ts`, wired in `extensions/pi-workspaces.ts` | Blocks bash reads of a skill's markdown documents (`SKILL.md`, the skill's own standalone `.md`, and `.md` references inside its folder) so a skill is loaded completely with the `read` tool, never through bash. Scripts and other assets inside the skill folder are not skill-read files: bash may run them and `read` keeps its `offset`/`limit`. |
-| Skill hooks | `lib/skills/skill-triggers.ts` + `lib/skills/skill-registry.ts` | `pretool` refuses a matching tool call once with "Read and follow the skill `<name>`: `<path>`" as the block reason; `posttool`/`prompt` steer a reminder; a successful `read` of `SKILL.md` or `/skill:<name>` settles the skill. |
+| Skill hooks | `lib/skills/skill-triggers.ts` + `lib/skills/skill-registry.ts` | `pretool` refuses a matching tool call once with "Read and follow the skill `<name>`: `<path>`" as the block reason; `readFirst` refuses every call to a named tool until the skill was read, without settling it; `posttool`/`prompt` steer a reminder; a successful `read` of `SKILL.md` or `/skill:<name>` settles the skill. |
 | Delegation launch guard | `lib/adapter/intercept.ts`, `lib/adapter/gentle-shell.ts`, `lib/delegation.ts` | In strict mode refuses a write-capable worker that cannot be isolated (or whose launch has no prepared workspace), creates the isolated child worktree, injects `workspace_root` and rewrites prompt mentions of the parent/primary worktree paths to that child. Verify/explore roles stay untouched. |
 
 When adding or changing a guard:
@@ -158,15 +158,22 @@ stores in its entry's `hooks`:
   "pretool": {
     "bash": ["gh pr create", "gh stack submit"]
   },
-  "posttool": {}
+  "posttool": {},
+  "readFirst": ["comments_audit"]
 }
 ```
 
 - Top-level keys: optional `enabled` (boolean), `prompt` (list of phrases matched against the user
   prompt), `pretool` and `posttool` (objects keyed by `bash`, `read`, `write`, `edit` → match
-  strings). Anything else is rejected as a whole document; malformed phases contribute nothing.
+  strings), and `readFirst` (list of non-empty tool names). Anything else is rejected as a whole
+  document; malformed phases contribute nothing.
+- `readFirst` names tools a call may not reach until that skill's `SKILL.md` was read in the
+  session: the match is the exact tool name (including tools invoked through codemode), every
+  matching call is refused with "Read and follow the skill `<name>`: `<path>`", and the refusal
+  does not settle the skill (unlike `pretool`, which blocks once); reading `SKILL.md` or
+  `/skill:<name>` opens the gate.
 - On first registration the registry entry's `hooks` equals this complete object (`enabled`,
-  `prompt`, `pretool`, `posttool`); a file `enabled: false` disables its hooks by default, while a
+  `prompt`, `pretool`, `posttool`, `readFirst`); a file `enabled: false` disables its hooks by default, while a
   manual `hooks.enabled` value in `skills.json` survives later refresh. Updates are additive and
   never delete entries; `available` follows host loading.
 - The legacy flat manifest shape (`prompt` plus `bash`/`read`/`write`/`edit` rule arrays with

@@ -120,7 +120,7 @@ const ADDED_MARK_WIDTH = 1;
 const FRAGMENT_MARK_ROLE = "customMessageLabel";
 // The one role a line the comparison added wears — on the `+` immediately
 // left of its number, on the number and on the line's own code, across every row it
-// wraps into: the role the `edit` card paints an addition with (lib/shared/diff-design.ts).
+// wraps into: the role the `edit` card paints an addition with.
 const ADDED_LINE_ROLE = "toolDiffAdded";
 // The band the focused line and the range being chosen wear, the same one every
 // focused row of this repo wears (lib/shared/tui-paint.ts `highlight`).

@@ -8,7 +8,7 @@
 // reads.
 //
 // What it never does: it reads no file, runs no child, and reaches no tool. The ODD name
-// arrives from lib/odd/odd-session.ts's own registration rule (`write`/`edit` landing on
+// arrives from lib/odd-panel/odd-session.ts's own registration rule (`write`/`edit` landing on
 // `odd/tasks/<name>.md`), so this module cannot invent an ODD the rail would not show,
 // and it adds no second tool-argument parser.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic benchmark harness for PRD section 13.
+ * Deterministic benchmark harness.
  *
  * It measures only the parts of the product that have a deterministic outcome: provisioning a
  * workspace, capturing a snapshot, capturing a changeset, reconciling it into the parent, the

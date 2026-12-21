@@ -3,7 +3,7 @@
  *
  * These strings are caching-stable: no dynamic ids, paths or interpolated state. Runtime
  * state is delivered through normal messages instead. The orchestrator block teaches the
- * ODD-first route (I12): a workspace is an ODD, writing one creates its worktree, and
+ * ODD-first route: a workspace is an ODD, writing one creates its worktree, and
  * there is no worktree tool to call. The degraded orchestrator block is its shortened
  * variant for a session without Gentle Shell. Verify and every non-worker agent are
  * untouched and receive no block.

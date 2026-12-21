@@ -1,5 +1,5 @@
 /**
- * Adoption by effect (I6; specs S4, S7, S10).
+ * Adoption by effect.
  *
  * A worktree can appear without this plugin — the model runs `git worktree add` through `bash`, or
  * the user does it in another terminal. This module detects such worktrees by comparing Git's
@@ -66,7 +66,7 @@ function canonicalPath(path: string): string {
 }
 
 /**
- * Whether an adoption scan is due at `agent_settled` (I6 cheap check): only when a `bash` call
+ * Whether an adoption scan is due at `agent_settled`: only when a `bash` call
  * in this turn could have created a worktree, or when a primary session had any tool activity.
  * The flags are set by the `tool_call` handler and cleared at `agent_settled`.
  */

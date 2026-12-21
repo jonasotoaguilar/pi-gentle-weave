@@ -1,5 +1,5 @@
 /**
- * Workspace directory layout (PRD 4.3 "Workspace directory layout and provenance").
+ * Workspace directory layout.
  *
  *   identified:  <parent>/.pi-worktrees/<project>/<slug>-<short-id>
  *   child:       <parent>/.pi-worktrees/<project>/.workers/<id>

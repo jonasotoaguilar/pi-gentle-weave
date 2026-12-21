@@ -10,7 +10,7 @@
 // wiring resolves the repository, its checkouts, their uncommitted counts and
 // their Git detail, and this component orders, paints and routes them.
 //
-// Ported from the read-only reference (`lib/file-scope-view.ts`), on this
+// Ported from the read-only reference, on this
 // package's substrate instead of gentle-shell's palette card: `lib/cards/shell-card.ts`
 // draws the top and bottom rules and the one-role rows, `lib/shared/tui-paint.ts` paints
 // the label/count pair, the focused band and the footer legend, and

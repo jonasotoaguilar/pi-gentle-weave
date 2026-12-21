@@ -1,5 +1,5 @@
 /**
- * Delegation-adapter contract (PRD section 5).
+ * Delegation-adapter contract.
  *
  * The adapter describes an existing delegation system, classifies its launches from declared
  * metadata, prepares isolated workspaces, rewrites the launch arguments and records correlation
@@ -24,7 +24,7 @@ import type {
 export type CapabilityStatus = "supported" | "unsupported";
 
 /**
- * Upstream surfaces the adapter investigates before it advertises isolation (PRD section 5).
+ * Upstream surfaces the adapter investigates before it advertises isolation.
  * An `unsupported` value is a declaration: the adapter never presents that path as isolated.
  */
 export interface DelegationCapabilities {

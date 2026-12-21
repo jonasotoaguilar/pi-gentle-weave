@@ -82,6 +82,7 @@ describe("canonical skill hooks manifest format", () => {
       prompt: ["ship a chain"],
       pretool: { bash: ["git push"], edit: ["src/**"] },
       posttool: { bash: ["npm test"] },
+      readFirst: [],
     });
   });
 
@@ -89,7 +90,7 @@ describe("canonical skill hooks manifest format", () => {
     const root = tempRoot();
     const manifest = { enabled: false, prompt: [], pretool: { bash: ["git push"] }, posttool: {} };
     const skill = writeSkillDir(root, "off", JSON.stringify(manifest));
-    expect(registryHooksFor(skill, "off")).toEqual(manifest);
+    expect(registryHooksFor(skill, "off")).toEqual({ ...manifest, readFirst: [] });
   });
 
   it("keeps the legacy flat tool-rule manifest readable", () => {
@@ -111,6 +112,7 @@ describe("canonical skill hooks manifest format", () => {
       prompt: ["old phrase"],
       pretool: { bash: ["git push"] },
       posttool: { bash: ["gh pr create"] },
+      readFirst: [],
     });
   });
 

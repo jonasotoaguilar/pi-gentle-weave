@@ -1,5 +1,5 @@
 /**
- * Pure rendering for the `/workspace` manager (PRD 4.6).
+ * Pure rendering for the `/workspace` manager.
  *
  * `renderManager` turns loaded data plus view state into terminal lines: one header line with the
  * scope and its counts, then a reserved one-line message row, then a rail of workspaces and the
@@ -165,7 +165,7 @@ function isUnfinishedWorkspace(workspace: WorkspaceRow): boolean {
  */
 export function workspaceGlyph(workspace: WorkspaceRow): { glyph: string; role: EntryRow["role"] } {
   const tags = tagsOf(workspace);
-  // The workspace colour derives from its session rows (S5): blue only when a session
+  // The workspace colour derives from its session rows: blue only when a session
   // row is current; `workspace.isCurrent` alone never paints the row accent.
   const hasCurrentSession = workspace.sessions.some((session) => session.isCurrent === true);
   // The colour is the only thing state changes; the glyph keeps naming what kind of row it is.
@@ -314,7 +314,7 @@ function matchesTagFilter(workspace: WorkspaceRow, filter: WorkspaceTagFilter): 
   return panelTagOf(workspace) === filter;
 }
 
-/** Counts the header states: the panel tag totals of the active scope (S18). */
+/** Counts the header states: the panel tag totals of the active scope. */
 export function listCounts(
   data: ManagerData,
   view: Pick<ManagerViewState, "allProjects">,
@@ -558,7 +558,7 @@ export function detailHeadCount(workspace: WorkspaceRow | null): number {
   return rows;
 }
 
-/** Rows the conversation list shows: every body row the facts leave under them (S8/C5). */
+/** Rows the conversation list shows: every body row the facts leave under them. */
 export const sessionWindow = (viewport: number, workspace?: WorkspaceRow | null): number => {
   if (workspace === undefined || workspace === null) return Math.max(1, viewport - 1);
   return Math.max(1, viewport + BODY_EXTRA_ROWS - detailHeadCount(workspace));
@@ -1050,7 +1050,7 @@ function candidateLine(
 }
 
 /**
- * Primary-checkout claim fact (S5): who is implementing in the primary checkout and on which
+ * Primary-checkout claim fact: who is implementing in the primary checkout and on which
  * claimed branch, or that nobody has claimed it yet and every session there is only exploring.
  */
 function primaryClaimText(theme: ManagerTheme, workspace: WorkspaceRow): string {
@@ -1073,7 +1073,7 @@ function sessionLine(
   const selected = view.pane === "sessions" && selectedSessionId === session.id;
   // The blue dot is the whole marker; the word "current" repeated it in every row.
   const name = session.name;
-  // Primary checkout sessions (S5): the claim owner is implementing there, every other session
+  // Primary checkout sessions: the claim owner is implementing there, every other session
   // is only exploring. The word rides next to the name like the unfinished tag, never colour alone.
   const claimTag =
     workspace?.isPrimaryCheckout === true

@@ -1,5 +1,5 @@
 /**
- * Session grouping contract for the workspace panel (S5/S9/S13).
+ * Session grouping contract for the workspace panel.
  *
  * Sessions associated with an ODD workspace stay under that workspace, whether it is active,
  * finished or closed; removal never moves them to the primary checkout. Only sessions with no

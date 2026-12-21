@@ -7,8 +7,8 @@
 // are plain commits pushed with `git`/`gh`, per the `pr-strategy` skill. The
 // `/pr-strategy` mode is surfaced to the agent by a `tool_result` hook that
 // appends a `mode active: <mode>` line to the read of the pr-strategy skill,
-// and enforced by the tool before any mutation (S10/S11); the tool registers even without
-// `gh stack` so `single-pr` works there (S13).
+// and enforced by the tool before any mutation; the tool registers even without
+// `gh stack` so `single-pr` works there.
 import { isAbsolute, resolve } from "node:path";
 import type {
   PiContext,
@@ -50,7 +50,7 @@ const STRATEGIES = ["stacked-to-main", "feature-branch-chain", "single-pr"] as c
 export const GH_STACK_MISSING_WARNING =
   "gh stack was not detected: single-pr publishing works without it, but chain strategies need it. Install it with: gh extension install github/gh-stack";
 
-/** Refusal for a chain strategy when `gh stack` is unavailable (S13). */
+/** Refusal for a chain strategy when `gh stack` is unavailable. */
 export const GH_STACK_UNAVAILABLE_ERROR =
   "gh stack is unavailable: chain strategies (stacked-to-main, feature-branch-chain) need `gh stack`, but single-pr works without it. Install it with: gh extension install github/gh-stack";
 
@@ -159,7 +159,7 @@ export interface PrPublishToolDeps {
   /**
    * Explicit `gh stack` availability override for tests. When omitted the
    * extension consults {@link isGhStackAvailable}. The tool registers either
-   * way (S13): `single-pr` works without `gh stack`, and chain strategies
+   * way: `single-pr` works without `gh stack`, and chain strategies
    * refuse with {@link GH_STACK_UNAVAILABLE_ERROR} instead of running.
    */
   ghStackAvailable?: boolean | undefined;
@@ -272,7 +272,7 @@ function outcomeResult(outcome: ChainOutcome): PiToolExecutionResult {
 /**
  * Whether a numstat line names a lockfile excluded from candidacy. Reuses
  * the shared {@link LOCK_FILE_BASENAMES} list (and {@link parseCommitNumstat})
- * plus `Cargo.lock`, which that shared list does not carry (S11 round 7).
+ * plus `Cargo.lock`, which that shared list does not carry.
  */
 function isCandidacyLockfileLine(line: string): boolean {
   const parts = line.split("\t");
@@ -452,7 +452,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
             "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
           );
         }
-        // Mode enforcement (S11) and the gh-stack gate (S13) run before any
+        // Mode enforcement and the gh-stack gate run before any
         // git/gh mutation: a contradicting strategy or a chain without
         // `gh stack` is refused here, and nothing has been touched yet. A
         // chain strategy additionally requires a chain candidate (>2 commits
@@ -532,7 +532,7 @@ export default function prPublishExtension(
   // The tool and the guard register independently: a host offering only one
   // of them still gets that one, and a host rejecting a registration never
   // breaks the extension load (the other registration still stands). The
-  // tool registers even without `gh stack` (S13) so `single-pr` works there;
+  // tool registers even without `gh stack` so `single-pr` works there;
   // chain strategies then refuse with the stack-unavailable error. The
   // always-active commit description guard registers regardless.
   let ghStackAvailable = false;
@@ -552,7 +552,7 @@ export default function prPublishExtension(
   try {
     if (typeof host?.on === "function") {
       host.on("tool_call", prPublishCommitGuard);
-      // Live mode surface (S11): the tool definition is static at
+      // Live mode surface: the tool definition is static at
       // registration; the active mode travels with the read of the
       // pr-strategy skill, appended to its tool result (append-only, so the
       // cached prefix is never rewritten).

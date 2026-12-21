@@ -1,5 +1,5 @@
 /**
- * Session module (PRD 4.2, 4.3, 4.5): routing of conversations to workspaces, first ODD binding with
+ * Session module: routing of conversations to workspaces, first ODD binding with
  * one-time naming, the one-time session identity fallback, conversation moves, project session
  * discovery and restoration of an archived workspace.
  *

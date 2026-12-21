@@ -1128,9 +1128,10 @@ async function prepareSubWorkspace(input: {
 let trackedDelegationSequence = 0;
 
 /**
- * Delegation id for a follow-up worker reusing a child. It sorts after previously created ids, so
- * retention, which reads the newest delegation of a child child, and callers reading the newest row
- * always pick this delegation even when rows share a millisecond.
+ * Delegation id for a follow-up worker reusing a child. The strictly increasing sequence
+ * number keeps ids in creation order even when rows share a millisecond, so retention,
+ * which reads the newest delegation of a child, and callers reading the newest row
+ * always pick this delegation.
  */
 function trackedDelegationId(): string {
   trackedDelegationSequence += 1;

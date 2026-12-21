@@ -1,5 +1,5 @@
 /**
- * Scoped cleanup execution (PRD 4.5.1).
+ * Scoped cleanup execution.
  *
  * Every delegated worktree is revalidated immediately before it goes, locked only around its own
  * operation, journalled independently and removed through the lifecycle removal path (no force,

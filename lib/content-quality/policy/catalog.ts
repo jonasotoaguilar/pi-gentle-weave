@@ -96,7 +96,7 @@ export const DEFAULT_EXCLUDED_PATH_GLOBS: readonly string[] = [
  * (proposal section 3.2). A comment starting with one of these prefixes is excluded.
  */
 export const DEFAULT_EXCLUDED_DIRECTIVE_PREFIXES: readonly string[] = [
-  // Cross-ecosystem lint/format suppressions and compiler directives (T9 matrix).
+  // Cross-ecosystem lint/format suppressions and compiler directives.
   "nolint",
   "eslint-disable",
   "biome-ignore",
@@ -198,6 +198,32 @@ export const RULES: readonly RuleDescriptor[] = [
           "ordering",
           "race",
           "timeout",
+          "never",
+          "must",
+          "only",
+          "keeps",
+          "keep",
+          "without",
+          "ensure",
+          "ensures",
+          "guarantee",
+          "guarantees",
+          "forbid",
+          "forbids",
+          "reject",
+          "rejects",
+          "refuse",
+          "refuses",
+          "instead",
+          "avoid",
+          "avoids",
+          // Conditional/consequence clauses state when a fact holds or what
+          // follows from it — a contract, not a restatement of the code.
+          "when",
+          "unless",
+          "while",
+          "until",
+          "so",
         ],
         // Conservative calibration: a restatement is only suspected when at least three
         // meaningful comment tokens exist and at least 80% of them occur in the adjacent code.
@@ -488,6 +514,39 @@ export const RULES: readonly RuleDescriptor[] = [
     excludes: [],
     fix: "Update or remove it if stale.",
     message: "Comment in {evidence} unchanged beside changed code: verify it still matches. {fix}",
+  },
+  {
+    id: "CQ-COM-009",
+    surface: "comment",
+    kind: "suspect",
+    severity: "warning",
+    evidence: "editorial",
+    summary:
+      "A comment must not cite a planning artifact by id (an ODD task/spec/idea id or a PRD section).",
+    rationale:
+      "Google style timeless documentation https://developers.google.com/style/timeless-documentation + editorial: a planning id only means something beside the feature document or PRD that defines it, so it is not durable inline",
+    detector: {
+      strategy: "lexical",
+      params: {
+        // Matcher patterns (regex sources, case-sensitive; lowercase never fires). Order is
+        // document order of preference for overlapping hits: parenthesised groups first so
+        // the whole group is the match, then ODD-prefixed ids, then bare PRD sections.
+        // A parenthesised note that opens with an id list (STLI ids joined by `,` or `/`,
+        // plus one optional extra-letter id such as `C5` in `S8/C5`) may continue with a
+        // short same-line trailing span (`, text`, `; text`, or ` text`, at most 90 chars,
+        // never across a newline) before the closing paren and still counts as one hit.
+        // A bare id outside parentheses fires only with the `ODD` prefix.
+        patterns: [
+          "\\(\\s*[STLI]\\d+(?:\\s*(?:[,/])\\s*[STLI]\\d+)*(?:\\s*(?:[,/])\\s*[A-Z]\\d+)?\\b(?:(?:\\s*[,;]\\s*|\\s+)[^\\n()]{0,90}?)?\\s*\\)",
+          "\\(\\s*PRD\\s+(?:section\\s+)?\\d+(?:\\.\\d+)*\\s*\\)",
+          "\\bODD\\s+[STLI]\\d+\\b",
+          "\\bPRD\\s+(?:section\\s+)?\\d+(?:\\.\\d+)*\\b",
+        ],
+      },
+    },
+    excludes: [],
+    fix: "State the fact itself; the feature document or the PRD already explains this reference.",
+    message: "Planning reference in a comment: {match}. {fix}",
   },
   // Docstrings — CQ-DST
   {

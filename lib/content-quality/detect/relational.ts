@@ -7,7 +7,7 @@
  * is absent or the pattern is ambiguous. Pure and synchronous: no I/O, no Pi imports.
  */
 
-import { profileForPath } from "../extract/languages.ts";
+import { LANGUAGE_PROFILES, profileForPath } from "../extract/languages.ts";
 import { scan } from "../extract/lexer.ts";
 import { scanSymbols } from "../extract/symbols.ts";
 import type { ContentItem } from "../extract/types.ts";
@@ -287,6 +287,11 @@ function signatureOf(ctx: DetectContext, item: ContentItem): SignatureInfo {
 // CQ-COM-004 — comment only restates the adjacent code (redundancy evaluator)
 // Boundary: a rationale marker anywhere in the comment (because, assumes, invariant,
 // unit, range, …) means the comment states a reason or constraint, so it never fires.
+// Two token-overlap artifacts are excluded before comparing: tokens that appear
+// only inside sibling comments within the adjacent-code window (the window is
+// raw file text, so a neighbouring field's doc comment must not count as code),
+// and split line items — consecutive line comments forming one block share their
+// markers, so a `because` on the previous line still suppresses the block.
 // ---------------------------------------------------------------------------
 
 export const com004Detector: Detector = {
@@ -298,13 +303,46 @@ export const com004Detector: Detector = {
     const coverage = paramNumber("CQ-COM-004", "coverageThreshold", 0.8);
     const { stop, keywords } = tokenSets("CQ-COM-004");
     const findings: ReturnType<typeof findingFromItem>[] = [];
+    // Consecutive non-trailing line comments in one file form one block: a
+    // rationale marker on any line of the block covers the whole block.
+    const blockTextByItem = new Map<ContentItem, string>();
+    const byFile = new Map<string, ContentItem[]>();
+    for (const item of itemsOn(ctx, ["comment"])) {
+      const group = byFile.get(item.location.file) ?? [];
+      group.push(item);
+      byFile.set(item.location.file, group);
+    }
+    for (const group of byFile.values()) {
+      group.sort((a, b) => a.location.startLine - b.location.startLine);
+      let block: ContentItem[] = [];
+      const flush = (): void => {
+        const text = block.map((entry) => entry.text).join("\n");
+        for (const entry of block) blockTextByItem.set(entry, text);
+      };
+      for (const item of group) {
+        const prev = block.at(-1);
+        const contiguous =
+          prev !== undefined &&
+          item.subtype !== "trailing" &&
+          prev.subtype !== "trailing" &&
+          item.location.startLine === prev.location.endLine + 1;
+        if (!contiguous) {
+          flush();
+          block = [];
+        }
+        block.push(item);
+      }
+      flush();
+    }
     for (const item of itemsOn(ctx, ["comment"])) {
       const adjacent = item.context.adjacentCode ?? "";
       if (adjacent.trim() === "") continue;
-      if (markerPatterns.some((pattern) => pattern.test(item.text))) continue;
+      const blockText = blockTextByItem.get(item) ?? item.text;
+      if (markerPatterns.some((pattern) => pattern.test(blockText))) continue;
       const content = contentTokens(item.text, stop, keywords);
       if (content.length < minTokens) continue;
-      const codeSet = new Set(contentTokens(adjacent, stop, keywords));
+      const codeText = maskCommentsAndDocstrings(adjacent, item.location.file);
+      const codeSet = new Set(contentTokens(codeText, stop, keywords));
       const shared = content.filter((token) => codeSet.has(token));
       if (shared.length / content.length < coverage) continue;
       findings.push(
@@ -323,19 +361,59 @@ export const com004Detector: Detector = {
 
 // ---------------------------------------------------------------------------
 // CQ-COM-006 — comment names a symbol outside its scope, or a fragile path
-// Boundary: the symbol check abstains without `readFile`; a candidate counts as
-// in-scope when it appears anywhere in the file outside the comment's own lines,
-// or is (part of) the enclosing symbol's name. Backticked / camelCase / snake_case
-// shapes only; common English words from the catalog are never candidates. The
-// path check is independent: a path mentioned in the comment (slash-separated,
-// `./`/`../`, or a bare filename with an extension) that `ctx.fileExists` cannot
-// find — resolved relative to the comment file's directory — is flagged with the
-// path as match. Absolute, URL and template patterns are skipped, and a throwing
-// `fileExists` abstains for that path.
+// Boundary: the symbol check abstains unless a repo-wide text view exists
+// (`ctx.fileTexts`, present in the audit); a candidate counts as in-scope when it
+// appears in any other file of that view, or in its own file outside the comment's
+// own lines, or is (part of) the enclosing symbol's name. Backticked / camelCase /
+// snake_case shapes only; common English words from the catalog are never
+// candidates. Three external-name shapes abstain, in any family: a member of a
+// dotted chain (`tui.editor.cursorWordRight`, the version placeholder in
+// `vX.Y.Z`) belongs to another object's API surface the repo view cannot
+// adjudicate; an all-caps constant/env name (`GENTLE_PI_COMMANDS_KEY`) is
+// conventionally defined by the host environment, not this repo; and a plain
+// lowercase word in backticks (`sky`, `gz`) is vocabulary/example data, not a
+// symbol-shaped reference. The path check is independent and language-agnostic:
+// a bare filename that matches any file in the repo-wide view is in scope
+// wherever it lives (a skill document beside its skill, not only at the
+// root). A mention
+// qualifies as a path only when it starts with `./`/`../`, or its last segment
+// carries a file extension, or its first segment exists as a directory
+// (`ctx.fileExists(firstSegment)`); a bare `name.ext` qualifies only when the
+// extension is a known file extension (the doc/config extensions below unioned
+// with every extension in the language profiles, except interpreter names such
+// as `bash`/`zsh`, which must not turn the dotted tool name `tools.bash` into a
+// path). Dotted config/API keys and
+// slash-separated prose never qualify. A qualified path is flagged only when it
+// exists neither as given (repo-root-relative) nor resolved relative to the
+// comment file's directory. Absolute, URL and template patterns are skipped, and
+// a throwing `fileExists` abstains for that path.
 // ---------------------------------------------------------------------------
 
 const PATH_CANDIDATE =
-  /(?<![\w.:\\/-])((?:\.{1,2}\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+|\.{1,2}\/[A-Za-z0-9_.\-/]+|[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z0-9]{2,10})/g;
+  /(?<![\w.:\\/-])((?:\.{1,2}\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+|\.{1,2}\/[A-Za-z0-9_.\-/]+|[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z0-9]{1,10})/g;
+
+/** Interpreter names that are language-profile extensions but not file extensions for a bare dotted name. */
+const NON_FILE_EXTENSIONS: ReadonlySet<string> = new Set(["bash", "zsh"]);
+
+/** Known file extensions: doc/config kinds plus every extension the language profiles know. */
+const KNOWN_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "md",
+  "txt",
+  "lock",
+  "snap",
+  "cfg",
+  "ini",
+  "html",
+  "css",
+  "sql",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  ...LANGUAGE_PROFILES.flatMap((entry) =>
+    [...entry.extensions].filter((ext) => !NON_FILE_EXTENSIONS.has(ext.toLowerCase())),
+  ),
+]);
 
 function normalizePosixPath(path: string): string {
   const parts: string[] = [];
@@ -364,7 +442,12 @@ interface PathHit {
 }
 
 /** Qualify a path-shaped regex hit, or null for prose/absolute/URL/template shapes. */
-function qualifyPathHit(raw: string, text: string, index: number): string | null {
+function qualifyPathHit(
+  raw: string,
+  text: string,
+  index: number,
+  fileExists: DetectContext["fileExists"] | undefined,
+): string | null {
   const trimmed = raw.replace(/[.,;:]+$/, "");
   if (trimmed === "" || trimmed.startsWith("/") || trimmed.includes("://")) return null;
   if (/[{}<>[\]$*]/.test(trimmed)) return null;
@@ -374,15 +457,21 @@ function qualifyPathHit(raw: string, text: string, index: number): string | null
   if (trimmed.startsWith("./") || trimmed.startsWith("../")) return trimmed;
   if (trimmed.includes("/")) {
     if (/\.[A-Za-z0-9]{1,10}$/.test(lastSegment)) return trimmed;
-    if (trimmed.split("/").filter((segment) => segment !== "").length >= 3) return trimmed;
-    if (text[index + raw.length] === "/") return trimmed;
+    const firstSegment = trimmed.split("/")[0] ?? "";
+    if (firstSegment !== "" && typeof fileExists === "function") {
+      try {
+        if (fileExists(firstSegment)) return trimmed;
+      } catch {
+        // A throwing probe never qualifies a mention as a path by itself.
+      }
+    }
     return null;
   }
-  const filename = /^([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z0-9]{2,10})$/.exec(trimmed);
+  const filename = /^([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z0-9]{1,10})$/.exec(trimmed);
   if (filename !== null) {
     const base = filename[1] ?? "";
     const extension = (filename[2] ?? "").toLowerCase();
-    if (base.length >= 2 && !["com", "org", "net"].includes(extension)) return trimmed;
+    if (base.length >= 2 && KNOWN_FILE_EXTENSIONS.has(extension)) return trimmed;
   }
   return null;
 }
@@ -392,13 +481,17 @@ export const com006Detector: Detector = {
   detect(ctx) {
     const common = new Set(paramStrings("CQ-COM-006", "commonWords").map((w) => w.toLowerCase()));
     const findings: ReturnType<typeof findingFromItem>[] = [];
+    const fileTexts = ctx.fileTexts ?? {};
+    const bareFileNames = new Set(
+      Object.keys(fileTexts).map((path) => path.split("/").at(-1) ?? path),
+    );
     for (const item of itemsOn(ctx, ["comment"])) {
       // Fragile path references first (independent of readFile).
       const pathHits: PathHit[] = [];
       for (const match of item.text.matchAll(PATH_CANDIDATE)) {
         const raw = match[0];
         const index = match.index ?? 0;
-        const path = qualifyPathHit(raw, item.text, index);
+        const path = qualifyPathHit(raw, item.text, index, ctx.fileExists);
         if (path !== null) pathHits.push({ path, index, end: index + path.length });
       }
       if (typeof ctx.fileExists === "function") {
@@ -406,13 +499,26 @@ export const com006Detector: Detector = {
         for (const hit of pathHits) {
           if (seenPaths.has(`${hit.index}:${hit.path}`)) continue;
           seenPaths.add(`${hit.index}:${hit.path}`);
-          let exists: boolean;
+          // A bare filename owned by any file in the repo-wide view is in scope
+          // wherever that file lives, not only at the root or beside the comment.
+          if (!hit.path.includes("/") && bareFileNames.has(hit.path)) continue;
+          // Flagged only when the mention exists neither as given
+          // (repo-root-relative) nor relative to the comment file's directory.
+          let exists = false;
+          let abstain = false;
           try {
-            exists = ctx.fileExists(resolveCommentPath(item.location.file, hit.path));
+            exists = ctx.fileExists(hit.path);
           } catch {
-            continue;
+            abstain = true;
           }
-          if (exists) continue;
+          if (!abstain && !exists) {
+            try {
+              exists = ctx.fileExists(resolveCommentPath(item.location.file, hit.path));
+            } catch {
+              abstain = true;
+            }
+          }
+          if (abstain || exists) continue;
           findings.push(
             findingFromItem(
               "CQ-COM-006",
@@ -425,14 +531,24 @@ export const com006Detector: Detector = {
         }
       }
 
-      // Non-local symbol references (abstains without readFile).
-      if (typeof ctx.readFile !== "function") continue;
-      const fileText = ctx.readFile(item.location.file);
-      if (fileText === null || fileText === "") continue;
-      const outside = fileText
-        .split("\n")
-        .filter((_, idx) => idx + 1 < item.location.startLine || idx + 1 > item.location.endLine)
-        .join("\n");
+      // Non-local symbol references (abstains without a repo-wide text view:
+      // `ctx.fileTexts` absent or carrying no text never runs the symbol check).
+      const hasRepoTextView = Object.values(fileTexts).some(
+        (entry) => typeof entry === "string" && entry !== "",
+      );
+      if (!hasRepoTextView) continue;
+      const ownText =
+        fileTexts[item.location.file] ??
+        (typeof ctx.readFile === "function" ? (ctx.readFile(item.location.file) ?? "") : "");
+      const outside =
+        ownText === ""
+          ? ""
+          : ownText
+              .split("\n")
+              .filter(
+                (_, idx) => idx + 1 < item.location.startLine || idx + 1 > item.location.endLine,
+              )
+              .join("\n");
       const enclosing = item.context.enclosingSymbol ?? "";
       const enclosingParts = new Set(splitIdentifier(enclosing).map(stem));
 
@@ -442,12 +558,24 @@ export const com006Detector: Detector = {
         if (seen.has(name)) return;
         // A token inside a qualified path is the path finding's business, not a symbol's.
         if (pathHits.some((hit) => index >= hit.index && index < hit.end)) return;
+        // A member of a dotted chain (`obj.name`, the `vX` in `vX.Y.Z`) names
+        // another object's surface; the repo view cannot adjudicate it.
+        const before = index > 0 ? (item.text[index - 1] ?? "") : "";
+        const afterAt = index + name.length;
+        const after = item.text[afterAt] ?? "";
+        const afterNext = item.text[afterAt + 1] ?? "";
+        if (before === ".") return;
+        if (after === "." && /[A-Za-z_$]/.test(afterNext)) return;
         seen.add(name);
         candidates.push({ name, index });
       };
       for (const match of item.text.matchAll(/`([^`\n]+)`/g)) {
         const name = (match[1] ?? "").trim();
-        if (/^[A-Za-z_$][\w$]*$/.test(name)) collect(name, (match.index ?? 0) + 1);
+        // A plain lowercase word in backticks is vocabulary/example data
+        // (`sky`, `gz`); a backticked reference must be symbol-shaped.
+        if (/^[A-Za-z_$][\w$]*$/.test(name) && !/^[a-z]+$/.test(name)) {
+          collect(name, (match.index ?? 0) + 1);
+        }
       }
       for (const match of item.text.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g)) {
         collect(match[0], match.index ?? 0);
@@ -459,11 +587,18 @@ export const com006Detector: Detector = {
 
       for (const { name, index } of candidates) {
         if (common.has(name.toLowerCase()) || common.has(stem(name.toLowerCase()))) continue;
+        // All-caps constant/env names are defined by the host environment by
+        // convention (`GENTLE_PI_COMMANDS_KEY`); abstain rather than chase them.
+        if (/^[A-Z][A-Z0-9_$]*$/.test(name)) continue;
         if (name === enclosing) continue;
         const nameParts = splitIdentifier(name).map(stem);
         if (nameParts.length > 0 && nameParts.every((part) => enclosingParts.has(part))) continue;
         const elsewhere = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
         if (elsewhere.test(outside)) continue;
+        const inOtherFile = Object.entries(fileTexts).some(
+          ([path, entryText]) => path !== item.location.file && elsewhere.test(entryText),
+        );
+        if (inOtherFile) continue;
         findings.push(
           findingFromItem(
             "CQ-COM-006",
@@ -663,7 +798,7 @@ export const dst001Detector: Detector = {
         );
       }
     }
-    // Symbol-aware pass (T10): the hunk edits code identifiers inside a symbol whose
+    // Symbol-aware pass: the hunk edits code identifiers inside a symbol whose
     // attached docstring (from the post-edit file) lies outside the hunk and mentions
     // none of the changed names. Post-edit text arrives via `fileTexts` (selection) or
     // `readFile`; without a locatable fragment this pass abstains and the hunk-based

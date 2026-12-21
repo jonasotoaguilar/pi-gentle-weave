@@ -53,7 +53,7 @@ export interface LexerResult {
   strings: ExtractedString[];
 }
 
-/** Owner relation of a comment (T10): the symbol it documents/belongs to, or the file. */
+/** Owner relation of a comment: the symbol it documents/belongs to, or the file. */
 export type CommentOwner =
   | { kind: "symbol"; name: string; declStartLine: number }
   | { kind: "file" };

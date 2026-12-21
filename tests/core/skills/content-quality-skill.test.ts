@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { RULES, type RuleDescriptor } from "../../../lib/content-quality/policy/catalog.ts";
+import { parseManifestObject, parseTriggersManifest } from "../../../lib/skills/skill-triggers.ts";
 
 const SKILL_DIR = fileURLToPath(new URL("../../../skills/content-quality", import.meta.url));
 const SKILL_FILE = path.join(SKILL_DIR, "SKILL.md");
@@ -109,6 +110,9 @@ describe("content-quality skill package", () => {
     for (const trigger of ["comment", "docstring"]) {
       expect(description.toLowerCase(), trigger).toContain(trigger);
     }
+    // The repo-wide comment audit is a trigger too: the skill is read before it runs.
+    expect(description.toLowerCase()).toContain("comments_audit");
+    expect(description.toLowerCase()).toContain("audit");
     // The comments-only scope keeps other surfaces out of the trigger description.
     for (const outOfScope of ["UI", "CLI", "README", "ADR", "tool description"]) {
       expect(description, outOfScope).not.toContain(outOfScope);
@@ -130,8 +134,35 @@ describe("content-quality skill package", () => {
     expect(bytes).toBeLessThanOrEqual(4000);
   });
 
-  it("ships no hooks/triggers.json (the description triggers; the hook module corrects)", () => {
-    expect(existsSync(path.join(SKILL_DIR, "hooks", "triggers.json"))).toBe(false);
+  it("ships hooks/triggers.json with only the comments_audit readFirst gate (S3)", () => {
+    const manifestFile = path.join(SKILL_DIR, "hooks", "triggers.json");
+    expect(existsSync(manifestFile)).toBe(true);
+    const text = readFileSync(manifestFile, "utf8");
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    expect(Object.keys(doc).sort()).toEqual([
+      "enabled",
+      "posttool",
+      "pretool",
+      "prompt",
+      "readFirst",
+    ]);
+    expect(doc).toEqual({
+      enabled: true,
+      prompt: [],
+      pretool: {},
+      posttool: {},
+      readFirst: ["comments_audit"],
+    });
+    expect(parseTriggersManifest(text)).toEqual({
+      enabled: true,
+      bash: [],
+      read: [],
+      write: [],
+      edit: [],
+      prompt: [],
+      readFirst: ["comments_audit"],
+    });
+    expect(parseManifestObject(doc)?.readFirst).toEqual(["comments_audit"]);
   });
 
   it("states that project files and nearby text win over generic defaults", () => {
@@ -141,12 +172,13 @@ describe("content-quality skill package", () => {
     expect(text).toMatch(/before applying any generic default/i);
   });
 
-  it("states the out-of-scope list: docs, user-facing copy, CLI and agent-facing text", () => {
-    const text = skillText();
-    expect(text).toMatch(/architecture-docs/);
-    expect(text).toMatch(/user-facing/);
-    expect(text).toMatch(/CLI conventions/);
-    expect(text).toMatch(/agent-facing/);
+  it("states the comments-only scope and carries no restatement of removed surfaces", () => {
+    for (const text of [skillText(), referenceText()]) {
+      expect(text).toMatch(/code comments? (?:are|is) the whole scope|code comment or docstring/i);
+      expect(text).not.toMatch(/out of scope/i);
+      expect(text).not.toMatch(/architecture-docs/);
+      expect(text).not.toMatch(/user-facing|agent-facing|CLI conventions/i);
+    }
   });
 
   it("links exactly one reference from SKILL.md and every link resolves to a shipped file", () => {
@@ -159,8 +191,8 @@ describe("content-quality skill package", () => {
     expect(readdirSync(path.join(SKILL_DIR, "references"))).toEqual([REFERENCE]);
   });
 
-  it("catalog parity: every one of the 10 rule ids appears in the one reference checklist", () => {
-    expect(RULES).toHaveLength(10);
+  it("catalog parity: every one of the 11 rule ids appears in the one reference checklist", () => {
+    expect(RULES).toHaveLength(11);
     const checklist = checklistSection(referenceText());
     expect(checklist).not.toBe("");
     for (const rule of RULES) {
@@ -193,6 +225,8 @@ describe("content-quality skill package", () => {
     expect(ruleById("CQ-COM-005").evidence).toBe("editorial");
     expect(ruleById("CQ-COM-008").evidence).toBe("editorial");
     expect(ruleById("CQ-COM-008").severity).toBe("info");
+    expect(ruleById("CQ-COM-009").evidence).toBe("editorial");
+    expect(ruleById("CQ-COM-009").severity).toBe("warning");
     for (const rule of RULES) {
       const line = sources.split("\n").find((entry) => entry.includes(rule.id)) ?? "";
       expect(line, `${rule.id} tier line`).toContain(rule.evidence);
