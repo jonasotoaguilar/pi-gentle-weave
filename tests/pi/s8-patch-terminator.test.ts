@@ -75,7 +75,7 @@ for (const toolName of ["patch", "apply_patch"]) {
             (messages[0]?.options as { deliverAs?: string } | undefined)?.deliverAs,
             "steer",
           );
-          assert.match(String(messages[0]?.content), /- error src\/limits\.ts:L1 /);
+          assert.match(String(messages[0]?.content), /- error L1 /);
         }
       } finally {
         await installed?.close();

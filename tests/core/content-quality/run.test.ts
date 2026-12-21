@@ -46,7 +46,7 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(plan.message).toContain("Comments — advisory, keep what applies.");
-    expect(plan.message).toContain("- error src/retry.ts:L1 ");
+    expect(plan.message).toContain("- error L1 ");
     expect(plan.message).not.toContain("CQ-");
     expect(plan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(true);
     expect(state.reportedCount).toBe(plan.reported.length);
@@ -87,7 +87,7 @@ describe("evaluateToolResult", () => {
       defaultProfile,
       deps,
     );
-    expect(changed.message).toContain("- error src/retry.ts:L1 ");
+    expect(changed.message).toContain("- error L1 ");
     expect(changed.message).not.toContain("CQ-");
     expect(changed.reported.length).toBeGreaterThan(0);
     expect(state.reportedCount).toBeGreaterThan(countAfterFirst);
@@ -201,7 +201,7 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(plan.reported.some((f) => f.ruleId === "CQ-DST-001")).toBe(true);
-    expect(plan.message).toMatch(/- warning src\/attempts\.ts:L\d+ /);
+    expect(plan.message).toMatch(/- warning L\d+ /);
     expect(plan.message).not.toContain("CQ-");
   });
 
@@ -225,7 +225,7 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(onPlan.reported.some((f) => f.ruleId === "CQ-COM-001")).toBe(true);
-    expect(onPlan.message).toContain("- error src/retry.ts:L1 ");
+    expect(onPlan.message).toContain("- error L1 ");
     expect(onPlan.message).not.toContain("CQ-");
   });
 
@@ -253,7 +253,7 @@ describe("evaluateToolResult", () => {
       defaultProfile,
       deps,
     );
-    expect(again.message).toContain("- error src/retry.ts:L1 ");
+    expect(again.message).toContain("- error L1 ");
   });
 
   it("reports changed wording that shares the same flagged phrase a second time", () => {
@@ -281,7 +281,7 @@ describe("evaluateToolResult", () => {
       deps,
     );
     expect(second.reported.some((f) => f.ruleId === "CQ-COM-005")).toBe(true);
-    expect(second.message).toMatch(/- warning src\/retry\.ts:L\d+ /);
+    expect(second.message).toMatch(/- warning L\d+ /);
     expect(second.message).not.toContain("CQ-");
   });
 
@@ -302,9 +302,7 @@ describe("evaluateToolResult", () => {
     );
     const matching = plan.reported.filter((f) => f.ruleId === "CQ-COM-001");
     expect(matching).toHaveLength(1);
-    const lines = (plan.message ?? "")
-      .split("\n")
-      .filter((l) => l.startsWith("- error src/retry.ts:"));
+    const lines = (plan.message ?? "").split("\n").filter((l) => l.startsWith("- error L"));
     expect(lines).toHaveLength(1);
   });
 
@@ -613,7 +611,7 @@ describe("symbol-aware selection (T10)", () => {
     const info = plan.reported.find((f) => f.ruleId === "CQ-COM-008");
     expect(info).toBeDefined();
     expect(info?.evidence).toContain("fetchWithRetry");
-    expect(plan.message).toContain("- info src/trio.ts:L1 ");
+    expect(plan.message).toContain("- info L1 ");
     expect(plan.message).toContain("verify it still matches");
     expect(plan.message).not.toContain("CQ-");
   });

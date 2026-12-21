@@ -103,11 +103,13 @@ preserved in [deferred-scopes.md](deferred-scopes.md).
 - **Where:** the existing `tool_result` handler, before the primary-only early return, so Worker
   child sessions receive feedback too. Successful write-family calls only; error results,
   unsupported tools and `codemode` stay silent.
-- **Delivery:** `host.sendMessage({customType: "pi-workspaces.content-quality", display: true},
-  {deliverAs: "steer"})`, at most one message per tool call. The tool result is never modified.
+- **Delivery:** `host.sendMessage({customType: "pi-workspaces.content-quality", display: false},
+  {deliverAs: "steer"})`, at most one message per tool call. The feedback is for the agent, not
+  the human, so it is never painted in the UI. The tool result is never modified.
 - **Message:** short header (`Comments — advisory, keep what applies.` — the non-blocking
-  escape hatch, stated once; no footer, no reply requested), then one line per finding:
-  `- <severity> <file>:L<line> <message>` (e.g. `- warning src/retry.ts:L12 …`), rendered
+  escape hatch, stated once; no footer, no reply requested), then one line per finding on the
+  next line (no blank line): `- <severity> L<line> <message>` (e.g. `- warning L12 …`); the
+  edited file is implicit because the message is delivered right after that file's edit. Rendered
   from the catalog templates and clamped to ≤60 words per line. Rule ids are deliberately
   absent from the rendered message (the reader is an LLM agent; ids stay in findings, tests
   and skill docs for traceability), so each message stays token-frugal.

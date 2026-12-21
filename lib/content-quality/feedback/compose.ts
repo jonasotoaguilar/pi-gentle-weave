@@ -5,8 +5,8 @@
  * `{evidence}` and `{fix}` substituted. The rendered message is read by an LLM agent, so it
  * carries no rule ids (they stay in findings/tests/docs for traceability) and no footer: the
  * short header carries the non-blocking escape hatch once. Line format:
- * `- <severity> <file>:L<line> <rendered message>` with severity `error` | `warning` | `info`.
- * Priority order: severity error before warning before info; within a severity, CQ-DST-001
+ * `- <severity> L<line> <rendered message>` with severity `error` | `warning` | `info` (the
+ * edited file is implicit in the per-tool-call feedback). Priority order: severity error before warning before info; within a severity, CQ-DST-001
  * (freshness risk) first; then file, start line, then catalog order. Pure: no I/O, no Pi imports.
  */
 
@@ -91,11 +91,11 @@ function renderMessage(
 
 /**
  * Render one finding line, clamping `match`/`evidence` when the full line would exceed the
- * word limit. The severity label, location, catalog wording, and `fix` direction are never
- * cut; only the substituted snippets shrink (with an ellipsis marking the elided part).
+ * word limit. The severity label, line location, catalog wording, and `fix` direction are
+ * never cut; only the substituted snippets shrink (with an ellipsis marking the elided part).
  */
 function renderLine(finding: Finding, rule: RuleDescriptor): string {
-  const prefix = `- ${rule.severity} ${finding.file}:L${finding.startLine} `;
+  const prefix = `- ${rule.severity} L${finding.startLine} `;
   const build = (match: string, evidence: string): string =>
     `${prefix}${renderMessage(finding, rule, match, evidence)}`;
   const full = build(finding.match, finding.evidence);
@@ -152,8 +152,9 @@ function renderLine(finding: Finding, rule: RuleDescriptor): string {
  * Compose the feedback message for one tool call, or `null` when there is nothing to say.
  * `plan.reported` is the fallback finding list when `findings` is not supplied; `rules`
  * defaults to the catalog. Findings without a catalog descriptor are skipped (rendering only
- * ever comes from the catalog). Format: header, blank line, then one line per finding
- * (`- <severity> <file>:L<line> <rendered message>`); no footer and no rule ids.
+ * ever comes from the catalog). Format: the header line, then one line per finding
+ * (`- <severity> L<line> <rendered message>`), with no file path (the message is delivered
+ * right after the edit of that file), no blank line, no footer and no rule ids.
  */
 export function composeFeedback(
   plan: { readonly reported: readonly Finding[] },
@@ -169,5 +170,5 @@ export function composeFeedback(
     lines.push(renderLine(finding, rule));
   }
   if (lines.length === 0) return null;
-  return [CONTENT_QUALITY_HEADER, "", ...lines].join("\n");
+  return [CONTENT_QUALITY_HEADER, ...lines].join("\n");
 }
