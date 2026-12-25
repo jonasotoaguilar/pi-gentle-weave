@@ -1,91 +1,194 @@
 import { describe, expect, it } from "vitest";
 import prPublishExtension from "../../extensions/chained-pr.ts";
-import type { PiBeforeAgentStartEvent } from "../../lib/api.ts";
-import { loadCommitMessagePrompt } from "../../lib/prompt/commit-message.ts";
+import {
+  COMMIT_MESSAGE_REMINDER_TYPE,
+  loadCommitMessagePrompt,
+  requestMessagePosition,
+} from "../../lib/prompt/commit-message.ts";
 
-type Handler = (event: PiBeforeAgentStartEvent, ctx: unknown) => Promise<unknown> | unknown;
-
-function extensionWithBeforeAgentStart() {
-  const handlers = new Map<string, Handler[]>();
-  prPublishExtension({
-    registerTool: () => {},
-    on: (event: string, handler: Handler) => {
-      handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-    },
-  } as never);
-  return handlers;
-}
+type Handler = (event: never, ctx: unknown) => Promise<unknown> | unknown;
+type SentMessage = { customType: string; content: string; display: boolean; details?: unknown };
 
 const ctx = { cwd: process.cwd(), hasUI: false, ui: {}, sessionManager: {} };
 
-describe("commit format prompt injection", () => {
-  it("registers an always-active before_agent_start hook", () => {
-    const handlers = extensionWithBeforeAgentStart();
-    expect(handlers.get("before_agent_start")).toHaveLength(1);
+function extensionHost(opts: { sendMessage?: unknown } = {}) {
+  const handlers = new Map<string, Handler[]>();
+  const sent: Array<{ message: SentMessage; options?: unknown }> = [];
+  const sendMessage =
+    opts.sendMessage !== undefined
+      ? opts.sendMessage
+      : (message: SentMessage, options?: unknown) => {
+          sent.push({ message, options });
+        };
+  prPublishExtension(
+    {
+      registerTool: () => {},
+      sendMessage,
+      on: (event: string, handler: Handler) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+      },
+    } as never,
+    { ghStackAvailable: true },
+  );
+  return { handlers, sent };
+}
+
+const system = { role: "system", content: "BASE PROMPT", timestamp: 1 };
+const user = { role: "user", content: "hello", timestamp: 2 };
+
+function contextHandler(handlers: Map<string, Handler[]>): Handler {
+  const handler = handlers.get("context_with_system")?.[0];
+  expect(handler).toBeTruthy();
+  return handler as Handler;
+}
+
+function fireContext(
+  handler: Handler,
+  messages: unknown,
+): Promise<{ messages?: unknown[] } | undefined> {
+  return Promise.resolve(
+    handler({ type: "context_with_system", messages } as never, ctx),
+  ) as Promise<{ messages?: unknown[] } | undefined>;
+}
+
+describe("commit format prompt reminder", () => {
+  it("registers context_with_system, turn_end and session_start; no before_agent_start", () => {
+    const { handlers } = extensionHost();
+    expect(handlers.get("context_with_system")).toHaveLength(1);
+    expect(handlers.get("turn_end")).toHaveLength(1);
+    expect(handlers.get("session_start")).toHaveLength(1);
+    expect(handlers.get("before_agent_start")).toBeUndefined();
   });
 
-  it("appends to appendSystemPrompt only, never returning a replacement systemPrompt", async () => {
-    const handlers = extensionWithBeforeAgentStart();
-    const handler = handlers.get("before_agent_start")?.[0] as Handler;
-    const event: PiBeforeAgentStartEvent = {
-      type: "before_agent_start",
-      messageType: "user",
-      systemPrompt: "BASE PROMPT",
-      systemPromptOptions: { appendSystemPrompt: "EXISTING APPEND" },
+  it("appends one hidden reminder at the end of the first request and persists it once", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    const messages = [system, user];
+    const result = await fireContext(handler, messages);
+
+    expect(result?.messages).toHaveLength(3);
+    const reminder = result?.messages?.[2] as Record<string, unknown>;
+    expect(reminder.role).toBe("custom");
+    expect(reminder.customType).toBe(COMMIT_MESSAGE_REMINDER_TYPE);
+    expect(reminder.content).toBe(loadCommitMessagePrompt());
+    expect(reminder.display).toBe(false);
+    expect(reminder.details).toEqual({
+      after: requestMessagePosition(user),
+      at: reminder.timestamp,
+    });
+    expect(reminder.timestamp).toEqual(expect.any(Number));
+    // System prompt is a message in the list and stays byte-for-byte untouched.
+    expect(result?.messages?.[0]).toEqual(system);
+    expect(messages).toEqual([system, user]);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.message).toEqual({
+      customType: COMMIT_MESSAGE_REMINDER_TYPE,
+      content: loadCommitMessagePrompt(),
+      display: false,
+      details: reminder.details,
+    });
+    expect(sent[0]?.options).toEqual({ triggerTurn: false });
+  });
+
+  it("appends after any other trailing custom messages", async () => {
+    const { handlers } = extensionHost();
+    const other = {
+      role: "custom",
+      customType: "other",
+      content: "x",
+      display: false,
+      timestamp: 3,
     };
-    const result = await handler(event, ctx);
+    const result = await fireContext(contextHandler(handlers), [system, user, other]);
+    expect(result?.messages).toHaveLength(4);
+    expect(result?.messages?.[2]).toEqual(other);
+    const reminder = result?.messages?.[3] as { details?: { after?: string } };
+    expect(reminder.details?.after).toBe(requestMessagePosition(other));
+  });
+
+  it("reuses the pending trailing copy within a turn: one copy, sendMessage once", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    const first = await fireContext(handler, [system, user]);
+    const second = await fireContext(handler, [system, user]);
+    expect(first?.messages?.[2]).toEqual(second?.messages?.[2]);
+    expect(second?.messages).toHaveLength(3);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("turn_end clears the pending copy but keeps the reminder unique for the session", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    await fireContext(handler, [system, user]);
+    const turnEnd = handlers.get("turn_end")?.[0] as Handler;
+    await turnEnd({ type: "turn_end", message: { role: "assistant" } } as never, ctx);
+    const again = await fireContext(handler, [system, user]);
+    expect(again).toBeUndefined();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("places a persisted reminder back after its predecessor and adds no duplicate", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    const first = await fireContext(handler, [system, user]);
+    const reminder = first?.messages?.[2] as Record<string, unknown>;
+    // Pi persists the saved copy only at turn end, after the assistant reply.
+    const persisted = { ...reminder, timestamp: 9999 };
+    const assistant = { role: "assistant", content: "reply", timestamp: 3 };
+    const result = await fireContext(handler, [system, user, assistant, persisted]);
+    expect(result?.messages).toEqual([system, user, reminder, assistant]);
+    expect(
+      (result?.messages ?? []).filter(
+        (m) => (m as { customType?: string }).customType === COMMIT_MESSAGE_REMINDER_TYPE,
+      ),
+    ).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("is a no-op when the reminder is already placed", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    const first = await fireContext(handler, [system, user]);
+    const reminder = first?.messages?.[2];
+    const result = await fireContext(handler, [system, user, reminder]);
     expect(result).toBeUndefined();
-    expect(event.systemPrompt).toBe("BASE PROMPT");
-    expect(event.systemPromptOptions?.appendSystemPrompt?.startsWith("EXISTING APPEND")).toBe(true);
-    expect(event.systemPromptOptions?.appendSystemPrompt).toContain(loadCommitMessagePrompt());
+    expect(sent).toHaveLength(1);
   });
 
-  it("is idempotent across repeated before_agent_start fires on the same options", async () => {
-    const handlers = extensionWithBeforeAgentStart();
-    const handler = handlers.get("before_agent_start")?.[0] as Handler;
-    const event: PiBeforeAgentStartEvent = {
-      type: "before_agent_start",
-      messageType: "user",
-      systemPrompt: "BASE PROMPT",
-      systemPromptOptions: {},
-    };
-    await handler(event, ctx);
-    const afterFirst = event.systemPromptOptions?.appendSystemPrompt;
-    await handler(event, ctx);
-    expect(event.systemPromptOptions?.appendSystemPrompt).toBe(afterFirst);
-    expect(afterFirst?.split(loadCommitMessagePrompt() ?? "")).toHaveLength(2);
+  it("adds the reminder again in a new session (state resets on session_start)", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    await fireContext(handler, [system, user]);
+    const sessionStart = handlers.get("session_start")?.[0] as Handler;
+    await sessionStart({ type: "session_start", reason: "new" } as never, ctx);
+    // A new session's transcript carries no persisted reminder.
+    const result = await fireContext(handler, [system, user]);
+    expect(result?.messages).toHaveLength(3);
+    expect(sent).toHaveLength(2);
   });
 
-  it("appends at the end even when a fresh addendum quotes the asset earlier", async () => {
-    const handler = extensionWithBeforeAgentStart().get("before_agent_start")?.[0] as Handler;
-    const prompt = loadCommitMessagePrompt();
-    expect(prompt).toBeTruthy();
-    const existing = `Archived example (not active instructions):\n${prompt}\n\nEnd example.`;
-    const options = { appendSystemPrompt: existing };
-    const event: PiBeforeAgentStartEvent = {
-      type: "before_agent_start",
-      messageType: "user",
-      systemPrompt: "BASE PROMPT",
-      systemPromptOptions: options,
-    };
+  it("fails open without throwing when sendMessage is unavailable or throws", async () => {
+    const noSend = extensionHost({ sendMessage: undefined });
+    const result = await fireContext(contextHandler(noSend.handlers), [system, user]);
+    expect(result?.messages).toHaveLength(3);
 
-    expect(await handler(event, ctx)).toBeUndefined();
-    expect(event.systemPrompt).toBe("BASE PROMPT");
-    expect(options.appendSystemPrompt).toBe(`${existing}\n\n${prompt}`);
-    await handler(event, ctx);
-    expect(options.appendSystemPrompt).toBe(`${existing}\n\n${prompt}`);
+    const throwing = extensionHost({
+      sendMessage: () => {
+        throw new Error("no host");
+      },
+    });
+    const result2 = await fireContext(contextHandler(throwing.handlers), [system, user]);
+    expect(result2?.messages).toHaveLength(3);
+    expect((result2?.messages?.[2] as { content?: unknown } | undefined)?.content).toBe(
+      loadCommitMessagePrompt(),
+    );
   });
 
-  it("fails open without throwing when systemPromptOptions is missing", async () => {
-    const handlers = extensionWithBeforeAgentStart();
-    const handler = handlers.get("before_agent_start")?.[0] as Handler;
-    const event: PiBeforeAgentStartEvent = {
-      type: "before_agent_start",
-      messageType: "user",
-      systemPrompt: "BASE PROMPT",
-    };
-    await expect(Promise.resolve(handler(event, ctx))).resolves.toBeUndefined();
-    expect(event.systemPrompt).toBe("BASE PROMPT");
-    expect(event.systemPromptOptions).toBeUndefined();
+  it("fails open without throwing when the event has no messages array", async () => {
+    const { handlers, sent } = extensionHost();
+    await expect(fireContext(contextHandler(handlers), undefined)).resolves.toBeUndefined();
+    await expect(fireContext(contextHandler(handlers), null)).resolves.toBeUndefined();
+    expect(sent).toHaveLength(0);
   });
 });

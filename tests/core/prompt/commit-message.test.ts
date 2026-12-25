@@ -4,8 +4,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { commitGuardViolations } from "../../../lib/chained-pr/commit-guard.ts";
 import {
-  appendCommitMessagePrompt,
+  COMMIT_MESSAGE_REMINDER_TYPE,
+  createCommitMessageReminder,
+  hasCommitMessageReminder,
   loadCommitMessagePrompt,
+  placeCommitMessageReminders,
+  requestMessagePosition,
 } from "../../../lib/prompt/commit-message.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -14,6 +18,10 @@ const assetPath = join(root, "assets", "prompt", "commit-message.md");
 function readAsset(): string {
   return readFileSync(assetPath, "utf8");
 }
+
+const system = { role: "system", content: "BASE", timestamp: 1 };
+const user = { role: "user", content: "hello", timestamp: 2 };
+const assistant = { role: "assistant", content: "reply", timestamp: 3 };
 
 describe("commit message prompt asset", () => {
   it("is only the '## Commit message' section with the format template", () => {
@@ -48,50 +56,57 @@ describe("commit message prompt asset", () => {
   });
 });
 
-describe("appendCommitMessagePrompt", () => {
-  const prompt = "COMMIT FORMAT PROMPT";
+describe("requestMessagePosition", () => {
+  it("keys a message by role, customType and timestamp, and undefined as empty", () => {
+    expect(requestMessagePosition(user)).toBe("user||2");
+    expect(requestMessagePosition({ role: "custom", customType: "x", timestamp: 9 })).toBe(
+      "custom|x|9",
+    );
+    expect(requestMessagePosition(undefined)).toBe("");
+  });
+});
 
-  it("sets appendSystemPrompt when absent and preserves existing text byte-for-byte", () => {
-    const empty: { appendSystemPrompt?: string } = {};
-    expect(appendCommitMessagePrompt(empty, prompt)).toBe(true);
-    expect(empty.appendSystemPrompt).toBe(prompt);
+describe("createCommitMessageReminder / hasCommitMessageReminder", () => {
+  it("creates a hidden custom reminder recording its predecessor and timestamp", () => {
+    const reminder = createCommitMessageReminder("PROMPT", user, 42);
+    expect(reminder).toEqual({
+      role: "custom",
+      customType: COMMIT_MESSAGE_REMINDER_TYPE,
+      content: "PROMPT",
+      display: false,
+      details: { after: "user||2", at: 42 },
+      timestamp: 42,
+    });
+    expect(COMMIT_MESSAGE_REMINDER_TYPE).toBe("pi-gentle-weave.commit-message");
+    expect(hasCommitMessageReminder([system, user, reminder])).toBe(true);
+    expect(hasCommitMessageReminder([system, user])).toBe(false);
+    expect(hasCommitMessageReminder([{ role: "custom", customType: "other", content: "x" }])).toBe(
+      false,
+    );
+  });
+});
 
-    const existing = "EXISTING\nwith trailing spaces   \n";
-    const options = { appendSystemPrompt: existing };
-    expect(appendCommitMessagePrompt(options, prompt)).toBe(true);
-    expect(options.appendSystemPrompt.startsWith(existing)).toBe(true);
-    expect(options.appendSystemPrompt).toContain(prompt);
+describe("placeCommitMessageReminders", () => {
+  it("moves a persisted reminder back after its recorded predecessor with its recorded timestamp", () => {
+    const reminder = createCommitMessageReminder("PROMPT", user, 42);
+    const persisted = { ...reminder, timestamp: 99 };
+    const transcript = [system, user, assistant, persisted];
+    const placed = placeCommitMessageReminders(transcript);
+    expect(placed).toEqual([system, user, reminder, assistant]);
+    // Input array and messages are never mutated.
+    expect(transcript).toEqual([system, user, assistant, persisted]);
   });
 
-  it("is idempotent: appending twice to the same options is a no-op", () => {
-    const options: { appendSystemPrompt?: string } = { appendSystemPrompt: "base" };
-    expect(appendCommitMessagePrompt(options, prompt)).toBe(true);
-    const afterFirst = options.appendSystemPrompt;
-    expect(appendCommitMessagePrompt(options, prompt)).toBe(false);
-    expect(options.appendSystemPrompt).toBe(afterFirst);
-    expect(options.appendSystemPrompt?.split(prompt)).toHaveLength(2);
+  it("is a no-op (undefined) when the reminder is already placed", () => {
+    const reminder = createCommitMessageReminder("PROMPT", user, 42);
+    expect(placeCommitMessageReminders([system, user, reminder])).toBeUndefined();
+    expect(placeCommitMessageReminders([system, user])).toBeUndefined();
   });
 
-  it("fails open without throwing when options are missing or the prompt is unreadable", () => {
-    expect(() => appendCommitMessagePrompt(undefined, prompt)).not.toThrow();
-    expect(appendCommitMessagePrompt(undefined, prompt)).toBe(false);
-    expect(appendCommitMessagePrompt(null, prompt)).toBe(false);
-    const options = { appendSystemPrompt: "base" };
-    expect(appendCommitMessagePrompt(options, null)).toBe(false);
-    expect(options.appendSystemPrompt).toBe("base");
-    expect(appendCommitMessagePrompt(options, "   ")).toBe(false);
-    expect(options.appendSystemPrompt).toBe("base");
-  });
-
-  it("leaves a non-string appendSystemPrompt untouched", () => {
-    const options = { appendSystemPrompt: 42 as unknown as string };
-    expect(appendCommitMessagePrompt(options, prompt)).toBe(false);
-    expect(options.appendSystemPrompt).toBe(42);
-  });
-
-  it("appends the shipped asset content by default", () => {
-    const options: { appendSystemPrompt?: string } = {};
-    expect(appendCommitMessagePrompt(options)).toBe(true);
-    expect(options.appendSystemPrompt).toBe(loadCommitMessagePrompt());
+  it("leaves a reminder whose predecessor is gone, or with no placement, where it is", () => {
+    const orphan = createCommitMessageReminder("PROMPT", user, 42);
+    expect(placeCommitMessageReminders([system, assistant, orphan])).toBeUndefined();
+    const unplaced = { role: "custom", customType: COMMIT_MESSAGE_REMINDER_TYPE, content: "P" };
+    expect(placeCommitMessageReminders([system, user, unplaced])).toBeUndefined();
   });
 });
