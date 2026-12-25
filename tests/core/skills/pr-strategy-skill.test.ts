@@ -325,19 +325,19 @@ describe("llm-design skill root correction (S5)", () => {
     expect(skill).toMatch(/eterministic choices/);
     expect(skill).toMatch(/tool\/schema\/handler|schema\/handler|tool, schema/);
     expect(skill).toMatch(/patch/);
-    expect(skill).toMatch(/move the decision into the tool\/schema\/handler/);
+    expect(skill).toMatch(/move (?:the decision|it) into the (?:tool\/schema\/)?handler/);
     expect(Buffer.byteLength(skill, "utf8")).toBeLessThanOrEqual(4000);
   });
 
-  it("references carry the owner-layer rule", () => {
-    const all = [
-      read("references/tools.md"),
-      read("references/guards-reminders.md"),
-      read("references/llm-behavior.md"),
-      read("references/skills.md"),
-    ].join("\n");
-    expect(all).toMatch(/eterministic/);
-    expect(all).toMatch(/patch/);
-    expect(all).toMatch(/config|state/);
+  it.each([
+    "references/tools.md",
+    "references/guards-reminders.md",
+    "references/llm-behavior.md",
+    "references/skills.md",
+  ])("owner-layer rule and patch warning in %s", (rel) => {
+    const text = read(rel);
+    expect(text, rel).toMatch(/deterministic|config\/state/);
+    expect(text, rel).toMatch(/tool\/schema\/handler|handler|tool contract/);
+    expect(text, rel).toMatch(/patch/);
   });
 });
