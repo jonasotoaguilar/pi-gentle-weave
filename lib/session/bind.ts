@@ -7,11 +7,11 @@
  * never migrated, duplicated or silently routed.
  */
 
-import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { WorkspaceNotFoundError } from "../lifecycle/index.ts";
 import { canonicalOddPath, classifyOddEvent, type OddEvent } from "../odd/index.ts";
 import type { Registry } from "../registry/index.ts";
+import { canonicalizeAbsolute } from "../shared/paths.ts";
 import type { OddRef, WorkspaceId, WorkspaceRecord } from "../types.ts";
 
 export type BindOddAction = "bound-primary" | "associated" | "ignored" | "offer-switch";
@@ -115,14 +115,9 @@ function bindPrimary(
   };
 }
 
-/** Canonical form of a checkout path: realpath when it exists, resolved absolute path otherwise. */
+/** Canonical form of a checkout path through the shared ancestor-walking owner. */
 function canonicalPath(path: string): string {
-  const absolute = resolve(path);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    return absolute;
-  }
+  return canonicalizeAbsolute(resolve(path));
 }
 
 /**

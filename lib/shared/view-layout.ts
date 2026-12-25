@@ -15,6 +15,8 @@
 // host says it costs, never a codepoint count.
 
 // The frame's own cells: `│ ` on the left and ` │` on the right.
+import { measureText } from "./text.ts";
+
 const CARD_PADDING = 4;
 // The divider between the two panes: ` │ `.
 const DIVIDER = 3;
@@ -44,16 +46,7 @@ function clampInt(value, min, max) {
 }
 
 function measure(helpers, text) {
-  try {
-    if (helpers && typeof helpers.visibleWidth === "function") {
-      const size = Number(helpers.visibleWidth(text));
-      if (Number.isFinite(size)) return size;
-    }
-  } catch {
-    // Fall through to the plain codepoint count.
-  }
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour escapes before measuring
-  return [...String(text).replace(/\x1b\[[0-9;]*m/g, "")].length;
+  return measureText(helpers, text);
 }
 
 /** Inner card width: the outer width minus the frame's own cells. */

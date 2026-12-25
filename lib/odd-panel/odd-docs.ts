@@ -76,9 +76,10 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ODD_TASKS_SEGMENTS } from "../odd/paths.ts";
 import { runOddArgvAsync } from "./odd-runner.ts";
 
-const TASKS_DIR = path.join("odd", "tasks");
+const TASKS_DIR = path.join(...ODD_TASKS_SEGMENTS);
 // Git wants forward slashes even on Windows.
 const TASKS_PATHSPEC = TASKS_DIR.split(path.sep).join("/");
 

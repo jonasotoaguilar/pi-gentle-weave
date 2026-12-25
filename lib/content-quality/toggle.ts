@@ -14,7 +14,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type LocalExcludeGitRunner,
@@ -23,6 +22,7 @@ import {
 } from "../git/local-exclude.ts";
 import type { GitResult, RunGitOptions } from "../git/runner.ts";
 import { runGit as defaultRunGit } from "../git/runner.ts";
+import { resolveAgentDir } from "../shared/dirs.ts";
 
 /** The managed marker line that turns the hooks on for this repository. */
 export const CONTENT_QUALITY_EXCLUDE_MARKER_ON = "# pi-workspaces content-quality: on";
@@ -195,18 +195,12 @@ export function effectiveHooksEnabled(input: {
 
 const CONTENT_QUALITY_GLOBAL_FILE_NAME = "pi-workspaces-content-quality.json";
 const CONTENT_QUALITY_GLOBAL_FILE_ENV = "PI_WORKSPACES_CONTENT_QUALITY_FILE";
-const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** Absolute path of the user-wide default file: explicit env override, else Pi's agent dir. */
 export function contentQualityGlobalFile(): string {
   const explicit = process.env[CONTENT_QUALITY_GLOBAL_FILE_ENV];
   if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
-  const agentDir = process.env[PI_AGENT_DIR_ENV];
-  const dir =
-    typeof agentDir === "string" && agentDir.trim().length > 0
-      ? agentDir.trim()
-      : join(homedir(), ".pi", "agent");
-  return join(dir, CONTENT_QUALITY_GLOBAL_FILE_NAME);
+  return join(resolveAgentDir(), CONTENT_QUALITY_GLOBAL_FILE_NAME);
 }
 
 /** The user-wide default, or null when no valid global file exists. Never throws. */

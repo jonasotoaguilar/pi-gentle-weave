@@ -27,8 +27,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { resolveAgentDir } from "../shared/dirs.ts";
 import type { ChainStrategy } from "./body.ts";
 
 export const PR_STRATEGY_MODES = ["ask", "single-pr", "stacked-main", "feature-main"] as const;
@@ -50,7 +50,6 @@ export const DEFAULT_PR_STRATEGY_MODE: PrStrategyMode = "ask";
 
 const MODE_FILE_NAME = "pi-workspaces-pr-strategy.json";
 const GLOBAL_FILE_ENV = "PI_WORKSPACES_PR_STRATEGY_FILE";
-const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** Whether `value` names one of the four pr-strategy modes. */
 export function isPrStrategyMode(value: unknown): value is PrStrategyMode {
@@ -90,12 +89,7 @@ export function prStrategyModeFile(cwd: string): string | null {
 export function globalPrStrategyModeFile(): string {
   const explicit = process.env[GLOBAL_FILE_ENV];
   if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
-  const agentDir = process.env[AGENT_DIR_ENV];
-  const dir =
-    typeof agentDir === "string" && agentDir.trim().length > 0
-      ? agentDir.trim()
-      : join(homedir(), ".pi", "agent");
-  return join(dir, MODE_FILE_NAME);
+  return join(resolveAgentDir(), MODE_FILE_NAME);
 }
 
 /** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */

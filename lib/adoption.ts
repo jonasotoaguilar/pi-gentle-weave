@@ -15,12 +15,14 @@
  * reported once through `state.notified`-style dedupe; this scan never throws.
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { PiNotice } from "./api.ts";
 import { listWorktrees, type WorktreeInfo } from "./git/index.ts";
 import { AdoptionRefusedError, adoptExternalWorktree } from "./lifecycle/index.ts";
 import type { RuntimeState } from "./runtime.ts";
+import { errorMessage } from "./shared/errors.ts";
+import { canonicalizeAbsolute } from "./shared/paths.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host adoption needs: Gentle Shell registration plus the notice port. */
@@ -51,18 +53,9 @@ export interface AdoptionScanResult {
 export const SESSION_WORKTREE_ENTRY = "gentle-pi.session-worktree/v1";
 const SESSION_WORKTREE_CHANGED = "gentle-pi:session-worktree-changed";
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Canonical (realpath) form of a path, falling back to the resolved absolute path. */
+/** Canonical form of a checkout path through the shared ancestor-walking owner. */
 function canonicalPath(path: string): string {
-  const absolute = resolve(path);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    return absolute;
-  }
+  return canonicalizeAbsolute(resolve(path));
 }
 
 /**

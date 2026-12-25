@@ -24,6 +24,7 @@
 
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: sanitizes terminal escape and control characters from registry text
 
+import { clipText, truncateText } from "../shared/text.ts";
 import {
   count,
   description,
@@ -453,18 +454,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   // codepoint slice: measuring and clipping always agree before anything paints.
   const metrics = {
     truncateToWidth(text: string, width: number, ellipsis?: string) {
-      try {
-        if (typeof helpers.truncateToWidth === "function") {
-          const cut = helpers.truncateToWidth(text, width, ellipsis);
-          if (typeof cut === "string") return cut;
-        }
-      } catch {
-        // Fall through to the plain codepoint slice.
-      }
-      const chars = [...String(text)];
-      return chars.length > width
-        ? `${chars.slice(0, Math.max(0, width - 1)).join("")}${ellipsis === undefined ? "" : ellipsis}`
-        : String(text);
+      return truncateText(helpers, text, width, ellipsis);
     },
   };
 
@@ -521,10 +511,7 @@ export function createSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel
   }
 
   function clipPlain(text: string, room: number): string {
-    const value = sanitize(text);
-    if (room <= 0) return "";
-    if (measure(helpers, value) <= room) return value;
-    return metrics.truncateToWidth(value, room, "…");
+    return clipText(helpers, sanitize(text), room);
   }
 
   function padPlain(text: string, width: number): string {

@@ -36,6 +36,7 @@ import {
   unavailableNotice,
   unmanagedNotice,
 } from "./runtime.ts";
+import { errorMessage } from "./shared/errors.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 export interface BootstrapInput {
@@ -65,10 +66,6 @@ function canonical(path: string): string {
   } catch {
     return absolute;
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

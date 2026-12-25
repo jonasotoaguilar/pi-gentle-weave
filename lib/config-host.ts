@@ -28,11 +28,11 @@
 import {
   defaultConfig,
   type HookDefinition,
-  type HookName,
   type WorkspaceConfig,
 } from "./config.ts";
 import { RULES_BY_ID, SURFACES } from "./content-quality/policy/catalog.ts";
 import type { ContentQualityConfig, RuleState } from "./content-quality/policy/profile.ts";
+import { HOOK_NAMES } from "./hooks/index.ts";
 import { isSafeDependencyDirBasename } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
@@ -139,21 +139,6 @@ const POLICIES: readonly RolePolicy[] = [
   "isolated_verify",
   "untouched",
   "blocked",
-];
-
-const HOOK_NAMES: readonly HookName[] = [
-  "before_workspace_create",
-  "after_workspace_create",
-  "before_agent_start",
-  "after_agent_finish",
-  "before_reconcile",
-  "after_reconcile",
-  "on_conflict",
-  "before_workspace_remove",
-  "after_workspace_remove",
-  "on_workspace_resume",
-  "before_workspace_move",
-  "after_workspace_move",
 ];
 
 function hookDefinitions(value: unknown): HookDefinition[] | null {

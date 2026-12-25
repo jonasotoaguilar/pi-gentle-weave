@@ -743,12 +743,3 @@ export async function enableOddVersioning(
     stagedFiles: stageable,
   };
 }
-
-/** Generic toggle seam: `enabled=true` is `on`, `false` is `off`. */
-export async function setOddVersioningEnabled(
-  cwd: string,
-  enabled: boolean,
-  options: OddTrackedOptions = {},
-): Promise<OddTrackedResult> {
-  return enabled ? enableOddVersioning(cwd, options) : disableOddVersioning(cwd, options);
-}

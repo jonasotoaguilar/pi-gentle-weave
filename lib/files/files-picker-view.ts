@@ -97,6 +97,8 @@
 // biome-ignore-all lint/suspicious/noControlCharactersInRegex: sanitizes terminal escape and control characters
 
 import { CARD_GLYPH, CARD_TONE, cardBottom, cardInnerWidth, cardTop } from "../cards/shell-card.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { clipText, truncateText } from "../shared/text.ts";
 import {
   key as keyText,
   label,
@@ -462,10 +464,6 @@ function sanitize(value) {
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ");
 }
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // One sentence a panel can paint, with exactly one full stop — the same rule
 // lib/files/files-index.ts uses for the messages it hands this view.
 function sentence(text) {
@@ -607,19 +605,7 @@ function createFilesPickerView(options = {}) {
   }
 
   function clipPlain(text, room) {
-    const value = sanitize(text);
-    if (room <= 0) return "";
-    if (measure(helpers, value) <= room) return value;
-    try {
-      if (typeof helpers.truncateToWidth === "function") {
-        const cut = helpers.truncateToWidth(value, room, "\u2026");
-        if (typeof cut === "string") return cut;
-      }
-    } catch {
-      // Fall through to the plain codepoint slice.
-    }
-    const chars = [...value];
-    return chars.length <= room ? value : `${chars.slice(0, Math.max(0, room - 1)).join("")}\u2026`;
+    return clipText(helpers, sanitize(text), room);
   }
 
   // Keep the tail of a path, which is what identifies the checkout.
@@ -642,18 +628,7 @@ function createFilesPickerView(options = {}) {
   const metrics = {
     visibleWidth: (text) => measure(helpers, text),
     truncateToWidth(text, width, ellipsis) {
-      try {
-        if (typeof helpers.truncateToWidth === "function") {
-          const cut = helpers.truncateToWidth(text, width, ellipsis);
-          if (typeof cut === "string") return cut;
-        }
-      } catch {
-        // Fall through to the plain codepoint slice.
-      }
-      const chars = [...String(text)];
-      return chars.length > width
-        ? `${chars.slice(0, Math.max(0, width - 1)).join("")}${ellipsis === undefined ? "" : ellipsis}`
-        : String(text);
+      return truncateText(helpers, text, width, ellipsis);
     },
     wrapTextWithAnsi(text, width) {
       try {
