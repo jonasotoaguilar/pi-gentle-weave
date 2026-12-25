@@ -1,9 +1,8 @@
 /**
  * The slice of the Pi extension API this package uses (Pi 1.10).
  *
- * The real `ExtensionAPI` is structurally richer; `install()` accepts this port so a fake in
- * tests can drive every hook without a Pi process. Events are documented in
- * `docs/extensions.md` of the installed `@earendil-works/pi-coding-agent` package.
+ * The real host API is structurally richer; `install()` accepts this port so a fake in
+ * tests can drive every hook without a Pi process.
  */
 
 export type NoticeKind = "info" | "warning" | "error";
@@ -88,13 +87,16 @@ export interface PiSessionShutdownEvent {
   reason: "quit" | "reload" | "new" | "resume" | "fork";
 }
 
-/** `before_agent_start` (docs/extensions.md#before_agent_start). */
+/**
+ * `before_agent_start`: `systemPromptOptions.appendSystemPrompt` is the mutable append
+ * channel (rendered as the addendum); mutating it leaves `systemPrompt` byte-for-byte intact.
+ */
 export interface PiBeforeAgentStartEvent {
   type: "before_agent_start";
   messageType: "user" | "custom";
   systemPrompt: string;
-  /** Options Pi built the system prompt from; Pi 1.10 carries the loaded skills here. */
-  systemPromptOptions?: { skills?: unknown };
+  /** Options Pi built the system prompt from; `appendSystemPrompt` is the mutable addendum channel. */
+  systemPromptOptions?: { skills?: unknown; appendSystemPrompt?: string };
   prompt?: string;
   message?: {
     role?: string;
@@ -110,6 +112,27 @@ export interface PiBeforeAgentStartEvent {
 export interface PiContextEvent {
   type: "context";
   messages: readonly PiContextMessage[];
+}
+
+/**
+ * `context_with_system`: like `context`, but fires after every
+ * `before_agent_start` handler, so `messages` is the full transcript
+ * including the leading system message and a changed list never folds
+ * mid-conversation system messages to the head. Pi's forced prompt
+ * projection runs after this hook and replaces only system messages, so
+ * non-system messages added here stay in place.
+ */
+export interface PiContextWithSystemEvent {
+  type: "context_with_system";
+  messages: readonly PiContextMessage[];
+}
+
+export type PiContextWithSystemResult = PiContextResult;
+
+/** `turn_end`: one model turn (assistant reply plus its tool results) finished. */
+export interface PiTurnEndEvent {
+  type: "turn_end";
+  message: PiContextMessage;
 }
 
 export interface PiContextResult {
@@ -289,6 +312,17 @@ export interface PiHost {
       event: PiContextEvent,
       ctx: PiContext,
     ) => Promise<PiContextResult | undefined> | PiContextResult | undefined,
+  ): () => void;
+  on(
+    event: "context_with_system",
+    handler: (
+      event: PiContextWithSystemEvent,
+      ctx: PiContext,
+    ) => Promise<PiContextWithSystemResult | undefined> | PiContextWithSystemResult | undefined,
+  ): () => void;
+  on(
+    event: "turn_end",
+    handler: (event: PiTurnEndEvent, ctx: PiContext) => Promise<void> | void,
   ): () => void;
   on(
     event: "tool_call",

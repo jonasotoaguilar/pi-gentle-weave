@@ -7,10 +7,15 @@
 // later fixes on a published PR are plain commits pushed with `git`/`gh`, per the
 // `pr-strategy` skill. The `/pr-strategy` mode is surfaced to the agent by a
 // `tool_result` hook that appends a `mode active: <mode>` line to the read of the
-// pr-strategy skill, and enforced by the tool before any mutation.
+// pr-strategy skill, and enforced by the tool before any mutation. A `context_with_system`
+// hook delivers the commit-format prompt (`assets/prompt/commit-message.md`) as one hidden
+// custom message at the end of the first request of each session, so it lands last regardless
+// of extension load order and no system prompt is mutated.
 import { isAbsolute, resolve } from "node:path";
 import type {
   PiContext,
+  PiContextWithSystemEvent,
+  PiContextWithSystemResult,
   PiSessionStartEvent,
   PiToolCallEvent,
   PiToolCallResult,
@@ -18,6 +23,7 @@ import type {
   PiToolExecutionResult,
   PiToolResultEvent,
   PiToolResultResult,
+  PiTurnEndEvent,
 } from "../lib/api.ts";
 import {
   bashGuardBlockReason,
@@ -43,6 +49,16 @@ import {
 import { oddChildSession } from "../lib/extension-support/context.ts";
 import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { LOCK_FILE_BASENAMES, parseCommitNumstat } from "../lib/git/commit-size.ts";
+import {
+  COMMIT_MESSAGE_MARKER_TYPE,
+  COMMIT_MESSAGE_REMINDER_TYPE,
+  type CommitMessageReminder,
+  createCommitMessageReminder,
+  hasCommitMessageMarker,
+  hasCommitMessageReminder,
+  loadCommitMessagePrompt,
+  placeCommitMessageReminders,
+} from "../lib/prompt/commit-message.ts";
 
 export const PR_PUBLISH_TOOL = "pr_publish";
 
@@ -54,11 +70,30 @@ export const GH_STACK_MISSING_WARNING =
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface PrPublishHost {
   registerTool?: (definition: PiToolDefinition) => void;
-  /** Optional event hooks: the bash commit/title guards and the missing-gh-stack notice. */
+  /** Optional event hooks: the commit-format prompt, bash guards and missing-gh-stack notice. */
   on?: PrPublishHostOn;
+  /**
+   * Persist a hidden custom message without starting a turn. Optional: when
+   * unavailable (or when it throws) the commit-format reminder still trails
+   * the current request and simply is not saved.
+   */
+  sendMessage?: (
+    message: { customType: string; content: string; display: boolean; details?: unknown },
+    options?: { triggerTurn?: boolean },
+  ) => void;
+  /**
+   * Persist a session marker entry so a recreated extension resuming the
+   * same session never delivers a second reminder. Optional and fail-open.
+   */
+  appendEntry?: (type: string, data?: unknown) => unknown;
 }
 
-/** Event hooks consumed by this extension. */
+/**
+ * Event hooks consumed by this extension: `context_with_system` (commit-format
+ * reminder), `turn_end` (pending reminder reset), `tool_call` (bash guards),
+ * `tool_result` (pr-strategy mode line) and `session_start` (per-session reset
+ * and missing-gh-stack notice).
+ */
 export interface PrPublishHostOn {
   (
     event: "tool_call",
@@ -72,12 +107,106 @@ export interface PrPublishHostOn {
     handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
   ): unknown;
   (
+    event: "context_with_system",
+    handler: (
+      event: PiContextWithSystemEvent,
+      ctx: PiContext,
+    ) => Promise<PiContextWithSystemResult | undefined> | PiContextWithSystemResult | undefined,
+  ): unknown;
+  (
+    event: "turn_end",
+    handler: (event: PiTurnEndEvent, ctx: PiContext) => Promise<void> | void,
+  ): unknown;
+  (
     event: "tool_result",
     handler: (
       event: PiToolResultEvent,
       ctx: PiContext,
     ) => Promise<PiToolResultResult | undefined> | PiToolResultResult | undefined,
   ): unknown;
+}
+
+/**
+ * The `context_with_system` handler state: the reminder created for the
+ * current turn, reused on a retry of the same request, cleared at
+ * `turn_end` and on `session_start`. `undefined` until the first request of
+ * a session creates it.
+ */
+export type CommitMessageReminderState = {
+  pending: CommitMessageReminder | undefined;
+  /** Whether this session already delivered its reminder (unique per session). */
+  sent: boolean;
+};
+
+/**
+ * Deliver the commit-format prompt as one hidden custom message appended
+ * to `event.messages`: `context_with_system` fires after every
+ * `before_agent_start` handler (forced prompt projection runs later but
+ * only replaces system messages, so the custom reminder stays in place).
+ * A later `context_with_system` handler in load order can still append
+ * after it; the input list and every system prompt stay untouched. A
+ * reminder already in the transcript (placed back after its recorded
+ * predecessor) suppresses duplicates, making it unique per session. The
+ * first request also saves it via `sendMessage` so Pi persists it; an
+ * unavailable or throwing host, or an unreadable asset, fails open
+ * without throwing.
+ */
+export function commitMessageReminderHook(
+  state: CommitMessageReminderState,
+  host: Pick<PrPublishHost, "sendMessage" | "appendEntry">,
+  event: PiContextWithSystemEvent,
+  context?: PiContext,
+): PiContextWithSystemResult | undefined {
+  try {
+    if (!Array.isArray(event?.messages)) return undefined;
+    const placed = placeCommitMessageReminders(event.messages);
+    const messages = placed ?? event.messages;
+    let entries: readonly unknown[] = [];
+    try {
+      entries = context?.sessionManager?.getEntries?.() ?? [];
+    } catch {
+      entries = [];
+    }
+    if (hasCommitMessageReminder(messages)) {
+      state.sent = true;
+      state.pending = undefined;
+      return placed === undefined ? undefined : { messages };
+    }
+    if (state.pending !== undefined) {
+      return { messages: [...messages, { ...state.pending }] };
+    }
+    if (hasCommitMessageMarker(entries) || state.sent) {
+      state.sent = true;
+      state.pending = undefined;
+      return placed === undefined ? undefined : { messages };
+    }
+    const prompt = loadCommitMessagePrompt();
+    if (prompt === null) return placed === undefined ? undefined : { messages };
+    const reminder = createCommitMessageReminder(prompt, messages.at(-1));
+    state.pending = reminder;
+    state.sent = true;
+    try {
+      host.appendEntry?.(COMMIT_MESSAGE_MARKER_TYPE, { at: reminder.timestamp });
+    } catch {
+      // The in-memory sent flag and persisted message below still apply.
+    }
+    try {
+      host.sendMessage?.(
+        {
+          customType: COMMIT_MESSAGE_REMINDER_TYPE,
+          content: prompt,
+          display: false,
+          details: reminder.details,
+        },
+        { triggerTurn: false },
+      );
+    } catch {
+      // The trailing copy below still serves this request.
+    }
+    return { messages: [...messages, { ...reminder }] };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -538,7 +667,7 @@ export default function prPublishExtension(
   // breaks the extension load (the other registration still stands). The
   // tool registers with or without `gh stack`: chains use it when present
   // and plain `gh` otherwise. The always-active commit description guard
-  // registers regardless.
+  // and the commit-format reminder register regardless.
   let ghStackAvailable = false;
   try {
     ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
@@ -553,25 +682,37 @@ export default function prPublishExtension(
     // A host that rejects a tool registration never breaks the extension load.
   }
   let warnedMissingGhStack = false;
+  const commitReminderState: CommitMessageReminderState = { pending: undefined, sent: false };
   try {
     if (typeof host?.on === "function") {
+      host.on("context_with_system", (event, ctx) =>
+        commitMessageReminderHook(commitReminderState, host, event, ctx),
+      );
+      host.on("turn_end", () => {
+        commitReminderState.pending = undefined;
+      });
       host.on("tool_call", prPublishCommitGuard);
       // Live mode surface: the tool definition is static at
       // registration; the active mode travels with the read of the
       // pr-strategy skill, appended to its tool result (append-only, so the
       // cached prefix is never rewritten).
       host.on("tool_result", prStrategySkillModeHook);
-      if (!ghStackAvailable) {
-        host.on("session_start", (_event, ctx) => {
-          try {
-            if (oddChildSession() || warnedMissingGhStack) return;
-            warnedMissingGhStack = true;
-            ctx?.ui?.notify?.(GH_STACK_MISSING_WARNING, "warning");
-          } catch {
-            // A warning that cannot be shown never breaks the session start.
-          }
-        });
-      }
+      host.on("session_start", (event, ctx) => {
+        // Per-session state resets here so a new session delivers its own
+        // reminder; a resume keeps `sent` so a session that already received
+        // the reminder never gets a second copy, and the persisted marker
+        // suppresses duplicates when resuming in a fresh process.
+        commitReminderState.pending = undefined;
+        if (event?.reason !== "resume") commitReminderState.sent = false;
+        if (ghStackAvailable) return;
+        try {
+          if (oddChildSession() || warnedMissingGhStack) return;
+          warnedMissingGhStack = true;
+          ctx?.ui?.notify?.(GH_STACK_MISSING_WARNING, "warning");
+        } catch {
+          // A warning that cannot be shown never breaks the session start.
+        }
+      });
     }
   } catch {
     // A host that rejects an event hook never breaks the extension load.

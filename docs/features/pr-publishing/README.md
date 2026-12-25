@@ -3,10 +3,12 @@ title: PR publishing — README
 owner: TBD
 sources:
   - extensions/chained-pr.ts
+  - assets/prompt/commit-message.md
+  - lib/prompt/commit-message.ts
   - lib/chained-pr/**
   - lib/commands.ts
   - skills/pr-strategy/**
-verified: 8387412
+verified: 3ade463
 status: current
 ---
 
@@ -29,7 +31,8 @@ flowchart LR
 
 | Module | Responsibility |
 |---|---|
-| `extensions/chained-pr.ts` | Registers `pr_publish`, the commit/`gh pr create` bash guards, the `readFirst`-related `mode active` read-result hook and the `mode` enforcement. |
+| `extensions/chained-pr.ts` | Registers `pr_publish`, the commit-format prompt reminder (`context_with_system`), the commit/`gh pr create` bash guards, the `readFirst`-related `mode active` read-result hook and the `mode` enforcement. |
+| `assets/prompt/commit-message.md` | The commit-format prompt: a `## Commit message` section heading with the format template (`type(scope): description`, `What and why:`, `How it was tested:`, `Risk: <risk>`). Delivered as one hidden custom message appended to the first request of each session from `context_with_system` (after all `before_agent_start` handlers); no system prompt is mutated, and the persisted copy (placed back after the message it followed) makes it unique per session. |
 | `lib/chained-pr/pr-strategy-mode.ts` | Mode types, repo override file in the git common dir, user-wide default file under the Pi agent dir, resolution and refusal rules (`strategyRefusalForMode`, `isChainCandidate`). |
 | `lib/chained-pr/body.ts` and sibling modules | PR body assembly from the repository template (or generic fallback), checklist extraction, Chain Context rendering and type labels. |
 | `lib/commands.ts` (`/pr-strategy`) | Selector panel and direct args: `<mode>`, `global <mode>`, `reset`, `status` reporting. |
@@ -37,7 +40,12 @@ flowchart LR
 
 ## Commit and PR title guards
 
-Always-active bash guards run before the command executes:
+The commit format (`assets/prompt/commit-message.md`) is delivered as one hidden custom message
+(`pi-gentle-weave.commit-message`) appended to the first request of each session from
+`context_with_system` (after all `before_agent_start` handlers) — no system prompt is mutated, so
+the base and Gentle Shell prompts stay byte-for-byte untouched. The first request also saves it (`sendMessage`, `triggerTurn: false`);
+the persisted copy is placed back after the message it followed on later requests, so it appears
+once per session and the prompt prefix stays append-only. Always-active bash guards run before the command executes:
 
 - `git commit` must carry a conventional subject (`type(scope)?: description`, allowed types `build`,
   `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`, optional `!`) and
