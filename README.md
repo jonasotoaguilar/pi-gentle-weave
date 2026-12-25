@@ -229,8 +229,9 @@ flowchart TD
   with per-layer PR bodies, Chain Context diagrams and the repository checklist, using `gh stack`
   when available and plain `gh` otherwise (the output names the backend). `strategy` is optional:
   when omitted, `pr_publish` resolves it from the active `/pr-strategy` mode (a chain mode
-  publishes its chain for a proven candidate, else `single-pr`); in `ask` mode a proven candidate
-  asks the user and passes the chosen strategy, while a proven non-candidate resolves `single-pr`.
+  publishes its chain for a proven candidate and `single-pr` for a proven non-candidate; unknown
+  candidacy fails closed); in `ask` mode a proven candidate asks the user and passes the chosen
+  strategy, while a proven non-candidate resolves `single-pr`.
 - **`/pr-strategy`** chooses the mode — `ask` (default: asks on candidates, offering single PR and chain options),
   `single-pr`, `stacked-main` or `feature-main` (publish as a chain whenever the branch is a
   candidate: > 2 commits and > 400 authored changed lines). The repo override lives in the git common
