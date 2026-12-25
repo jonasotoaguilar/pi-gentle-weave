@@ -25,11 +25,7 @@
  * - `hooks: {}` (and a `hooks` value that is not an object) leaves the lower layer's hooks alone.
  */
 
-import {
-  defaultConfig,
-  type HookDefinition,
-  type WorkspaceConfig,
-} from "./config.ts";
+import { defaultConfig, type HookDefinition, type WorkspaceConfig } from "./config.ts";
 import { RULES_BY_ID, SURFACES } from "./content-quality/policy/catalog.ts";
 import type { ContentQualityConfig, RuleState } from "./content-quality/policy/profile.ts";
 import { HOOK_NAMES } from "./hooks/index.ts";
