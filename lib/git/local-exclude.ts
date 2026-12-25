@@ -117,6 +117,30 @@ async function restoreLocalExcludeContentUnlocked(
   await writeFileAtomic(excludePath, snapshot, "latin1");
 }
 
+/** Result of a locked read-modify-write of one exclude file. */
+export interface LocalExcludeUpdate {
+  contentBefore: string | null;
+  written: boolean;
+}
+
+/**
+ * Read-modify-write `excludePath` under the exclude lock. `decide` receives the current content
+ * and returns the next content, or `undefined` to leave the file untouched. Keeps concurrent
+ * writers (including content-quality toggles) from losing each other's lines.
+ */
+export async function updateLocalExcludeContent(
+  excludePath: string,
+  decide: (current: string | null) => string | null | undefined,
+): Promise<LocalExcludeUpdate> {
+  return withLocalExcludeLock(excludePath, async () => {
+    const contentBefore = await readLocalExcludeContent(excludePath);
+    const next = decide(contentBefore);
+    if (next === undefined) return { contentBefore, written: false };
+    await restoreLocalExcludeContentUnlocked(excludePath, next);
+    return { contentBefore, written: true };
+  });
+}
+
 function isEnoent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }

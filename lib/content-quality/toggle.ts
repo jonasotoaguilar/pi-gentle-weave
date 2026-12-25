@@ -17,7 +17,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type LocalExcludeGitRunner,
   readLocalExcludeContent,
-  restoreLocalExcludeContent,
+  updateLocalExcludeContent,
 } from "../git/local-exclude.ts";
 import type { GitResult, RunGitOptions } from "../git/runner.ts";
 import { runGit as defaultRunGit } from "../git/runner.ts";
@@ -239,11 +239,6 @@ export function setGlobalContentQualityDefault(enabled: boolean): boolean {
   return value;
 }
 
-async function writeMarkerContent(excludePath: string, content: string): Promise<void> {
-  // Locked temp+rename; an existing exclude file keeps its mode.
-  await restoreLocalExcludeContent(excludePath, content);
-}
-
 function notGitResult(action: ContentQualityToggleResult["action"]): ContentQualityToggleResult {
   return {
     ok: false,
@@ -266,32 +261,14 @@ export async function setContentQualityToggle(
 ): Promise<ContentQualityToggleResult> {
   const excludePath = await resolveCommonExcludePath(cwd, options);
   if (excludePath === null) return notGitResult(value);
-  let contentBefore: string | null;
   try {
-    contentBefore = await readLocalExcludeContent(excludePath);
+    await updateLocalExcludeContent(excludePath, (current) => withMarker(current ?? "", value));
   } catch (error) {
     return {
       ok: false,
       action: value,
       state: "never",
-      message: `content-quality: could not read info/exclude: ${firstLine(error instanceof Error ? error.message : String(error))}`,
-      excludePath,
-    };
-  }
-  try {
-    await writeMarkerContent(excludePath, withMarker(contentBefore ?? "", value));
-  } catch (error) {
-    let restoredNote = "the previous marker was restored";
-    try {
-      await restoreLocalExcludeContent(excludePath, contentBefore);
-    } catch {
-      restoredNote = "check info/exclude";
-    }
-    return {
-      ok: false,
-      action: value,
-      state: "never",
-      message: `content-quality: could not turn hooks ${value}: ${firstLine(error instanceof Error ? error.message : String(error))}; ${restoredNote}`,
+      message: `content-quality: could not turn hooks ${value}: ${firstLine(error instanceof Error ? error.message : String(error))}; info/exclude was left unchanged`,
       excludePath,
     };
   }
@@ -314,41 +291,28 @@ export async function clearContentQualityToggle(
 ): Promise<ContentQualityToggleResult> {
   const excludePath = await resolveCommonExcludePath(cwd, options);
   if (excludePath === null) return notGitResult("reset");
-  let contentBefore: string | null;
+  let written = false;
   try {
-    contentBefore = await readLocalExcludeContent(excludePath);
+    const update = await updateLocalExcludeContent(excludePath, (current) => {
+      if (current === null || withoutMarkers(current) === current) return undefined;
+      return withoutMarkers(current);
+    });
+    written = update.written;
   } catch (error) {
     return {
       ok: false,
       action: "reset",
       state: "never",
-      message: `content-quality: could not read info/exclude: ${firstLine(error instanceof Error ? error.message : String(error))}`,
+      message: `content-quality: could not clear the per-repo marker: ${firstLine(error instanceof Error ? error.message : String(error))}; info/exclude was left unchanged`,
       excludePath,
     };
   }
-  if (contentBefore === null || withoutMarkers(contentBefore) === contentBefore) {
+  if (!written) {
     return {
       ok: true,
       action: "reset",
       state: "never",
       message: "content-quality: no per-repo marker; hooks follow config",
-      excludePath,
-    };
-  }
-  try {
-    await writeMarkerContent(excludePath, withoutMarkers(contentBefore));
-  } catch (error) {
-    let restoredNote = "the previous marker was restored";
-    try {
-      await restoreLocalExcludeContent(excludePath, contentBefore);
-    } catch {
-      restoredNote = "check info/exclude";
-    }
-    return {
-      ok: false,
-      action: "reset",
-      state: "never",
-      message: `content-quality: could not clear the per-repo marker: ${firstLine(error instanceof Error ? error.message : String(error))}; ${restoredNote}`,
       excludePath,
     };
   }
