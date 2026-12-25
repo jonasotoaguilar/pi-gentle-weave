@@ -167,7 +167,7 @@ export function commitMessageReminderHook(
     } catch {
       entries = [];
     }
-    if (hasCommitMessageMarker(entries) || hasCommitMessageReminder(messages)) {
+    if (hasCommitMessageReminder(messages)) {
       state.sent = true;
       state.pending = undefined;
       return placed === undefined ? undefined : { messages };
@@ -175,7 +175,11 @@ export function commitMessageReminderHook(
     if (state.pending !== undefined) {
       return { messages: [...messages, { ...state.pending }] };
     }
-    if (state.sent) return placed === undefined ? undefined : { messages };
+    if (hasCommitMessageMarker(entries) || state.sent) {
+      state.sent = true;
+      state.pending = undefined;
+      return placed === undefined ? undefined : { messages };
+    }
     const prompt = loadCommitMessagePrompt();
     if (prompt === null) return placed === undefined ? undefined : { messages };
     const reminder = createCommitMessageReminder(prompt, messages.at(-1));
