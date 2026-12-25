@@ -32,6 +32,7 @@ import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requireme
 import { resolveRepository } from "../lib/git/repository.ts";
 import { runGit } from "../lib/git/runner.ts";
 import { listWorktrees } from "../lib/git/worktrees.ts";
+import { resolveStateDir } from "../lib/shared/dirs.ts";
 import { openExternal } from "../lib/shared/open-external.ts";
 
 // The file picker over one checkout of this clone.
@@ -263,11 +264,7 @@ function filesCanonicalPath(value: string) {
 function filesWorkerChildPaths(): Set<string> {
   const children = new Set<string>();
   try {
-    const override = process.env.PI_WORKSPACES_STATE_DIR;
-    const stateDir =
-      override !== undefined && override !== ""
-        ? override
-        : path.join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".pi", "workspaces");
+    const stateDir = resolveStateDir();
     const dbPath = path.join(stateDir, "registry.db");
     if (!fs.existsSync(dbPath)) return children;
     const db = new DatabaseSync(dbPath, { readOnly: true });

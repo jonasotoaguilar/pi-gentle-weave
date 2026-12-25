@@ -13,6 +13,7 @@ import { newId } from "./ids.ts";
 import { getLease, isOwnerAlive } from "./registry/index.ts";
 import { blockedWritesMessage, type RuntimeState } from "./runtime.ts";
 import { writeRoutedSessionFile } from "./session/index.ts";
+import { errorMessage } from "./shared/errors.ts";
 
 /**
  * Session ids this process routed. The bootstrap of such a session already knows its workspace:
@@ -31,10 +32,6 @@ function _forgetRoutedSession(sessionId: string): void {
 /** Consume the route marker of a session that is starting; true only for a routed session. */
 export function consumeRoutedSession(sessionId: string): boolean {
   return routedSessions.delete(sessionId);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

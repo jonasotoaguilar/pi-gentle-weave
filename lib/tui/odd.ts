@@ -15,6 +15,7 @@ import { basename, join } from "node:path";
 import { runGit } from "../git/runner.ts";
 import {
   oddTaskCounterForContent,
+  oddTaskFilePath,
   parseOddTaskFile,
   progressAllTasksDone,
   UNKNOWN_ODD_TASK_COUNTER,
@@ -57,7 +58,7 @@ export function workspaceOddDocumentPaths(
     return paths;
   }
   const onDisk = scanned
-    .map((doc) => `odd/tasks/${doc.file}`)
+    .map((doc) => oddTaskFilePath(doc.file))
     .filter((path) => !paths.includes(path))
     .sort();
   return [...paths, ...onDisk];

@@ -49,7 +49,15 @@ export {
   taskCommitShas,
   taskRowDone,
 } from "./parse.ts";
-export { canonicalOddPath, isOddTaskPath, OddPathError } from "./paths.ts";
+export {
+  canonicalOddPath,
+  isOddTaskPath,
+  ODD_TASKS_DIR,
+  ODD_TASKS_SEGMENTS,
+  OddPathError,
+  oddTaskFilePath,
+  oddTaskPathForName,
+} from "./paths.ts";
 export type {
   WorkspaceTag,
   WorkspaceTagCounts,

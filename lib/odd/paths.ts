@@ -37,6 +37,22 @@ export function canonicalOddPath(repoRelative: string): string {
   return segments.join("/");
 }
 
+/** Repository-relative directory holding every ODD task document. */
+export const ODD_TASKS_DIR = "odd/tasks";
+
+/** The segments of {@link ODD_TASKS_DIR}, for `path.join(...)` callers. */
+export const ODD_TASKS_SEGMENTS: readonly string[] = ["odd", "tasks"];
+
+/** Canonical repository-relative path of the ODD document stored as `file` in the tasks directory. */
+export function oddTaskFilePath(file: string): string {
+  return `${ODD_TASKS_DIR}/${file}`;
+}
+
+/** Canonical repository-relative path of the ODD named `name` (without the `.md` suffix). */
+export function oddTaskPathForName(name: string): string {
+  return oddTaskFilePath(`${name}.md`);
+}
+
 /** True for canonical `odd/tasks/*.md` paths only (no nested directories, no traversal). */
 export function isOddTaskPath(path: string): boolean {
   let canonical: string;

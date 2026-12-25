@@ -104,6 +104,21 @@ describe("/odd command registration", () => {
     expect(host.mounts).toHaveLength(0);
     expect(notifications).toEqual([["error", `Unknown option "${raw}". Use /odd.`]]);
   });
+
+  it("reports a missing ODD name as ODD not found", async () => {
+    const fixture = await harness.repo();
+    const repo = await makeOddRepo(fixture);
+    const { commands } = loadOddExtension();
+    const host = mountHost();
+    const notifications: Array<[string | undefined, string]> = [];
+    const ui = { ...host.ui } as Record<string, unknown>;
+    delete ui.custom;
+    ui.notify = (text: string, level?: string) => {
+      notifications.push([level, text]);
+    };
+    await commands.get("odd")?.handler("missing-odd", ctxFor(repo, ui) as never);
+    expect(notifications).toEqual([["error", 'ODD not found: "missing-odd"']]);
+  });
 });
 
 describe("/odd listing scope and source tags", () => {

@@ -26,6 +26,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { resolveAgentDir as resolveSharedAgentDir } from "./shared/dirs.ts";
 
 export const GENTLE_PI_INSTALL_COMMAND = "pi install npm:gentle-pi";
 export const GENTLE_PI_MISSING_MESSAGE = `pi-workspaces: gentle-pi is not installed in this Pi, so the plugin is disabled. Install it with: ${GENTLE_PI_INSTALL_COMMAND} (then restart Pi).`;
@@ -99,10 +100,10 @@ function readFileTextOrUndefined(path: string): string | undefined {
 }
 
 function resolveAgentDir(input: GentlePiProbeInput): string {
-  if (typeof input.agentDir === "string" && input.agentDir !== "") return input.agentDir;
-  const fromEnv = process.env.PI_CODING_AGENT_DIR;
-  if (typeof fromEnv === "string" && fromEnv !== "") return fromEnv;
-  return join(homedir(), ".pi", "agent");
+  if (typeof input.agentDir === "string" && input.agentDir.trim() !== "") {
+    return input.agentDir.trim();
+  }
+  return resolveSharedAgentDir();
 }
 
 /** Directories where a settings package entry is installed on disk. */

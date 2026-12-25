@@ -13,8 +13,8 @@
  * session, or an owner that must be restored) returns a block with the cause in `reason`.
  */
 
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bashWriteTargets } from "./bash-writes.ts";
 import { primaryBranchFacts } from "./git/index.ts";
 import { primaryBranchRefusal } from "./guard.ts";
@@ -27,6 +27,8 @@ import { getLease } from "./registry/index.ts";
 import type { PendingMoveKind, RuntimeState } from "./runtime.ts";
 import { bindOdd, findOddOwner } from "./session/bind.ts";
 import { type OwnLeaseProof, restoreArchivedWorkspace } from "./session/restore.ts";
+import { errorMessage } from "./shared/errors.ts";
+import { canonicalizeAbsolute } from "./shared/paths.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host the route needs: Gentle Shell session-worktree registration. */
@@ -72,27 +74,6 @@ export type OddWriteRouteResult = OddWriteRouteHandled | OddWriteRouteBlocked | 
 
 const SESSION_WORKTREE_ENTRY = "gentle-pi.session-worktree/v1";
 const SESSION_WORKTREE_CHANGED = "gentle-pi:session-worktree-changed";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Canonicalize an absolute path through the realpath of its existing parent (a new file has none). */
-function canonicalizeAbsolute(absolute: string): string {
-  const rest: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      const real = realpathSync(current);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      rest.push(basename(current));
-      current = parent;
-    }
-  }
-}
 
 /** A checkout root as stored (`raw`) and as canonicalized (`canonical`), for logical matching. */
 interface LogicalRoot {

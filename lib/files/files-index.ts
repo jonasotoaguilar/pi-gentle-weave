@@ -52,6 +52,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { errorMessage } from "../shared/errors.ts";
 
 // One bounded Git process per read; a picker that waits longer than this has
 // nothing to paint anyway.
@@ -135,10 +136,6 @@ const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
 const ELLIPSIS = "\u2026";
-
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
-}
 
 // Byte order, not locale order: the list is rebuilt on every open and must come
 // out the same everywhere.

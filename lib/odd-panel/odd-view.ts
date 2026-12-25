@@ -53,6 +53,7 @@
 import { formatOddTaskCounter } from "../odd/counter.ts";
 import { parseOddDocument } from "../odd/parse.ts";
 import * as scrollKeys from "../shared/preview-scroll-keys.ts";
+import { measureText, truncateText } from "../shared/text.ts";
 // The ONE palette both readers share. Every footer key, footer
 // description, frame title, count, label and live search value paints through
 // it, so a shortcut key is always distinguishable from the words beside it and
@@ -64,7 +65,7 @@ import * as layout from "../shared/view-layout.ts";
 // checkout names and the mtime order all come from here, so the two surfaces can
 // never disagree about what a row is called, where it lives or which comes first.
 import * as oddListing from "./odd-listing.ts";
-import { renderOddMarkdown, stripAnsi } from "./odd-markdown.ts";
+import { renderOddMarkdown } from "./odd-markdown.ts";
 
 const paint = palette.paint;
 const emphasize = palette.emphasize;
@@ -198,17 +199,7 @@ function wheelDeltaFromInput(data) {
   return direction === 0 ? -1 : 1;
 }
 
-function measure(helpers, text) {
-  try {
-    if (helpers && typeof helpers.visibleWidth === "function") {
-      const size = Number(helpers.visibleWidth(text));
-      if (Number.isFinite(size)) return size;
-    }
-  } catch {
-    // Fall through to the ANSI-stripped codepoint count.
-  }
-  return [...stripAnsi(text)].length;
-}
+const measure = measureText;
 
 // Every paint re-wraps every listed document name — once to measure the
 // rows it costs for paging, once to paint the rows actually shown — so a long
@@ -247,16 +238,7 @@ function createLabelRows(helpers, limit = LABEL_MEMO_ENTRIES) {
 function fit(helpers, text, width) {
   const clean = String(text).split("\n")[0] ?? "";
   if (measure(helpers, clean) <= width) return clean;
-  try {
-    if (helpers && typeof helpers.truncateToWidth === "function") {
-      const cut = helpers.truncateToWidth(clean, width, "…");
-      if (typeof cut === "string") return cut;
-    }
-  } catch {
-    // Fall through to the plain slice.
-  }
-  const chars = [...clean];
-  return chars.length > width ? chars.slice(0, Math.max(0, width - 1)).join("") + "…" : clean;
+  return truncateText(helpers, clean, width, "…");
 }
 
 function pad(helpers, text, width) {
