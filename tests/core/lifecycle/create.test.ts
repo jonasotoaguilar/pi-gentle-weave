@@ -123,6 +123,27 @@ describe("createRootWorkspace", () => {
     expect(branchCheck.stdout.trim()).toBe("");
   });
 
+  it("cleans up a vanished worktree with a relative Git admin pointer", async () => {
+    await git(h.repo, ["config", "worktree.useRelativePaths", "true"]);
+    const failure = new Error("worktree vanished before provisioning");
+    await expect(
+      createRootWorkspace({
+        ...h.context(),
+        git: {
+          async adminDir(path) {
+            await rm(path, { recursive: true });
+            throw failure;
+          },
+        },
+      }),
+    ).rejects.toBe(failure);
+
+    const [record] = h.registry.workspaces.list({ creationState: "failed" });
+    expect(record).toBeDefined();
+    expect((await listWorktrees(h.repo)).some(({ path }) => path === record?.path)).toBe(false);
+    expect((await git(h.repo, ["branch", "--list", record?.branch ?? ""])).trim()).toBe("");
+  });
+
   it("preserves a competing writer's worktree at the requested destination", async () => {
     let competingPath = "";
     await expect(
