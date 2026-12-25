@@ -2,22 +2,22 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { canonicalPath as cleanupCanonicalPath } from "../../../lib/cleanup/env.ts";
+import { canonicalPath as lifecycleCanonicalPath } from "../../../lib/lifecycle/env.ts";
 import {
   ODD_TASKS_DIR,
   ODD_TASKS_SEGMENTS,
   oddTaskFilePath,
   oddTaskPathForName,
 } from "../../../lib/odd/paths.ts";
-import { canonicalPath as cleanupCanonicalPath } from "../../../lib/cleanup/env.ts";
-import { canonicalPath as lifecycleCanonicalPath } from "../../../lib/lifecycle/env.ts";
 import { canonicalPath as sessionCanonicalPath } from "../../../lib/session/paths.ts";
 import { resolveAgentDir, resolveStateDir } from "../../../lib/shared/dirs.ts";
 import { errorMessage } from "../../../lib/shared/errors.ts";
 import {
-  canonicalPath as sharedCanonicalPath,
   canonicalizeAbsolute,
   canonicalizeAbsoluteAsync,
   canonicalPathSync,
+  canonicalPath as sharedCanonicalPath,
 } from "../../../lib/shared/paths.ts";
 import { clipText, measureText, truncateText } from "../../../lib/shared/text.ts";
 

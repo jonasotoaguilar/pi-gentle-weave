@@ -5,7 +5,7 @@ import {
   appendMarkedLocalExclude,
   readLocalExcludeContent,
 } from "../../../lib/git/local-exclude.ts";
-import { commitAll, makeRepo, writeFileAt, type TestRepo } from "./helpers.ts";
+import { commitAll, makeRepo, type TestRepo, writeFileAt } from "./helpers.ts";
 
 let fixture: TestRepo;
 
