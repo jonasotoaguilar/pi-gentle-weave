@@ -79,6 +79,52 @@ describe("session_start classification", () => {
     expect(fixture.registry.associations.currentWorkspaceForSession("session-1")).toBeNull();
   });
 
+  it("starts the idle-completion scan after the previous turn's checkpoint", async () => {
+    const record = await managedWorkspace();
+    const { pi } = installWith();
+    const ctx = createFakeContext({ cwd: record.path, recordedCwd: record.path });
+    await pi.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
+    for (let index = 0; index < 50; index += 1) {
+      ctx.sessionEntries.push({
+        type: "custom_message",
+        id: `plain-${index}`,
+        customType: "other",
+        content: "not a completion",
+        display: false,
+        timestamp: "2026-01-02T03:04:05.000Z",
+      });
+    }
+    let numericGets = 0;
+    const original = ctx.sessionManager.getEntries.bind(ctx.sessionManager);
+    ctx.sessionManager.getEntries = () =>
+      new Proxy(original(), {
+        get(target, property, receiver) {
+          if (typeof property === "string" && /^\d+$/.test(property)) numericGets += 1;
+          return Reflect.get(target, property, receiver);
+        },
+      });
+    const turn = () =>
+      pi.fire(
+        "before_agent_start",
+        { type: "before_agent_start", messageType: "user", prompt: "continue", systemPrompt: "" },
+        ctx,
+      );
+
+    await turn();
+    numericGets = 0;
+    ctx.sessionEntries.push({
+      type: "custom_message",
+      id: "plain-new",
+      customType: "other",
+      content: "not a completion",
+      display: false,
+      timestamp: "2026-01-02T03:04:06.000Z",
+    });
+    await turn();
+
+    expect(numericGets).toBeLessThanOrEqual(10);
+  });
+
   it("creates nothing and stays unbound in the protected primary checkout", async () => {
     const { extension, pi } = installWith();
     const ctx = createFakeContext({ cwd: fixture.repo, recordedCwd: fixture.repo });

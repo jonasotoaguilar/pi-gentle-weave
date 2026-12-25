@@ -80,8 +80,10 @@ function sessionDir(): string {
   return join(fixture.root, "sessions");
 }
 
+/** Pi's group directory for the primary checkout: `--<path>--` with separators folded to `-`. */
 function groupDir(): string {
-  return join(sessionDir(), "--project--");
+  const inner = fixture.repo.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-");
+  return join(sessionDir(), `--${inner}--`);
 }
 
 describe("startup session discovery", () => {

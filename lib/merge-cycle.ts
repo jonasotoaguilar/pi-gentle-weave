@@ -56,6 +56,31 @@ const TTL_MS = 5 * 60_000;
 /** How many read-only git probes may run at once against one project. */
 const PROBE_CONCURRENCY = 4;
 
+/** How many projects' cycles may run at once across every caller in this process. */
+const MAX_CONCURRENT_PROJECTS = 4;
+
+let activeProjects = 0;
+const projectWaiters: Array<() => void> = [];
+
+/**
+ * Run one project's cycle inside the cross-project bound. A released slot passes straight to
+ * the oldest waiter, so the number of running cycles never exceeds the bound.
+ */
+async function withProjectSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (activeProjects >= MAX_CONCURRENT_PROJECTS) {
+    await new Promise<void>((resolve) => projectWaiters.push(resolve));
+  } else {
+    activeProjects += 1;
+  }
+  try {
+    return await run();
+  } finally {
+    const next = projectWaiters.shift();
+    if (next !== undefined) next();
+    else activeProjects -= 1;
+  }
+}
+
 interface ProjectWindow {
   lastCheck: number;
   sessions: Set<string>;
@@ -85,7 +110,8 @@ export interface RunMergeCycleInput {
 
 /**
  * Run the cycle for every registered project, at most once per TTL per project across every
- * session. The session's own project is always included (even if a stale registry listing
+ * session, with at most `MAX_CONCURRENT_PROJECTS` project cycles running at once. The session's
+ * own project is always included (even if a stale registry listing
  * missed it); the current/associated workspace skip applies only to that project.
  */
 export async function maybeRunMergeCycle(
@@ -130,14 +156,16 @@ export async function maybeRunMergeCycle(
     }
     if (input.force !== true && now() - window.lastCheck < TTL_MS) continue;
     window.lastCheck = now();
-    const run = runMergeCycleForRepository(
-      state,
-      repository,
-      input.fetch !== false,
-      now(),
-      input.agentStatus,
-      input.configHome,
-      sessionRepository !== null && repository.id === sessionRepository.id,
+    const run = withProjectSlot(() =>
+      runMergeCycleForRepository(
+        state,
+        repository,
+        input.fetch !== false,
+        now(),
+        input.agentStatus,
+        input.configHome,
+        sessionRepository !== null && repository.id === sessionRepository.id,
+      ),
     ).finally(() => {
       if (window.inflight === run) window.inflight = null;
     });
@@ -221,6 +249,17 @@ async function runMergeCycleForRepository(
       : Array.isArray(injectedStatus)
         ? injectedStatus
         : [...injectedStatus.values()];
+  // Agent-status cwds are canonicalized once here for the whole cycle, not once per
+  // workspace: the per-workspace probe below only compares canonical strings in a set.
+  const liveAgentCwds = new Set<string>();
+  for (const entry of statusEntries) {
+    if (entry.pid !== null && !isProcessAlive(entry.pid)) continue;
+    try {
+      liveAgentCwds.add(await canonicalPath(entry.cwd));
+    } catch {
+      liveAgentCwds.add(entry.cwd);
+    }
+  }
   const roots = registry.workspaces.list({ repositoryId: repository.id, kind: "root" }).filter(
     (workspace) =>
       workspace.creationState === "created" &&
@@ -228,6 +267,7 @@ async function runMergeCycleForRepository(
       // started) still retires through the absent-directory path on branch proof alone.
       (workspace.lifecycle === "active" || workspace.lifecycle === "missing"),
   );
+  const canonicalPrimary = roots.length === 0 ? primary : await canonicalPath(primary);
 
   // The read-only probes run a few at a time: one git process after another added up to a
   // visible pause on a project with many worktrees. Removals stay serial, because each takes the
@@ -235,10 +275,11 @@ async function runMergeCycleForRepository(
   const retired = await mapLimit(roots, PROBE_CONCURRENCY, async (workspace) => {
     if (workspace.id === currentId || workspace.id === associatedId) return null;
     if (workspace.provenance === "external") return null;
-    if ((await canonicalPath(workspace.path)) === (await canonicalPath(primary))) return null;
+    const canonicalWorkspace = await canonicalPath(workspace.path);
+    if (canonicalWorkspace === canonicalPrimary) return null;
     if (workspace.pendingMove !== null) return null;
     if (leaseIsAlive(workspace.id, registry.dbPath)) return null;
-    if (await agentStatusIsLive(workspace.path, statusEntries)) return null;
+    if (liveAgentCwds.has(canonicalWorkspace)) return null;
     if (registry.workspaces.list({ parentWorkspaceId: workspace.id }).some(isActiveChild)) {
       return null;
     }
@@ -436,25 +477,6 @@ async function branchCommitsCoveredByProof(
     allowFailure: true,
   });
   return result.code === 0 && result.stdout.trim() === "";
-}
-
-/** Whether a live session's agent-status entry names this workspace directory. */
-async function agentStatusIsLive(
-  workspacePath: string,
-  entries: readonly AgentStatusEntry[],
-): Promise<boolean> {
-  const canonical = await canonicalPath(workspacePath);
-  for (const entry of entries) {
-    let entryPath = entry.cwd;
-    try {
-      entryPath = await canonicalPath(entry.cwd);
-    } catch {
-      entryPath = entry.cwd;
-    }
-    if (entryPath !== canonical) continue;
-    if (entry.pid === null || isProcessAlive(entry.pid)) return true;
-  }
-  return false;
 }
 
 /**

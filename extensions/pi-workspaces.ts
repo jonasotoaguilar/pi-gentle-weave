@@ -112,6 +112,7 @@ import { MANAGED_ROLES } from "../lib/roles/index.ts";
 import type { RuntimeState } from "../lib/runtime.ts";
 import { sessionIdentity } from "../lib/session/identity.ts";
 import { registerActiveSession } from "../lib/session/register.ts";
+import { errorMessage } from "../lib/shared/errors.ts";
 import {
   hiddenSkillForPrompt,
   hiddenSkillNames,
@@ -191,10 +192,6 @@ export interface InstalledExtension {
   close(): Promise<void>;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Sync EXISTING registry entries for the superseded skills with this turn's name toggle:
  * matched by name regardless of path, each entry is persisted `enabled: false`
@@ -248,6 +245,15 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
   // The last host-loaded skill list `before_agent_start` observed, so `/skills`
   // can refresh both registries from it before loading (skills-panel-redesign S4).
   let lastLoadedSkills: unknown = null;
+  // Where the previous turn's idle-completion scan stopped in the entry list, for the state
+  // it scanned. A resumed or branch-switched list whose checkpoint entry no longer sits at
+  // that index restarts from zero; the (bounded) processed set on the state still decides
+  // which already-seen completions are skipped on that rescan.
+  let idleScanCheckpoint: {
+    state: RuntimeState;
+    index: number;
+    lastEntryId: string | null;
+  } | null = null;
   let skillScopes: SkillFileScope[] = [];
   const runMergeCycle = options.mergeCycle ?? maybeRunMergeCycle;
   let mergeCycleTimer: ReturnType<typeof setInterval> | null = null;
@@ -1042,10 +1048,25 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       entries = [];
     }
     current.processedIdleCompletions ??= new Set<string>();
-    for (const entry of entries) {
+    if (
+      idleScanCheckpoint?.state !== current ||
+      idleScanCheckpoint.index > entries.length ||
+      (idleScanCheckpoint.index > 0 &&
+        entries[idleScanCheckpoint.index - 1]?.id !== idleScanCheckpoint.lastEntryId)
+    ) {
+      idleScanCheckpoint = { state: current, index: 0, lastEntryId: null };
+    }
+    for (const entry of entries.slice(idleScanCheckpoint.index)) {
       if (entry.type !== "custom_message" || entry.customType !== BACKGROUND_RESULT_TYPE) continue;
       if (current.processedIdleCompletions.has(entry.id)) continue;
       current.processedIdleCompletions.add(entry.id);
+      // The set only guards a rescan after the entry list is replaced, so it stays bounded:
+      // the checkpoint is what normally keeps processed entries from being visited again.
+      while (current.processedIdleCompletions.size > IDLE_COMPLETION_DEDUPE_LIMIT) {
+        const oldest = current.processedIdleCompletions.values().next().value;
+        if (oldest === undefined) break;
+        current.processedIdleCompletions.delete(oldest);
+      }
       // The active-run `message_end` path already embedded our block and persisted it.
       if (contentHasCompletionBlock(entry.content)) continue;
       // Older active-run deliveries persisted a marker instead of embedding the block; never
@@ -1066,6 +1087,11 @@ export function install(host: PiHost, options: ExtensionOptions = {}): Installed
       integrationBlocks.push(report.block);
       rememberBackgroundBlock(current, entry, report.block);
     }
+    idleScanCheckpoint = {
+      state: current,
+      index: entries.length,
+      lastEntryId: entries[entries.length - 1]?.id ?? null,
+    };
     if (state !== current) return undefined;
     // A degraded session still gets a prompt section (the shortened one saying writes
     // are unavailable); prompt-host owns that choice, so only lease renewal is skipped.
@@ -1956,6 +1982,8 @@ async function adoptWorktreesFromBash(
   }
 }
 
+/** Cap on remembered idle-completion entry ids; the scan checkpoint does the normal skipping. */
+const IDLE_COMPLETION_DEDUPE_LIMIT = 512;
 const BACKGROUND_RESULT_TYPE = "gentle-agents.result";
 const INTEGRATION_MESSAGE_TYPE = "pi-workspaces.integration";
 const COMPLETION_BLOCK_MARKERS = [
