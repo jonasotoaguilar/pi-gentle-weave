@@ -32,7 +32,7 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `extensions/chained-pr.ts` | Registers `pr_publish`, the commit-format prompt append (`before_agent_start`), the commit/`gh pr create` bash guards, the `readFirst`-related `mode active` read-result hook and the `mode` enforcement. |
-| `assets/prompt/commit-message.md` | The commit-format prompt: allowed types, optional lowercase scope, `What and why:` / `How it was tested:` sections and the trailing `Risk:` line, with a placeholder template. Appended to `appendSystemPrompt` on every `before_agent_start` (Pi renders it as the addendum section); existing prompt text is preserved byte-for-byte and appending twice is a no-op. |
+| `assets/prompt/commit-message.md` | The commit-format prompt: a placeholder template (conventional subject with type, scope and description; `What and why:`; `How it was tested:`; `Risk:`) plus the conventional type note. Appended to `appendSystemPrompt` on every `before_agent_start` (Pi renders it as the addendum section); existing prompt text is preserved byte-for-byte and appending twice is a no-op. |
 | `lib/chained-pr/pr-strategy-mode.ts` | Mode types, repo override file in the git common dir, user-wide default file under the Pi agent dir, resolution and refusal rules (`strategyRefusalForMode`, `isChainCandidate`). |
 | `lib/chained-pr/body.ts` and sibling modules | PR body assembly from the repository template (or generic fallback), checklist extraction, Chain Context rendering and type labels. |
 | `lib/commands.ts` (`/pr-strategy`) | Selector panel and direct args: `<mode>`, `global <mode>`, `reset`, `status` reporting. |
