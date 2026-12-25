@@ -27,14 +27,22 @@ describe("commit message prompt asset", () => {
     expect(asset).toContain("Risk: item 1 (reason)");
   });
 
-  it("ships a copyable template that passes the commit guard", () => {
+  it("ships the guard-valid shape as a template without a concrete example", () => {
     const asset = readAsset();
     const fence = /```[^\n]*\n([\s\S]*?)```/.exec(asset);
     expect(fence?.[1]).toBeTruthy();
     const template = fence?.[1] ?? "";
-    expect(
-      commitGuardViolations(`git commit -m '${template.replace(/'/g, "'\\''")}'`, root),
-    ).toEqual([]);
+    expect(template).toContain("type(scope): description");
+    expect(template).toContain("What and why:");
+    expect(template).toContain("How it was tested:");
+    expect(template).toContain("Risk: none");
+    const filled = template
+      .replace("type(scope): description", "feat(core): add export")
+      .replace("<why the change exists>", "Add the export.")
+      .replace("<the checks run and their outcome>", "Ran the focused tests.");
+    expect(commitGuardViolations(`git commit -m '${filled.replace(/'/g, "'\\''")}'`, root)).toEqual(
+      [],
+    );
   });
 
   it("loads the asset relative to the module", () => {

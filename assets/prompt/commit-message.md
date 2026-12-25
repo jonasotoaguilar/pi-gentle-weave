@@ -1,21 +1,18 @@
-## Commit message format
-
-Every `git commit` message follows this shape; the block is a valid copyable example:
+## Commit message
 
 ```
-feat(core): add the core
+type(scope): description
 
 What and why:
-Add the core module for chained PR publishing.
+<why the change exists>
 
 How it was tested:
-Ran the focused tests and typecheck.
+<the checks run and their outcome>
 
 Risk: none
 ```
 
-- `type`: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test; add `!` before `:` only for a breaking change.
-- (scope) optional lowercase a-z0-9._- only (no commas or spaces); omit it when unscoped.
-- Subject description after `: ` is required.
-- `What and why:` and `How it was tested:`: both required with non-empty content; write each paragraph on one line, never hard-wrapped.
-- `Risk:`: final paragraph after a blank line; `Risk: none`, or `Risk: item 1 (reason)` for a named risk item.
+- `type`: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test; `!` before `:` only for a breaking change.
+- (scope) optional lowercase a-z0-9._- only (no commas or spaces).
+- `What and why:` and `How it was tested:`: non-empty, each paragraph on one line.
+- `Risk:`: final paragraph after a blank line; `Risk: none`, or `Risk: item 1 (reason)`.

@@ -56,6 +56,26 @@ describe("commit format prompt injection", () => {
     expect(afterFirst?.split(loadCommitMessagePrompt() ?? "")).toHaveLength(2);
   });
 
+  it("appends at the end even when a fresh addendum quotes the asset earlier", async () => {
+    const handler = extensionWithBeforeAgentStart().get("before_agent_start")?.[0] as Handler;
+    const prompt = loadCommitMessagePrompt();
+    expect(prompt).toBeTruthy();
+    const existing = `Archived example (not active instructions):\n${prompt}\n\nEnd example.`;
+    const options = { appendSystemPrompt: existing };
+    const event: PiBeforeAgentStartEvent = {
+      type: "before_agent_start",
+      messageType: "user",
+      systemPrompt: "BASE PROMPT",
+      systemPromptOptions: options,
+    };
+
+    expect(await handler(event, ctx)).toBeUndefined();
+    expect(event.systemPrompt).toBe("BASE PROMPT");
+    expect(options.appendSystemPrompt).toBe(`${existing}\n\n${prompt}`);
+    await handler(event, ctx);
+    expect(options.appendSystemPrompt).toBe(`${existing}\n\n${prompt}`);
+  });
+
   it("fails open without throwing when systemPromptOptions is missing", async () => {
     const handlers = extensionWithBeforeAgentStart();
     const handler = handlers.get("before_agent_start")?.[0] as Handler;

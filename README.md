@@ -59,8 +59,8 @@ step, no launcher).
 Nothing in this package changes Gentle Shell: no agent or system prompt is rewritten, and Gentle
 Shell's own skills, delegation and chained PRs keep working as they are. The one prompt addition is
 additive: the chained-PR extension appends `assets/prompt/commit-message.md` (the commit format) to
-the end of `appendSystemPrompt` on every `before_agent_start`, leaving the base and Gentle Shell
-prompt bytes untouched. Everything arrives through Pi hooks, Gentle Shell's delegation interception
+`appendSystemPrompt` on every `before_agent_start` (Pi renders it as the addendum section), leaving
+the base and Gentle Shell prompt bytes untouched. Everything arrives through Pi hooks, Gentle Shell's delegation interception
 and new codemode tools:
 
 - **Commits and PRs built from the commits.** Every `git commit` must carry a conventional subject

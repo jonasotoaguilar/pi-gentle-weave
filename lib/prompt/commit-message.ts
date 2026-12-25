@@ -50,7 +50,7 @@ export function appendCommitMessagePrompt(
     if (typeof prompt !== "string" || prompt.trim().length === 0) return false;
     const existing = options.appendSystemPrompt;
     if (existing !== undefined && typeof existing !== "string") return false;
-    if (existing?.includes(prompt)) return false;
+    if (existing !== undefined && existing.trimEnd().endsWith(prompt)) return false;
     if (existing === undefined || existing.length === 0) {
       options.appendSystemPrompt = prompt;
     } else {
