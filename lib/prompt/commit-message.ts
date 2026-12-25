@@ -21,6 +21,9 @@ const ASSET_URL = new URL("../../assets/prompt/commit-message.md", import.meta.u
 /** The `customType` of the hidden commit-format reminder message. */
 export const COMMIT_MESSAGE_REMINDER_TYPE = "pi-gentle-weave.commit-message";
 
+/** The `customType` of the durable entry marking a session as already reminded. */
+export const COMMIT_MESSAGE_MARKER_TYPE = "pi-gentle-weave.commit-message-sent";
+
 /** The message fields placement reads; real transcript messages carry more. */
 export interface CommitReminderMessage {
   role?: unknown;
@@ -86,6 +89,16 @@ export function hasCommitMessageReminder(messages: readonly CommitReminderMessag
   return messages.some(
     (message) => message?.role === "custom" && message.customType === COMMIT_MESSAGE_REMINDER_TYPE,
   );
+}
+
+/** Whether persisted session entries carry the reminder-sent marker. */
+export function hasCommitMessageMarker(entries: readonly unknown[] | undefined): boolean {
+  if (!Array.isArray(entries)) return false;
+  return entries.some((entry) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const record = entry as { type?: unknown; customType?: unknown };
+    return record.type === "custom" && record.customType === COMMIT_MESSAGE_MARKER_TYPE;
+  });
 }
 
 function recordedPlacement(

@@ -4,8 +4,10 @@ export { ANCHORS_V1 } from "./anchors.ts";
 export { ORCHESTRATOR_BLOCK, WORKER_BLOCK } from "./blocks.ts";
 export type { CommitMessageReminder, CommitReminderMessage } from "./commit-message.ts";
 export {
+  COMMIT_MESSAGE_MARKER_TYPE,
   COMMIT_MESSAGE_REMINDER_TYPE,
   createCommitMessageReminder,
+  hasCommitMessageMarker,
   hasCommitMessageReminder,
   loadCommitMessagePrompt,
   placeCommitMessageReminders,

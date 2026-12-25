@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import prPublishExtension from "../../extensions/chained-pr.ts";
 import {
+  COMMIT_MESSAGE_MARKER_TYPE,
   COMMIT_MESSAGE_REMINDER_TYPE,
   loadCommitMessagePrompt,
   requestMessagePosition,
@@ -11,7 +12,7 @@ type SentMessage = { customType: string; content: string; display: boolean; deta
 
 const ctx = { cwd: process.cwd(), hasUI: false, ui: {}, sessionManager: {} };
 
-function extensionHost(opts: { sendMessage?: unknown } = {}) {
+function extensionHost(opts: { sendMessage?: unknown; appendEntry?: unknown } = {}) {
   const handlers = new Map<string, Handler[]>();
   const sent: Array<{ message: SentMessage; options?: unknown }> = [];
   const hasSendOption = Object.hasOwn(opts, "sendMessage");
@@ -20,10 +21,12 @@ function extensionHost(opts: { sendMessage?: unknown } = {}) {
     : (message: SentMessage, options?: unknown) => {
         sent.push({ message, options });
       };
+  const hasAppendOption = Object.hasOwn(opts, "appendEntry");
   prPublishExtension(
     {
       registerTool: () => {},
       sendMessage,
+      ...(hasAppendOption ? { appendEntry: opts.appendEntry } : {}),
       on: (event: string, handler: Handler) => {
         handlers.set(event, [...(handlers.get(event) ?? []), handler]);
       },
@@ -51,9 +54,10 @@ function namedHandler(handlers: Map<string, Handler[]>, event: string): Handler 
 function fireContext(
   handler: Handler,
   messages: unknown,
+  context: unknown = ctx,
 ): Promise<{ messages?: unknown[] } | undefined> {
   return Promise.resolve(
-    handler({ type: "context_with_system", messages } as never, ctx),
+    handler({ type: "context_with_system", messages } as never, context),
   ) as Promise<{ messages?: unknown[] } | undefined>;
 }
 
@@ -185,6 +189,38 @@ describe("commit format prompt reminder", () => {
     );
     expect(await fireContext(handler, [system, user])).toBeUndefined();
     expect(sent).toHaveLength(1);
+  });
+
+  it("does not resend on a fresh extension instance resuming the same session after its first save failed", async () => {
+    const entries: unknown[] = [];
+    const appendEntry = (type: string, data?: unknown) => {
+      entries.push({ type: "custom", customType: type, data });
+    };
+    const sessionContext = { ...ctx, sessionManager: { getEntries: () => entries } };
+    const first = extensionHost({
+      sendMessage: () => {
+        throw new Error("no save");
+      },
+      appendEntry,
+    });
+    const firstResult = await fireContext(
+      contextHandler(first.handlers),
+      [system, user],
+      sessionContext,
+    );
+    expect(firstResult?.messages).toHaveLength(3);
+    expect(entries).toHaveLength(1);
+    expect((entries[0] as { customType?: unknown }).customType).toBe(COMMIT_MESSAGE_MARKER_TYPE);
+
+    const second = extensionHost({ appendEntry });
+    await namedHandler(second.handlers, "session_start")(
+      { type: "session_start", reason: "resume" } as never,
+      sessionContext,
+    );
+    expect(
+      await fireContext(contextHandler(second.handlers), [system, user], sessionContext),
+    ).toBeUndefined();
+    expect(second.sent).toHaveLength(0);
   });
 
   it("fails open without throwing when sendMessage is unavailable or throws", async () => {

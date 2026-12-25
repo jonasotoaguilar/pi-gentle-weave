@@ -50,9 +50,11 @@ import { oddChildSession } from "../lib/extension-support/context.ts";
 import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { LOCK_FILE_BASENAMES, parseCommitNumstat } from "../lib/git/commit-size.ts";
 import {
+  COMMIT_MESSAGE_MARKER_TYPE,
   COMMIT_MESSAGE_REMINDER_TYPE,
   type CommitMessageReminder,
   createCommitMessageReminder,
+  hasCommitMessageMarker,
   hasCommitMessageReminder,
   loadCommitMessagePrompt,
   placeCommitMessageReminders,
@@ -79,6 +81,11 @@ export interface PrPublishHost {
     message: { customType: string; content: string; display: boolean; details?: unknown },
     options?: { triggerTurn?: boolean },
   ) => void;
+  /**
+   * Persist a session marker entry so a recreated extension resuming the
+   * same session never delivers a second reminder. Optional and fail-open.
+   */
+  appendEntry?: (type: string, data?: unknown) => unknown;
 }
 
 /**
@@ -146,15 +153,23 @@ export type CommitMessageReminderState = {
  */
 export function commitMessageReminderHook(
   state: CommitMessageReminderState,
-  sendMessage: PrPublishHost["sendMessage"],
+  host: Pick<PrPublishHost, "sendMessage" | "appendEntry">,
   event: PiContextWithSystemEvent,
+  context?: PiContext,
 ): PiContextWithSystemResult | undefined {
   try {
     if (!Array.isArray(event?.messages)) return undefined;
     const placed = placeCommitMessageReminders(event.messages);
     const messages = placed ?? event.messages;
-    if (hasCommitMessageReminder(messages)) {
+    let entries: readonly unknown[] = [];
+    try {
+      entries = context?.sessionManager?.getEntries?.() ?? [];
+    } catch {
+      entries = [];
+    }
+    if (hasCommitMessageMarker(entries) || hasCommitMessageReminder(messages)) {
       state.sent = true;
+      state.pending = undefined;
       return placed === undefined ? undefined : { messages };
     }
     if (state.pending !== undefined) {
@@ -167,7 +182,12 @@ export function commitMessageReminderHook(
     state.pending = reminder;
     state.sent = true;
     try {
-      sendMessage?.(
+      host.appendEntry?.(COMMIT_MESSAGE_MARKER_TYPE, { at: reminder.timestamp });
+    } catch {
+      // The in-memory sent flag and persisted message below still apply.
+    }
+    try {
+      host.sendMessage?.(
         {
           customType: COMMIT_MESSAGE_REMINDER_TYPE,
           content: prompt,
@@ -661,8 +681,8 @@ export default function prPublishExtension(
   const commitReminderState: CommitMessageReminderState = { pending: undefined, sent: false };
   try {
     if (typeof host?.on === "function") {
-      host.on("context_with_system", (event) =>
-        commitMessageReminderHook(commitReminderState, host.sendMessage, event),
+      host.on("context_with_system", (event, ctx) =>
+        commitMessageReminderHook(commitReminderState, host, event, ctx),
       );
       host.on("turn_end", () => {
         commitReminderState.pending = undefined;
