@@ -193,9 +193,9 @@ function requiredString(value: unknown, field: string): string {
 
 /** Explicit strategy when provided; `undefined` when omitted (null counts as omitted), to be resolved from the active mode at execution. */
 function optionalStrategy(value: unknown): ChainStrategy | undefined {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim().length === 0) {
-    invalid(`strategy must be one of: ${STRATEGIES.join(", ")}`);
+    invalid("strategy is required and must be a non-empty string");
   }
   const strategy = (value as string).trim();
   if (!(STRATEGIES as readonly string[]).includes(strategy)) {
@@ -455,6 +455,21 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         const base = optionalString(input.base, "base");
         const checks = optionalChecks(input.checks);
         const body = optionalChainBody(input.body);
+        const checkBodyFor = (resolved: ChainStrategy): void => {
+          if (resolved === "single-pr" && body === undefined) {
+            invalid(
+              "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
+            );
+          }
+          if (resolved === "feature-branch-chain" && body === undefined) {
+            invalid(
+              "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
+            );
+          }
+        };
+        // Explicit strategy keeps baseline error precedence: body rules run
+        // before workspace and mode validation.
+        if (requestedStrategy !== undefined) checkBodyFor(requestedStrategy);
         // S17: a provided workspace must be a worktree of the session
         // repository; candidacy and publishing then run from that path.
         // The mode lookup stays per repository (git common dir), so a
@@ -503,17 +518,9 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         } else {
           strategy = requestedStrategy;
         }
-        // Body rules apply to the resolved strategy, explicit or omitted.
-        if (strategy === "single-pr" && body === undefined) {
-          invalid(
-            "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
-          );
-        }
-        if (strategy === "feature-branch-chain" && body === undefined) {
-          invalid(
-            "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
-          );
-        }
+        // Body rules apply to the resolved strategy; omitted strategies check
+        // after mode/candidacy resolution (unknown candidacy wins).
+        if (requestedStrategy === undefined) checkBodyFor(strategy);
         // Mode enforcement for an explicit strategy runs before any git/gh
         // mutation: a contradicting strategy is refused here and nothing has
         // been touched yet. A chain strategy additionally requires a chain
