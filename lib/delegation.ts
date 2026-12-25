@@ -39,13 +39,7 @@ import {
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
 import { rewriteLaunchPromptPaths } from "./delegation-prompt.ts";
-import {
-  GitError,
-  primaryBranchFacts,
-  readHeadBranch,
-  runGit,
-  runGitSync,
-} from "./git/index.ts";
+import { GitError, primaryBranchFacts, readHeadBranch, runGit, runGitSync } from "./git/index.ts";
 import { primaryBranchRefusal } from "./guard.ts";
 import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
