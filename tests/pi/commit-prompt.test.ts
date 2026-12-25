@@ -191,6 +191,22 @@ describe("commit format prompt reminder", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("reuses the same-turn reminder after writing the durable marker", async () => {
+    const entries: unknown[] = [];
+    const sessionContext = { ...ctx, sessionManager: { getEntries: () => entries } };
+    const { handlers, sent } = extensionHost({
+      appendEntry: (customType: string, data?: unknown) => {
+        entries.push({ type: "custom", customType, data });
+      },
+    });
+    const handler = contextHandler(handlers);
+    const first = await fireContext(handler, [system, user], sessionContext);
+    expect(first?.messages).toHaveLength(3);
+    expect(await fireContext(handler, [system, user], sessionContext)).toEqual(first);
+    expect(entries).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+
   it("does not resend on a fresh extension instance resuming the same session after its first save failed", async () => {
     const entries: unknown[] = [];
     const appendEntry = (type: string, data?: unknown) => {
