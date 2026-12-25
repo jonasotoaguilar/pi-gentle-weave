@@ -33,6 +33,35 @@ export const DEFAULT_HOOK_TIMEOUT_MS = 30_000;
 export const DEFAULT_HOOK_OUTPUT_LIMIT_BYTES = 16 * 1024;
 export const OUTPUT_TRUNCATION_MARKER = "\n[pi-workspaces: output truncated]";
 
+/** Process environment keys a hook inherits; everything else (tokens, keys) stays private. */
+const SAFE_HOOK_ENV_KEYS: readonly string[] = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "USERPROFILE",
+  "SHELL",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "SystemRoot",
+  "ComSpec",
+  "PATHEXT",
+  "WINDIR",
+];
+
+function hookProcessEnv(name: HookName, context: HookContext): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of SAFE_HOOK_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return { ...env, ...hookEnvironment(name, context) };
+}
+
 /**
  * The creation hooks an agent role triggers. Exploration uses the parent workspace read-only, so it
  * never runs workspace-creation hooks.
@@ -215,7 +244,7 @@ function runOne(
     try {
       child = spawn(definition.command, {
         cwd,
-        env: { ...process.env, ...hookEnvironment(name, context) },
+        env: hookProcessEnv(name, context),
         shell: true,
         // A dedicated process group lets a timed-out hook kill its whole shell pipeline.
         detached: process.platform !== "win32",

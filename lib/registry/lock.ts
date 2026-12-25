@@ -196,7 +196,7 @@ function createHandle(path: string, info: LockInfo): LockHandle {
  * never loses its lock to a timer.
  */
 export function acquireLockFile(path: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS): LockHandle {
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const info: LockInfo = {
     pid: process.pid,
     startMarker: processStartMarker(process.pid),
@@ -207,7 +207,7 @@ export function acquireLockFile(path: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_M
   for (;;) {
     let created = false;
     try {
-      writeFileSync(path, JSON.stringify(info), { flag: "wx" });
+      writeFileSync(path, JSON.stringify(info), { flag: "wx", mode: 0o600 });
       created = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

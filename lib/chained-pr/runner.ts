@@ -9,6 +9,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { GIT_SAFETY_ARGS } from "../git/safety.ts";
 
 export interface RunResult {
   stdout: string;
@@ -32,7 +33,7 @@ function run(
   return new Promise((resolve) => {
     execFile(
       file,
-      [...args],
+      file === "git" ? [...GIT_SAFETY_ARGS, ...args] : [...args],
       { cwd, maxBuffer: MAX_BUFFER, env: env ? { ...process.env, ...env } : process.env },
       (error, stdout, stderr) => {
         const out = String(stdout ?? "");

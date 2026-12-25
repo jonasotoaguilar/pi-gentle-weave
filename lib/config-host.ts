@@ -49,8 +49,11 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function text(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value : fallback;
+/** Layout root must not traverse out of its base; absolute roots are documented and kept. */
+function layoutRoot(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  if (value.split(/[\\/]+/).includes("..")) return fallback;
+  return value;
 }
 
 /** `baseRef` accepts an explicit `null`; any other non-string value is ignored. */
@@ -200,7 +203,7 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
     strict: bool(layer.strict, base.strict),
     adapter: enumValue(layer.adapter, ["auto", "off"] as const, base.adapter),
     layout: {
-      root: text(layout.root, base.layout.root),
+      root: layoutRoot(layout.root, base.layout.root),
     },
     naming: {
       baseRef: baseRef(naming.baseRef, base.naming.baseRef),

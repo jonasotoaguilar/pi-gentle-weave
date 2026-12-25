@@ -1,7 +1,9 @@
+import { statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDatabase } from "../../../lib/registry/db.ts";
 import {
   acquireParentLock,
   acquireRepoLock,
@@ -50,6 +52,30 @@ describe("repository and parent locks", () => {
 
     repoLock.release();
     parentLock.release();
+  });
+
+  it("creates lock directories and files with private permissions", () => {
+    if (process.platform === "win32") return;
+    const lockDir = join(dir, "secure-state");
+    const handle = acquireRepoLock(lockDir, "repo-mode", { timeoutMs: 100 });
+    try {
+      expect(statSync(join(lockDir, "locks")).mode & 0o777).toBe(0o700);
+      expect(statSync(repoLockPath(lockDir, "repo-mode")).mode & 0o777).toBe(0o600);
+    } finally {
+      handle.release();
+    }
+  });
+
+  it("creates the registry database privately", () => {
+    if (process.platform === "win32") return;
+    const dbPath = join(dir, "private-state", "registry.db");
+    const db = openDatabase(dbPath);
+    try {
+      expect(statSync(join(dir, "private-state")).mode & 0o777).toBe(0o700);
+      expect(statSync(dbPath).mode & 0o777).toBe(0o600);
+    } finally {
+      db.close();
+    }
   });
 
   it("writes owner identity into the lock file", async () => {

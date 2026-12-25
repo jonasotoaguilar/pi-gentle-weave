@@ -255,6 +255,19 @@ describe("resolveConfig invalid input", () => {
     );
   });
 
+  it("ignores a layout.root that traverses with `..` and keeps the lower layer's value", () => {
+    expect(resolveConfig(layer({ layout: { root: "../outside" } })).layout.root).toBe(
+      defaultConfig.layout.root,
+    );
+    expect(
+      resolveConfig(
+        layer({ layout: { root: "global-trees" } }),
+        layer({ layout: { root: "custom/../outside" } }),
+      ).layout.root,
+    ).toBe("global-trees");
+    expect(resolveConfig(layer({ layout: { root: "/var/trees" } })).layout.root).toBe("/var/trees");
+  });
+
   it("keeps the lower layer's value when a higher layer has a wrong type", () => {
     const config = resolveConfig(
       layer({

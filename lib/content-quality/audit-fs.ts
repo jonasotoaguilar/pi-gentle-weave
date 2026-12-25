@@ -7,6 +7,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   type Dirent,
   existsSync,
@@ -16,9 +17,11 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { GIT_SAFETY_ARGS } from "../git/safety.ts";
 import {
   type AuditLimits,
   type AuditMetadata,
@@ -68,7 +71,7 @@ function toPosix(path: string): string {
 
 function gitOutput(root: string, args: readonly string[]): string | null {
   try {
-    const out = execFileSync("git", [...args], {
+    const out = execFileSync("git", [...GIT_SAFETY_ARGS, ...args], {
       cwd: root,
       timeout: GIT_TIMEOUT_MS,
       encoding: "utf8",
@@ -91,7 +94,7 @@ export function gitMetadata(root: string): GitMetadata {
   const branch = gitOutput(root, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "unknown";
   let dirty = false;
   try {
-    const status = execFileSync("git", ["status", "--porcelain"], {
+    const status = execFileSync("git", [...GIT_SAFETY_ARGS, "status", "--porcelain"], {
       cwd: root,
       timeout: GIT_TIMEOUT_MS,
       encoding: "utf8",
@@ -148,7 +151,7 @@ function requireInsideRoot(root: string, candidate: string, label: string): stri
 
 function gitNonIgnoredFiles(root: string): Set<string> | null {
   try {
-    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    const top = execFileSync("git", [...GIT_SAFETY_ARGS, "rev-parse", "--show-toplevel"], {
       cwd: root,
       timeout: GIT_TIMEOUT_MS,
       encoding: "utf8",
@@ -161,7 +164,7 @@ function gitNonIgnoredFiles(root: string): Set<string> | null {
     const prefix = relRoot === "" ? "" : `${toPosix(relRoot)}/`;
     const out = execFileSync(
       "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      [...GIT_SAFETY_ARGS, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       {
         cwd: realTop,
         timeout: GIT_TIMEOUT_MS,
@@ -276,9 +279,18 @@ export function writeAuditReport(root: string, out: string, markdown: string): s
     if (error instanceof Error && error.message.includes("escapes")) throw error;
     throw new Error(`comments_audit out escapes the workspace root: ${out}`);
   }
-  const tmp = join(dir, `.audit-${process.pid}.tmp`);
-  writeFileSync(tmp, markdown, "utf8");
-  renameSync(tmp, target);
+  const tmp = join(dir, `.audit-${process.pid}-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, markdown, { encoding: "utf8", flag: "wx" });
+    renameSync(tmp, target);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // The temp file may never have been created or was already renamed away.
+    }
+    throw error;
+  }
   return toPosix(relative(resolvedRoot, target));
 }
 
@@ -297,7 +309,7 @@ export interface FilesystemAuditInput {
 /** Run git at `root`, throwing a clear base-labelled error on failure (bounded timeout). */
 function gitRequired(root: string, args: readonly string[], base: string): string {
   try {
-    return execFileSync("git", [...args], {
+    return execFileSync("git", [...GIT_SAFETY_ARGS, ...args], {
       cwd: root,
       timeout: GIT_TIMEOUT_MS,
       encoding: "utf8",
@@ -467,7 +479,7 @@ export function runFilesystemCommentAudit(input: FilesystemAuditInput): Filesyst
     validateBaseRef(input.base);
     // Verify the ref resolves to a commit before any file work or report write.
     try {
-      execFileSync("git", ["rev-parse", "--verify", `${input.base}^{commit}`], {
+      execFileSync("git", [...GIT_SAFETY_ARGS, "rev-parse", "--verify", `${input.base}^{commit}`], {
         cwd: root,
         timeout: GIT_TIMEOUT_MS,
         encoding: "utf8",
