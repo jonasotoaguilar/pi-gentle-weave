@@ -33,6 +33,7 @@ export function runGitSync(
     const out = execFileSync("git", [...GIT_SAFETY_ARGS, ...args], {
       cwd,
       timeout: timeoutMs,
+      killSignal: "SIGKILL",
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,

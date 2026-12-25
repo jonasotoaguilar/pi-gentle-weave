@@ -99,6 +99,56 @@ describe("createRootWorkspace", () => {
     expect(branchCheck.stdout.trim()).toBe("");
   });
 
+  it("removes the worktree and branch when createWorktree creates then throws", async () => {
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        createWorktree: async (options) => {
+          await createWorktree(options);
+          throw new Error("simulated post-create failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated post-create failure");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(existsSync(record.path)).toBe(false);
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).not.toContain(record.path);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
+  });
+
+  it("preserves unrelated missing worktree registrations during failed-create cleanup", async () => {
+    const unrelatedPath = join(h.root, "unrelated-wt");
+    await createWorktree({
+      repoPath: h.repo,
+      path: unrelatedPath,
+      branch: "unrelated-branch",
+      startPoint: "HEAD",
+    });
+    await rm(unrelatedPath, { recursive: true, force: true });
+    await git(h.repo, ["config", "gc.worktreePruneExpire", "now"]);
+
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        adminDir: async (path: string) => {
+          await rm(path, { recursive: true, force: true });
+          throw new Error("simulated admin dir failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated admin dir failure");
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).toContain(unrelatedPath);
+  });
+
   it("never deletes a pre-existing branch when worktree creation fails", async () => {
     const id = "22222222-2222-4222-8222-222222222222";
     const branch = `workspace-${shortId(id)}`;

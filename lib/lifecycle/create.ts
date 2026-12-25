@@ -1,3 +1,5 @@
+import { readdir, readFile, realpath, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { captureSnapshot } from "../git/index.ts";
 import { newId, shortId } from "../ids.ts";
 import {
@@ -69,14 +71,79 @@ export function childCapacity(
   return { active, pending, limit, exceeded: active + pending >= limit };
 }
 
+async function canonicalPath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    try {
+      return join(await realpath(dirname(path)), basename(path));
+    } catch {
+      return resolve(path);
+    }
+  }
+}
+
+async function findOwnAdminDir(
+  env: LifecycleEnv,
+  repoPath: string,
+  path: string,
+): Promise<string | null> {
+  const result = await env.git.runGit(repoPath, ["rev-parse", "--git-common-dir"], {
+    allowFailure: true,
+  });
+  if (result.code !== 0) return null;
+  const common = result.stdout.trim();
+  if (common === "") return null;
+  const commonDir = isAbsolute(common) ? common : resolve(repoPath, common);
+  const worktreesDir = join(commonDir, "worktrees");
+  const entries = await readdir(worktreesDir, { withFileTypes: true }).catch(() => null);
+  if (entries === null) return null;
+  const target = await canonicalPath(path);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const adminDir = join(worktreesDir, entry.name);
+    let pointed: string;
+    try {
+      pointed = dirname((await readFile(join(adminDir, "gitdir"), "utf8")).trim());
+    } catch {
+      continue;
+    }
+    // Owns only when its `gitdir` file points at `path`, so removing it never touches
+    // an unrelated registration.
+    if (pointed === path || (await canonicalPath(pointed)) === target) return adminDir;
+  }
+  return null;
+}
+
+/** Whether this attempt's worktree registration (or leftover directory) exists at `path`. */
+async function attemptOwnsWorktree(
+  env: LifecycleEnv,
+  repoPath: string,
+  path: string,
+): Promise<string | null> {
+  const adminDir = await findOwnAdminDir(env, repoPath, path).catch(() => null);
+  if (adminDir !== null) return adminDir;
+  try {
+    const listed = await env.git.listWorktrees(repoPath);
+    const target = await canonicalPath(path);
+    if (listed.some((entry) => entry.path === path || entry.path === target)) return "";
+  } catch {
+    // Fall through to the directory check.
+  }
+  return (await pathExists(path)) ? "" : null;
+}
+
 /**
  * Best-effort removal of the worktree (and branch) a failed creation left behind.
  *
  * Runs before the workspace is marked `failed`, so a failed record never owns a live worktree
- * or branch. `createdByAttempt` latches whether this attempt created the worktree: without it
- * there is nothing of ours to remove, and a same-named pre-existing branch must survive.
- * A vanished directory still gets its registration pruned and its branch deleted. Every error
- * is swallowed: cleanup must never mask the original creation error.
+ * or branch. `createdByAttempt` is latched before `createWorktree` is called, so a creation
+ * that throws after Git already added the worktree is still cleaned up; ownership is then
+ * verified from the registration itself, and when this attempt created nothing the cleanup is
+ * a no-op and a same-named pre-existing branch survives. A vanished directory loses only its
+ * own admin directory (never a broad `git worktree prune`, which would delete unrelated
+ * missing-worktree registrations). Every error is swallowed: cleanup must never mask the
+ * original creation error.
  */
 export async function cleanupFailedCreation(
   env: LifecycleEnv,
@@ -86,15 +153,17 @@ export async function cleanupFailedCreation(
   createdByAttempt = true,
 ): Promise<void> {
   if (!createdByAttempt) return;
+  const adminDir = await attemptOwnsWorktree(env, repoPath, path).catch(() => null);
+  if (adminDir === null) return;
   try {
     await env.git.removeWorktree(repoPath, path, { force: true });
   } catch {
-    // The directory may already be gone (or never registered); pruning below still applies.
-  }
-  try {
-    await env.git.runGit(repoPath, ["worktree", "prune"], { allowFailure: true });
-  } catch {
-    // Best-effort only; branch deletion below still applies.
+    // The directory may already be gone; remove only this attempt's admin directory.
+    const ownAdminDir =
+      adminDir !== "" ? adminDir : await findOwnAdminDir(env, repoPath, path).catch(() => null);
+    if (ownAdminDir !== null) {
+      await rm(ownAdminDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
   if (branch !== null) {
     try {
@@ -182,13 +251,15 @@ async function createRootLocked(
   let worktreeCreated = destination === "own";
   try {
     if (destination === "absent") {
+      // Latch before the call: a create that adds the worktree and then throws
+      // must still be cleaned up (cleanup verifies ownership before acting).
+      worktreeCreated = true;
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         branch,
         startPoint: baseRevision,
       });
-      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {
@@ -380,13 +451,13 @@ async function createChildLocked(
     const baseRevision = await resolveChildBaseRevision(env, parent, id, path, current);
     worktreeCreated = await pathExists(path);
     if (!worktreeCreated) {
+      worktreeCreated = true;
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         detach: true,
         startPoint: baseRevision,
       });
-      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {
