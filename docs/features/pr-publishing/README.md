@@ -8,7 +8,7 @@ sources:
   - lib/chained-pr/**
   - lib/commands.ts
   - skills/pr-strategy/**
-verified: 870817b
+verified: b49c788
 status: current
 ---
 
