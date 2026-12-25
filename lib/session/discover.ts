@@ -22,7 +22,7 @@
  * of another project contributes nothing here, so its files' headers are never opened.
  */
 
-import { existsSync, type Dirent } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { resolveRepository } from "../git/index.ts";
