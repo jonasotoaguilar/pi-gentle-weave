@@ -15,11 +15,11 @@ Load before editing every LLM surface, not only skills; project docs win if stri
 
 ## Hard Rules
 
-- Tokens: keep what changes a decision; cut what the model knows or cannot act on. Optimize after behaviour holds: success, then turns/cost, then tokens; lowering success or adding retries is a regression.
-- Write imperatively; drop politeness, hedges, metaphors, ALL-CAPS, history. One rule per line, once, in its surface; state scope (where, when, when not).
-- Prefer positive form; prohibit only for a real bypass, paired with the allowed action. Strict "NEVER X; use Y" plus bridge call beats soft "prefer" when it closes a real bypass; "MUST" drops when the task can finish without it.
-- Place constraints at the decision point (description, schema, end), never only mid-context or far in the prompt.
-- Learned habits (shell, grep) dominate new tools; design for selection first across models.
+- Tokens: keep what changes a decision; cut what the model knows/cannot act on. Optimize after behaviour holds: success, then turns/cost, then tokens; lowering success or adding retries is a regression.
+- Write imperatively; drop politeness, hedges, metaphors, ALL-CAPS, history. One rule per line, once, in its surface; state scope (where/when/not).
+- Positive form; prohibit only for a real bypass with the allowed action. Strict "NEVER X; use Y" plus bridge beats soft "prefer" when closing a real bypass; "MUST" drops when the task can finish without it.
+- Place constraints at the decision point (description, schema, end), not only mid-context or far in the prompt.
+- Learned habits (shell, grep) dominate new tools; results do not transfer across models. Design for selection first.
 - Use the narrowest layer reaching the decision: schema > description > result > error > system prompt; schema outranks description, description outranks name.
 - Deterministic choices from config/state belong in tool/schema/handler (default, validation, refusal), not wording; a "do not ask"/"never X" line leaving the choice to the model is a patch: move it into the handler.
 - Schema: plain-object root (no `oneOf`/`anyOf`/`allOf`), enum/default in field description, validate in handler.
@@ -37,7 +37,7 @@ Load before editing every LLM surface, not only skills; project docs win if stri
 | Description, snippet, guideline | contract, selection, params, when/not; names the tool |
 | Schema / input | names, types, enums, defaults (incl. omitted resolution), what it is NOT |
 | Output / result | next facts, totals, stop signal, `details`, handle |
-| Skill, references | decisions, gates, cheatsheet call; one-case depth |
+| Skill, references | decisions, gates, cheatsheet; one-case depth |
 | Guard / refusal | invariant, next action, preserved state |
 | Reminder / steering | one non-blocking nudge, once |
 | Agent docs | rationale, evidence; never model-loaded |
@@ -47,11 +47,11 @@ Load before editing every LLM surface, not only skills; project docs win if stri
 1. Name the owning surface (handler before text); write the smallest text changing the decision.
 2. Put it at the decision point, imperatively, once; cut what the model cannot act on.
 3. Budget: description 3–4 sentences (~100–150 tokens); snippet/guideline one line.
-4. Pin with a golden test or before/after/none eval; numbers go in the commit.
+4. Pin with a golden test or before/after/none eval; numbers go in the commit, not the prompt.
 
 ## Output Contract
 
-Surface text plus one line on changed behaviour and check; report budget/scope conflicts.
+Surface text plus one line on changed behaviour/check; report budget/scope conflicts.
 
 ## References
 
