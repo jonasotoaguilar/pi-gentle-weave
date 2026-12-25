@@ -110,14 +110,22 @@ async function cleanupUnrecordedWorktree(
   branch: string | undefined,
   adminDir: string | null = null,
 ): Promise<void> {
-  const removed = await runGit(repoPath, ["worktree", "remove", "--force", path], {
-    allowFailure: true,
-  });
-  if (removed.code !== 0 && adminDir !== null) {
-    await rm(adminDir, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    const removed = await runGit(repoPath, ["worktree", "remove", "--force", path], {
+      allowFailure: true,
+    });
+    if (removed.code !== 0 && adminDir !== null) {
+      await rm(adminDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  } catch {
+    // Best-effort cleanup; the original token-write error is what the caller reports.
   }
   if (branch !== undefined) {
-    await runGit(repoPath, ["branch", "-D", branch], { allowFailure: true });
+    try {
+      await runGit(repoPath, ["branch", "-D", branch], { allowFailure: true });
+    } catch {
+      // Best-effort cleanup; never mask the original token-write error.
+    }
   }
 }
 
