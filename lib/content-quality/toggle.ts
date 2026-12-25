@@ -11,8 +11,9 @@
  * write best-effort restores the pre-write snapshot of the exclude file.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -220,18 +221,41 @@ export function readGlobalContentQualityDefault(): boolean | null {
   }
 }
 
+/** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
+function writeFileAtomicSync(path: string, content: string): void {
+  const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(tempPath, content, { encoding: "utf8", flag: "wx" });
+    renameSync(tempPath, path);
+  } catch (error) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // The temp sibling may never have been created.
+    }
+    throw error;
+  }
+}
+
 /** Persist the user-wide default hooks state and return it. Throws on a write failure. */
 export function setGlobalContentQualityDefault(enabled: boolean): boolean {
   const file = contentQualityGlobalFile();
   mkdirSync(dirname(file), { recursive: true });
   const value = enabled === true;
-  writeFileSync(file, `${JSON.stringify({ enabled: value })}\n`, "utf8");
+  writeFileAtomicSync(file, `${JSON.stringify({ enabled: value })}\n`);
   return value;
 }
 
 async function writeMarkerContent(excludePath: string, content: string): Promise<void> {
   await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, content, "latin1");
+  const tempPath = `${excludePath}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await writeFile(tempPath, content, { encoding: "latin1", flag: "wx" });
+    await rename(tempPath, excludePath);
+  } catch (error) {
+    await unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 function notGitResult(action: ContentQualityToggleResult["action"]): ContentQualityToggleResult {

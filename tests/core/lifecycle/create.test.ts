@@ -278,6 +278,12 @@ describe("createRootWorkspace", () => {
     const journal = h.registry.journal.list({ operation: "workspace_create" }).at(-1);
     expect(journal?.state).toBe("failed");
     expect(String((journal?.payload as { error?: unknown } | null)?.error)).toContain("../escape");
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(existsSync(record.path)).toBe(false);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
   });
 });
 

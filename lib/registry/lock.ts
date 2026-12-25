@@ -206,9 +206,22 @@ export function acquireLockFile(path: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_M
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     let created = false;
+    // Write the complete lock to a unique sibling first, then hard-link it into place: the
+    // link either publishes the whole file or fails with EEXIST, so no reader can observe a
+    // partially written lock at `path`.
+    const tempPath = `${path}.tmp-${process.pid}-${info.token}`;
     try {
-      writeFileSync(path, JSON.stringify(info), { flag: "wx", mode: 0o600 });
-      created = true;
+      writeFileSync(tempPath, JSON.stringify(info), { flag: "wx", mode: 0o600 });
+      try {
+        linkSync(tempPath, path);
+        created = true;
+      } finally {
+        try {
+          unlinkSync(tempPath);
+        } catch {
+          // A leftover sibling is never read as a lock; the linked file carries the same bytes.
+        }
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }

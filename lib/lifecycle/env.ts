@@ -55,7 +55,8 @@ export function lifecycleEnv(context: LifecycleContext): LifecycleEnv {
 /**
  * Acquire the locks of an operation in a fixed order: the per-parent lock first (when the
  * operation belongs to a parent workspace) and the per-repository lock last, so two processes
- * never deadlock. A partially acquired set is released if a later acquisition fails.
+ * never deadlock. A partially acquired set is released best-effort if a later acquisition fails,
+ * so the acquisition error is the one reported.
  */
 export function acquireLocks(
   env: LifecycleEnv,
@@ -68,14 +69,35 @@ export function acquireLocks(
     handles.push(env.repoLock(repositoryId));
     return handles;
   } catch (error) {
-    releaseAll(handles);
+    try {
+      releaseAll(handles);
+    } catch {
+      // The acquisition failure is the error to report; a release failure here must not mask it.
+    }
     throw error;
   }
 }
 
-/** Release every handle, innermost first; a lost ownership is propagated, not hidden. */
+/**
+ * Release every handle, innermost first.
+ *
+ * Every handle is attempted even when an earlier release fails; the failures are then thrown
+ * together as one `AggregateError`, so a lost ownership is propagated, not hidden, and no handle
+ * is skipped because a sibling failed.
+ */
 export function releaseAll(handles: LockHandle[]): void {
-  for (const handle of [...handles].reverse()) handle.release();
+  const errors: unknown[] = [];
+  for (const handle of [...handles].reverse()) {
+    try {
+      handle.release();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `releaseAll: ${errors.length} lock releases failed`);
+  }
 }
 
 /** Journal scope of a repository-wide operation. */

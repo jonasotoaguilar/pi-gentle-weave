@@ -1,4 +1,5 @@
-import { appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { GitResult, RunGitOptions } from "./runner.ts";
 import { runGit as defaultRunGit } from "./runner.ts";
@@ -25,6 +26,25 @@ export type EnsureLocalExcludeOutcome = "already-ignored" | "already-present" | 
 /** UTF-8 bytes of a value expressed in the latin1 byte-string used for exclude contents. */
 function utf8Bytes(value: string): string {
   return Buffer.from(value, "utf8").toString("latin1");
+}
+
+/** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
+async function writeFileAtomic(
+  path: string,
+  content: string | Buffer,
+  encoding?: "latin1",
+): Promise<void> {
+  const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    if (encoding === "latin1")
+      await writeFile(tempPath, content as string, { encoding, flag: "wx" });
+    else await writeFile(tempPath, content as Buffer, { flag: "wx" });
+    await rename(tempPath, path);
+  } catch (error) {
+    await unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 function isEnoent(error: unknown): boolean {
@@ -141,7 +161,13 @@ export async function ensureLocalExclude(
     const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
     // Existing bytes stay untouched (read as latin1 byte-string); new lines are UTF-8 so
     // non-ASCII dependency names/rules stay byte-correct for Git.
-    await appendFile(excludePath, Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"));
+    await writeFileAtomic(
+      excludePath,
+      Buffer.concat([
+        Buffer.from(existing, "latin1"),
+        Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"),
+      ]),
+    );
     outcome = "appended";
     appended = true;
   }
@@ -230,7 +256,7 @@ export async function readLocalExcludeContent(excludePath: string): Promise<stri
   }
 }
 
-/** Restore an exclude file to a snapshot (`null` snapshot removes a file the caller created). */
+/** Restore an exclude file to a snapshot atomically (`null` snapshot removes a file the caller created). */
 export async function restoreLocalExcludeContent(
   excludePath: string,
   snapshot: string | null,
@@ -239,8 +265,7 @@ export async function restoreLocalExcludeContent(
     await unlink(excludePath).catch(() => undefined);
     return;
   }
-  await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, snapshot, "latin1");
+  await writeFileAtomic(excludePath, snapshot, "latin1");
 }
 
 export interface MarkedLocalExcludeAppend {
@@ -268,8 +293,7 @@ export async function appendMarkedLocalExclude(
   if (hasMarkedLocalExclude(content, marker, rule) && contentBefore !== null) {
     return { excludePath, contentBefore, appended: false };
   }
-  await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
+  await writeFileAtomic(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
   return { excludePath, contentBefore, appended: true };
 }
 
@@ -292,6 +316,10 @@ export async function removeMarkedLocalExclude(
   if (contentBefore === null || !hasMarkedLocalExclude(contentBefore, marker, rule)) {
     return { excludePath, contentBefore, removed: false };
   }
-  await writeFile(excludePath, withoutMarkedLocalExclude(contentBefore, marker, rule), "latin1");
+  await writeFileAtomic(
+    excludePath,
+    withoutMarkedLocalExclude(contentBefore, marker, rule),
+    "latin1",
+  );
   return { excludePath, contentBefore, removed: true };
 }

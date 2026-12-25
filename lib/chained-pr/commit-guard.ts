@@ -576,12 +576,18 @@ function validateMessage(message: string, label: string): string[] {
   return violations;
 }
 
-/** Read the HEAD commit message in `cwd` for `--amend --no-edit` validation. */
+/**
+ * Read the HEAD commit message in `cwd` for `--amend --no-edit` validation.
+ *
+ * The synchronous read is bounded at 5 s; a timeout or any other failure yields `null`, which
+ * the caller treats as unverifiable rather than as an empty message.
+ */
 function readHeadMessage(cwd: string): string | null {
   try {
     const out = execFileSync("git", ["-C", cwd, "log", "-1", "--format=%B"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
     });
     return out.length > 0 ? out : null;
   } catch {

@@ -911,7 +911,8 @@ type PinState = { kind: "present" } | { kind: "absent" } | { kind: "unknown"; re
  *
  * Retention pins the result trees on `refs/pi-workspaces/changesets/<integrationId>` and a decision
  * drops that pin with the retained data, so its absence means there is no retained result left to
- * resume. The probe keeps fixed arguments, no shell and the child worktree as its working directory,
+ * resume. The probe keeps fixed arguments (with the repository-config hook/helper execution
+ * neutralized), no shell, a 5 s bound and the child worktree as its working directory,
  * and it runs with a blocking spawn because the continuation's critical section is synchronous by
  * design (a few milliseconds instead of widening the lock across an await).
  *
@@ -924,8 +925,21 @@ function changesetPinState(childPath: string, integrationId: IntegrationId): Pin
   try {
     execFileSync(
       "git",
-      ["rev-parse", "--verify", "--quiet", `refs/pi-workspaces/changesets/${integrationId}`],
-      { cwd: childPath, stdio: "ignore" },
+      [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/nonexistent-pi-workspaces-hooks",
+        "-c",
+        "core.pager=cat",
+        "-c",
+        "core.editor=true",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/pi-workspaces/changesets/${integrationId}`,
+      ],
+      { cwd: childPath, stdio: "ignore", timeout: 5_000 },
     );
     return { kind: "present" };
   } catch (error) {
@@ -1999,6 +2013,20 @@ function retentionFailureBlock(input: {
 export async function correlateCompletion(
   input: CompletionInput,
 ): Promise<CompletionReport | null> {
+  try {
+    return await correlateCompletionInner(input);
+  } catch (error) {
+    // A registry failure while observing or recording a completion must not throw out of the
+    // `before_agent_start`, `tool_result` or `message_end` hooks that call this: report the
+    // completion as not retained instead.
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      block: `pi-workspaces: the delegation finished but its completion was not retained: ${reason}. Nothing was applied to the parent worktree.`,
+    };
+  }
+}
+
+async function correlateCompletionInner(input: CompletionInput): Promise<CompletionReport | null> {
   const state = input.state;
   if (!state.config.enabled) return null;
   const registry = state.registry;

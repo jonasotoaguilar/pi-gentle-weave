@@ -70,12 +70,41 @@ export function childCapacity(
 }
 
 /**
+ * Best-effort removal of the worktree (and branch) a failed creation left behind.
+ *
+ * Runs before the workspace is marked `failed`, so a failed record never owns a live worktree
+ * or branch. Every error is swallowed: cleanup must never mask the original creation error.
+ */
+export async function cleanupFailedCreation(
+  env: LifecycleEnv,
+  repoPath: string,
+  path: string,
+  branch: string | null,
+): Promise<void> {
+  if (!(await pathExists(path).catch(() => false))) return;
+  try {
+    await env.git.removeWorktree(repoPath, path, { force: true });
+  } catch {
+    // The worktree may not be registered (creation failed part-way); branch deletion below
+    // still applies.
+  }
+  if (branch !== null) {
+    try {
+      await env.git.runGit(repoPath, ["branch", "-D", branch], { allowFailure: true });
+    } catch {
+      // Best-effort only; the original creation error is what the caller reports.
+    }
+  }
+}
+
+/**
  * Create a persistent root workspace.
  *
  * The creation intent is persisted before any mutating Git operation, so an interrupted
  * creation is recoverable. The base is only read (`rev-parse`): no fetch, rebase or merge is
  * ever performed. Manual creation is durable immediately and requires a manual name; nothing is
- * named provisionally.
+ * named provisionally. A failure after the worktree was added removes that worktree and its
+ * branch (best-effort) before the workspace is marked `failed`.
  */
 export async function createRootWorkspace(options: RootWorkspaceOptions): Promise<WorkspaceRecord> {
   const env = lifecycleEnv(options);
@@ -196,6 +225,8 @@ async function createRootLocked(
     });
     return created;
   } catch (error) {
+    // `occupied` destinations already threw above, so this attempt owns the destination.
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {
@@ -380,6 +411,8 @@ async function createChildLocked(
     });
     return created;
   } catch (error) {
+    // Detached children have no branch of their own; a retried record may carry one.
+    await cleanupFailedCreation(env, repository.primaryPath, path, current?.branch ?? null);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

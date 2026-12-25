@@ -238,12 +238,11 @@ describe("child workspace provisioning", () => {
     const journal = h.registry.journal.list({ operation: "workspace_child_create" }).at(-1);
     expect(journal?.state).toBe("failed");
     expect(String((journal?.payload as { error?: unknown } | null)?.error)).toContain("../escape");
-    // A partially provisioned directory is never reported created, and nothing already on disk is
-    // deleted: the failed record stays recoverable.
+    // A partially provisioned directory is never reported created, and the worktree created for
+    // the failed attempt is removed so no orphan worktree/branch survives the failure.
     const record = failed[0] as WorkspaceRecord;
     expect(record.creationState).toBe("failed");
-    expect(existsSync(record.path)).toBe(true);
-    expect(await readText(record.path, ".env")).toBe("DUMMY=allowlisted\n");
+    expect(existsSync(record.path)).toBe(false);
     const after = await worktreeFacts(parent.path);
     expect(after.status).toBe(before.status);
     expect(after.head).toBe(before.head);

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { releaseAll } from "../../../lib/lifecycle/env.ts";
 import { openDatabase } from "../../../lib/registry/db.ts";
 import {
   acquireParentLock,
@@ -91,6 +92,32 @@ describe("repository and parent locks", () => {
     expect(raw.token).toBe(handle.token);
     expect(raw.startMarker).not.toBeNull();
     handle.release();
+  });
+
+  it("releaseAll releases every handle and aggregates errors", () => {
+    const released: string[] = [];
+    const handle = (name: string, fail: boolean) => ({
+      path: name,
+      token: name,
+      info: { pid: 1, startMarker: null, token: name, acquiredAt: 0 },
+      release: () => {
+        released.push(name);
+        if (fail) throw new Error(`boom-${name}`);
+      },
+      withLock: <T>(fn: () => T): T => fn(),
+    });
+    let thrown: unknown;
+    try {
+      releaseAll([handle("a", true), handle("b", false), handle("c", true)]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(released).toEqual(["c", "b", "a"]);
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors.map((e) => (e as Error).message)).toEqual([
+      "boom-c",
+      "boom-a",
+    ]);
   });
 
   it("runs a callback through withLock and releases afterwards", () => {

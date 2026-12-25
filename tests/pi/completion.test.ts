@@ -174,6 +174,27 @@ describe("correlateCompletion", () => {
     expect(report).toBeNull();
   });
 
+  it("reports completion-not-retained instead of throwing when the registry fails", async () => {
+    correlatedDelegation();
+    const original = registry.delegations.getByTaskId.bind(registry.delegations);
+    registry.delegations.getByTaskId = () => {
+      throw new Error("registry exploded");
+    };
+    try {
+      const report = await correlateCompletion({
+        state: state(),
+        toolName: "subagent_run",
+        eventKey: "tool:call-registry-failure",
+        result: { details: { taskId: "task-1", status: "completed" }, content: [], isError: false },
+      });
+      expect(report?.block).toContain("not");
+      expect(report?.block).toContain("retained");
+      expect(report?.block).toContain("registry exploded");
+    } finally {
+      registry.delegations.getByTaskId = original;
+    }
+  });
+
   it("does nothing when the extension is disabled", async () => {
     correlatedDelegation();
 
