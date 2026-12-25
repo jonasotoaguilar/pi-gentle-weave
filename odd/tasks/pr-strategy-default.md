@@ -5,7 +5,7 @@ The pr-strategy mode decides the strategy at the tool layer; `strategy` becomes 
 
 ## Specs
 
-- **S1** — `pr_publish` accepts an omitted `strategy`. When omitted, after resolving the effective cwd and active mode, it selects the strategy itself: `single-pr` mode → `single-pr`; `stacked-main` → `stacked-to-main` for a proven chain candidate (`>2` commits AND `>400` authored changed lines, lockfiles excluded), else `single-pr`; `feature-main` → `feature-branch-chain` for a proven candidate, else `single-pr`; `ask` mode refuses the call with a clear message that the caller must choose and pass one of the three strategies. Unknown candidacy in a chain mode fails closed without mutation.
+- **S1** — `pr_publish` accepts an omitted `strategy`. When omitted, after resolving the effective cwd and active mode, it selects the strategy itself: `single-pr` mode → `single-pr`; `stacked-main` → `stacked-to-main` for a proven chain candidate (`>2` commits AND `>400` authored changed lines, lockfiles excluded), else `single-pr`; `feature-main` → `feature-branch-chain` for a proven candidate, else `single-pr`; `ask` mode resolves `single-pr` for a proven non-candidate and refuses a proven candidate with a clear message that the caller must choose with the user and pass one of the three strategies. Unknown candidacy in a mode that must resolve fails closed without mutation.
 - **S2** — An explicit `strategy` keeps its current validation and mode-candidacy refusal behavior. Body rules apply to the resolved strategy (`single-pr` and `feature-branch-chain` require the two-part body; `stacked-to-main` ignores it). Refusals happen before any git/gh mutation.
 - **S3** — The `pr_publish` definition (description, guidance, schema) states `strategy` is optional and the active `pr-strategy` mode applies when omitted (ask mode requires passing one chosen with the user). The pr-strategy skill describes the same contract in its Fields/Execution Steps while keeping its mode table and the 4000-byte budget.
 - **S4** — Tests cover omitted strategy in `single-pr`, `feature-main` (candidate and non-candidate), `stacked-main`, and `ask` modes, candidacy-unknown failure in a chain mode, explicit strategy regressions, body requirements for the resolved strategy, and the skill content contract; README and PR-publishing docs mention the optional strategy.
@@ -15,8 +15,8 @@ The pr-strategy mode decides the strategy at the tool layer; `strategy` becomes 
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Make `pr_publish` resolve strategy from mode when omitted; update schema/description, skill, docs and tests | S1-S4 | worker | 72add95 |
-| T2 | Correct the general llm-design skill at the root (owner-layer rule, no symptom-patch wording, applies to every LLM surface) and sync its references/local copy | S5 | worker | 72add95 |
+| T1 | Make `pr_publish` resolve strategy from mode when omitted; update schema/description, skill, docs and tests | S1-S4 | worker | 72add95, 8c7d5a4 |
+| T2 | Correct the general llm-design skill at the root (owner-layer rule, no symptom-patch wording, applies to every LLM surface) and sync its references/local copy | S5 | worker | 72add95, d43ff6e |
 
 ## Log
 
@@ -25,3 +25,5 @@ The pr-strategy mode decides the strategy at the tool layer; `strategy` becomes 
 - **L3** (user): "arregla la wea y la skill llm porque como me haces siempre eso de parches puntuales en vez de solucion y correicon generenal, para la raiz no un parche para el caso especifico, que la skill no l odecia? no es solo para las skills es pera todo"
 
 - **L4** (evidence): T1/T2 committed in `72add95`. Tests: focused 67 passed with RED 17 failed / 50 passed before implementation; full suite 210 files / 2787 tests passed; typecheck and npm run lint exit 0. Skill budgets: llm-design 3982 B <= 4000 B, pr-strategy 3850 B <= 4000 B. Local `.agents/skills/llm-design` copy synced separately (gitignored). Risk: item 3.
+
+- **L5** (evidence, verifier round 1 + fixes): Verifier on `d45add8` found S1 met, S2/S3/S4/S5 unmet. Fixes: `8c7d5a4` rejects explicit malformed strategy (`null`/0/empty) with the baseline error, restores explicit body-before-workspace precedence and adds the independent regression suite; `d43ff6e` makes ask mode resolve single-pr for a proven non-candidate and refuse only a proven candidate, documents unknown-candidacy fail-closed on the tool surface and the skill-read live mode pointer, restores llm-design precision plus fixes tools reference override wording, adds per-reference tests and ask/malformed/precedence tests. Suite 211 files / 2805 tests passed; typecheck and lint exit 0; skill budgets llm-design 4000 B and pr-strategy 3954 B. Re-verification requested.
