@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -121,6 +121,28 @@ describe("createRootWorkspace", () => {
       allowFailure: true,
     });
     expect(branchCheck.stdout.trim()).toBe("");
+  });
+
+  it("preserves a competing writer's worktree at the requested destination", async () => {
+    let competingPath = "";
+    await expect(
+      createRootWorkspace({
+        ...h.context(),
+        git: {
+          async createWorktree(options) {
+            competingPath = options.path;
+            await git(h.repo, ["worktree", "add", "-b", "other-writer", competingPath]);
+            await writeFile(join(competingPath, "untracked.txt"), "other writer's work");
+            await createWorktree(options);
+          },
+        },
+      }),
+    ).rejects.toBeInstanceOf(DestinationExistsError);
+
+    expect((await listWorktrees(h.repo)).some((row) => row.path === competingPath)).toBe(true);
+    expect(await readFile(join(competingPath, "untracked.txt"), "utf8")).toBe(
+      "other writer's work",
+    );
   });
 
   it("preserves unrelated missing worktree registrations during failed-create cleanup", async () => {

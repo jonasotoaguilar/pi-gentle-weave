@@ -15,6 +15,7 @@ import {
   setContentQualityToggle,
   setGlobalContentQualityDefault,
 } from "../../../lib/content-quality/toggle.ts";
+import { ensureLocalExclude } from "../../../lib/git/local-exclude.ts";
 import { commitAll, createHarness, git, writeFileAt } from "../git/helpers.ts";
 
 const harness = createHarness();
@@ -216,6 +217,29 @@ describe("content-quality global default", () => {
     expect(readGlobalContentQualityDefault()).toBe(true);
     expect(setGlobalContentQualityDefault(false)).toBe(false);
     expect(readGlobalContentQualityDefault()).toBe(false);
+  });
+
+  it("keeps a concurrent exclude append when a toggle writes on, off or reset", async () => {
+    for (const action of ["on", "off", "reset"] as const) {
+      await seedRepo();
+      if (action === "reset") await setContentQualityToggle(repo, "on");
+      const relativePath = `concurrent-${action}.txt`;
+      const rule = `/${relativePath}`;
+      const [result, outcome] = await Promise.all([
+        action === "reset"
+          ? clearContentQualityToggle(repo)
+          : setContentQualityToggle(repo, action),
+        ensureLocalExclude(repo, relativePath, "# pi-workspaces shared", rule),
+      ]);
+      expect(result.ok).toBe(true);
+      expect(outcome).toBe("appended");
+      const text = await excludeText(repo);
+      expect(text).toContain(rule);
+      if (action === "on") expect(text).toContain(CONTENT_QUALITY_EXCLUDE_MARKER_ON);
+      if (action === "off") expect(text).toContain(CONTENT_QUALITY_EXCLUDE_MARKER_OFF);
+      if (action === "reset") expect(text).not.toContain(CONTENT_QUALITY_EXCLUDE_MARKER_ON);
+      await unlink(await excludePath(repo)).catch(() => undefined);
+    }
   });
 
   it("reads the global default from a PI_CODING_AGENT_DIR with a trailing space (trimmed baseline)", () => {
