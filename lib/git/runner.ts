@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { GitError } from "./errors.ts";
+import { GIT_SAFETY_ARGS } from "./safety.ts";
 
 export interface RunGitOptions {
   /** Data written to the command's stdin, then the stream is closed. */
@@ -69,7 +70,7 @@ export function runGit(
     try {
       child = execFile(
         "git",
-        [...args],
+        [...GIT_SAFETY_ARGS, ...args],
         { cwd, env, encoding: "utf8", maxBuffer: MAX_BUFFER },
         (error, stdout, stderr) => settle(error, stdout, stderr),
       );

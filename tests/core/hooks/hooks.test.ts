@@ -31,6 +31,7 @@ process.stdin.on("end", () => {
     workspaceId: process.env.PI_WORKSPACE_ID,
     snapshotId: process.env.PI_WORKSPACE_SNAPSHOT_ID,
     path: process.env.PI_WORKSPACE_PATH,
+    secret: process.env.PI_SECRET_TEST ?? null,
     stdin: JSON.parse(input),
   }) + "\\n");
   if (args.has("print")) process.stdout.write("x".repeat(Number(args.get("print"))));
@@ -145,6 +146,20 @@ describe("runHooks", () => {
     expect(stdin.hook).toBe("before_workspace_create");
     expect(stdin.context.role).toBe("worker");
     expect(stdin.context.workspacePath).toBe(fixture.workspace);
+  });
+
+  it("omits unrelated process secrets from the hook environment", async () => {
+    const fixture = await hookFixture();
+    process.env.PI_SECRET_TEST = "hook-secret-value";
+    try {
+      await runHooks("before_reconcile", hookContext(fixture.workspace), [
+        { command: fixture.command("env-check") },
+      ]);
+    } finally {
+      delete process.env.PI_SECRET_TEST;
+    }
+    const log = await readLog(fixture.workspace);
+    expect(log[0]?.secret).toBeNull();
   });
 
   it("kills a hook that exceeds its timeout", async () => {

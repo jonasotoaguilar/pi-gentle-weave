@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -8,9 +8,18 @@ const BUSY_TIMEOUT_MS = 5_000;
 /** Open (and if needed create) a SQLite database with the settings every registry connection needs. */
 export function openDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ":memory:") {
-    mkdirSync(dirname(dbPath), { recursive: true });
+    mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
   }
   const db = new DatabaseSync(dbPath, { timeout: BUSY_TIMEOUT_MS });
+  if (dbPath !== ":memory:") {
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      try {
+        chmodSync(file, 0o600);
+      } catch {
+        // The file may not exist yet, or the filesystem may not support chmod.
+      }
+    }
+  }
   // WAL keeps readers non-blocking; the busy timeout makes concurrent writers queue instead of
   // failing; foreign keys keep the registry consistent when rows are removed.
   db.exec("PRAGMA journal_mode = WAL");

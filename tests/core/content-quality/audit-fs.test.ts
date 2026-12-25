@@ -150,6 +150,19 @@ describe("writeAuditReport and runFilesystemCommentAudit", () => {
     expect(existsSync(join(repo, "..", "evil.md"))).toBe(false);
   });
 
+  it("writes the report through an exclusive random temp file instead of a predictable name", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await repoWithFile();
+    mkdirSync(join(repo, ".pi", "comments"), { recursive: true });
+    const victim = join(repo, "..", "victim.md");
+    writeFileSync(victim, "original\n");
+    symlinkSync(victim, join(repo, ".pi", "comments", `.audit-${process.pid}.tmp`));
+    const written = writeAuditReport(repo, ".pi/comments/audit.md", "# report\n");
+    expect(written).toBe(".pi/comments/audit.md");
+    expect(readFileSync(victim, "utf8")).toBe("original\n");
+    expect(readFileSync(join(repo, ".pi", "comments", "audit.md"), "utf8")).toBe("# report\n");
+  });
+
   it("with base audits only changed plus untracked files and parses hunks", async () => {
     const fixture = await makeRepo();
     roots.push(fixture.root);

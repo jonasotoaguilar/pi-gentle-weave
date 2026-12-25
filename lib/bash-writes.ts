@@ -966,8 +966,39 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       return;
     }
     if (cmd === "ln") {
-      const list = operands();
-      if (list.length === 1) addTarget(".", base);
+      let targetDir: string | undefined;
+      const list: string[] = [];
+      let k = 0;
+      while (k < args.length) {
+        const arg = args[k] as string;
+        if (arg === "--") {
+          k += 1;
+          while (k < args.length) {
+            if (argDynamic[k] !== true) list.push(args[k] as string);
+            k += 1;
+          }
+          break;
+        }
+        if (arg === "-t" || arg === "--target-directory") {
+          const value = args[k + 1];
+          if (value !== undefined && argDynamic[k + 1] !== true) targetDir = value;
+          k += 2;
+          continue;
+        }
+        if (arg.startsWith("--target-directory=")) {
+          if (argDynamic[k] !== true) targetDir = arg.slice("--target-directory=".length);
+          k += 1;
+          continue;
+        }
+        if (arg.startsWith("-") && arg !== "-") {
+          k += 1;
+          continue;
+        }
+        if (argDynamic[k] !== true) list.push(arg);
+        k += 1;
+      }
+      if (targetDir !== undefined) addResolved(targetDir);
+      else if (list.length === 1) addTarget(".", base);
       else if (list.length >= 2) addResolved(list[list.length - 1] as string);
       return;
     }
@@ -1013,9 +1044,40 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       return;
     }
     if (cmd === "mv") {
-      for (const path of operands(new Set(["-t", "--target-directory", "-S", "--suffix"]))) {
-        addResolved(path);
+      let dest: string | undefined;
+      let k = 0;
+      const list: string[] = [];
+      while (k < args.length) {
+        const arg = args[k] as string;
+        if (arg === "--") {
+          k += 1;
+          while (k < args.length) {
+            if (argDynamic[k] !== true) list.push(args[k] as string);
+            k += 1;
+          }
+          break;
+        }
+        if (arg === "-t" || arg === "--target-directory") {
+          const value = args[k + 1];
+          if (value !== undefined && argDynamic[k + 1] !== true) dest = value;
+          k += 2;
+          continue;
+        }
+        if (arg.startsWith("--target-directory=")) {
+          if (argDynamic[k] !== true) dest = arg.slice("--target-directory=".length);
+          k += 1;
+          continue;
+        }
+        if (arg.startsWith("-") && arg !== "-") {
+          if (arg === "-S" || arg === "--suffix") k += 2;
+          else k += 1;
+          continue;
+        }
+        if (argDynamic[k] !== true) list.push(arg);
+        k += 1;
       }
+      if (dest !== undefined) addResolved(dest);
+      for (const path of list) addResolved(path);
       return;
     }
     if (cmd === "sort") {

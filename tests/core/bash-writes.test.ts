@@ -75,6 +75,11 @@ describe("bash write analysis: file-writing commands", () => {
     expect(writeTargets("cp -t /repo/src /tmp/a")).toEqual(["/repo/src"]);
     expect(writeTargets("mv README.md /tmp/x")).toEqual(["/repo/README.md", "/tmp/x"]);
     expect(writeTargets("mv /tmp/x README.md")).toEqual(["/tmp/x", "/repo/README.md"]);
+    expect(writeTargets("mv -t /repo/src /tmp/a")).toEqual(["/repo/src", "/tmp/a"]);
+    expect(writeTargets("mv --target-directory=/repo/src /tmp/a")).toEqual(["/repo/src", "/tmp/a"]);
+    expect(writeTargets("mv --target-directory /repo/src /tmp/a")).toEqual(["/repo/src", "/tmp/a"]);
+    expect(writeTargets("ln -t /repo/src /tmp/a")).toEqual(["/repo/src"]);
+    expect(writeTargets("ln --target-directory=/repo/src /tmp/a")).toEqual(["/repo/src"]);
     expect(writeTargets("tee a.txt b.txt")).toEqual(["/repo/a.txt", "/repo/b.txt"]);
     expect(writeTargets("sort -o out.txt in.txt")).toEqual(["/repo/out.txt"]);
     expect(writeTargets("patch -p1 < /tmp/x.patch")).toEqual(["/repo"]);
