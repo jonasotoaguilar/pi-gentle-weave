@@ -6,14 +6,16 @@ Read before adding a hook, block, nudge or steering message, or when a model kee
 
 | The failure is | The mechanism |
 | --- | --- |
+| model must derive/choose something config/state already determines | resolve it in the tool/schema/handler (default, validation, refusal); a prohibition/reminder line alone is a patch, not a fix |
 | model never picks the tool | tool description or guideline, strict rule with bridge example, schema names — not a global prompt section |
 | model calls it wrong | input schema, then a cheat-sheet call in the skill |
 | model calls it then re-verifies | decisive stop signal in the output |
-| model ignores a soft rule | move the rule to the decision point; make it strict only if it closes a real bypass |
+| model ignores a soft rule | move the rule to the decision point; make it strict only if it closes a real bypass; if the rule restates a choice the tool can make, move the choice into the handler, not the wording |
 | model must never do X, with no alternative | block on the un-routable path with a refusal and next action |
 | model checks X too late | gate until the skill is read; reminder after the call |
 | one-shot correction after the fact | non-blocking steering message, once |
 
+- A prohibition or reminder ("do not ask", "never X") added while the decision stays with the model is a patch, not a fix. If config/state determines the choice, the handler resolves it; wording then documents the contract only.
 - A guard owns an invariant, not teaching. If another tool can accomplish the same action, the guard is routed around (measured: 398 bash calls vs 8 writes behind edit guards; blocking the first bash left 24 bash calls after 6 blocks). Put the rule in the surface that owns the choice, or enforce where no alternative exists.
 - Never block a native tool to force adoption of another; blocked runs took 200–239 s vs 55–77 s unrestricted.
 - Do not guard what no real call hits: a read-gate that never matched a call engaged 0 times in 39 cells and was removed.

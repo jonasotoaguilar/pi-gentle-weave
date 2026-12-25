@@ -162,6 +162,8 @@ describe("pr-strategy skill package", () => {
     const occurrences = (needle: string) => text.split(needle).length - 1;
     expect(occurrences("| `ask` |")).toBe(1);
     expect(text).toContain("candidate → ask the user");
+    expect(text).toMatch(/ask[^\n]*choose with the user/);
+    expect(text).toMatch(/ask[^\n]*pass (the chosen )?`?strategy/);
     expect(text).toContain("single-pr always offered");
     expect(occurrences("single-pr always offered")).toBe(1);
     expect(text).toContain("| `single-pr` | always `single-pr`, even for a candidate |");
@@ -194,6 +196,10 @@ describe("pr-strategy skill package", () => {
     expect(text).toContain("says the repo has no checklist sections and then pass `[]`");
     expect(text).toContain("On a checklist refusal, retry with the passed items it lists.");
     expect(text).toContain("`Closes #N`");
+    // S3/S4: strategy is optional; the active mode applies when omitted.
+    expect(text).toMatch(/`strategy`[^\n]*optional/);
+    expect(text).toMatch(/omit[^\n]*active mode applies/);
+    expect(text).toMatch(/`ask`[^\n]*choose with the user[^\n]*pass/);
   });
 
   it("states the post-change comment-vs-edit rule once in the fix reference", () => {
@@ -251,7 +257,13 @@ describe("pr-strategy skill package", () => {
     expect(text).not.toContain("code=9");
   });
 
-  it("documents the workspace rule once and shows a parseable single-pr call", () => {
+  it("documents the omitted-strategy contract in its execution steps (S3)", () => {
+    const text = skillText();
+    expect(text).toMatch(/omit `strategy`[^\n]*active mode/);
+    expect(text).toMatch(/`ask` mode[^\n]*chosen with the user/);
+  });
+
+  it("documents the workspace rule once and shows a parseable call without strategy", () => {
     const text = skillText();
     expect(text).toContain(
       "Pass `workspace` with the worktree path when the branch lives in a worktree; omit it only when the work is in the primary checkout.",
@@ -260,8 +272,8 @@ describe("pr-strategy skill package", () => {
     const example = /^1\..*?`(await tools\.pr_publish\(.*?\))`/m.exec(text)?.[1];
     expect(example).toBeDefined();
     expect(() => new Script(`async () => { ${example}; }`)).not.toThrow();
-    const call = text.match(/`(await tools\.pr_publish\(\{[^`]*single-pr[^`]*)`/)?.[1] ?? "";
-    expect(call).toContain('strategy: "single-pr"');
+    const call = text.match(/`(await tools\.pr_publish\(\{ branch:[^`]*)`/)?.[1] ?? "";
+    expect(call).not.toContain("strategy:");
     expect(call).toMatch(/body: \[/);
   });
 
@@ -295,5 +307,37 @@ describe("pr-strategy skill package", () => {
     expect(text).not.toMatch(/Do not follow/i);
     expect(text.split("candidate →").length - 1).toBe(4);
     expect(text.split("await tools.pr_publish({ branch:").length - 1).toBe(1);
+  });
+});
+
+describe("llm-design skill root correction (S5)", () => {
+  const LLM_DIR = fileURLToPath(new URL("../../../docs/skills/llm-design", import.meta.url));
+  const read = (rel: string) => readFileSync(path.join(LLM_DIR, rel), "utf8");
+
+  it("applies to every LLM surface, not only skills", () => {
+    const text = read("SKILL.md");
+    expect(text).toMatch(/every LLM surface/);
+    expect(text).toMatch(/not (only|just) skills/);
+  });
+
+  it("puts deterministic choices in the tool/schema/handler and calls prohibition-only patches out", () => {
+    const skill = read("SKILL.md");
+    expect(skill).toMatch(/eterministic choices/);
+    expect(skill).toMatch(/tool\/schema\/handler|schema\/handler|tool, schema/);
+    expect(skill).toMatch(/patch/);
+    expect(skill).toMatch(/move the decision into the tool\/schema\/handler/);
+    expect(Buffer.byteLength(skill, "utf8")).toBeLessThanOrEqual(4000);
+  });
+
+  it("references carry the owner-layer rule", () => {
+    const all = [
+      read("references/tools.md"),
+      read("references/guards-reminders.md"),
+      read("references/llm-behavior.md"),
+      read("references/skills.md"),
+    ].join("\n");
+    expect(all).toMatch(/eterministic/);
+    expect(all).toMatch(/patch/);
+    expect(all).toMatch(/config|state/);
   });
 });

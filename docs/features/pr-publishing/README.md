@@ -53,7 +53,13 @@ lines get a non-blocking reminder (400/800 limits, reset on `session_compact`).
 ## `pr_publish`
 
 Invoked from codemode as `await tools.pr_publish({...})` with
-`{ branch, strategy, body?, checks, issue?, base?, workspace? }`:
+`{ branch, strategy?, body?, checks, issue?, base?, workspace? }`. `strategy` is optional: when
+omitted, the tool resolves it from the active `/pr-strategy` mode after the effective cwd —
+`single-pr` mode → `single-pr`; `stacked-main` → `stacked-to-main` for a proven chain candidate
+else `single-pr`; `feature-main` → `feature-branch-chain` for a proven candidate else `single-pr`;
+`ask` mode refuses the call until the caller chooses with the user and passes one of the three.
+Unknown candidacy in a chain mode fails closed before any mutation. Body rules apply to the
+resolved strategy:
 
 | Strategy | Effect |
 |---|---|
@@ -99,8 +105,9 @@ Invoked from codemode as `await tools.pr_publish({...})` with
   valid modes and writing nothing. `/pr-strategy` without a custom UI reports the active mode.
 
   ![The /pr-strategy panel: mode feature-main, source project override with global ask, and the four modes with Ask selected](../../../assets/screenshots/pr-strategy-panel.png)
-- **Enforcement:** `pr_publish` calls `strategyRefusalForMode(mode, strategy[, candidacy])` before any
-  mutation, refusing a strategy the mode forbids (or an unproven candidate for chain strategies). The
+- **Enforcement:** for an explicit strategy, `pr_publish` calls `strategyRefusalForMode(mode, strategy[, candidacy])` before any
+  mutation, refusing a strategy the mode forbids (or an unproven candidate for chain strategies); an
+  omitted strategy is resolved from the mode (and proven candidacy, in chain modes) by the tool itself. The
   mode is also enforced when reading the skill: the `pr-strategy` skill's `SKILL.md` read result gets a
   `mode active: <mode>` line appended (one per read; references are not affected).
 
