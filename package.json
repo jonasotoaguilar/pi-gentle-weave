@@ -33,6 +33,7 @@
     "extensions",
     "lib",
     "skills",
+    "assets/prompt",
     "README.md",
     "LICENSE"
   ],

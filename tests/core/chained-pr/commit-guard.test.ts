@@ -100,10 +100,24 @@ describe("commitGuardViolations message validation", () => {
     expect(violations[0]).toMatch(/type\(scope\): description or type: description/);
     expect(violations[0]).toMatch(/build, chore, ci, docs, feat, fix, perf, refactor, revert/);
     expect(violations[0]).toMatch(/a-z0-9\._-/);
+    expect(violations[0]).toContain(
+      "(scope) optional lowercase a-z0-9._- only (no commas or spaces)",
+    );
     expect(violations[0]).toMatch(/! optional/);
     expect(violations[0]).toMatch(/subject description required after/);
     expect(violations[0]).toContain("feat(core): add export");
     expect(violations[0]).not.toMatch(/body is missing/);
+  });
+
+  it("rejects a comma in the scope with the precise scope wording", () => {
+    const message =
+      "fix(security,resilience): harden it\n\nWhat and why:\nHarden it.\n\nHow it was tested:\nRan tests.\n\nRisk: none";
+    const violations = commitGuardViolations(`git commit -m ${shellQuote(message)}`, dir);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/not a conventional subject/);
+    expect(violations[0]).toContain(
+      "(scope) optional lowercase a-z0-9._- only (no commas or spaces)",
+    );
   });
 
   it("aggregates subject, body sections and Risk violations in one block reason with the final format", () => {

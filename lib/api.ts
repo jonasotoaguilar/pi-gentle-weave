@@ -1,9 +1,8 @@
 /**
  * The slice of the Pi extension API this package uses (Pi 1.10).
  *
- * The real `ExtensionAPI` is structurally richer; `install()` accepts this port so a fake in
- * tests can drive every hook without a Pi process. Events are documented in
- * `docs/extensions.md` of the installed `@earendil-works/pi-coding-agent` package.
+ * The real host API is structurally richer; `install()` accepts this port so a fake in
+ * tests can drive every hook without a Pi process.
  */
 
 export type NoticeKind = "info" | "warning" | "error";
@@ -88,13 +87,16 @@ export interface PiSessionShutdownEvent {
   reason: "quit" | "reload" | "new" | "resume" | "fork";
 }
 
-/** `before_agent_start` (docs/extensions.md#before_agent_start). */
+/**
+ * `before_agent_start`: `systemPromptOptions.appendSystemPrompt` is the mutable append
+ * channel (rendered as the addendum); mutating it leaves `systemPrompt` byte-for-byte intact.
+ */
 export interface PiBeforeAgentStartEvent {
   type: "before_agent_start";
   messageType: "user" | "custom";
   systemPrompt: string;
-  /** Options Pi built the system prompt from; Pi 1.10 carries the loaded skills here. */
-  systemPromptOptions?: { skills?: unknown };
+  /** Options Pi built the system prompt from; `appendSystemPrompt` is the mutable addendum channel. */
+  systemPromptOptions?: { skills?: unknown; appendSystemPrompt?: string };
   prompt?: string;
   message?: {
     role?: string;
