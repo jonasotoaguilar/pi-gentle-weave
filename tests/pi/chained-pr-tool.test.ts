@@ -1258,6 +1258,47 @@ describe("pr_publish omitted strategy resolution (S1-S4)", () => {
     expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
   });
 
+  it("ask mode: omitted strategy resolves a non-candidate to single-pr", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "ask");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [], body: WHOLE_BODY }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("single-pr");
+  });
+
+  it.each([null, 0, ""])(
+    "explicit malformed strategy %j is refused before mutation",
+    async (strategy) => {
+      const { repo, branch } = candidateRepo();
+      setPrStrategyMode(repo.dir, "single-pr");
+      const fake = new FakeGhRunner();
+      const definition = prPublishToolDefinition({ runner: fake });
+      await expect(
+        execute(definition, { branch, strategy, checks: [], body: WHOLE_BODY } as never, repo.dir),
+      ).rejects.toThrow(/strategy is required and must be a non-empty string/);
+      expect(fake.bodies.size).toBe(0);
+      expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+    },
+  );
+
+  it("explicit strategy body validation precedes the foreign-workspace refusal (PRESERVE)", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "single-pr");
+    const foreign = makeRepo();
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    await expect(
+      execute(
+        definition,
+        { branch, strategy: "single-pr", workspace: foreign.dir, checks: [] },
+        repo.dir,
+      ),
+    ).rejects.toThrow(/body is mandatory for single-pr/);
+    expect(fake.bodies.size).toBe(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+  });
+
   it("explicit strategy keeps its mode refusal (PRESERVE)", async () => {
     const { repo, branch } = candidateRepo();
     setPrStrategyMode(repo.dir, "single-pr");

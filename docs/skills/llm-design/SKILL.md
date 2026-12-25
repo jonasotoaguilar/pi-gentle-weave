@@ -11,31 +11,31 @@ metadata:
 
 ## Activation Contract
 
-Applies to every LLM surface (skills, tools, schema, prompts, guards, reminders, output, agent docs), not only skills. Load before editing any; project docs win where stricter.
+Applies to every LLM surface, not only skills; project docs win where stricter.
 
 ## Hard Rules
 
-- Every token enters context: keep what changes a decision, cut the rest. Optimize after behaviour holds: success, then turns/cost, then tokens.
-- Write imperatively; drop politeness, hedges, metaphors, ALL-CAPS, history. One rule per line, once, in its surface, with scope.
-- Prefer positive form; prohibit only for a real bypass, paired with the allowed action. Strict "NEVER X; use Y" plus bridge beats soft "prefer"; "MUST" drops when the task can finish without it.
+- Keep only tokens that change a decision; cut the rest. Optimize after behaviour holds: success, then turns/cost, then tokens; lowering success or adding retries is a regression.
+- Write imperatively; no politeness, hedges, metaphors or ALL-CAPS. One rule per line, once, in its surface; state scope (where, when, when not).
+- Prefer positive form; prohibit only for a real bypass, paired with the allowed action. Strict "NEVER X; use Y" plus bridge call beats soft "prefer" when it closes a real bypass; "MUST" drops when the task can finish without it.
 - Place constraints at the decision point (description, schema, end of instruction), never only mid-context or far in the prompt.
-- Learned habits (shell, grep) dominate new tools; results do not transfer across models.
-- Narrowest layer reaching the decision: schema > description > result > error > system prompt.
-- Deterministic choices from config/state belong in the tool/schema/handler (default, validation, refusal), not model wording. A "do not ask"/"never X" line that leaves the decision to the model is a patch, not a fix: move the decision into the tool/schema/handler.
-- Schema: plain-object root (no `oneOf`/`anyOf`/`allOf`); enums/defaults in field description; validate in handler.
-- Output: compact summary, exact ids/paths/totals, next action last, stop signal, structured `details`, handle not truncation.
-- Refusal: what, why as fact, next action last, what stayed unchanged; 2–4 sentences, ~60 words.
-- Reminders are weak: non-blocking, once, one fact. A bypassable guard is bypassed; enforce only where no alternative exists.
-- Skills: `description` = triggers; `SKILL.md` = decisions every task needs (180–450 tokens target, ~700 recommended, ~1000 hard); `references/` = one case behind a when-to-read link.
-- A skill is self-contained: only its own files; never copy schema fields or help text into it.
-- Measure before cutting (before/after/none eval or golden test): no-skill-pass lines are cuttable; removal-breaking lines stay.
+- Learned habits (shell, grep) dominate new tools; results do not transfer across models. Design for selection first.
+- Narrowest layer: schema > description > result > error > system prompt; schema outranks description, description outranks name.
+- Deterministic choices from config/state belong in the tool/schema/handler (default, validation, refusal), not wording; a "do not ask"/"never X" line leaving the choice to the model is a patch: move the decision into the handler.
+- Schema: plain-object root (no `oneOf`/`anyOf`/`allOf`), enum/default in field description, validate in handler.
+- Output: compact summary, next facts (exact ids, paths, totals, next action last), stop signal, `details`, handle not truncation.
+- Refusal: what was refused (object/path/id), why as fact, next action last, what stayed unchanged or works; 2–4 sentences, ~60 words.
+- Reminders are weak: non-blocking, once, one actionable fact. Guards enforce invariants only where no alternative exists.
+- Skills: `description` = triggers; `SKILL.md` = decisions every task needs (180–450 tokens target, ~700 recommended, ~1000 hard); `references/` = one case per when-to-read link.
+- Self-contained skill: only its own files; no external docs, URLs, sources or history; never copy schema/help text into it.
+- Measure before cutting: before/after/none eval (success, turns/cost, tokens) or golden test. No-skill-pass lines are cuttable; removal-breaking lines stay.
 
 ## Decision Gates
 
 | Surface | Owns |
 | --- | --- |
 | Description, snippet, guideline | contract, selection, params, when/not; one line names the tool |
-| Schema / input | names, types, enums, defaults incl. omitted-value resolution from config/state, what it is NOT |
+| Schema / input | names, types, enums, defaults (incl. omitted resolution), what it is NOT |
 | Output / result | next facts, totals, stop signal, `details`, handle |
 | Skill, references | decisions, gates, cheatsheet call; one-case depth |
 | Guard / refusal | invariant, next action, preserved state |
@@ -44,14 +44,14 @@ Applies to every LLM surface (skills, tools, schema, prompts, guards, reminders,
 
 ## Execution Steps
 
-1. Name the owning surface; first check whether the decision can leave the model (tool/schema/handler), then write the smallest text that changes the decision.
+1. Name the owning surface (handler before text); write the smallest text that changes the decision.
 2. Put it at the decision point, imperatively, once; cut what the model cannot act on.
 3. Budget: description 3–4 sentences (~100–150 tokens); snippet/guideline one line.
-4. Pin with a golden test or before/after/none eval; numbers go in the commit, not the prompt.
+4. Pin with a golden test or before/after/none eval; numbers in the commit, not the prompt.
 
 ## Output Contract
 
-Surface text plus one line on the changed behaviour and the check; report budget or scope conflicts.
+Surface text plus one line on changed behaviour and the check; report budget or scope conflicts.
 
 ## References
 

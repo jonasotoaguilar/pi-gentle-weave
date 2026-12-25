@@ -365,12 +365,12 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
     exposure: "codemode",
     description:
       "Publish a single PR (strategy single-pr: the branch as one PR, body mandatory, body assembled from the repository PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, per-layer bodies and the most specific repo type label. Chains publish with gh stack when it is installed on the system and with plain gh otherwise; the output reports the backend used (backend: gh stack or backend: gh). A branch is a chain candidate with more than 2 commits and more than 400 authored changed lines since base (lockfiles excluded); chain modes publish a candidate as a chain and anything else as single-pr. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; gh stack exit 9 falls back to plain gh. " +
-      "`strategy` is optional: when omitted, the tool resolves it from the active pr-strategy mode (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr); in ask mode an omitted strategy is refused until the caller chooses with the user and passes one. An explicit strategy that contradicts the active mode is refused. The pr-strategy skill states the same contract.",
+      "`strategy` is optional: when omitted, the tool resolves it from the active pr-strategy mode (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr; ask mode to single-pr for a proven non-candidate and refuses a proven candidate until the caller chooses with the user; unknown candidacy fails closed before mutation). An explicit strategy that contradicts the active mode is refused. Reading the pr-strategy skill appends its live active-mode line; the skill states the same contract.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
-      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch (strategy optional: omit it and the active mode applies; in ask mode choose with the user and pass one) to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call (feature-branch-chain body mandatory for the whole chain; stacked-to-main ignores body).`,
+      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch (strategy optional: omit it and the active mode applies; in ask mode pass the chosen strategy for a candidate) to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call (feature-branch-chain body mandatory for the whole chain; stacked-to-main ignores body).`,
       "pr_publish only publishes; fixes on a published PR are plain commits pushed with git/gh (see the pr-strategy skill).",
-      "When strategy is omitted the tool resolves it from the active pr-strategy mode; in ask mode choose with the user and pass the chosen strategy. See the pr-strategy skill for the contract.",
+      "The active pr-strategy mode decides the strategy; reading the pr-strategy skill appends its live active-mode line and documents the contract.",
     ],
     parameters: {
       type: "object",
@@ -385,7 +385,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "Optional: when omitted, the active pr-strategy mode applies (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr); in ask mode pass the strategy chosen with the user. single-pr: publish the branch as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
+            "Optional: when omitted, the active pr-strategy mode applies (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr; ask mode to single-pr for a proven non-candidate and requires a chosen strategy for a proven candidate; unknown candidacy fails closed). single-pr: publish the branch as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
         },
         workspace: {
           type: "string",
@@ -489,13 +489,6 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         // explicit strategy keeps the mode/candidacy enforcement below.
         let strategy: ChainStrategy;
         if (requestedStrategy === undefined) {
-          if (mode === "ask") {
-            invalid(
-              `strategy is required in ask mode (mode active: ask): choose a strategy with the user and pass one of ` +
-                `${STRATEGIES.join(", ")} as the strategy parameter. ` +
-                `In ask mode pr_publish does not choose for the caller; nothing was published.`,
-            );
-          }
           if (mode === "single-pr") {
             strategy = "single-pr";
           } else {
@@ -509,11 +502,22 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
                   `and retry, or pass an explicit strategy.`,
               );
             }
-            strategy = candidacy.candidate
-              ? mode === "stacked-main"
-                ? "stacked-to-main"
-                : "feature-branch-chain"
-              : "single-pr";
+            if (mode === "ask") {
+              if (candidacy.candidate) {
+                invalid(
+                  `strategy is required in ask mode (mode active: ask) for a chain candidate: choose a strategy with the user and pass one of ` +
+                    `${STRATEGIES.join(", ")} as the strategy parameter. ` +
+                    `In ask mode pr_publish does not choose for the caller; nothing was published.`,
+                );
+              }
+              strategy = "single-pr";
+            } else {
+              strategy = candidacy.candidate
+                ? mode === "stacked-main"
+                  ? "stacked-to-main"
+                  : "feature-branch-chain"
+                : "single-pr";
+            }
           }
         } else {
           strategy = requestedStrategy;
