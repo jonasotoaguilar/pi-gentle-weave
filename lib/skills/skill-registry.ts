@@ -1172,7 +1172,12 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
     const globalFinal = finalizeScopeDoc(globalState, write, true);
     const projectFinal = finalizeScopeDoc(projectState, write, false);
     const result: SkillRegistryUpdate = { global: globalFinal.doc, project: projectFinal.doc };
-    if (cacheKey !== null && signature !== null && globalFinal.persisted && projectFinal.persisted) {
+    if (
+      cacheKey !== null &&
+      signature !== null &&
+      globalFinal.persisted &&
+      projectFinal.persisted
+    ) {
       if (updateCache.size >= 32) updateCache.clear();
       updateCache.set(cacheKey, {
         signature,
