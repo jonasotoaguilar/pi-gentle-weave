@@ -1,4 +1,5 @@
-import { realpath, stat } from "node:fs/promises";
+import { realpath, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type ParsedWorktree, parseWorktreeList } from "./internal.ts";
 import { resolveRepository } from "./repository.ts";
 import { runGit } from "./runner.ts";
@@ -14,6 +15,8 @@ export interface CreateWorktreeOptions {
   branch?: string;
   startPoint: string;
   detach?: boolean;
+  /** Unique id of the attempt creating the worktree; written in its admin dir for cleanup ownership. */
+  ownerToken?: string;
 }
 
 export interface MaterializeSnapshotOptions {
@@ -71,7 +74,7 @@ export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
  * destination and never passes `--force`.
  */
 export async function createWorktree(options: CreateWorktreeOptions): Promise<void> {
-  const { repoPath, path, branch, startPoint, detach } = options;
+  const { repoPath, path, branch, startPoint, detach, ownerToken } = options;
   if (detach === true && branch !== undefined) {
     throw new Error("createWorktree accepts either a branch or detach, not both");
   }
@@ -84,6 +87,20 @@ export async function createWorktree(options: CreateWorktreeOptions): Promise<vo
   }
   args.push(path, startPoint);
   await runGit(repoPath, args);
+  if (ownerToken !== undefined) {
+    const admin = await runGit(path, ["rev-parse", "--absolute-git-dir"], { allowFailure: true });
+    const adminDir = admin.stdout.trim();
+    if (admin.code !== 0 || adminDir === "") {
+      await runGit(repoPath, ["worktree", "remove", "--force", path], { allowFailure: true });
+      throw new Error(`could not resolve the admin dir of the created worktree: ${path}`);
+    }
+    try {
+      await writeFile(join(adminDir, "pi-owner-token"), ownerToken, "utf8");
+    } catch (error) {
+      await runGit(repoPath, ["worktree", "remove", "--force", path], { allowFailure: true });
+      throw error;
+    }
+  }
 }
 
 /** Remove a worktree without force; a dirty worktree makes git refuse. */

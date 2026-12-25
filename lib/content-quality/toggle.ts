@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type LocalExcludeGitRunner,
+  LocalExcludeReadError,
   readLocalExcludeContent,
   updateLocalExcludeContent,
 } from "../git/local-exclude.ts";
@@ -264,6 +265,15 @@ export async function setContentQualityToggle(
   try {
     await updateLocalExcludeContent(excludePath, (current) => withMarker(current ?? "", value));
   } catch (error) {
+    if (error instanceof LocalExcludeReadError) {
+      return {
+        ok: false,
+        action: value,
+        state: "never",
+        message: `content-quality: could not read info/exclude: ${firstLine(error.message)}`,
+        excludePath,
+      };
+    }
     return {
       ok: false,
       action: value,
@@ -299,6 +309,15 @@ export async function clearContentQualityToggle(
     });
     written = update.written;
   } catch (error) {
+    if (error instanceof LocalExcludeReadError) {
+      return {
+        ok: false,
+        action: "reset",
+        state: "never",
+        message: `content-quality: could not read info/exclude: ${firstLine(error.message)}`,
+        excludePath,
+      };
+    }
     return {
       ok: false,
       action: "reset",

@@ -398,6 +398,30 @@ describe("createRootWorkspace", () => {
 });
 
 describe("createChildWorkspace", () => {
+  it("preserves a competing detached worktree at the child destination", async () => {
+    const parent = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    let competingPath = "";
+    await expect(
+      createChildWorkspace({
+        ...h.context({ parentWorkspaceId: parent.id, role: "worker", delegationId: delegation.id }),
+        git: {
+          async createWorktree(options) {
+            competingPath = options.path;
+            await git(h.repo, ["worktree", "add", "--detach", competingPath]);
+            await writeFile(join(competingPath, "note.txt"), "other writer's work");
+            await createWorktree(options);
+          },
+        },
+      }),
+    ).rejects.toThrow(/destination already exists/i);
+    expect((await listWorktrees(h.repo)).some(({ path }) => path === competingPath)).toBe(true);
+    expect(await readFile(join(competingPath, "note.txt"), "utf8")).toBe("other writer's work");
+  });
+
   it("creates a detached worker worktree under the child root and attaches the delegation", async () => {
     const parent = await createRootWorkspace(h.context());
     const delegation = h.registry.delegations.create({

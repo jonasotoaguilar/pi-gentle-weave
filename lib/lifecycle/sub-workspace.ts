@@ -188,6 +188,7 @@ async function createSubLocked(
         path,
         branch,
         startPoint: baseRevision,
+        ownerToken: id,
       });
     }
     const adminDir = await env.git.adminDir(path);
@@ -242,7 +243,7 @@ async function createSubLocked(
     });
     return created;
   } catch (error) {
-    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated);
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated, id);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

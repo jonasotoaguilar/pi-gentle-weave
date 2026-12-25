@@ -242,6 +242,24 @@ describe("content-quality global default", () => {
     }
   });
 
+  it("preserves the read-error diagnostic and existing bytes for every toggle action", async () => {
+    await seedRepo();
+    const path = await excludePath(repo);
+    await unlink(path).catch(() => undefined);
+    await mkdir(path);
+    const existing = join(path, "existing");
+    await writeFile(existing, "keep me");
+    for (const action of ["on", "off", "reset"] as const) {
+      const result =
+        action === "reset"
+          ? await clearContentQualityToggle(repo)
+          : await setContentQualityToggle(repo, action);
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/^content-quality: could not read info\/exclude: /);
+      expect(await readFile(existing, "utf8")).toBe("keep me");
+    }
+  });
+
   it("reads the global default from a PI_CODING_AGENT_DIR with a trailing space (trimmed baseline)", () => {
     writeFileSync(
       join(globalDir, "pi-workspaces-content-quality.json"),

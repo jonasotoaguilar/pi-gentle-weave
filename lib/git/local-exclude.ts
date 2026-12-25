@@ -123,6 +123,16 @@ export interface LocalExcludeUpdate {
   written: boolean;
 }
 
+/** Wrap an exclude read failure so callers can keep their read-error diagnostic. */
+export class LocalExcludeReadError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "LocalExcludeReadError";
+    this.cause = cause;
+  }
+}
+
 /**
  * Read-modify-write `excludePath` under the exclude lock. `decide` receives the current content
  * and returns the next content, or `undefined` to leave the file untouched. Keeps concurrent
@@ -133,7 +143,12 @@ export async function updateLocalExcludeContent(
   decide: (current: string | null) => string | null | undefined,
 ): Promise<LocalExcludeUpdate> {
   return withLocalExcludeLock(excludePath, async () => {
-    const contentBefore = await readLocalExcludeContent(excludePath);
+    let contentBefore: string | null;
+    try {
+      contentBefore = await readLocalExcludeContent(excludePath);
+    } catch (error) {
+      throw new LocalExcludeReadError(error);
+    }
     const next = decide(contentBefore);
     if (next === undefined) return { contentBefore, written: false };
     await restoreLocalExcludeContentUnlocked(excludePath, next);
