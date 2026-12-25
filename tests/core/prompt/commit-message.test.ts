@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { commitGuardViolations } from "../../../lib/chained-pr/commit-guard.ts";
-import { COMMIT_TYPES } from "../../../lib/chained-pr/commits.ts";
 import {
   appendCommitMessagePrompt,
   loadCommitMessagePrompt,
@@ -17,27 +16,19 @@ function readAsset(): string {
 }
 
 describe("commit message prompt asset", () => {
-  it("is template-only with a single type note and no example or duplicated rules", () => {
-    const asset = readAsset();
-    for (const type of COMMIT_TYPES) expect(asset).toContain(type);
-    expect(asset).toContain("type(scope): description");
-    expect(asset).toContain("What and why:");
-    expect(asset).toContain("How it was tested:");
-    expect(asset).toContain("Risk: <risk>");
-    expect(asset).not.toContain("Risk: none");
-    expect(asset).not.toContain("(scope) optional");
-    expect(asset).not.toContain("feat(core):");
+  it("is only the '## Commit message' section with the format template", () => {
+    expect(readAsset().trim()).toBe(
+      "## Commit message\n\n```\ntype(scope): description\n\nWhat and why:\n\nHow it was tested:\n\nRisk: <risk>\n```",
+    );
   });
 
   it("ships a template that becomes guard-valid when its placeholders are filled", () => {
-    const asset = readAsset();
-    const fence = /```[^\n]*\n([\s\S]*?)```/.exec(asset);
+    const fence = /```[^\n]*\n([\s\S]*?)```/.exec(readAsset());
     expect(fence?.[1]).toBeTruthy();
-    const template = fence?.[1] ?? "";
-    const filled = template
+    const filled = (fence?.[1] ?? "")
       .replace("type(scope): description", "feat(core): add export")
-      .replace("<why>", "Add the export.")
-      .replace("<how>", "Ran the focused tests.")
+      .replace("What and why:\n", "What and why:\nAdd the export.\n")
+      .replace("How it was tested:\n", "How it was tested:\nRan the focused tests.\n")
       .replace("<risk>", "none");
     expect(commitGuardViolations(`git commit -m '${filled.replace(/'/g, "'\\''")}'`, root)).toEqual(
       [],
