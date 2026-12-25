@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  agentStatusByCwd,
   listAgentStatusEntries,
   readAgentStatus,
   resolveAgentStatusConfigHome,
@@ -55,6 +56,33 @@ describe("listAgentStatusEntries", () => {
     expect(readAgentStatus({ configHome: home, now: NOW + 100 }).get(cwd)?.sessionId).toBe(
       "session-b",
     );
+  });
+});
+
+describe("agentStatusByCwd", () => {
+  it("keys scanned entries by cwd, keeping the newest entry per cwd", async () => {
+    await statusFile("a.json", {
+      state: "working",
+      pid: 10,
+      cwd,
+      session: "session-a",
+      updatedAt: new Date(NOW).toISOString(),
+    });
+    await statusFile("b.json", {
+      state: "idle",
+      pid: 11,
+      cwd,
+      session: "session-b",
+      updatedAt: new Date(NOW + 1).toISOString(),
+    });
+
+    const entries = listAgentStatusEntries({ configHome: home, now: NOW + 100 });
+    const byCwd = agentStatusByCwd(entries);
+
+    expect(byCwd.size).toBe(1);
+    expect(byCwd.get(cwd)?.sessionId).toBe("session-b");
+    // Keying the same scanned entries must match the cwd-keyed read.
+    expect(byCwd).toEqual(readAgentStatus({ configHome: home, now: NOW + 100 }));
   });
 });
 

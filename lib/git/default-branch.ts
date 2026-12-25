@@ -64,13 +64,19 @@ export async function localPrincipalBranch(
   return null;
 }
 
+// Probed refs are reused per repository path: the panel and lifecycle code ask on every load,
+// and the answer only changes when the repository's own refs are rewritten.
+const probedRefByRepoPath = new Map<string, Promise<string>>();
+
 /**
  * The ref a new ODD workspace is born from, in order: the configured
  * `naming.baseRef` when set, the branch `refs/remotes/origin/HEAD` points to
  * (as `origin/<branch>`), local `main`, local `master`, then `HEAD`.
  *
  * Only reads are performed; existence probes that fail are skipped, so a
- * repository without any of the usual branches falls back to `HEAD`.
+ * repository without any of the usual branches falls back to `HEAD`. A probed
+ * (unconfigured) result is cached per repository path and reused on later
+ * calls; a configured baseRef is returned directly and never cached.
  */
 export async function defaultBranchRef(
   repoPath: string,
@@ -79,6 +85,19 @@ export async function defaultBranchRef(
   const configured = configuredBaseRef(config);
   if (configured !== null) return configured;
 
+  const cached = probedRefByRepoPath.get(repoPath);
+  if (cached !== undefined) return cached;
+  const probed = probeDefaultBranchRef(repoPath);
+  probedRefByRepoPath.set(repoPath, probed);
+  try {
+    return await probed;
+  } catch (error) {
+    probedRefByRepoPath.delete(repoPath);
+    throw error;
+  }
+}
+
+async function probeDefaultBranchRef(repoPath: string): Promise<string> {
   const originHead = await runGit(
     repoPath,
     ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],

@@ -33,13 +33,26 @@ describe("defaultBranchRef", () => {
     expect(await defaultBranchRef(h.repo, testConfig())).toBe("origin/trunk");
   });
 
-  it("falls back to local main, then local master, then HEAD", async () => {
+  it("falls back to local main", async () => {
+    expect(await defaultBranchRef(h.repo)).toBe("main");
+  });
+
+  it("falls back to local master when main is absent", async () => {
+    await git(h.repo, ["branch", "-m", "main", "master"]);
+    expect(await defaultBranchRef(h.repo)).toBe("master");
+  });
+
+  it("falls back to HEAD when neither main nor master exists", async () => {
+    await git(h.repo, ["branch", "-m", "main", "dev"]);
+    expect(await defaultBranchRef(h.repo)).toBe("HEAD");
+  });
+
+  it("caches the probed ref per repository path, while a configured baseRef still wins", async () => {
     expect(await defaultBranchRef(h.repo)).toBe("main");
 
     await git(h.repo, ["branch", "-m", "main", "master"]);
-    expect(await defaultBranchRef(h.repo)).toBe("master");
-
-    await git(h.repo, ["branch", "-m", "master", "dev"]);
-    expect(await defaultBranchRef(h.repo)).toBe("HEAD");
+    // The cached probe is reused for this repository path instead of re-running Git.
+    expect(await defaultBranchRef(h.repo)).toBe("main");
+    expect(await defaultBranchRef(h.repo, "pinned-ref")).toBe("pinned-ref");
   });
 });
