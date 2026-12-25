@@ -191,7 +191,7 @@ function requiredString(value: unknown, field: string): string {
   return value.trim();
 }
 
-/** Explicit strategy when provided; `undefined` when omitted (null counts as omitted), to be resolved from the active mode at execution. */
+/** Explicit strategy when provided; `undefined` when omitted (to be resolved from the active mode at execution). Malformed explicit values are refused. */
 function optionalStrategy(value: unknown): ChainStrategy | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -483,10 +483,12 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
         // An omitted strategy is resolved here, from the active mode, before
         // any git/gh mutation: `single-pr` mode always resolves `single-pr`;
         // a chain mode resolves its chain strategy for a proven candidate
-        // and `single-pr` otherwise; `ask` refuses until the caller chooses
-        // with the user and passes one. Unknown candidacy in a chain mode
-        // fails closed — never guess a strategy on unproven facts. An
-        // explicit strategy keeps the mode/candidacy enforcement below.
+        // and `single-pr` otherwise; `ask` resolves `single-pr` for a proven
+        // non-candidate and refuses until the caller chooses with the user and
+        // passes a strategy for a proven candidate. Unknown candidacy in any
+        // mode that must resolve fails closed — never guess a strategy on
+        // unproven facts. An explicit strategy keeps the mode/candidacy
+        // enforcement below.
         let strategy: ChainStrategy;
         if (requestedStrategy === undefined) {
           if (mode === "single-pr") {

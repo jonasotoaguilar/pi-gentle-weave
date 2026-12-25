@@ -57,8 +57,9 @@ Invoked from codemode as `await tools.pr_publish({...})` with
 omitted, the tool resolves it from the active `/pr-strategy` mode after the effective cwd —
 `single-pr` mode → `single-pr`; `stacked-main` → `stacked-to-main` for a proven chain candidate
 else `single-pr`; `feature-main` → `feature-branch-chain` for a proven candidate else `single-pr`;
-`ask` mode refuses the call until the caller chooses with the user and passes one of the three.
-Unknown candidacy in a chain mode fails closed before any mutation. Body rules apply to the
+`ask` mode resolves `single-pr` for a proven non-candidate and asks the caller to choose with
+the user (then pass one of the three) for a proven candidate. Unknown candidacy in a mode that
+must resolve fails closed before any mutation. Body rules apply to the
 resolved strategy:
 
 | Strategy | Effect |
