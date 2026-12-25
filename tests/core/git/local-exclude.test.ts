@@ -43,4 +43,37 @@ describe("marked local exclude writes", () => {
     expect(content).toContain("hand-written/\n");
     expect(content).toContain("# pi-workspaces: c\nc-dir/\n");
   });
+
+  it("replaces the exclude file via temp+rename instead of appending in place", async () => {
+    const infoDir = join(fixture.repo, ".git", "info");
+    const excludePath = join(infoDir, "exclude");
+    await writeFileAt(fixture.repo, ".git/info/exclude", "hand-written/\n");
+    await chmod(excludePath, 0o600);
+    const before = await stat(excludePath);
+
+    await appendMarkedLocalExclude(fixture.repo, "# pi-workspaces: d", "d-dir/");
+
+    const after = await stat(excludePath);
+    // A rename installs the temp sibling's inode; an in-place append keeps it.
+    expect(after.ino).not.toBe(before.ino);
+    expect(after.mode & 0o777).toBe(0o600);
+    expect(await readLocalExcludeContent(excludePath)).toContain("# pi-workspaces: d\nd-dir/\n");
+  });
+
+  it("leaves exclude content and mode intact when the write fails", async () => {
+    const infoDir = join(fixture.repo, ".git", "info");
+    const excludePath = join(infoDir, "exclude");
+    await writeFileAt(fixture.repo, ".git/info/exclude", "hand-written/\n");
+    await chmod(excludePath, 0o600);
+    await chmod(infoDir, 0o500);
+    try {
+      await expect(
+        appendMarkedLocalExclude(fixture.repo, "# pi-workspaces: e", "e-dir/"),
+      ).rejects.toThrow();
+    } finally {
+      await chmod(infoDir, 0o700);
+    }
+    expect(await readLocalExcludeContent(excludePath)).toBe("hand-written/\n");
+    expect((await stat(excludePath)).mode & 0o777).toBe(0o600);
+  });
 });

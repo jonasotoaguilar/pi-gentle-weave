@@ -218,6 +218,26 @@ describe("content-quality global default", () => {
     expect(readGlobalContentQualityDefault()).toBe(false);
   });
 
+  it("reads the global default from a PI_CODING_AGENT_DIR with a trailing space (trimmed baseline)", () => {
+    writeFileSync(
+      join(globalDir, "pi-workspaces-content-quality.json"),
+      JSON.stringify({ enabled: true }),
+      "utf8",
+    );
+    const previousFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+    process.env.PI_CODING_AGENT_DIR = `${globalDir} `;
+    try {
+      expect(readGlobalContentQualityDefault()).toBe(true);
+    } finally {
+      if (previousFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+      else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousFile;
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+  });
+
   it("ignores a malformed global file", () => {
     const file = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE as string;
     writeFileSync(file, "not json", "utf8");

@@ -8,6 +8,12 @@ export interface CanonicalizeOptions {
    * canonicalized, so a write addressed through a worktree stays attributed to that worktree.
    */
   preserveSharedOddTasks?: boolean;
+  /**
+   * Return the resolved input spelling when the full path does not exist, instead of
+   * walking to the nearest existing ancestor. Lifecycle/session/cleanup callers rely on
+   * this baseline behavior; the write guard and bash analyzer use the ancestor walk.
+   */
+  preserveMissingSpelling?: boolean;
 }
 
 /** Whether `path` is a shared `odd/tasks` symlink (worktree -> primary checkout). */
@@ -44,6 +50,13 @@ export function canonicalizeAbsolute(absolute: string, options: CanonicalizeOpti
     const logical = sharedOddTasksForm(absolute);
     if (logical !== null) return logical;
   }
+  if (options.preserveMissingSpelling === true) {
+    try {
+      return realpathSync(absolute);
+    } catch {
+      return absolute;
+    }
+  }
   const rest: string[] = [];
   let current = absolute;
   for (;;) {
@@ -68,6 +81,13 @@ export async function canonicalizeAbsoluteAsync(
     const logical = sharedOddTasksForm(absolute);
     if (logical !== null) return logical;
   }
+  if (options.preserveMissingSpelling === true) {
+    try {
+      return await realpath(absolute);
+    } catch {
+      return absolute;
+    }
+  }
   const rest: string[] = [];
   let current = absolute;
   for (;;) {
@@ -85,24 +105,14 @@ export async function canonicalizeAbsoluteAsync(
 
 /**
  * Canonical absolute path of `path`: the realpath when it exists, else the resolved input
- * spelling. Unlike {@link canonicalizeAbsoluteAsync}, a missing tail below a symlinked
- * ancestor keeps the alias spelling; lifecycle/session/cleanup callers rely on that.
+ * spelling. Delegates to {@link canonicalizeAbsoluteAsync} with `preserveMissingSpelling`:
+ * lifecycle/session/cleanup callers rely on the alias spelling for a missing tail.
  */
 export async function canonicalPath(path: string): Promise<string> {
-  const absolute = resolve(path);
-  try {
-    return await realpath(absolute);
-  } catch {
-    return absolute;
-  }
+  return canonicalizeAbsoluteAsync(resolve(path), { preserveMissingSpelling: true });
 }
 
-/** Synchronous {@link canonicalPath}: single-level realpath, resolved input when gone. */
+/** Synchronous {@link canonicalPath}: realpath when present, resolved input spelling when gone. */
 export function canonicalPathSync(path: string): string {
-  const absolute = resolve(path);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    return absolute;
-  }
+  return canonicalizeAbsolute(resolve(path), { preserveMissingSpelling: true });
 }
