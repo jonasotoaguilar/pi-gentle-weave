@@ -5,6 +5,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -901,6 +902,63 @@ describe("updateSkillRegistries (S1, S2, S3, S5, S7, S8, S11)", () => {
       manifests: {},
     });
     expect(result.global).toEqual({});
+  });
+});
+
+describe("updateSkillRegistries short-circuit (S12)", () => {
+  it("skips the update while the host signature and both registry mtimes are unchanged, and re-runs after an mtime bump", () => {
+    const { cwd, home, globalFile, projectFile } = updateFixture();
+    const diskRoot = path.join(home, "disk-skills");
+    writeSkill(path.join(diskRoot, "first"), "first");
+    const input = {
+      cwd,
+      home,
+      globalFile,
+      projectFile,
+      legacyFile: null,
+      roots: { project: [], global: [diskRoot] },
+      loadedSkills: [loadedSkill()],
+      manifests: {},
+    };
+    const first = updateSkillRegistries(input);
+    const firstPath = path.join(diskRoot, "first", "SKILL.md");
+    expect(first.global?.[firstPath]).toMatchObject({ name: "first" });
+
+    // A new disk skill appears, but neither the host signature nor the registry
+    // mtimes changed: the update short-circuits and returns the previous result.
+    writeSkill(path.join(diskRoot, "second"), "second");
+    const secondPath = path.join(diskRoot, "second", "SKILL.md");
+    const second = updateSkillRegistries(input);
+    expect(second.global?.[secondPath]).toBeUndefined();
+    expect(second.global).toEqual(first.global);
+    expect(second.project).toEqual(first.project);
+
+    // Bumping a registry mtime (as an external edit would) forces a real update.
+    const bumped = new Date(Date.now() + 60_000);
+    utimesSync(globalFile, bumped, bumped);
+    const third = updateSkillRegistries(input);
+    expect(third.global?.[secondPath]).toMatchObject({ name: "second" });
+  });
+
+  it("re-runs when the host-loaded signature changes even with unchanged mtimes", () => {
+    const { cwd, home, globalFile, projectFile } = updateFixture();
+    const base = {
+      cwd,
+      home,
+      globalFile,
+      projectFile,
+      legacyFile: null,
+      roots: { project: [], global: [] },
+      manifests: {},
+    };
+    updateSkillRegistries({ ...base, loadedSkills: [loadedSkill()] });
+    const other = loadedSkill({
+      name: "other-one",
+      filePath: "/ext/other/SKILL.md",
+      baseDir: "/ext/other",
+    });
+    const result = updateSkillRegistries({ ...base, loadedSkills: [loadedSkill(), other] });
+    expect(result.global?.["/ext/other/SKILL.md"]).toMatchObject({ name: "other-one" });
   });
 });
 
