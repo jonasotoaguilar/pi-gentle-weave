@@ -26,7 +26,7 @@ import { newId, shortId } from "../ids.ts";
 import { childPath, resolveWorkspaceName, sanitizeBranchName, slugify } from "../naming/index.ts";
 import { provisionWorkspace, writeProvisionManifest } from "../provision/index.ts";
 import type { AgentRole, RepositoryRecord, WorkspaceRecord } from "../types.ts";
-import { childCapacity } from "./create.ts";
+import { childCapacity, cleanupFailedCreation } from "./create.ts";
 import {
   acquireLocks,
   errorMessage,
@@ -239,6 +239,7 @@ async function createSubLocked(
     });
     return created;
   } catch (error) {
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

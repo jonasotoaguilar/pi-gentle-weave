@@ -1,4 +1,4 @@
-import { access, chmod, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { GitError, git, runGit } from "../../../lib/git/index.ts";
@@ -79,6 +79,67 @@ describe("runGit", () => {
       },
     });
     expect(result.stdout.trim()).toBe("from-env");
+  });
+
+  it("rejects with GitError when the timeout elapses", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await harness.repo();
+    const bin = await mkdtemp(join(repo, "fake-bin-"));
+    try {
+      await writeFile(join(bin, "git"), "#!/bin/sh\nsleep 5\n");
+      await chmod(join(bin, "git"), 0o755);
+      const started = Date.now();
+      await expect(
+        runGit(repo, ["status"], {
+          timeoutMs: 100,
+          env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+        }),
+      ).rejects.toBeInstanceOf(GitError);
+      expect(Date.now() - started).toBeLessThan(4000);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects with GitError when the AbortSignal fires", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await harness.repo();
+    const bin = await mkdtemp(join(repo, "fake-bin-"));
+    try {
+      await writeFile(join(bin, "git"), "#!/bin/sh\nsleep 5\n");
+      await chmod(join(bin, "git"), 0o755);
+      const controller = new AbortController();
+      const promise = runGit(repo, ["status"], {
+        signal: controller.signal,
+        env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+      });
+      controller.abort();
+      await expect(promise).rejects.toBeInstanceOf(GitError);
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(runGit(repo, ["status"], { signal: preAborted.signal })).rejects.toBeInstanceOf(
+        GitError,
+      );
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("does not crash with EPIPE when git exits before reading stdin", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await harness.repo();
+    const bin = await mkdtemp(join(repo, "fake-bin-"));
+    try {
+      await writeFile(join(bin, "git"), "#!/bin/sh\nexit 0\n");
+      await chmod(join(bin, "git"), 0o755);
+      const result = await runGit(repo, ["hash-object", "-w", "--stdin"], {
+        input: Buffer.alloc(1024 * 1024, "x"),
+        env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+      });
+      expect(result.code).toBe(0);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
   });
 
   it("passes cwd through so relative git paths resolve from there", async () => {
