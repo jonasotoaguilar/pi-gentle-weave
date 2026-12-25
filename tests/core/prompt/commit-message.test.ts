@@ -17,29 +17,28 @@ function readAsset(): string {
 }
 
 describe("commit message prompt asset", () => {
-  it("states the exact guard format: types, scope, sections and Risk trailer", () => {
+  it("is template-only with a single type note and no example or duplicated rules", () => {
     const asset = readAsset();
     for (const type of COMMIT_TYPES) expect(asset).toContain(type);
-    expect(asset).toContain("(scope) optional lowercase a-z0-9._- only (no commas or spaces)");
+    expect(asset).toContain("type(scope): description");
     expect(asset).toContain("What and why:");
     expect(asset).toContain("How it was tested:");
-    expect(asset).toContain("Risk: none");
-    expect(asset).toContain("Risk: item 1 (reason)");
+    expect(asset).toContain("Risk: <risk>");
+    expect(asset).not.toContain("Risk: none");
+    expect(asset).not.toContain("(scope) optional");
+    expect(asset).not.toContain("feat(core):");
   });
 
-  it("ships the guard-valid shape as a template without a concrete example", () => {
+  it("ships a template that becomes guard-valid when its placeholders are filled", () => {
     const asset = readAsset();
     const fence = /```[^\n]*\n([\s\S]*?)```/.exec(asset);
     expect(fence?.[1]).toBeTruthy();
     const template = fence?.[1] ?? "";
-    expect(template).toContain("type(scope): description");
-    expect(template).toContain("What and why:");
-    expect(template).toContain("How it was tested:");
-    expect(template).toContain("Risk: none");
     const filled = template
       .replace("type(scope): description", "feat(core): add export")
-      .replace("<why the change exists>", "Add the export.")
-      .replace("<the checks run and their outcome>", "Ran the focused tests.");
+      .replace("<why>", "Add the export.")
+      .replace("<how>", "Ran the focused tests.")
+      .replace("<risk>", "none");
     expect(commitGuardViolations(`git commit -m '${filled.replace(/'/g, "'\\''")}'`, root)).toEqual(
       [],
     );
