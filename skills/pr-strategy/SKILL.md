@@ -15,7 +15,7 @@ Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish
 
 ## Hard Rules
 
-- The mode decides the strategy; the tool refuses a strategy that contradicts the mode or the branch's chain candidacy and names the allowed one.
+- The mode decides the strategy: omit `strategy` and `pr_publish` resolves it from the active mode (in `ask` mode, a candidate asks the user and passes the chosen strategy; a non-candidate uses `single-pr`); unknown candidacy fails closed. An explicit contradictory strategy is refused with the allowed one.
 - `pr_publish` only publishes; after a PR exists it is plain `git`/`gh` work ([merge.md](references/merge.md), [rebase-fix.md](references/rebase-fix.md)).
 - Chains publish with `gh stack` when installed, otherwise plain `gh`; `pr_publish` chooses automatically and its output names the backend (`backend: gh stack` or `backend: gh`) — record it for merge. Exit 9: falls back to plain `gh`.
 - Pass `workspace` with the worktree path when the branch lives in a worktree; omit it only when the work is in the primary checkout.
@@ -24,7 +24,7 @@ Load for a single PR, a chain, or merge/fix/rebase. Call `await tools.pr_publish
 
 | mode active | strategy |
 | --- | --- |
-| `ask` | candidate → ask the user (`stacked-to-main`, `feature-branch-chain`, `single-pr`; single-pr always offered); not a candidate → `single-pr` |
+| `ask` | candidate → ask the user, then pass the chosen strategy (`stacked-to-main`, `feature-branch-chain`, `single-pr`; single-pr always offered); not a candidate → omit for `single-pr` |
 | `single-pr` | always `single-pr`, even for a candidate |
 | `stacked-main` | candidate → `stacked-to-main`; else `single-pr` |
 | `feature-main` | candidate → `feature-branch-chain`; else `single-pr` |
@@ -41,7 +41,7 @@ Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --num
 | Field | Fill |
 | --- | --- |
 | `branch` | branch to publish |
-| `strategy` | the one the mode table selects |
+| `strategy` | optional: omit it and the active mode applies (in `ask` mode, omit for a non-candidate; for a candidate choose with the user and pass the chosen one) |
 | `body` | `[whatAndWhy, tested]`: what changed and why, then how it was tested; mandatory for `feature-branch-chain` and `single-pr`, ignored by `stacked-to-main` |
 | `checks` | mandatory on every call: passed items as `[{ item, note? }]`; pass only those that passed (`[]` if none passed); the `pr_publish \`checks\`` line at the end of this read lists the exact items, or says the repo has no checklist sections and then pass `[]` |
 | `issue` | issue number linked as `Closes #N` on the main PR |
@@ -50,7 +50,7 @@ Candidate: **> 2 commits** AND authored changed lines **> 400** (`git diff --num
 
 ## Execution Steps
 
-1. Pick the strategy and publish: `await tools.pr_publish({ branch: "feat/video-fixes", strategy: "single-pr", body: ["Why it changed", "Tests run"] })`; add `checks`, `issue`, `workspace` when they apply.
+1. Publish: omit `strategy` and the active mode applies (in `ask` mode only a candidate requires adding the strategy chosen with the user): `await tools.pr_publish({ branch: "feat/video-fixes", body: ["Why it changed", "Tests run"] })`; add `checks`, `issue`, `workspace` when they apply.
 2. On a checklist refusal, retry with the passed items it lists.
 3. Read the summary; do not dump bodies.
 4. Merge with [merge.md](references/merge.md); after a fix on a published PR, follow [rebase-fix.md](references/rebase-fix.md).

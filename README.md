@@ -236,8 +236,12 @@ flowchart TD
   commit descriptions: `single-pr` publishes the branch as one PR (mandatory body, template or
   fallback, type labels); a chain publishes stacked-to-main layers or a draft feature-branch tracker
   with per-layer PR bodies, Chain Context diagrams and the repository checklist, using `gh stack`
-  when available and plain `gh` otherwise (the output names the backend).
-- **`/pr-strategy`** chooses the mode — `ask` (default: asks, offering single PR and chain options),
+  when available and plain `gh` otherwise (the output names the backend). `strategy` is optional:
+  when omitted, `pr_publish` resolves it from the active `/pr-strategy` mode (a chain mode
+  publishes its chain for a proven candidate and `single-pr` for a proven non-candidate; unknown
+  candidacy fails closed); in `ask` mode a proven candidate asks the user and passes the chosen
+  strategy, while a proven non-candidate resolves `single-pr`.
+- **`/pr-strategy`** chooses the mode — `ask` (default: asks on candidates, offering single PR and chain options),
   `single-pr`, `stacked-main` or `feature-main` (publish as a chain whenever the branch is a
   candidate: > 2 commits and > 400 authored changed lines). The repo override lives in the git common
   dir; repositories without one inherit the user-wide default (`<agent dir>/pi-workspaces-pr-strategy.json`),

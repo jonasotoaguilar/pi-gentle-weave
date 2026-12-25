@@ -320,6 +320,19 @@ function requiredString(value: unknown, field: string): string {
   return value.trim();
 }
 
+/** Explicit strategy when provided; `undefined` when omitted (to be resolved from the active mode at execution). Malformed explicit values are refused. */
+function optionalStrategy(value: unknown): ChainStrategy | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    invalid("strategy is required and must be a non-empty string");
+  }
+  const strategy = (value as string).trim();
+  if (!(STRATEGIES as readonly string[]).includes(strategy)) {
+    invalid(`strategy must be one of: ${STRATEGIES.join(", ")}`);
+  }
+  return strategy as ChainStrategy;
+}
+
 function optionalString(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -472,20 +485,21 @@ async function chainCandidacy(
 export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDefinition {
   // S12 (round 6): the static surface carries no mode text and no decision
   // rule — the `tool_result` hook appends the live `mode active: <mode>` line
-  // to the read of the pr-strategy skill (the only mode text emitted), and
-  // the skill states the decision rule.
+  // to the read of the pr-strategy skill (the only mode text emitted). The
+  // skill documents the contract; execution resolves an omitted `strategy`
+  // from the active mode itself, so no non-ask mode needs a model decision.
   return {
     name: PR_PUBLISH_TOOL,
     label: "Publish PR",
     exposure: "codemode",
     description:
       "Publish a single PR (strategy single-pr: the branch as one PR, body mandatory, body assembled from the repository PR template) or publish a chained/stacked PR chain from a branch of 2+ conventional commits: one layer branch per commit, per-layer bodies and the most specific repo type label. Chains publish with gh stack when it is installed on the system and with plain gh otherwise; the output reports the backend used (backend: gh stack or backend: gh). A branch is a chain candidate with more than 2 commits and more than 400 authored changed lines since base (lockfiles excluded); chain modes publish a candidate as a chain and anything else as single-pr. feature-branch-chain requires body (the whole chain's What and why / How it was tested for the tracker); stacked-to-main ignores body. Chain strategies refuse single-commit branches; non-conventional or merge commits are refused; gh stack exit 9 falls back to plain gh. " +
-      "The active pr-strategy mode decides the strategy; the pr-strategy skill states the decision rule and, when read, ends with the live active-mode line naming the current mode. The tool refuses a strategy that contradicts the active mode.",
+      "`strategy` is optional: when omitted, the tool resolves it from the active pr-strategy mode (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr; ask mode to single-pr for a proven non-candidate and refuses a proven candidate until the caller chooses with the user; unknown candidacy fails closed before mutation). An explicit strategy that contradicts the active mode is refused. Reading the pr-strategy skill appends its live active-mode line; the skill states the same contract.",
     promptSnippet: `Publish a PR or PR chain (${PR_PUBLISH_TOOL})`,
     promptGuidelines: [
-      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch + strategy to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call (feature-branch-chain body mandatory for the whole chain; stacked-to-main ignores body).`,
+      `Use ${PR_PUBLISH_TOOL} from codemode (tools.${PR_PUBLISH_TOOL}) with branch (strategy optional: omit it and the active mode applies; in ask mode pass the chosen strategy for a candidate) to publish one PR (single-pr, body mandatory) or a chain from 2+ conventional commits in one call (feature-branch-chain body mandatory for the whole chain; stacked-to-main ignores body).`,
       "pr_publish only publishes; fixes on a published PR are plain commits pushed with git/gh (see the pr-strategy skill).",
-      "The active pr-strategy mode decides the strategy: see the pr-strategy skill for the decision rule; reading the skill ends with the live active-mode line naming the current mode.",
+      "The active pr-strategy mode decides the strategy; reading the pr-strategy skill appends its live active-mode line and documents the contract.",
     ],
     parameters: {
       type: "object",
@@ -500,7 +514,7 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
           type: "string",
           enum: [...STRATEGIES],
           description:
-            "single-pr: publish the branch as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
+            "Optional: when omitted, the active pr-strategy mode applies (single-pr mode to single-pr; a chain mode to its chain strategy for a proven candidate, else single-pr; ask mode to single-pr for a proven non-candidate and requires a chosen strategy for a proven candidate; unknown candidacy fails closed). single-pr: publish the branch as one PR (body mandatory). stacked-to-main: layers land on the default branch; last PR carries the issue; body ignored. feature-branch-chain: draft tracker carries the issue and the whole-chain body; layers stack on it (body mandatory).",
         },
         workspace: {
           type: "string",
@@ -559,37 +573,32 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
       const input = paramsObject(params);
       if (input.action !== undefined) {
         invalid(
-          "action is not supported: pr_publish only publishes (pass branch + strategy); fixes on a published PR are plain commits pushed with git/gh",
+          "action is not supported: pr_publish only publishes (pass branch; strategy is optional outside ask mode); fixes on a published PR are plain commits pushed with git/gh",
         );
       }
       try {
         const branch = requiredString(input.branch, "branch");
-        const rawStrategy = requiredString(input.strategy, "strategy");
-        if (!(STRATEGIES as readonly string[]).includes(rawStrategy)) {
-          invalid(`strategy must be one of: ${STRATEGIES.join(", ")}`);
-        }
-        const strategy = rawStrategy as ChainStrategy;
+        const requestedStrategy = optionalStrategy(input.strategy);
         const workspace = optionalString(input.workspace, "workspace");
         const issue = optionalPositiveInteger(input.issue, "issue");
         const base = optionalString(input.base, "base");
         const checks = optionalChecks(input.checks);
         const body = optionalChainBody(input.body);
-        if (strategy === "single-pr" && body === undefined) {
-          invalid(
-            "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
-          );
-        }
-        if (strategy === "feature-branch-chain" && body === undefined) {
-          invalid(
-            "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
-          );
-        }
-        // Mode enforcement runs before any git/gh mutation: a contradicting
-        // strategy is refused here and nothing has been touched yet. A chain
-        // strategy additionally requires a chain candidate (>2 commits AND
-        // >400 authored changed lines, lockfiles excluded): a non-candidate
-        // refuses in chain modes (pointing at single-pr) and in ask mode
-        // (naming the candidate rule), still before any mutation.
+        const checkBodyFor = (resolved: ChainStrategy): void => {
+          if (resolved === "single-pr" && body === undefined) {
+            invalid(
+              "body is mandatory for single-pr: pass exactly two non-empty strings [whatAndWhy, tested]",
+            );
+          }
+          if (resolved === "feature-branch-chain" && body === undefined) {
+            invalid(
+              "body is mandatory for feature-branch-chain: pass exactly two non-empty strings [whatAndWhy, tested] for the whole chain (the tracker PR's What and why / How it was tested)",
+            );
+          }
+        };
+        // Explicit strategy keeps baseline error precedence: body rules run
+        // before workspace and mode validation.
+        if (requestedStrategy !== undefined) checkBodyFor(requestedStrategy);
         // S17: a provided workspace must be a worktree of the session
         // repository; candidacy and publishing then run from that path.
         // The mode lookup stays per repository (git common dir), so a
@@ -600,33 +609,90 @@ export function prPublishToolDefinition(deps: PrPublishToolDeps = {}): PiToolDef
             ? ctx.cwd
             : await validatePublishWorkspace(runner, ctx.cwd, workspace);
         const mode = getPrStrategyMode(effectiveCwd);
-        const refusal = strategyRefusalForMode(mode, strategy);
-        if (refusal !== null) invalid(refusal);
-        if (strategy !== "single-pr") {
-          const candidacy = await chainCandidacy(runner, effectiveCwd, branch, base);
-          // S11 round 7: unknown candidacy fails closed — never publish a
-          // chain on an unproven candidate (e.g. an ambiguous diff).
-          if (candidacy === undefined) {
-            invalid(
-              `chain candidacy could not be determined for branch "${branch}": the candidate facts are unknown ` +
-                `(commit count or authored-line diff could not be resolved), so chain candidacy is unproven. ` +
-                `Refusing to publish strategy "${strategy}" on an unknown candidacy: a chain requires a proven ` +
-                `chain candidate (>2 commits AND >400 authored changed lines, lockfiles excluded). ` +
-                `Resolve the underlying git/gh error and retry, or use strategy "single-pr".`,
-            );
+        // An omitted strategy is resolved here, from the active mode, before
+        // any git/gh mutation: `single-pr` mode always resolves `single-pr`;
+        // a chain mode resolves its chain strategy for a proven candidate
+        // and `single-pr` otherwise; `ask` resolves `single-pr` for a proven
+        // non-candidate and refuses until the caller chooses with the user and
+        // passes a strategy for a proven candidate. Unknown candidacy in any
+        // mode that must resolve fails closed — never guess a strategy on
+        // unproven facts. An explicit strategy keeps the mode/candidacy
+        // enforcement below.
+        let strategy: ChainStrategy;
+        if (requestedStrategy === undefined) {
+          if (mode === "single-pr") {
+            strategy = "single-pr";
+          } else {
+            const candidacy = await chainCandidacy(runner, effectiveCwd, branch, base);
+            if (candidacy === undefined) {
+              invalid(
+                `chain candidacy could not be determined for branch "${branch}" in mode active: ${mode}: ` +
+                  `the candidate facts are unknown (commit count or authored-line diff could not be resolved), ` +
+                  `so chain candidacy is unproven and an omitted strategy cannot be resolved safely. ` +
+                  `Refusing on an unknown candidacy before any mutation: resolve the underlying git/gh error ` +
+                  `and retry, or pass an explicit strategy.`,
+              );
+            }
+            if (mode === "ask") {
+              if (candidacy.candidate) {
+                invalid(
+                  `strategy is required in ask mode (mode active: ask) for a chain candidate: choose a strategy with the user and pass one of ` +
+                    `${STRATEGIES.join(", ")} as the strategy parameter. ` +
+                    `In ask mode pr_publish does not choose for the caller; nothing was published.`,
+                );
+              }
+              strategy = "single-pr";
+            } else {
+              strategy = candidacy.candidate
+                ? mode === "stacked-main"
+                  ? "stacked-to-main"
+                  : "feature-branch-chain"
+                : "single-pr";
+            }
           }
-          const candidateRefusal = strategyRefusalForMode(mode, strategy, candidacy);
-          if (candidateRefusal !== null) invalid(candidateRefusal);
-        } else if (mode === "stacked-main" || mode === "feature-main") {
-          // S11 round 8: a proven chain candidate submitted as single-pr in
-          // a chain mode refuses naming the active mode, instead of the
-          // one-commit error publish would later raise. Only a proven
-          // candidate refuses: unknown candidacy and non-candidates keep
-          // the single-pr path (publish still enforces its one-commit rule).
-          const candidacy = await chainCandidacy(runner, effectiveCwd, branch, base);
-          if (candidacy !== undefined) {
+        } else {
+          strategy = requestedStrategy;
+        }
+        // Body rules apply to the resolved strategy; omitted strategies check
+        // after mode/candidacy resolution (unknown candidacy wins).
+        if (requestedStrategy === undefined) checkBodyFor(strategy);
+        // Mode enforcement for an explicit strategy runs before any git/gh
+        // mutation: a contradicting strategy is refused here and nothing has
+        // been touched yet. A chain strategy additionally requires a chain
+        // candidate (>2 commits AND >400 authored changed lines, lockfiles
+        // excluded): a non-candidate refuses in chain modes (pointing at
+        // single-pr) and in ask mode (naming the candidate rule), still
+        // before any mutation. A resolved strategy already carries its
+        // mode/candidacy proof, so it needs no second refusal pass.
+        if (requestedStrategy !== undefined) {
+          const refusal = strategyRefusalForMode(mode, strategy);
+          if (refusal !== null) invalid(refusal);
+          if (strategy !== "single-pr") {
+            const candidacy = await chainCandidacy(runner, effectiveCwd, branch, base);
+            // S11 round 7: unknown candidacy fails closed — never publish a
+            // chain on an unproven candidate (e.g. an ambiguous diff).
+            if (candidacy === undefined) {
+              invalid(
+                `chain candidacy could not be determined for branch "${branch}": the candidate facts are unknown ` +
+                  `(commit count or authored-line diff could not be resolved), so chain candidacy is unproven. ` +
+                  `Refusing to publish strategy "${strategy}" on an unknown candidacy: a chain requires a proven ` +
+                  `chain candidate (>2 commits AND >400 authored changed lines, lockfiles excluded). ` +
+                  `Resolve the underlying git/gh error and retry, or use strategy "single-pr".`,
+              );
+            }
             const candidateRefusal = strategyRefusalForMode(mode, strategy, candidacy);
             if (candidateRefusal !== null) invalid(candidateRefusal);
+          } else if (mode === "stacked-main" || mode === "feature-main") {
+            // S11 round 8: a proven chain candidate submitted as single-pr in
+            // a chain mode refuses naming the active mode, instead of the
+            // one-commit error publish would later raise. Only a proven
+            // candidate refuses: unknown candidacy and non-candidates keep
+            // the single-pr path (publish still enforces its one-commit rule).
+            const candidacy = await chainCandidacy(runner, effectiveCwd, branch, base);
+            if (candidacy !== undefined) {
+              const candidateRefusal = strategyRefusalForMode(mode, strategy, candidacy);
+              if (candidateRefusal !== null) invalid(candidateRefusal);
+            }
           }
         }
         return outcomeResult(
