@@ -10,7 +10,7 @@
  * with provenance `delegated`, and its record carries the parent's
  * `primaryOdd`/`activeOdd` so the panel groups it under the same ODD. The
  * kind stays the role (worker/verify), so a sub-workspace is never the ODD
- * owner (`findOddOwner` only considers roots), it is cleaned with its
+ * owner (the ODD owner lookup only considers roots), it is cleaned with its
  * parent through the existing child-removal path, and the adoption scan
  * already skips it because it is a registered managed workspace.
  *
@@ -182,13 +182,13 @@ async function createSubLocked(
     const baseRevision = await resolveSubBaseRevision(env, parent, id, path, current);
     worktreeCreated = await pathExists(path);
     if (!worktreeCreated) {
+      worktreeCreated = true;
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         branch,
         startPoint: baseRevision,
       });
-      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {

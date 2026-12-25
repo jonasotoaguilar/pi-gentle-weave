@@ -190,6 +190,31 @@ describe("runGitSync", () => {
     expect(() => runGitSync(repo, ["rev-parse", "--verify", "missing-ref"])).toThrow(GitError);
   });
 
+  it("kills a child that ignores SIGTERM promptly on timeout", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await harness.repo();
+    const bin = await mkdtemp(join(repo, "fake-bin-"));
+    try {
+      await writeFile(join(bin, "git"), "#!/bin/sh\ntrap '' TERM\nsleep 5\n");
+      await chmod(join(bin, "git"), 0o755);
+      const started = Date.now();
+      let thrown: unknown;
+      try {
+        runGitSync(repo, ["status"], {
+          timeoutMs: 150,
+          env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+        });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(GitError);
+      expect((thrown as GitError).message).toContain("timed out");
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
   it("rejects with GitError mentioning the timeout when the deadline elapses", async () => {
     if (process.platform === "win32") return;
     const { repo } = await harness.repo();
