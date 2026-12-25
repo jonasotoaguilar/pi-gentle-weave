@@ -114,6 +114,25 @@ export interface PiContextEvent {
   messages: readonly PiContextMessage[];
 }
 
+/**
+ * `context_with_system`: like `context`, but fires after every
+ * `before_agent_start` handler and Pi's forced prompt projection, so
+ * `messages` is the full transcript including the leading system message
+ * and a changed list never folds mid-conversation system messages to the head.
+ */
+export interface PiContextWithSystemEvent {
+  type: "context_with_system";
+  messages: readonly PiContextMessage[];
+}
+
+export type PiContextWithSystemResult = PiContextResult;
+
+/** `turn_end`: one model turn (assistant reply plus its tool results) finished. */
+export interface PiTurnEndEvent {
+  type: "turn_end";
+  message: PiContextMessage;
+}
+
 export interface PiContextResult {
   messages?: PiContextMessage[];
 }
@@ -291,6 +310,17 @@ export interface PiHost {
       event: PiContextEvent,
       ctx: PiContext,
     ) => Promise<PiContextResult | undefined> | PiContextResult | undefined,
+  ): () => void;
+  on(
+    event: "context_with_system",
+    handler: (
+      event: PiContextWithSystemEvent,
+      ctx: PiContext,
+    ) => Promise<PiContextWithSystemResult | undefined> | PiContextWithSystemResult | undefined,
+  ): () => void;
+  on(
+    event: "turn_end",
+    handler: (event: PiTurnEndEvent, ctx: PiContext) => Promise<void> | void,
   ): () => void;
   on(
     event: "tool_call",

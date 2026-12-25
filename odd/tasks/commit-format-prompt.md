@@ -1,20 +1,20 @@
-# Commit format prompt appended to the system prompt
+# Commit format prompt delivered as a hidden trailing reminder
 
 Feature: `commit-format-prompt`. Base `main` (`485de41`); the ODD route creates the worktree and branch for this document.
-Prompt asset `assets/prompt/commit-message.md` is appended to `event.systemPromptOptions.appendSystemPrompt` at every `before_agent_start`; base and Gentle Shell prompts stay byte-for-byte untouched.
+Prompt asset `assets/prompt/commit-message.md` is delivered as one hidden custom message at the end of the first request of each session (via `context_with_system`), so it is last regardless of extension load order; no system prompt is mutated.
 
 ## Specs
 
 - **S1** — The commit message format lives in `assets/prompt/commit-message.md` as readable, editable markdown: its own `## Commit message` section heading with the format template `type(scope): description`, `What and why:`, `How it was tested:`, `Risk: <risk>`, with no notes, no concrete example and no default risk value (per L6/L7/L10/L14/L15). The section heading keeps the appended block its own section so it never merges into another prompt section. The file ships in the package (`package.json` `files`).
-- **S2** — On `before_agent_start` the chained-PR extension appends the prompt at the end of `event.systemPromptOptions.appendSystemPrompt`, preserving the base/Gentle Shell system prompt (`event.systemPrompt` untouched) and any existing append text byte-for-byte; appending twice to the same options is a no-op; a missing options object or missing/unreadable asset fails open without throwing.
+- **S2** — On the first request of a session the chained-PR extension delivers the prompt as one hidden reminder-type custom message (`{role:"custom", customType:"pi-gentle-weave.commit-message", content:<prompt>, display:false, details:{after:<position of preceding message>, at:<timestamp>}, timestamp:at}`) appended after the last message of the `context_with_system` transcript, which fires after all `before_agent_start` handlers and forced prompt projection — so the prompt is at the END regardless of extension load order and neither the system prompt nor `appendSystemPrompt` is mutated, and the input messages array is never mutated. The first request saves it once via `host.sendMessage?.({customType, content, display:false, details}, {triggerTurn:false})` in try/catch (fail-open when unavailable or throwing); a pending trailing copy is reused within a turn and cleared on `turn_end`, and per-session state resets on `session_start`. On later requests the persisted copy is moved back after its recorded predecessor (`details.after`, with `details.at` as its timestamp) so the provider prompt prefix stays append-only, and its presence in the transcript prevents duplicates — unique per session/resume. A missing/unreadable asset fails open without throwing; the result returns `{messages:[...list, reminder]}` and otherwise preserves the placed ordering.
 - **S3** — The commit guard subject format reference states the scope restriction precisely: `(scope) optional lowercase a-z0-9._- only (no commas or spaces)`. A comma in the scope is rejected with that wording; existing guard behavior is otherwise unchanged.
-- **S4** — Tests cover the asset content, append-only/idempotent prompt injection, the `before_agent_start` hook registration, the scope error wording and the package/architecture expectation; README and the PR-publishing feature doc name `assets/prompt/commit-message.md` and the additive append behavior.
+- **S4** — Tests cover the asset content, first-request hidden reminder at the end (content = asset, `display:false`, `details.after` = position of the preceding message, `sendMessage` once, system prompt untouched), same-turn pending reuse with one trailing copy, persisted placement with no duplicate, already-placed no-op, a new session adding it again, `turn_end` clearing the pending copy, missing-asset/options fail-open, no `before_agent_start` handler registered, the scope error wording and the package/architecture expectation; README and the PR-publishing feature doc name `assets/prompt/commit-message.md` and the hidden-reminder delivery behavior.
 
 ## Tasks
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Add the prompt asset, prompt loader/append helper, chained-PR before_agent_start hook, guard wording, package files entry, tests and docs | S1-S4 | inline | d420080 |
+| T1 | Add the prompt asset, prompt loader/placement helpers, chained-PR `context_with_system` reminder hook, guard wording, package files entry, tests and docs | S1-S4 | inline | d420080 |
 
 ## Log
 
@@ -33,3 +33,5 @@ Prompt asset `assets/prompt/commit-message.md` is appended to `event.systemPromp
 - **L13** (evidence): Docs-only fix committed in `11789de`; independent verifier confirmed S4 met at `11789de`. All S1-S4 met: template-only prompt asset with placeholders and one type note, append-only idempotent hook preserving base/Gentle Shell prompt and addendum bytes, comma-scope guard wording, docs/package/tests aligned. Risk: item 3.
 - **L14** (user): "What and why:\n <why>\n\n How it was tested:\n <how> \n\nsaca el why y how, no piensas? repetiste lo de su titulo no aporta nada, que no leiste la skill de llm desing que haces esas estupideces, no aporta nada eso\n\n- `type`: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test; `!` before `:` only for a breaking change.\n\n y eso mejor sacalo, los modelo ya saben usar convenctional commits esta demas, solo deja el formato"
 - **L15** (user): "que mierda hace, ahora sacaste el itul ode la seccion, va quiedar en medio de otra, leiste el prompt base, porque no piensas y tomas todo literal"
+- **L16** (user): "ademas debe ir al final, no al inicio, le agregamos lo nuestro al base existente que seria el de gentle shell, asegurate que vaya al final independiente de cual cargue primero\n\nsino en vez de ponerlo en el system prompt lo pone como un mensaje oculto que se manda en el primer prompt de cada sesion o nose, pero que quede al final"
+- **L17** (user): "como tipo recordatorio, es otra opcion, unico"

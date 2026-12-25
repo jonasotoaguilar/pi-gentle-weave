@@ -414,7 +414,7 @@ describe("pr_publish commit description guard", () => {
     expect(notices[0]?.message).toContain("gh extension install github/gh-stack");
   });
 
-  it("does not register the gh stack warning when gh stack is available", () => {
+  it("registers the reminder and reset hooks even when gh stack is available", () => {
     const events: string[] = [];
     prPublishExtension(
       {
@@ -426,7 +426,9 @@ describe("pr_publish commit description guard", () => {
       { ghStackAvailable: true },
     );
     expect(events).toContain("tool_call");
-    expect(events).not.toContain("session_start");
+    expect(events).toContain("context_with_system");
+    expect(events).toContain("turn_end");
+    expect(events).toContain("session_start");
   });
 });
 
