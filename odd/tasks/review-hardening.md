@@ -20,20 +20,23 @@ Accepted fixes from the six-axis explorer review; structural refactors and desig
 - **S13 (scalability — discovery, entries, merge cycle)** — Session discovery only reads headers of candidate session groups relevant to the repository/workspaces instead of every session file; per-turn completion scanning starts after a checkpoint instead of rescanning every conversation entry; the merge cycle canonicalizes agent-status cwds once per cycle and bounds cross-project concurrency.
 - **S14 (scalability — ODD viewer)** — The ODD viewer caps retained document entries with a small LRU (never evicting the currently displayed document) and memoizes the filtered/sorted row list per query/order/listing identity.
 - **S15 (maintainability/readability quick wins)** — ODD lookup failures use distinct messages (`ODD not found: "<name>"`) instead of `Unknown option`; canonical ODD task paths come from one exported owner; text measurement/truncation helpers live in one shared module; `HOOK_NAMES` has one owner; `errorMessage` lives in one shared module; agent/state directory resolution has one owner; the dead export `setOddVersioningEnabled` is removed.
+- **S16 (maintainability/security — path canonicalization owner)** — Security-sensitive path canonicalization has one owner: an exported ancestor-walking `canonicalizeAbsolute` (and its async variant) used by the write guard, bash write analyzer, odd route, skill files, cleanup/lifecycle envs, session paths/bind and adoption, replacing the divergent local copies while preserving each call site's current observable behavior (including the odd/tasks symlink pre-pass where needed).
 
 ## Tasks
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Security fixes: git neutralizers, bash write-guard `-t`, layout.root validation, hook env allowlist, audit temp file, registry permissions | S1-S6 | inline | |
-| T2 | Resilience fixes: timeouts/abort, failed-create cleanup, atomic writes, releaseAll aggregation, completion correlation | S7-S10 | inline | |
-| T3 | Panel loader performance fixes | S11 | inline | |
-| T4 | Skills, triggers and content-quality performance fixes | S12 | inline | |
-| T5 | Discovery, entries and merge-cycle scalability fixes | S13 | inline | |
-| T6 | ODD viewer LRU and row memoization | S14 | inline | |
-| T7 | Maintainability/readability quick wins | S15 | inline | |
+| T1 | Security fixes: git neutralizers, bash write-guard `-t`, layout.root validation, hook env allowlist, audit temp file, registry permissions | S1-S6 | inline | 8f36bee |
+| T2 | Resilience fixes: timeouts/abort, failed-create cleanup, atomic writes, releaseAll aggregation, completion correlation | S7-S10 | worker | 7b09724 |
+| T3 | Panel loader performance fixes | S11 | worker | 0b98a62 |
+| T4 | Skills, triggers and content-quality performance fixes | S12 | worker | e6a37cc |
+| T5 | Discovery, entries and merge-cycle scalability fixes | S13 | worker | |
+| T6 | ODD viewer LRU and row memoization | S14 | worker | 3e805c4 |
+| T7 | Maintainability/readability quick wins | S15-S16 | worker | |
 
 ## Log
 
 - **L1** (user): "realiza una review de seguridad, legibilidad, escalabilidad, optimizacion, mantenibilidad, resilencia (usa agentes explorer para cada frente), haber si encontramos findings y armar/implementar un plan para resolverlos"
 - **L2** (review evidence): six read-only `gentle-ai-explore` agents reviewed `main @ 485de41` (baseline: typecheck, lint, 210 test files / 2772 tests green). Accepted: concrete, verified, contained fixes listed in S1-S15. Deferred: large structural refactors (splitting `install()`, `files-picker-view.ts`, `analyzeTokens`, `openRegistry`, god modules; removing the 27 `@ts-nocheck` files), child-session guard corroboration (S8 of security review, speculative), bash analyzer script-file analysis (documented design residual), retained changesets TTL sweeper (needs a retention design decision), non-Linux stale-owner lease fallback (heartbeat TTL policy), and deriving test constants from owners. Each deferred item has evidence in the six explorer reports summarized in `odd/review-hardening/tasks` memory.
+- **L3** (evidence): T1 committed in `8f36bee`. Tests: focused 94 passed; full suite 211 files / 2779 tests passed; typecheck clean; biome clean on changed files. New tests cover `-t` move/link targets, `..` layout.root fallback (absolute still accepted), hook env omission of unrelated variables, planted audit temp symlink, repository fsmonitor/hooks neutralization in git and chained-PR runners, and private dir/file modes. Risk: item 2 (security).
+- **L4** (evidence): T2/T3/T4/T6 worker candidates integrated into the ODD worktree and committed separately: T2 `7b09724` (S7-S10, Risk items 3, 4), T3 `0b98a62` (S11, Risk item 3), T4 `e6a37cc` (S12, Risk item 3), T6 `3e805c4` (S14, Risk none). Combined verification after integration: full suite 213 files / 2799 tests passed, `tsc --noEmit` clean, biome 0 errors on changed files. T2 worker noted pre-existing failures of delegation pi tests when `GENTLE_PI_AGENTS_CHILD` is set in its environment; parent full run with the variable unset is green. S16 added for canonicalization ownership and assigned to T7 (Risk item 2).
