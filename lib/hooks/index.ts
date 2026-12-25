@@ -39,7 +39,6 @@ const SAFE_HOOK_ENV_KEYS: readonly string[] = [
   "HOME",
   "USER",
   "LOGNAME",
-  "USERPROFILE",
   "SHELL",
   "TMPDIR",
   "TEMP",
@@ -50,7 +49,6 @@ const SAFE_HOOK_ENV_KEYS: readonly string[] = [
   "SystemRoot",
   "ComSpec",
   "PATHEXT",
-  "WINDIR",
 ];
 
 function hookProcessEnv(name: HookName, context: HookContext): Record<string, string> {

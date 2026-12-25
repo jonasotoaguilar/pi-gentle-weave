@@ -47,12 +47,17 @@ describe("defaultBranchRef", () => {
     expect(await defaultBranchRef(h.repo)).toBe("HEAD");
   });
 
-  it("caches the probed ref per repository path, while a configured baseRef still wins", async () => {
+  it("re-probes after origin/HEAD changes, while a configured baseRef still wins", async () => {
     expect(await defaultBranchRef(h.repo)).toBe("main");
 
-    await git(h.repo, ["branch", "-m", "main", "master"]);
-    // The cached probe is reused for this repository path instead of re-running Git.
-    expect(await defaultBranchRef(h.repo)).toBe("main");
+    const head = (await git(h.repo, ["rev-parse", "HEAD"])).trim();
+    await git(h.repo, ["update-ref", "refs/remotes/origin/trunk", head]);
+    await git(h.repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+
+    expect(await defaultBranchRef(h.repo)).toBe("origin/trunk");
     expect(await defaultBranchRef(h.repo, "pinned-ref")).toBe("pinned-ref");
+    expect(await defaultBranchRef(h.repo, testConfig({ naming: { baseRef: "trunk" } }))).toBe(
+      "trunk",
+    );
   });
 });

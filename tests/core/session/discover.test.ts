@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeWorkspace } from "../../../lib/lifecycle/index.ts";
@@ -87,6 +87,27 @@ describe("discoverProjectSessions", () => {
 
     // The session file is never modified.
     expect((await snapshotFiles([file]))[0]?.equals(before[0] ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it("imports a session from the group of a symlink alias of a managed workspace", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const alias = join(fixture.root, "aliasws");
+    await symlink(workspace.path, alias, "dir");
+    await writeSessionFile(join(sessionDir(), sessionGroup(alias), "alias.jsonl"), [
+      sessionHeader({
+        id: "sess-alias",
+        cwd: alias,
+        timestamp: "2024-12-03T17:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T17:01:00.000Z" }),
+    ]);
+
+    const result = await discover();
+
+    expect(result.sessions.map((session) => session.id)).toEqual(["sess-alias"]);
+    expect(result.sessions[0]?.classification).toBe("workspace");
+    expect(result.sessions[0]?.workspaceId).toBe(workspace.id);
+    expect(result.importReport.added.map((entry) => entry.sessionId)).toEqual(["sess-alias"]);
   });
 
   it("does not read session groups that belong to another project", async () => {

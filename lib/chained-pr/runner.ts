@@ -7,7 +7,8 @@
  * exit codes (e.g. `gh stack` exit 9 = stacked PRs disabled, exit 3 =
  * conflict). Tests mix real git with a fake gh through {@link ChainRunner}.
  * A call exceeding `timeoutMs` (default 120 s) or aborted through `signal`
- * rejects with `GitError` instead of resolving, because no exit code exists to branch on.
+ * rejects with `GitError` instead of resolving, because no exit code exists to branch on,
+ * without waiting for the child's stdio to close.
  */
 
 import { execFile } from "node:child_process";
@@ -54,24 +55,44 @@ function run(
   return new Promise((resolve, reject) => {
     let timedOut = false;
     let aborted = false;
-    const failInterrupted = (stdout: string, stderr: string): void => {
+    let settled = false;
+    let child: ReturnType<typeof execFile> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      aborted = true;
+      failInterrupted();
+    };
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    // Settle immediately: the execFile callback waits for stdio close, which a
+    // pipe-retaining grandchild can delay long past the abort.
+    const failInterrupted = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child?.kill();
+      } catch {
+        // The process may already have exited; the rejection stands.
+      }
       const reason = aborted ? "aborted" : `timed out after ${timeoutMs}ms`;
       reject(
-        new GitError(`${file} ${args.join(" ")} ${reason}: ${stderr.trim() || reason}`, {
+        new GitError(`${file} ${args.join(" ")} ${reason}: ${reason}`, {
           args: [...args],
           code: -1,
-          stdout,
-          stderr,
+          stdout: "",
+          stderr: "",
           cwd,
         }),
       );
     };
     if (options.signal?.aborted) {
       aborted = true;
-      failInterrupted("", "");
+      failInterrupted();
       return;
     }
-    let child: ReturnType<typeof execFile>;
     try {
       child = execFile(
         file,
@@ -83,10 +104,21 @@ function run(
           env: env ? { ...process.env, ...env } : process.env,
         },
         (error, stdout, stderr) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           const out = String(stdout ?? "");
           const err = String(stderr ?? "");
           if (timedOut || aborted) {
-            failInterrupted(out, err);
+            reject(
+              new GitError(`${file} ${args.join(" ")} interrupted: ${err.trim()}`, {
+                args: [...args],
+                code: -1,
+                stdout: out,
+                stderr: err,
+                cwd,
+              }),
+            );
             return;
           }
           if (!error) {
@@ -107,6 +139,9 @@ function run(
         },
       );
     } catch (error) {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(
         new GitError(
           `${file} ${args.join(" ")} failed to start: ${error instanceof Error ? error.message : String(error)}`,
@@ -116,20 +151,14 @@ function run(
       return;
     }
     child.stdin?.on("error", () => undefined);
-    const onAbort = (): void => {
-      aborted = true;
-      child.kill();
-    };
+    child.stdout?.on("error", () => undefined);
+    child.stderr?.on("error", () => undefined);
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      failInterrupted();
     }, timeoutMs);
     timer.unref?.();
-    child.on("close", () => {
-      clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
-    });
   });
 }
 

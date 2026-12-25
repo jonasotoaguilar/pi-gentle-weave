@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -53,6 +54,22 @@ describe("gitMetadata", () => {
     expect(clean.dirty).toBe(false);
     writeFileSync(join(repo, "src.ts"), "// TODO: changed\nexport const value = 2;\n");
     expect(gitMetadata(repo).dirty).toBe(true);
+  });
+
+  it("fails open when the sync git helper rejects (non-zero git exit)", () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "pi-ws-audit-fakegit-"));
+    roots.push(dir);
+    const bin = mkdtempSync(join(dir, "bin-"));
+    writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(bin, "git"), 0o755);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    try {
+      expect(gitMetadata(dir)).toEqual({ commit: "unknown", branch: "unknown", dirty: false });
+    } finally {
+      process.env.PATH = previousPath;
+    }
   });
 
   it("fails open to unknown/clean outside a git repository", () => {

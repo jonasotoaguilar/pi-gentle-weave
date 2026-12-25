@@ -220,8 +220,8 @@ the environment: `PI_WORKSPACE_HOOK_NAME`, `PI_WORKSPACE_ROLE`, `PI_WORKSPACE_RE
 `PI_WORKSPACE_PARENT_ID`, `PI_WORKSPACE_SESSION_ID`, `PI_WORKSPACE_SNAPSHOT_ID`,
 `PI_WORKSPACE_PARENT_PATH` and `PI_WORKSPACE_STATUS` when they apply. The child process otherwise
 inherits only a minimal allowlisted base environment (`PATH`, `HOME`, `USER`, `LOGNAME`,
-`USERPROFILE`, `SHELL`, `TMPDIR`, `TEMP`, `TMP`, `LANG`, `LC_ALL`, `TERM`, `SystemRoot`, `ComSpec`,
-`PATHEXT`, `WINDIR`); other process variables such as API keys or tokens are not passed to hooks.
+`SHELL`, `TMPDIR`, `TEMP`, `TMP`, `LANG`, `LC_ALL`, `TERM`, `SystemRoot`, `ComSpec`,
+`PATHEXT`); other process variables such as API keys or tokens are not passed to hooks.
 stdout and stderr are bounded (16 KiB each by default).
 
 ### `retention`

@@ -83,7 +83,26 @@ export async function canonicalizeAbsoluteAsync(
   }
 }
 
-/** Canonical absolute path of `path`, falling back to its resolved form at the root only. */
+/**
+ * Canonical absolute path of `path`: the realpath when it exists, else the resolved input
+ * spelling. Unlike {@link canonicalizeAbsoluteAsync}, a missing tail below a symlinked
+ * ancestor keeps the alias spelling; lifecycle/session/cleanup callers rely on that.
+ */
 export async function canonicalPath(path: string): Promise<string> {
-  return canonicalizeAbsoluteAsync(resolve(path));
+  const absolute = resolve(path);
+  try {
+    return await realpath(absolute);
+  } catch {
+    return absolute;
+  }
+}
+
+/** Synchronous {@link canonicalPath}: single-level realpath, resolved input when gone. */
+export function canonicalPathSync(path: string): string {
+  const absolute = resolve(path);
+  try {
+    return realpathSync(absolute);
+  } catch {
+    return absolute;
+  }
 }

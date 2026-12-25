@@ -93,8 +93,7 @@ export function releaseAll(handles: LockHandle[]): void {
       errors.push(error);
     }
   }
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
+  if (errors.length > 0) {
     throw new AggregateError(errors, `releaseAll: ${errors.length} lock releases failed`);
   }
 }

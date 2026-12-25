@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 import type { GitResult, RunGitOptions } from "./runner.ts";
 import { runGit as defaultRunGit } from "./runner.ts";
@@ -28,7 +37,11 @@ function utf8Bytes(value: string): string {
   return Buffer.from(value, "utf8").toString("latin1");
 }
 
-/** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
+/**
+ * Write `content` to a unique temp sibling and rename it over `path`, so readers never see a
+ * partial file. An existing file keeps its mode: the rename would otherwise replace it with
+ * the temp file's default permissions.
+ */
 async function writeFileAtomic(
   path: string,
   content: string | Buffer,
@@ -36,10 +49,14 @@ async function writeFileAtomic(
 ): Promise<void> {
   const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
   await mkdir(dirname(path), { recursive: true });
+  const existingMode = await stat(path)
+    .then((info) => info.mode & 0o777)
+    .catch(() => null);
   try {
     if (encoding === "latin1")
       await writeFile(tempPath, content as string, { encoding, flag: "wx" });
     else await writeFile(tempPath, content as Buffer, { flag: "wx" });
+    if (existingMode !== null) await chmod(tempPath, existingMode);
     await rename(tempPath, path);
   } catch (error) {
     await unlink(tempPath).catch(() => undefined);
@@ -159,15 +176,11 @@ export async function ensureLocalExclude(
     outcome = "already-present";
   } else {
     const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-    // Existing bytes stay untouched (read as latin1 byte-string); new lines are UTF-8 so
-    // non-ASCII dependency names/rules stay byte-correct for Git.
-    await writeFileAtomic(
-      excludePath,
-      Buffer.concat([
-        Buffer.from(existing, "latin1"),
-        Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"),
-      ]),
-    );
+    // Append rather than read-modify-rename: concurrent writers keep each other's rules and
+    // the file keeps its inode and mode. New lines are UTF-8 so non-ASCII dependency
+    // names/rules stay byte-correct for Git.
+    await mkdir(dirname(excludePath), { recursive: true });
+    await appendFile(excludePath, Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"));
     outcome = "appended";
     appended = true;
   }
@@ -182,13 +195,11 @@ export async function ensureLocalExclude(
   return outcome;
 }
 
-// ---------------------------------------------------------------------------
 // Marked-rule primitives shared by the shared-odd helper and `/odd-tracked`.
 // A marked block is the marker comment line immediately followed by the
 // rule line it labels (an exact adjacent pair). Both
 // writers use these so the same `/odd/` rule is never duplicated or removed
 // twice, and an unmarked hand-written rule is never treated as ours.
-// ---------------------------------------------------------------------------
 
 /** Whether `content` carries the marked block (a `marker` line immediately followed by its `rule` line). */
 export function hasMarkedLocalExclude(content: string, marker: string, rule: string): boolean {
@@ -293,7 +304,11 @@ export async function appendMarkedLocalExclude(
   if (hasMarkedLocalExclude(content, marker, rule) && contentBefore !== null) {
     return { excludePath, contentBefore, appended: false };
   }
-  await writeFileAtomic(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
+  // Append only the new block: a read-modify-rename would lose a concurrent writer's rule
+  // and replace the file's mode with the temp file's defaults.
+  const appendedText = withMarkedLocalExclude(content, marker, rule).slice(content.length);
+  await mkdir(dirname(excludePath), { recursive: true });
+  await appendFile(excludePath, appendedText, "latin1");
   return { excludePath, contentBefore, appended: true };
 }
 

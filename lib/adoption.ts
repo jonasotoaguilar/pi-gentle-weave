@@ -16,13 +16,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import type { PiNotice } from "./api.ts";
 import { listWorktrees, type WorktreeInfo } from "./git/index.ts";
 import { AdoptionRefusedError, adoptExternalWorktree } from "./lifecycle/index.ts";
 import type { RuntimeState } from "./runtime.ts";
 import { errorMessage } from "./shared/errors.ts";
-import { canonicalizeAbsolute } from "./shared/paths.ts";
+import { canonicalPathSync } from "./shared/paths.ts";
 import type { WorkspaceRecord } from "./types.ts";
 
 /** The slice of the host adoption needs: Gentle Shell registration plus the notice port. */
@@ -53,9 +52,9 @@ export interface AdoptionScanResult {
 export const SESSION_WORKTREE_ENTRY = "gentle-pi.session-worktree/v1";
 const SESSION_WORKTREE_CHANGED = "gentle-pi:session-worktree-changed";
 
-/** Canonical form of a checkout path through the shared ancestor-walking owner. */
+/** Canonical form of a checkout path: realpath when present, else the resolved input. */
 function canonicalPath(path: string): string {
-  return canonicalizeAbsolute(resolve(path));
+  return canonicalPathSync(path);
 }
 
 /**

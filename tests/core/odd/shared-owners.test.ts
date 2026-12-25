@@ -8,9 +8,17 @@ import {
   oddTaskFilePath,
   oddTaskPathForName,
 } from "../../../lib/odd/paths.ts";
+import { canonicalPath as cleanupCanonicalPath } from "../../../lib/cleanup/env.ts";
+import { canonicalPath as lifecycleCanonicalPath } from "../../../lib/lifecycle/env.ts";
+import { canonicalPath as sessionCanonicalPath } from "../../../lib/session/paths.ts";
 import { resolveAgentDir, resolveStateDir } from "../../../lib/shared/dirs.ts";
 import { errorMessage } from "../../../lib/shared/errors.ts";
-import { canonicalizeAbsolute, canonicalizeAbsoluteAsync } from "../../../lib/shared/paths.ts";
+import {
+  canonicalPath as sharedCanonicalPath,
+  canonicalizeAbsolute,
+  canonicalizeAbsoluteAsync,
+  canonicalPathSync,
+} from "../../../lib/shared/paths.ts";
 import { clipText, measureText, truncateText } from "../../../lib/shared/text.ts";
 
 describe("shared path canonicalization owner", () => {
@@ -25,6 +33,28 @@ describe("shared path canonicalization owner", () => {
     expect(canonicalizeAbsolute(join(link, "new", "file.md"))).toBe(expected);
     await expect(canonicalizeAbsoluteAsync(join(link, "new", "file.md"))).resolves.toBe(expected);
     expect(existsSync(join(link, "new"))).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("baseline canonicalPath owners", () => {
+  it("returns the resolved alias spelling for a missing path under a symlink", async () => {
+    const root = mkdtempSync(join(tmpdir(), "baseline-paths-"));
+    const real = join(root, "real");
+    const link = join(root, "link");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(real, { recursive: true });
+    symlinkSync(real, link, "dir");
+    const absent = join(link, "absent");
+    const expected = join(link, "absent");
+    await expect(sessionCanonicalPath(absent)).resolves.toBe(expected);
+    await expect(lifecycleCanonicalPath(absent)).resolves.toBe(expected);
+    await expect(cleanupCanonicalPath(absent)).resolves.toBe(expected);
+    await expect(sharedCanonicalPath(absent)).resolves.toBe(expected);
+    expect(canonicalPathSync(absent)).toBe(expected);
+    // Existing paths still resolve through the real path.
+    await expect(sessionCanonicalPath(link)).resolves.toBe(realpathSync(link));
+    expect(canonicalPathSync(link)).toBe(realpathSync(link));
     rmSync(root, { recursive: true, force: true });
   });
 });
@@ -57,12 +87,14 @@ describe("shared text helpers", () => {
 });
 
 describe("agent/state dir resolution owner", () => {
-  it("trims env values and falls back on blank ones", () => {
-    expect(resolveAgentDir({ PI_CODING_AGENT_DIR: "  /tmp/agent  " })).toBe("/tmp/agent");
+  it("preserves raw non-blank env values and falls back on blank ones", () => {
+    expect(resolveAgentDir({ PI_CODING_AGENT_DIR: "  /tmp/agent  " })).toBe("  /tmp/agent  ");
+    expect(resolveAgentDir({ PI_CODING_AGENT_DIR: "/tmp/agent " })).toBe("/tmp/agent ");
     expect(resolveAgentDir({ PI_CODING_AGENT_DIR: "   " }).endsWith(join(".pi", "agent"))).toBe(
       true,
     );
-    expect(resolveStateDir({ PI_WORKSPACES_STATE_DIR: " /tmp/state " })).toBe("/tmp/state");
+    expect(resolveStateDir({ PI_WORKSPACES_STATE_DIR: " /tmp/state " })).toBe(" /tmp/state ");
+    expect(resolveStateDir({ PI_WORKSPACES_STATE_DIR: "/tmp/state " })).toBe("/tmp/state ");
     expect(
       resolveStateDir({ PI_WORKSPACES_STATE_DIR: "  " }).endsWith(join(".pi", "workspaces")),
     ).toBe(true);

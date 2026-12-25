@@ -177,15 +177,18 @@ async function createSubLocked(
     });
   }
 
+  let worktreeCreated = false;
   try {
     const baseRevision = await resolveSubBaseRevision(env, parent, id, path, current);
-    if (!(await pathExists(path))) {
+    worktreeCreated = await pathExists(path);
+    if (!worktreeCreated) {
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         branch,
         startPoint: baseRevision,
       });
+      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {
@@ -239,7 +242,7 @@ async function createSubLocked(
     });
     return created;
   } catch (error) {
-    await cleanupFailedCreation(env, repository.primaryPath, path, branch);
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

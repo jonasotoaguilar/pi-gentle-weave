@@ -940,6 +940,36 @@ describe("updateSkillRegistries short-circuit (S12)", () => {
     expect(third.global?.[secondPath]).toMatchObject({ name: "second" });
   });
 
+  it("retries persistence after a failed write instead of serving the failed result from cache", () => {
+    const { cwd, home, projectFile } = updateFixture();
+    const blockedDir = path.join(home, "blocked");
+    mkdirSync(blockedDir, { recursive: true });
+    // Occupy the registry file's parent path with a regular file so the write fails.
+    const blocker = path.join(blockedDir, "skills");
+    writeFileSync(blocker, "not a directory");
+    const globalFile = path.join(blocker, "skills.json");
+    const input = {
+      cwd,
+      home,
+      globalFile,
+      projectFile,
+      legacyFile: null,
+      roots: { project: [], global: [] },
+      loadedSkills: [loadedSkill()],
+      manifests: {},
+    };
+
+    const first = updateSkillRegistries(input);
+    expect(first.global?.["/ext/loaded-one/SKILL.md"]).toMatchObject({ name: "loaded-one" });
+    expect(existsSync(globalFile)).toBe(false);
+
+    rmSync(blocker);
+    mkdirSync(blocker, { recursive: true });
+    const second = updateSkillRegistries(input);
+    expect(second.global?.["/ext/loaded-one/SKILL.md"]).toMatchObject({ name: "loaded-one" });
+    expect(readRegistryText(globalFile)).toContain("loaded-one");
+  });
+
   it("re-runs when the host-loaded signature changes even with unchanged mtimes", () => {
     const { cwd, home, globalFile, projectFile } = updateFixture();
     const base = {

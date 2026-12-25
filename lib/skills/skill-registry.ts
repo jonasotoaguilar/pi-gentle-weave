@@ -965,25 +965,27 @@ function finalizeScopeDoc(
   state: ScopeDocState,
   write: (file: string, text: string) => boolean,
   createWhenEmpty: boolean,
-): SkillRegistryDocument | null {
-  if (state.doc === null) return null;
+): { doc: SkillRegistryDocument | null; persisted: boolean } {
+  if (state.doc === null) return { doc: null, persisted: true };
   if (!createWhenEmpty && state.text === null && Object.keys(state.doc).length === 0) {
-    return state.doc;
+    return { doc: state.doc, persisted: true };
   }
   let formatted: string;
   try {
     formatted = formatRegistry(state.doc);
   } catch {
-    return state.doc;
+    return { doc: state.doc, persisted: false };
   }
   if (state.text !== formatted) {
+    // Reporting the updated document still stands when writing fails, but the
+    // update must not be cached as if it had persisted: the next call retries.
     try {
-      write(state.file, formatted);
+      if (write(state.file, formatted) !== true) return { doc: state.doc, persisted: false };
     } catch {
-      // Reporting the updated document still stands; writing is best-effort here.
+      return { doc: state.doc, persisted: false };
     }
   }
-  return state.doc;
+  return { doc: state.doc, persisted: true };
 }
 
 /** Last successful update per registry-file pair, for the unchanged-input short-circuit. */
@@ -1046,7 +1048,8 @@ function cloneUpdate(result: SkillRegistryUpdate): SkillRegistryUpdate {
  * text changed; the project file is never created without project entries. A scope whose
  * existing file is invalid JSON / not a plain object yields null and is left byte-untouched.
  * With the default filesystem IO, a repeat call whose host-loaded signature and both
- * registry file stamps are unchanged returns the last result without rescanning disk.
+ * registry file stamps are unchanged returns the last result without rescanning disk;
+ * an update whose write failed is never cached, so the next call retries the write.
  * Never throws.
  */
 export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillRegistryUpdate {
@@ -1166,11 +1169,10 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
       });
     }
 
-    const result: SkillRegistryUpdate = {
-      global: finalizeScopeDoc(globalState, write, true),
-      project: finalizeScopeDoc(projectState, write, false),
-    };
-    if (cacheKey !== null && signature !== null) {
+    const globalFinal = finalizeScopeDoc(globalState, write, true);
+    const projectFinal = finalizeScopeDoc(projectState, write, false);
+    const result: SkillRegistryUpdate = { global: globalFinal.doc, project: projectFinal.doc };
+    if (cacheKey !== null && signature !== null && globalFinal.persisted && projectFinal.persisted) {
       if (updateCache.size >= 32) updateCache.clear();
       updateCache.set(cacheKey, {
         signature,

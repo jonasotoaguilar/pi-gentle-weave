@@ -16,16 +16,18 @@
  * Only the session groups relevant to this repository are read: Pi names each group directory
  * after the cwd its sessions were recorded in, so the groups for the primary checkout, every
  * managed workspace (current and previous paths) and their subdirectories are candidates, as are
- * the groups holding files of already-known sessions of this repository and the ungrouped files
- * at the top of the session directory. A group of another project contributes nothing here, so
- * its files' headers are never opened.
+ * the groups holding files of already-known sessions of this repository, groups whose decoded
+ * path canonicalizes into a known workspace/repository path (a symlink spelling of one folds to
+ * a different group name), and the ungrouped files at the top of the session directory. A group
+ * of another project contributes nothing here, so its files' headers are never opened.
  */
 
-import type { Dirent } from "node:fs";
+import { existsSync, type Dirent } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { resolveRepository } from "../git/index.ts";
 import type { Registry } from "../registry/index.ts";
+import { canonicalizeAbsolute } from "../shared/paths.ts";
 import type { RepositoryRecord, SessionId, WorkspaceId, WorkspaceRecord } from "../types.ts";
 import { canonicalPath, containsPath, pathExists } from "./paths.ts";
 import { readSessionFacts } from "./title.ts";
@@ -390,17 +392,21 @@ function groupInnerName(cwd: string): string {
 }
 
 /**
- * Group directory names worth reading headers from: the exact group of, and every subgroup
- * below, the primary checkout and each managed workspace path (resolved and canonical forms,
- * so a symlinked spelling of the same directory still matches Pi's own group name). Matching
- * is by encoded prefix, which is also how Pi itself folds distinct cwds into one group.
+ * Group directory names worth matching by encoded prefix: the exact group of, and every
+ * subgroup below, the primary checkout and each managed workspace path (resolved and canonical
+ * forms). The returned canonical bases additionally let the caller admit a group whose decoded
+ * path canonicalizes into one of them, covering a symlink spelling whose fold differs.
  */
 async function candidateGroupNames(
   input: DiscoverProjectSessionsInput,
   repositoryId: string,
   primaryPath: string,
   workspaces: readonly WorkspaceRecord[],
-): Promise<{ inners: readonly string[]; knownDirs: ReadonlySet<string> }> {
+): Promise<{
+  inners: readonly string[];
+  knownDirs: ReadonlySet<string>;
+  canonicalBases: readonly string[];
+}> {
   const inners = new Set<string>();
   const bases = [primaryPath, resolve(input.repoPath)];
   for (const workspace of workspaces) {
@@ -417,7 +423,53 @@ async function candidateGroupNames(
       knownDirs.add(resolve(dirname(session.file)));
     }
   }
-  return { inners: [...inners], knownDirs };
+  const canonicalBases = new Set<string>();
+  for (const base of bases) {
+    if (base === "") continue;
+    canonicalBases.add(await canonicalPath(base));
+  }
+  return { inners: [...inners], knownDirs, canonicalBases: [...canonicalBases] };
+}
+
+/** Splits of one group inner name to preimage paths worth canonicalizing, with the search bounded. */
+const GROUP_PREIMAGE_BUDGET = 4096;
+
+/**
+ * Whether some path Pi could have folded into this group name canonicalizes into a known
+ * workspace/repository path. The fold replaces every separator (and `:`) with `-`, so a `-` in
+ * the inner name may be a separator or a literal hyphen: both readings are tried, pruning a
+ * separator reading whose prefix does not exist, which keeps the search to paths actually on
+ * disk (a symlink alias of a workspace among them) without opening any session file.
+ */
+function groupCanonicalizesToKnown(inner: string, canonicalBases: readonly string[]): boolean {
+  if (inner === "" || canonicalBases.length === 0) return false;
+  const reaches = (candidate: string): boolean =>
+    canonicalBases.some((base) => containsPath(base, canonicalizeAbsolute(candidate)));
+  // The all-separators reading first: it is the fold's inverse for hyphen-free paths.
+  if (reaches(resolve(`/${inner.replace(/-/g, "/")}`))) return true;
+  let budget = GROUP_PREIMAGE_BUDGET;
+  const search = (pos: number, prefix: string, segment: string): boolean => {
+    if (--budget < 0) return false;
+    if (pos === inner.length) {
+      if (segment === "") return false;
+      const full = prefix === "/" ? `/${segment}` : `${prefix}/${segment}`;
+      return existsSync(full) && reaches(full);
+    }
+    const ch = inner.charAt(pos);
+    if (ch !== "-") return search(pos + 1, prefix, segment + ch);
+    if (segment !== "") {
+      const joined = prefix === "/" ? `/${segment}` : `${prefix}/${segment}`;
+      if (existsSync(joined) && search(pos + 1, joined, "")) return true;
+    }
+    return search(pos + 1, prefix, `${segment}-`);
+  };
+  return search(0, "/", "");
+}
+
+/** Whether a group directory name decodes to a path inside a known workspace/repository path. */
+function isDecodedKnownGroup(name: string, canonicalBases: readonly string[]): boolean {
+  if (!name.startsWith("--") || !name.endsWith("--") || name.length < 4) return false;
+  return groupCanonicalizesToKnown(name.slice(2, -2), canonicalBases);
 }
 
 /** Whether a top-level directory is a candidate session group for one of the relevant cwds. */
@@ -444,7 +496,11 @@ function isCandidateGroup(
  */
 async function sessionFiles(
   dir: string,
-  candidates: { inners: readonly string[]; knownDirs: ReadonlySet<string> },
+  candidates: {
+    inners: readonly string[];
+    knownDirs: ReadonlySet<string>;
+    canonicalBases: readonly string[];
+  },
 ): Promise<string[]> {
   let entries: Dirent[];
   try {
@@ -459,7 +515,8 @@ async function sessionFiles(
     if (entry.isDirectory()) {
       if (
         entry.name !== "" &&
-        isCandidateGroup(entry.name, candidates.inners, path, candidates.knownDirs)
+        (isCandidateGroup(entry.name, candidates.inners, path, candidates.knownDirs) ||
+          isDecodedKnownGroup(entry.name, candidates.canonicalBases))
       ) {
         files.push(...(await groupSessionFiles(path)));
       }
