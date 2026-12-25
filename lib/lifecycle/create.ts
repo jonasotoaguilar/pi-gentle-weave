@@ -76,6 +76,7 @@ async function findOwnAdminDir(
   env: LifecycleEnv,
   repoPath: string,
   path: string,
+  ownerToken: string | null = null,
   branch: string | null = null,
 ): Promise<string | null> {
   const result = await env.git.runGit(repoPath, ["rev-parse", "--git-common-dir"], {
@@ -99,9 +100,13 @@ async function findOwnAdminDir(
       continue;
     }
     // Owns only when its `gitdir` file points at `path`, so removing it never touches
-    // an unrelated registration; a branch-owned attempt must also find its branch checked out.
+    // an unrelated registration. A token-checked attempt requires the token written by
+    // createWorktree; the branch check is the fallback for callers without a token.
     if (pointed !== path && (await canonicalizeAbsoluteAsync(pointed)) !== target) continue;
-    if (branch !== null) {
+    if (ownerToken !== null) {
+      const token = await readFile(join(adminDir, "pi-owner-token"), "utf8").catch(() => null);
+      if (token === null || token.trim() !== ownerToken) continue;
+    } else if (branch !== null) {
       const head = await readFile(join(adminDir, "HEAD"), "utf8").catch(() => "");
       if (head.trim() !== `ref: refs/heads/${branch}`) continue;
     }
@@ -115,10 +120,14 @@ async function attemptOwnsWorktree(
   env: LifecycleEnv,
   repoPath: string,
   path: string,
+  ownerToken: string | null = null,
   branch: string | null = null,
 ): Promise<string | null> {
-  const adminDir = await findOwnAdminDir(env, repoPath, path, branch).catch(() => null);
+  const adminDir = await findOwnAdminDir(env, repoPath, path, ownerToken, branch).catch(() => null);
   if (adminDir !== null) return adminDir;
+  // A token-checked attempt never falls back to path heuristics: a competing writer's
+  // registration cannot carry its token.
+  if (ownerToken !== null) return null;
   try {
     const listed = await env.git.listWorktrees(repoPath);
     const target = await canonicalizeAbsoluteAsync(path);
@@ -153,9 +162,12 @@ export async function cleanupFailedCreation(
   path: string,
   branch: string | null,
   createdByAttempt = true,
+  ownerToken: string | null = null,
 ): Promise<void> {
   if (!createdByAttempt) return;
-  const adminDir = await attemptOwnsWorktree(env, repoPath, path, branch).catch(() => null);
+  const adminDir = await attemptOwnsWorktree(env, repoPath, path, ownerToken, branch).catch(
+    () => null,
+  );
   if (adminDir === null) return;
   try {
     await env.git.removeWorktree(repoPath, path, { force: true });
@@ -164,7 +176,7 @@ export async function cleanupFailedCreation(
     const ownAdminDir =
       adminDir !== ""
         ? adminDir
-        : await findOwnAdminDir(env, repoPath, path, branch).catch(() => null);
+        : await findOwnAdminDir(env, repoPath, path, ownerToken, branch).catch(() => null);
     if (ownAdminDir !== null) {
       await rm(ownAdminDir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -264,12 +276,14 @@ async function createRootLocked(
           path,
           branch,
           startPoint: baseRevision,
+          ownerToken: id,
         });
       } catch (error) {
         const ownAdminDir = await attemptOwnsWorktree(
           env,
           repository.primaryPath,
           path,
+          id,
           branch,
         ).catch(() => null);
         if (ownAdminDir === null && (await pathExists(path)))
@@ -323,7 +337,7 @@ async function createRootLocked(
     return created;
   } catch (error) {
     // `occupied` destinations already threw above, so this attempt owns the destination.
-    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated);
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated, id);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {
@@ -473,6 +487,7 @@ async function createChildLocked(
         path,
         detach: true,
         startPoint: baseRevision,
+        ownerToken: id,
       });
     }
     const adminDir = await env.git.adminDir(path);
@@ -518,6 +533,7 @@ async function createChildLocked(
       path,
       current?.branch ?? null,
       worktreeCreated,
+      id,
     );
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
