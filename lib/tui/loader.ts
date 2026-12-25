@@ -7,9 +7,13 @@
  */
 
 import { existsSync, realpathSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { type AgentStatusEntry, listAgentStatusEntries, readAgentStatus } from "../agent-status.ts";
+import {
+  type AgentStatusEntry,
+  agentStatusByCwd,
+  listAgentStatusEntries,
+} from "../agent-status.ts";
 import { readHeadBranch } from "../git/branch-state.ts";
 import { defaultBranchRef } from "../git/default-branch.ts";
 import { runGit } from "../git/runner.ts";
@@ -81,13 +85,16 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
   // The panel is grouped by project: every repository in the registry contributes its
   // root workspaces, the current project first. Delegated sub-workspaces are not rows; the
   // loader counts them under their parent instead.
-  const statuses =
-    input.agentStatus ?? readAgentStatus({ configHome: input.configHome, now: input.now() });
-  // Sessions live in their own files: keying by cwd would drop a second session on the same cwd.
-  const liveEntries =
+  // One scan serves both views: sessions live in their own files, so the entry list is kept
+  // whole (keying by cwd would drop a second session on the same cwd) and the cwd-keyed map is
+  // derived from that same scan instead of reading the directory again.
+  const scannedEntries =
     input.agentStatus === undefined
       ? listAgentStatusEntries({ configHome: input.configHome, now: input.now() })
       : [...input.agentStatus.values()];
+  const statuses: ReadonlyMap<string, AgentStatusEntry> =
+    input.agentStatus ?? agentStatusByCwd(scannedEntries);
+  const liveEntries = scannedEntries;
   const live = liveSessionsIndex(liveEntries, input.sessionId);
   const repositories = registry.repositories.list();
   const currentProject = repositories.filter((repository) => repository.id === repositoryId);
@@ -131,16 +138,8 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
       );
     }
     rows.push(await loadPrimaryCheckout(input, registry, repository, statuses, live, liveEntries));
-    rows.push(
-      ...(await loadUnmanagedWorktrees(
-        input,
-        repository,
-        registry.workspaces.list({ repositoryId: repository.id }),
-        statuses,
-        liveEntries,
-        baseRef,
-      )),
-    );
+    // Unmanaged (unregistered) worktrees are not probed here: they carry zero sessions, so
+    // the visibility filter below would drop every such row unread.
     // S4: only the primary checkout may be empty (zero sessions) and still listed.
     // Every non-primary zero-session row — unmanaged worktrees included — is omitted
     // here, so it also drops out of the project's workspaceCount. Registry records
@@ -305,138 +304,6 @@ function aliveEntriesAt(
       realpathOrSelf(entry.cwd) === target &&
       (entry.pid === null || isProcessAlive(entry.pid)),
   );
-}
-
-/**
- * Worktrees Git knows that the registry has no record of: created outside this extension, by the
- * agent through bash or by hand. They carry zero sessions, so the S4 filter in
- * `loadManagerData` omits them from the panel list (only the primary checkout may be empty and
- * listed); their ODD is still read from their own changes for the row built here, because that
- * is the only place it exists for them.
- */
-async function loadUnmanagedWorktrees(
-  input: LoadManagerInput,
-  repository: { id: string; primaryPath: string },
-  registered: readonly WorkspaceRecord[],
-  statuses: ReadonlyMap<string, AgentStatusEntry>,
-  liveEntries: readonly AgentStatusEntry[],
-  baseRef: string | null,
-): Promise<WorkspaceRow[]> {
-  if (input.probeGit === false) return [];
-  const known = new Set<string>();
-  for (const workspace of registered) {
-    known.add(workspace.path);
-    known.add(realpathOrSelf(workspace.path));
-  }
-  known.add(repository.primaryPath);
-  known.add(realpathOrSelf(repository.primaryPath));
-  const out = await runGit(repository.primaryPath, ["worktree", "list", "--porcelain"], {
-    allowFailure: true,
-  });
-  if (out.code !== 0) return [];
-  const rows: WorkspaceRow[] = [];
-  let path: string | null = null;
-  let branch: string | null = null;
-  const flush = async (exists = true): Promise<void> => {
-    if (!exists || path === null || known.has(path) || known.has(realpathOrSelf(path))) return;
-    if (!existsSync(path)) return;
-    const odd = await detectOddInWorktree(path, baseRef);
-    const entry = statuses.get(realpathOrSelf(path));
-    rows.push({
-      id: `unmanaged:${path}`,
-      oddPath: odd?.path ?? null,
-      displayName: branch ?? basename(path),
-      unmanaged: true,
-      repositoryId: repository.id,
-      oddTitle: odd?.title ?? null,
-      delegationCount: 0,
-      closed: false,
-      tags: tagState(false, false),
-      agentState: entry?.state ?? "idle",
-      open: aliveEntriesAt(liveEntries, path, input.sessionId).length > 0,
-      leaseOwnerSessionId: null,
-      takeoverIdle: false,
-      status: "active",
-      provenance: "external",
-      branch,
-      path,
-      directoryExists: true,
-      dirty: null,
-      lease: null,
-      lastActivityAt: await lastActivityOf(path),
-      sessionCount: 0,
-      pendingMove: null,
-      // Only the path is known about a foreign worktree's ODD: no source to name, no progress to show.
-      odds: odd === null ? [] : [{ path: odd.path, progress: "", source: "unknown" }],
-      sessions: [],
-      isCurrent: false,
-    });
-  };
-  let prunable = false;
-  for (const line of out.stdout.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      await flush();
-      path = line.slice("worktree ".length).trim();
-      branch = null;
-      prunable = false;
-    } else if (line.startsWith("branch refs/heads/")) {
-      branch = line.slice("branch refs/heads/".length).trim();
-    } else if (line.startsWith("prunable")) {
-      // Git still remembers a worktree whose directory is gone; it is not a row.
-      prunable = true;
-    } else if (line.trim() === "") {
-      await flush(!prunable);
-      path = null;
-      branch = null;
-      prunable = false;
-    }
-  }
-  await flush();
-  return rows;
-}
-
-/**
- * When a foreign worktree was last touched: its newest commit, or the directory's own modification
- * time when it has none. A row never shows "never": every worktree has a directory with a time.
- */
-async function lastActivityOf(path: string): Promise<number> {
-  const log = await runGit(path, ["log", "-1", "--format=%ct"], { allowFailure: true });
-  if (log.code === 0) {
-    const seconds = Number(log.stdout.trim());
-    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
-  }
-  try {
-    return Math.round((await stat(path)).mtimeMs);
-  } catch {
-    return Date.now();
-  }
-}
-
-/** The ODD a foreign worktree is working on, read from the files it changed against the base. */
-async function detectOddInWorktree(
-  worktreePath: string,
-  base: string | null,
-): Promise<{ path: string; title: string } | null> {
-  if (base === null) return null;
-  const names = new Set<string>();
-  const diff = await runGit(worktreePath, ["diff", "--name-only", `${base}...HEAD`], {
-    allowFailure: true,
-  });
-  if (diff.code === 0)
-    for (const line of diff.stdout.split("\n")) if (line.trim() !== "") names.add(line.trim());
-  const status = await runGit(worktreePath, ["status", "--porcelain"], { allowFailure: true });
-  if (status.code === 0) {
-    for (const line of status.stdout.split("\n")) {
-      const file = line.slice(3).trim();
-      if (file !== "") names.add(file);
-    }
-  }
-  for (const name of names) {
-    if (!/^odd\/tasks\/[^/]+\.md$/.test(name)) continue;
-    const stem = name.slice("odd/tasks/".length, -".md".length);
-    return { path: name, title: stem };
-  }
-  return null;
 }
 
 /**

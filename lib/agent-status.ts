@@ -116,13 +116,20 @@ export function listAgentStatusEntries(input: ReadAgentStatusInput = {}): AgentS
   return entries;
 }
 
-/** Read every agent-status file under the config home, keyed by cwd realpath. Never throws. */
-export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, AgentStatusEntry> {
+/** Entries keyed by cwd realpath; the newest entry per cwd wins, ties keep the later entry. */
+export function agentStatusByCwd(
+  entries: readonly AgentStatusEntry[],
+): Map<string, AgentStatusEntry> {
   const byCwd = new Map<string, AgentStatusEntry>();
-  for (const entry of listAgentStatusEntries(input)) {
+  for (const entry of entries) {
     const existing = byCwd.get(entry.cwd);
     if (existing === undefined || entry.updatedAt >= existing.updatedAt)
       byCwd.set(entry.cwd, entry);
   }
   return byCwd;
+}
+
+/** Read every agent-status file under the config home, keyed by cwd realpath. Never throws. */
+export function readAgentStatus(input: ReadAgentStatusInput = {}): Map<string, AgentStatusEntry> {
+  return agentStatusByCwd(listAgentStatusEntries(input));
 }
