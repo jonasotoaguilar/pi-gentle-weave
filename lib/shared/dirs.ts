@@ -1,15 +1,17 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** A trimmed environment value, or null when unset or blank. */
+/**
+ * The raw environment value, or null when unset or blank. A non-blank value is a path the
+ * caller chose verbatim, so surrounding spaces are preserved rather than trimmed away.
+ */
 export function trimmedEnvValue(
   env: Record<string, string | undefined>,
   name: string,
 ): string | null {
   const value = env[name];
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return value.trim().length > 0 ? value : null;
 }
 
 /** Pi's agent config directory: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */

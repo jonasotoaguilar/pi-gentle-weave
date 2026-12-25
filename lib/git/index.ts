@@ -14,4 +14,6 @@ export * from "./repository.ts";
 export * from "./runner.ts";
 export * from "./snapshot.ts";
 export * from "./status.ts";
+export * from "./safety.ts";
+export * from "./sync.ts";
 export * from "./worktrees.ts";

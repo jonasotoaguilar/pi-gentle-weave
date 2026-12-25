@@ -73,20 +73,28 @@ export function childCapacity(
  * Best-effort removal of the worktree (and branch) a failed creation left behind.
  *
  * Runs before the workspace is marked `failed`, so a failed record never owns a live worktree
- * or branch. Every error is swallowed: cleanup must never mask the original creation error.
+ * or branch. `createdByAttempt` latches whether this attempt created the worktree: without it
+ * there is nothing of ours to remove, and a same-named pre-existing branch must survive.
+ * A vanished directory still gets its registration pruned and its branch deleted. Every error
+ * is swallowed: cleanup must never mask the original creation error.
  */
 export async function cleanupFailedCreation(
   env: LifecycleEnv,
   repoPath: string,
   path: string,
   branch: string | null,
+  createdByAttempt = true,
 ): Promise<void> {
-  if (!(await pathExists(path).catch(() => false))) return;
+  if (!createdByAttempt) return;
   try {
     await env.git.removeWorktree(repoPath, path, { force: true });
   } catch {
-    // The worktree may not be registered (creation failed part-way); branch deletion below
-    // still applies.
+    // The directory may already be gone (or never registered); pruning below still applies.
+  }
+  try {
+    await env.git.runGit(repoPath, ["worktree", "prune"], { allowFailure: true });
+  } catch {
+    // Best-effort only; branch deletion below still applies.
   }
   if (branch !== null) {
     try {
@@ -171,6 +179,7 @@ async function createRootLocked(
     });
   }
 
+  let worktreeCreated = destination === "own";
   try {
     if (destination === "absent") {
       await env.git.createWorktree({
@@ -179,6 +188,7 @@ async function createRootLocked(
         branch,
         startPoint: baseRevision,
       });
+      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {
@@ -226,7 +236,7 @@ async function createRootLocked(
     return created;
   } catch (error) {
     // `occupied` destinations already threw above, so this attempt owns the destination.
-    await cleanupFailedCreation(env, repository.primaryPath, path, branch);
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {
@@ -365,15 +375,18 @@ async function createChildLocked(
     });
   }
 
+  let worktreeCreated = false;
   try {
     const baseRevision = await resolveChildBaseRevision(env, parent, id, path, current);
-    if (!(await pathExists(path))) {
+    worktreeCreated = await pathExists(path);
+    if (!worktreeCreated) {
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         detach: true,
         startPoint: baseRevision,
       });
+      worktreeCreated = true;
     }
     const adminDir = await env.git.adminDir(path);
     if (adminDir === null) {
@@ -412,7 +425,13 @@ async function createChildLocked(
     return created;
   } catch (error) {
     // Detached children have no branch of their own; a retried record may carry one.
-    await cleanupFailedCreation(env, repository.primaryPath, path, current?.branch ?? null);
+    await cleanupFailedCreation(
+      env,
+      repository.primaryPath,
+      path,
+      current?.branch ?? null,
+      worktreeCreated,
+    );
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

@@ -70,6 +70,22 @@ function unavailable(reason: string, input: LoadManagerInput): ManagerData {
   };
 }
 
+/** How long a panel load reuses a probed default branch ref before re-probing the repository. */
+const PANEL_BASE_REF_TTL_MS = 30_000;
+const panelBaseRefByRepoPath = new Map<string, { ref: string; expiresAt: number }>();
+
+/** The repository's default branch ref for panel reads, reused within the TTL so repeated panel loads do not respawn the probe; a failed probe is never cached. */
+async function panelDefaultBranchRef(repoPath: string, now: () => number): Promise<string> {
+  const cached = panelBaseRefByRepoPath.get(repoPath);
+  if (cached !== undefined && now() < cached.expiresAt) return cached.ref;
+  const ref = await defaultBranchRef(repoPath);
+  if (panelBaseRefByRepoPath.size >= 32 && !panelBaseRefByRepoPath.has(repoPath)) {
+    panelBaseRefByRepoPath.clear();
+  }
+  panelBaseRefByRepoPath.set(repoPath, { ref, expiresAt: now() + PANEL_BASE_REF_TTL_MS });
+  return ref;
+}
+
 export async function loadManagerData(input: LoadManagerInput): Promise<ManagerData> {
   const { registry, repositoryId } = input;
   if (registry === null) {
@@ -109,7 +125,9 @@ export async function loadManagerData(input: LoadManagerInput): Promise<ManagerD
   // Session-history ODD attribution, read at most once per session per load.
   const historyCache = new Map<string, Promise<ReadonlySet<string>>>();
   for (const repository of ordered) {
-    const baseRef = await defaultBranchRef(repository.primaryPath).catch(() => null);
+    const baseRef = await panelDefaultBranchRef(repository.primaryPath, input.now).catch(
+      () => null,
+    );
     const roots = registry.workspaces
       .list({ repositoryId: repository.id, kind: "root" })
       // Archived and missing records are tombstones of worktrees that left the panel; only the

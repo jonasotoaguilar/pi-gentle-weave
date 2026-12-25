@@ -35,8 +35,9 @@ const MAX_BUFFER = 128 * 1024 * 1024;
  * Run `git` in `cwd` via `child_process.execFile` and capture stdout/stderr.
  * Throws `GitError` (carrying stderr) for a non-zero exit unless `allowFailure` is set.
  * A call exceeding `timeoutMs` (default 120 s) or aborted through `signal` is killed and
- * rejected with `GitError` regardless of `allowFailure`; `DEFAULT_SYNC_GIT_TIMEOUT_MS` is the
- * budget synchronous callers pass as `timeoutMs` explicitly.
+ * rejected with `GitError` regardless of `allowFailure`, without waiting for the child's stdio
+ * to close (a grandchild retaining the pipes must not delay the rejection); the synchronous
+ * default `DEFAULT_SYNC_GIT_TIMEOUT_MS` belongs to `runGitSync` in `sync.ts`.
  *
  * A working directory that cannot be entered (missing, or a regular file in its place) makes
  * `spawn` fail before any Git command runs. That failure is reported as the same typed result a
@@ -52,21 +53,42 @@ export function runGit(
     const timeoutMs = options.timeoutMs ?? options.timeout ?? DEFAULT_GIT_TIMEOUT_MS;
     let timedOut = false;
     let aborted = false;
-    const failInterrupted = (stdout: string, stderr: string): void => {
+    let settled = false;
+    let child: ReturnType<typeof execFile> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      aborted = true;
+      failInterrupted();
+    };
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    // Settle immediately instead of waiting for the execFile callback: that callback fires only
+    // once stdio closes, which a pipe-retaining grandchild can delay indefinitely.
+    const failInterrupted = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child?.kill();
+      } catch {
+        // The process may already have exited; the rejection stands.
+      }
       const reason = aborted ? "aborted" : `timed out after ${timeoutMs}ms`;
       reject(
-        new GitError(`git ${args.join(" ")} ${reason}: ${stderr.trim() || reason}`, {
+        new GitError(`git ${args.join(" ")} ${reason}: ${reason}`, {
           args: [...args],
           code: -1,
-          stdout,
-          stderr,
+          stdout: "",
+          stderr: "",
           cwd,
         }),
       );
     };
     if (options.signal?.aborted) {
       aborted = true;
-      failInterrupted("", "");
+      failInterrupted();
       return;
     }
     const env = { ...process.env, ...(options.env ?? {}) };
@@ -75,6 +97,9 @@ export function runGit(
       stdout: string | null | undefined,
       stderr: string | null | undefined,
     ): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       const stdoutText = stdout ?? "";
       const stderrText = stderr ?? "";
       if (error === null || error === undefined) {
@@ -82,7 +107,16 @@ export function runGit(
         return;
       }
       if (timedOut || aborted) {
-        failInterrupted(stdoutText, stderrText);
+        // Unreachable through the prompt interrupt above; kept as a typed guard.
+        reject(
+          new GitError(`git ${args.join(" ")} interrupted: ${stderrText.trim()}`, {
+            args: [...args],
+            code: -1,
+            stdout: stdoutText,
+            stderr: stderrText,
+            cwd,
+          }),
+        );
         return;
       }
       const raw = error as { code?: unknown; message?: unknown };
@@ -105,7 +139,6 @@ export function runGit(
         }),
       );
     };
-    let child: ReturnType<typeof execFile>;
     try {
       child = execFile(
         "git",
@@ -120,20 +153,14 @@ export function runGit(
     // A git that exits before reading stdin raises EPIPE on this stream; the command's exit is
     // already reported through the execFile callback, so the stream error is swallowed here.
     child.stdin?.on("error", () => undefined);
-    const onAbort = (): void => {
-      aborted = true;
-      child.kill();
-    };
+    child.stdout?.on("error", () => undefined);
+    child.stderr?.on("error", () => undefined);
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      failInterrupted();
     }, timeoutMs);
     timer.unref?.();
-    child.on("close", () => {
-      clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
-    });
     if (options.input !== undefined) {
       child.stdin?.end(options.input);
     }

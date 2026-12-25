@@ -120,6 +120,27 @@ describe("repository and parent locks", () => {
     ]);
   });
 
+  it("releaseAll wraps a single failure in an AggregateError", () => {
+    const failure = new Error("boom-only");
+    const handle = {
+      path: "only",
+      token: "only",
+      info: { pid: 1, startMarker: null, token: "only", acquiredAt: 0 },
+      release: () => {
+        throw failure;
+      },
+      withLock: <T>(fn: () => T): T => fn(),
+    };
+    let thrown: unknown;
+    try {
+      releaseAll([handle]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([failure]);
+  });
+
   it("runs a callback through withLock and releases afterwards", () => {
     const lockDir = join(dir, "state");
     const handle = acquireRepoLock(lockDir, "repo-with", { timeoutMs: 100 });

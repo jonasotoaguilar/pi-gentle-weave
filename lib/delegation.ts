@@ -17,7 +17,6 @@
  * outcome in a block appended to the tool result or in the background completion message.
  */
 
-import { execFileSync } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -40,7 +39,13 @@ import {
 } from "./adapter/index.ts";
 import type { PiNotice, PiToolCallResult } from "./api.ts";
 import { rewriteLaunchPromptPaths } from "./delegation-prompt.ts";
-import { primaryBranchFacts, readHeadBranch, runGit } from "./git/index.ts";
+import {
+  GitError,
+  primaryBranchFacts,
+  readHeadBranch,
+  runGit,
+  runGitSync,
+} from "./git/index.ts";
 import { primaryBranchRefusal } from "./guard.ts";
 import { homeLease } from "./lease-set.ts";
 import type { ParentRef, WorkspaceBlocker } from "./lifecycle/index.ts";
@@ -923,40 +928,27 @@ type PinState = { kind: "present" } | { kind: "absent" } | { kind: "unknown"; re
  */
 function changesetPinState(childPath: string, integrationId: IntegrationId): PinState {
   try {
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/nonexistent-pi-workspaces-hooks",
-        "-c",
-        "core.pager=cat",
-        "-c",
-        "core.editor=true",
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `refs/pi-workspaces/changesets/${integrationId}`,
-      ],
-      { cwd: childPath, stdio: "ignore", timeout: 5_000 },
-    );
+    runGitSync(childPath, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/pi-workspaces/changesets/${integrationId}`,
+    ]);
     return { kind: "present" };
   } catch (error) {
-    const failure = error as {
-      status?: number | null;
-      code?: string | number;
-      signal?: string | null;
-    };
-    if (failure.status === 1) return { kind: "absent" };
-    if (typeof failure.status === "number") {
-      return { kind: "unknown", reason: `git exited with status ${failure.status}` };
-    }
-    if (typeof failure.code === "string") {
-      return { kind: "unknown", reason: `git could not be spawned (${failure.code})` };
-    }
-    if (typeof failure.signal === "string") {
-      return { kind: "unknown", reason: `git was terminated by ${failure.signal}` };
+    if (error instanceof GitError) {
+      if (error.code === 1) return { kind: "absent" };
+      if (error.code > 1) {
+        return { kind: "unknown", reason: `git exited with status ${error.code}` };
+      }
+      const spawnCode = /\b(ENOENT|EACCES|ENOTDIR)\b/.exec(error.message)?.[1];
+      if (spawnCode !== undefined) {
+        return { kind: "unknown", reason: `git could not be spawned (${spawnCode})` };
+      }
+      if (/timed out/.test(error.message)) {
+        return { kind: "unknown", reason: "git timed out without an exit status" };
+      }
+      return { kind: "unknown", reason: "git failed without an exit status" };
     }
     return { kind: "unknown", reason: "git failed without an exit status" };
   }

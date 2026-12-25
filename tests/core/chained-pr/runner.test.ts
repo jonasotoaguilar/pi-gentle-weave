@@ -48,4 +48,27 @@ describe("defaultChainRunner", () => {
       await rm(bin, { recursive: true, force: true });
     }
   });
+
+  it("rejects promptly on abort even when a grandchild retains the pipes", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await harness.repo();
+    const bin = await mkdtemp(join(repo, "fake-bin-"));
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    try {
+      await writeFile(join(bin, "git"), "#!/bin/sh\nsleep 2 &\nsleep 2\n");
+      await chmod(join(bin, "git"), 0o755);
+      const controller = new AbortController();
+      const started = Date.now();
+      const promise = createDefaultRunner().git(["status"], repo, undefined, {
+        signal: controller.signal,
+      });
+      setTimeout(() => controller.abort(), 100);
+      await expect(promise).rejects.toBeInstanceOf(GitError);
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
 });

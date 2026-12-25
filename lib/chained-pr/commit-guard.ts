@@ -22,10 +22,10 @@
  * can never let a bad commit message through by crashing.
  */
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { runGitSync } from "../git/sync.ts";
 import { CONVENTIONAL_COMMIT_RE, CONVENTIONAL_SUBJECT_FORMAT } from "./commits.ts";
 import {
   hasRiskTrailer,
@@ -584,11 +584,7 @@ function validateMessage(message: string, label: string): string[] {
  */
 function readHeadMessage(cwd: string): string | null {
   try {
-    const out = execFileSync("git", ["-C", cwd, "log", "-1", "--format=%B"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    });
+    const out = runGitSync(cwd, ["log", "-1", "--format=%B"]);
     return out.length > 0 ? out : null;
   } catch {
     return null;

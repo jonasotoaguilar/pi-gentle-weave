@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -73,6 +73,44 @@ describe("createRootWorkspace", () => {
       join(h.root, ".pi-worktrees", "repo", `workspace-${shortId(record?.id ?? "")}`),
     );
     expect(h.registry.journal.list({ operation: "workspace_create" }).at(-1)?.state).toBe("failed");
+  });
+
+  it("prunes the registration and deletes the branch when the created worktree directory vanishes", async () => {
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        adminDir: async (path: string) => {
+          await rm(path, { recursive: true, force: true });
+          throw new Error("simulated admin dir failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated admin dir failure");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(record.branch).not.toBeNull();
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).not.toContain(record.path);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
+  });
+
+  it("never deletes a pre-existing branch when worktree creation fails", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const branch = `workspace-${shortId(id)}`;
+    await git(h.repo, ["branch", branch]);
+
+    const promise = createRootWorkspace({ ...h.context(), id });
+
+    await expect(promise).rejects.toThrow();
+    const branchCheck = await runGit(h.repo, ["branch", "--list", branch], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toContain(branch);
   });
 
   it("refuses to overwrite an existing destination", async () => {

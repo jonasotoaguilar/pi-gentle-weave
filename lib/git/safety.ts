@@ -6,11 +6,15 @@
  * those programs on behalf of a repository the user has not deliberately run hooks in. These
  * options win over system, global and repository config for that invocation only.
  */
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Directory name that never exists, so every hooks path resolves to no executable. */
-const NO_HOOKS_PATH = join(tmpdir(), "pi-gentle-weave-no-config-hooks");
+/**
+ * Non-existent hooks directory with a per-process random suffix, so no planted directory at a
+ * predictable name can supply hook executables.
+ */
+const NO_HOOKS_PATH = join(tmpdir(), `pi-gentle-weave-no-config-hooks-${randomUUID()}`);
 
 export const GIT_SAFETY_ARGS: readonly string[] = [
   "-c",
