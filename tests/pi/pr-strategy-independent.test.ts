@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { prPublishToolDefinition } from "../../extensions/chained-pr.ts";
 import {
   prStrategyModeFile,
@@ -16,7 +17,21 @@ import {
   makeSourceBranch,
 } from "../core/chained-pr/helpers.ts";
 
-afterEach(cleanupTempDirs);
+let previousGlobalFile: string | undefined;
+let globalDir = "";
+
+beforeEach(() => {
+  previousGlobalFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  globalDir = mkdtempSync(join(tmpdir(), "pr-strategy-independent-"));
+  process.env.PI_WORKSPACES_PR_STRATEGY_FILE = join(globalDir, "global.json");
+});
+
+afterEach(() => {
+  cleanupTempDirs();
+  rmSync(globalDir, { recursive: true, force: true });
+  if (previousGlobalFile === undefined) delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+  else process.env.PI_WORKSPACES_PR_STRATEGY_FILE = previousGlobalFile;
+});
 const branch = "feat/verifier";
 const body = ["Unique whole why", "Unique whole tests"];
 function repoWith(lines: number[], last = "c.ts") {
