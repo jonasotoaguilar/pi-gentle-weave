@@ -7,9 +7,13 @@
 // later fixes on a published PR are plain commits pushed with `git`/`gh`, per the
 // `pr-strategy` skill. The `/pr-strategy` mode is surfaced to the agent by a
 // `tool_result` hook that appends a `mode active: <mode>` line to the read of the
-// pr-strategy skill, and enforced by the tool before any mutation.
+// pr-strategy skill, and enforced by the tool before any mutation. A `before_agent_start`
+// hook appends the commit-format prompt (`assets/prompt/commit-message.md`) to
+// `systemPromptOptions.appendSystemPrompt` only, so the format is in the system prompt from the first turn.
 import { isAbsolute, resolve } from "node:path";
 import type {
+  PiBeforeAgentStartEvent,
+  PiBeforeAgentStartResult,
   PiContext,
   PiSessionStartEvent,
   PiToolCallEvent,
@@ -43,6 +47,7 @@ import {
 import { oddChildSession } from "../lib/extension-support/context.ts";
 import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { LOCK_FILE_BASENAMES, parseCommitNumstat } from "../lib/git/commit-size.ts";
+import { appendCommitMessagePrompt } from "../lib/prompt/commit-message.ts";
 
 export const PR_PUBLISH_TOOL = "pr_publish";
 
@@ -54,11 +59,15 @@ export const GH_STACK_MISSING_WARNING =
 /** Minimal host surface this extension needs; a host without `registerTool` stays silent. */
 export interface PrPublishHost {
   registerTool?: (definition: PiToolDefinition) => void;
-  /** Optional event hooks: the bash commit/title guards and the missing-gh-stack notice. */
+  /** Optional event hooks: the commit-format prompt, bash guards and missing-gh-stack notice. */
   on?: PrPublishHostOn;
 }
 
-/** Event hooks consumed by this extension. */
+/**
+ * Event hooks consumed by this extension: `before_agent_start` (commit-format prompt
+ * append), `tool_call` (bash guards), `tool_result` (pr-strategy mode line) and
+ * `session_start` (missing-gh-stack notice).
+ */
 export interface PrPublishHostOn {
   (
     event: "tool_call",
@@ -72,12 +81,36 @@ export interface PrPublishHostOn {
     handler: (event: PiSessionStartEvent, ctx: PiContext) => Promise<void> | void,
   ): unknown;
   (
+    event: "before_agent_start",
+    handler: (
+      event: PiBeforeAgentStartEvent,
+      ctx: PiContext,
+    ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
+  ): unknown;
+  (
     event: "tool_result",
     handler: (
       event: PiToolResultEvent,
       ctx: PiContext,
     ) => Promise<PiToolResultResult | undefined> | PiToolResultResult | undefined,
   ): unknown;
+}
+
+/**
+ * Append-once commit-format prompt for `before_agent_start`: mutates only
+ * `systemPromptOptions.appendSystemPrompt` (see `lib/api.ts`), never returns a
+ * replacement `systemPrompt`, so base and Gentle Shell prompt bytes stay intact.
+ * Fails open when the options object or the prompt asset is unavailable.
+ */
+export function commitMessagePromptHook(
+  event: PiBeforeAgentStartEvent,
+): PiBeforeAgentStartResult | undefined {
+  try {
+    appendCommitMessagePrompt(event?.systemPromptOptions);
+  } catch {
+    // A prompt that cannot be appended never breaks the agent start.
+  }
+  return undefined;
 }
 
 /**
@@ -538,7 +571,7 @@ export default function prPublishExtension(
   // breaks the extension load (the other registration still stands). The
   // tool registers with or without `gh stack`: chains use it when present
   // and plain `gh` otherwise. The always-active commit description guard
-  // registers regardless.
+  // and the commit-format prompt append register regardless.
   let ghStackAvailable = false;
   try {
     ghStackAvailable = deps.ghStackAvailable ?? isGhStackAvailable();
@@ -555,6 +588,7 @@ export default function prPublishExtension(
   let warnedMissingGhStack = false;
   try {
     if (typeof host?.on === "function") {
+      host.on("before_agent_start", commitMessagePromptHook);
       host.on("tool_call", prPublishCommitGuard);
       // Live mode surface: the tool definition is static at
       // registration; the active mode travels with the read of the

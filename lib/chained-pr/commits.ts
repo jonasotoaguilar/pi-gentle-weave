@@ -29,12 +29,13 @@ export const CONVENTIONAL_COMMIT_RE =
 
 /**
  * Human-oriented rendering of {@link CONVENTIONAL_COMMIT_RE} for guard and
- * refusal messages. `description` here is always the conventional *subject*
- * description (the text after `: `), never a commit body section.
+ * refusal messages: the scope is optional lowercase `a-z0-9._-` only, with
+ * no commas or spaces. `description` here is always the conventional
+ * *subject* description (the text after `: `), never a commit body section.
  */
 export const CONVENTIONAL_SUBJECT_FORMAT =
   `type(scope): description or type: description \u2014 type one of ${COMMIT_TYPES.join(", ")}; ` +
-  `(scope) optional lowercase a-z0-9._-; ! optional breaking-change marker; ` +
+  `(scope) optional lowercase a-z0-9._- only (no commas or spaces); ! optional breaking-change marker; ` +
   `subject description required after ": " (e.g. "feat(core): add export")`;
 
 export interface RawCommitInput {

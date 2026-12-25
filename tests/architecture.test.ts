@@ -67,7 +67,14 @@ describe("package layout", () => {
       "./extensions/chained-pr.ts",
     ]);
     expect(pkg.bin).toBeUndefined();
-    expect(pkg.files).toEqual(["extensions", "lib", "skills", "README.md", "LICENSE"]);
+    expect(pkg.files).toEqual([
+      "extensions",
+      "lib",
+      "skills",
+      "assets/prompt",
+      "README.md",
+      "LICENSE",
+    ]);
   });
 
   it("keeps the pure modules free of Pi imports", () => {
