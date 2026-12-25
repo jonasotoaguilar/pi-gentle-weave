@@ -1106,3 +1106,166 @@ describe("pr_publish mode surface and enforcement (S11/S13)", () => {
     expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
   });
 });
+
+describe("pr_publish omitted strategy resolution (S1-S4)", () => {
+  const BODY_TEXT = "What and why:\nWhy.\n\nHow it was tested:\nTests.\n\nRisk: medium";
+  const WHOLE_BODY = ["Whole why.", "Whole tested."];
+
+  function candidateRepo(branch = "feat/omit-candidate") {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, { branch, commits: candidateCommits() });
+    return { repo, branch };
+  }
+
+  function nonCandidateRepo(branch = "feat/omit-small") {
+    const repo = makeRepo();
+    makeSourceBranch(repo.dir, {
+      branch,
+      commits: [
+        ["a.ts", "feat: a", "a\n", BODY_TEXT],
+        ["b.ts", "feat: b", "b\n", BODY_TEXT],
+        ["c.ts", "feat: c", "c\n", BODY_TEXT],
+      ],
+    });
+    return { repo, branch };
+  }
+
+  it("schema and surface state that strategy is optional and mode-resolved (S3)", () => {
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const schema = definition.parameters as {
+      required?: string[];
+      properties: Record<string, { description?: string }>;
+    };
+    expect(schema.required ?? []).not.toContain("strategy");
+    expect(schema.properties.strategy?.description).toMatch(/optional/i);
+    expect(definition.description).toMatch(/strategy.*optional/i);
+    expect(definition.description).toMatch(/resolves? (it |the strategy )?from the active/i);
+    expect((definition.promptGuidelines ?? []).join("\n")).toMatch(/optional/i);
+  });
+
+  it("single-pr mode: omitted strategy resolves to single-pr", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "single-pr");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [], body: WHOLE_BODY }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("single-pr");
+  });
+
+  it("single-pr mode: resolved single-pr still requires the body (S2)", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "single-pr");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    await expect(execute(definition, { branch, checks: [] }, repo.dir)).rejects.toThrow(
+      /body is mandatory for single-pr/,
+    );
+  });
+
+  it("feature-main mode: omitted strategy resolves a proven candidate to feature-branch-chain", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "feature-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [], body: WHOLE_BODY }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("feature-branch-chain");
+  });
+
+  it("feature-main mode: resolved feature-branch-chain requires the whole-chain body (S2)", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "feature-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    await expect(execute(definition, { branch, checks: [] }, repo.dir)).rejects.toThrow(
+      /body is mandatory for feature-branch-chain/,
+    );
+  });
+
+  it("feature-main mode: omitted strategy resolves a non-candidate to single-pr", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "feature-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [], body: WHOLE_BODY }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("single-pr");
+  });
+
+  it("stacked-main mode: omitted strategy resolves a proven candidate to stacked-to-main without a body", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "stacked-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [] }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("stacked-to-main");
+  });
+
+  it("stacked-main mode: omitted strategy resolves a non-candidate to single-pr", async () => {
+    const { repo, branch } = nonCandidateRepo();
+    setPrStrategyMode(repo.dir, "stacked-main");
+    const definition = prPublishToolDefinition({ runner: new FakeGhRunner() });
+    const result = await execute(definition, { branch, checks: [], body: WHOLE_BODY }, repo.dir);
+    expect((result.details as { ok: boolean; strategy?: string }).ok).toBe(true);
+    expect((result.details as { strategy?: string }).strategy).toBe("single-pr");
+  });
+
+  it("ask mode: omitted strategy is refused until the caller chooses and passes one, before any mutation", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "ask");
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    const error = await execute(
+      definition,
+      { branch, checks: [], body: WHOLE_BODY },
+      repo.dir,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toMatch(/ask/);
+    expect(message).toMatch(/choose/);
+    expect(message).toMatch(/pass/);
+    for (const strategy of ["stacked-to-main", "feature-branch-chain", "single-pr"]) {
+      expect(message).toContain(strategy);
+    }
+    expect(fake.bodies.size).toBe(0);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+  });
+
+  it("chain mode: unknown candidacy with an omitted strategy fails closed before any mutation", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "feature-main");
+    class AmbiguousDiffRunner extends FakeGhRunner {
+      override async git(args: readonly string[], cwd: string, env?: Record<string, string>) {
+        if (args[0] === "diff" && args.includes("--numstat")) {
+          return {
+            stdout: "",
+            stderr: "fatal: ambiguous argument 'main...feat/omit-candidate'",
+            code: 128,
+          };
+        }
+        return super.git(args, cwd, env);
+      }
+    }
+    const fake = new AmbiguousDiffRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    const error = await execute(
+      definition,
+      { branch, checks: [], body: WHOLE_BODY },
+      repo.dir,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/candidacy|candidate/);
+    expect(fake.bodies.size).toBe(0);
+    expect(fake.callsWith(["stack", "init"])).toHaveLength(0);
+    expect(fake.callsWith(["pr", "create"])).toHaveLength(0);
+  });
+
+  it("explicit strategy keeps its mode refusal (PRESERVE)", async () => {
+    const { repo, branch } = candidateRepo();
+    setPrStrategyMode(repo.dir, "single-pr");
+    const fake = new FakeGhRunner();
+    const definition = prPublishToolDefinition({ runner: fake });
+    await expect(
+      execute(definition, { branch, strategy: "stacked-to-main", checks: [] }, repo.dir),
+    ).rejects.toThrow(/contradicts the active/);
+    expect(fake.bodies.size).toBe(0);
+  });
+});

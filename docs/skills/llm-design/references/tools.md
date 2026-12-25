@@ -30,6 +30,9 @@ grep -> search({ query: "X" }); find -> search({ query: "src/**/*.ts" }); read a
 - Only fields the model uses; field names and descriptions carry the choice (schema > description > name: renaming `to` -> `recipient_id` cut selection to 1–10%; identical descriptions removed most of the penalty).
 - Enums and defaults in the field description; validate again in the handler and fail with `tool: ...valid values` (never trust the schema alone).
 - Say what a parameter is NOT when a plausible wrong value exists.
+- Deterministic choices derived from config/state belong in the tool/schema/handler, not in model wording: give the field omission/default semantics in the schema, resolve it in the handler, validate and refuse there. The model passes only what only it knows (user intent, content); everything derivable is resolved at the decision point.
+- Adding a prohibition or reminder ("do not ask", "never X") while the model must still make that choice is a patch, not a fix — it competes with every other instruction and decays. Remove the decision from the model first; description and skill text then only document the resulting contract.
+- When the facts a resolution depends on are unknown, the handler fails closed: refuse before mutation, naming the missing fact and the explicit value the caller can pass instead. Never guess a default on unproven state.
 
 ## Output / result
 

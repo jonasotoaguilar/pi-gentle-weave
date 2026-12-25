@@ -12,6 +12,7 @@ Read before writing or changing a skill, its references, or deciding whether a t
 | tool help / replies | exact names, fields, values, usage | when the tool is called |
 
 - Stop at the first edit step that handles the change: fix below the skill (clearer error, check, test); check a fresh session needs the line at all (if it succeeds without it, add nothing); edit the existing line instead of appending; pick its level; write the rule, not the story — the incident goes in the commit.
+- A skill documents the tool contract; it never carries a choice the tool can derive from config/state. If the skill would have to say "do not ask X" while the model still picks X, move X into the tool/schema/handler (default, validation, refusal) and let the skill state the omission/default contract. The prohibition line alone is a patch, not a fix.
 - Put each meaning once across `description`, `SKILL.md`, `references/` and the tool's docs.
 - Never silently delete a skill's intent; mark ambiguity for the human.
 - Keep the skill self-contained: reference only files inside its own folder; never cite external docs, URLs, sources or history. Read sources to write it, then leave them out.
@@ -34,5 +35,5 @@ Read before writing or changing a skill, its references, or deciding whether a t
 - 10–15 one-line tasks from real logs, each with a fixture and an expected end-state checked by a script, covering every "never" rule and the risky areas. Rules that cannot fail on the host get no task.
 - Each task 3 runs per version, same model, fresh session. Score every call, not just the last; assert the end-state. Read failures first — the scorer is usually wrong first. Loosen a rule only when a fresh no-skill session already judges it sufficient.
 - Adoption is not efficiency: a strict rule can raise desired-tool calls and still raise turns and cost (105 calls/8 cells but 65 in one cell). Accept only when success holds and turns/cost do not regress.
-- Move a MISS up a level (to the tool help, error or check) before adding more prose.
+- Move a MISS up a level (to the tool help, error or check) before adding more prose. A deterministic choice (from config/state) moves all the way into the tool/schema/handler; skill wording then documents it and never re-decides it.
 - Pin text changes with tests: frontmatter and description, section order, byte budget, links resolve, hook manifest equals the registry, every rule covered. Record tested-with/tested-on and pass rates in the commit, not in the prompt.

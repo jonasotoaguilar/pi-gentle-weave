@@ -18,6 +18,7 @@ before adding a rule you cannot test.
 
 - Soft wording ("prefer", "ask first") is weak. A strict rule ("NEVER use bash cat, grep, rg, sed, find, ls, awk to read source; bash only for builds, tests, git, running programs") plus bridge examples raised intended-tool calls 27/2 cells -> 105/8 cells (same ceiling, 1 rep, directional) with little prompt cost (~800 B), but did not make calls fewer or cheaper (65 calls in one cell). Add strictness only when it closes a real bypass; "MUST use X" drops when the task can finish without X.
 - Strictness without bridge examples and output discipline raises calls, not efficiency: the model re-enumerates to verify.
+- Prohibition-only fixes ("do not ask", "never X") that leave a deterministic choice with the model are patches: the choice still competes with every other instruction, so the failure recurs in another wording. Removing the decision — resolving it in the tool/schema/handler from config/state, refusing when its inputs are unknown — holds regardless of phrasing or model.
 - Examples: rule presence +54.2 pp, trigger phrase +17.6 pp, worked example +26.9 pp (post hoc). Keep 0–3 concise examples in the stable prefix; conditional per-mode examples cost extra turns.
 - Tool-local redirect beats a global prompt section: rewriting the redirect in the tool's own description/guideline cut terminal file-reads from 57% to 17%/0%, while a global prompt section failed.
 - Workflow playbooks are the strongest selection lever and the most dangerous: they lifted adoption 0 -> 20+ calls and caused verified failures when they told the model to trust results unchecked. Scope trust ("complete within scope, stop") and keep verification out of the prompt.
@@ -46,12 +47,14 @@ before adding a rule you cannot test.
 | calls it wrong | schema, then a cheat-sheet call in the skill |
 | re-verifies after a call | decisive stop signal in the output |
 | ignores a rule | move it to the decision point; make it strict only if it closes a bypass |
+| asks the user, or re-derives, a choice config/state already determines | tool/schema/handler resolves it (default, validation, refusal before mutation); wording documents the contract, it does not carry the choice |
 | bypasses a guard | the owning surface, not a broader block |
 
 ## What not to do
 
 - No politeness filler, hedging, metaphors, ALL-CAPS body, or story about why the feature exists.
 - No prohibition without the allowed alternative; no doubled negatives.
+- No prohibition/reminder patch for a deterministic choice the tool, schema or handler can resolve from config/state — that is a patch, not a fix.
 - No schema field values or help text copied into a skill or guideline.
 - No rule repeated across surfaces; the second copy costs tokens and dilutes authority.
 - No uncallable capability advertised; no error without the concrete next action.
