@@ -59,8 +59,10 @@ step, no launcher).
 Nothing in this package changes Gentle Shell: no agent or system prompt is rewritten, and Gentle
 Shell's own skills, delegation and chained PRs keep working as they are. The one prompt addition is
 one hidden custom message: the chained-PR extension delivers `assets/prompt/commit-message.md` (the
-commit format) at the end of the first request of each session via `context_with_system`, leaving
-the base and Gentle Shell prompt bytes untouched. Everything arrives through Pi hooks, Gentle Shell's delegation interception
+commit format) as one hidden custom message appended to the request transcript from
+`context_with_system` on the first request of each session, after every `before_agent_start`
+handler; no system prompt is rewritten, so base and Gentle Shell prompt bytes stay untouched.
+Everything arrives through Pi hooks, Gentle Shell's delegation interception
 and new codemode tools:
 
 - **Commits and PRs built from the commits.** Every `git commit` must carry a conventional subject
@@ -223,9 +225,10 @@ flowchart TD
 ### 6. PRs from the first commit
 
 - **Commits carry their own description.** The commit format lives in
-  `assets/prompt/commit-message.md` and is delivered as one hidden custom message at the end of
-  the first request of each session (no system prompt is mutated), so the format is in context
-  from the first turn, last regardless of extension load order. Always-active bash guards require every `git commit` to
+  `assets/prompt/commit-message.md` and is delivered as one hidden custom message appended to the
+  first request of each session from `context_with_system` (after every `before_agent_start`
+  handler; no system prompt is mutated), so the format is in context from the first turn.
+  Always-active bash guards require every `git commit` to
   have a conventional subject, `What and why:` / `How it was tested:` body sections written one
   paragraph per line and a `Risk:` trailer (accepted via `-m`, `-F <path>` or a quoted heredoc), and
   every `gh pr create` to carry a conventional title; violations are listed together with the format.

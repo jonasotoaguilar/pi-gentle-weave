@@ -14,12 +14,12 @@ const ctx = { cwd: process.cwd(), hasUI: false, ui: {}, sessionManager: {} };
 function extensionHost(opts: { sendMessage?: unknown } = {}) {
   const handlers = new Map<string, Handler[]>();
   const sent: Array<{ message: SentMessage; options?: unknown }> = [];
-  const sendMessage =
-    opts.sendMessage !== undefined
-      ? opts.sendMessage
-      : (message: SentMessage, options?: unknown) => {
-          sent.push({ message, options });
-        };
+  const hasSendOption = Object.hasOwn(opts, "sendMessage");
+  const sendMessage = hasSendOption
+    ? opts.sendMessage
+    : (message: SentMessage, options?: unknown) => {
+        sent.push({ message, options });
+      };
   prPublishExtension(
     {
       registerTool: () => {},
@@ -40,6 +40,12 @@ function contextHandler(handlers: Map<string, Handler[]>): Handler {
   const handler = handlers.get("context_with_system")?.[0];
   expect(handler).toBeTruthy();
   return handler as Handler;
+}
+
+function namedHandler(handlers: Map<string, Handler[]>, event: string): Handler {
+  const handler = handlers.get(event)?.[0];
+  if (handler === undefined) throw new Error(`missing ${event} handler`);
+  return handler;
 }
 
 function fireContext(
@@ -166,6 +172,19 @@ describe("commit format prompt reminder", () => {
     const result = await fireContext(handler, [system, user]);
     expect(result?.messages).toHaveLength(3);
     expect(sent).toHaveLength(2);
+  });
+
+  it("does not resend after resuming a session that already received the reminder", async () => {
+    const { handlers, sent } = extensionHost();
+    const handler = contextHandler(handlers);
+    await fireContext(handler, [system, user]);
+    await namedHandler(handlers, "turn_end")({ type: "turn_end", message: system } as never, ctx);
+    await namedHandler(handlers, "session_start")(
+      { type: "session_start", reason: "resume" } as never,
+      ctx,
+    );
+    expect(await fireContext(handler, [system, user])).toBeUndefined();
+    expect(sent).toHaveLength(1);
   });
 
   it("fails open without throwing when sendMessage is unavailable or throws", async () => {

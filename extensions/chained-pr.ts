@@ -132,15 +132,17 @@ export type CommitMessageReminderState = {
 };
 
 /**
- * Deliver the commit-format prompt as one hidden custom message at the end
- * of `event.messages`: `context_with_system` fires after every
- * `before_agent_start` handler and Pi's forced prompt projection, so the
- * reminder is last regardless of extension load order, and the input list
- * and every system prompt stay untouched. A reminder already in the
- * transcript (placed back after its recorded predecessor) suppresses
- * duplicates, making it unique per session. The first request also saves
- * it via `sendMessage` so Pi persists it; an unavailable or throwing host,
- * or an unreadable asset, fails open without throwing.
+ * Deliver the commit-format prompt as one hidden custom message appended
+ * to `event.messages`: `context_with_system` fires after every
+ * `before_agent_start` handler (forced prompt projection runs later but
+ * only replaces system messages, so the custom reminder stays in place).
+ * A later `context_with_system` handler in load order can still append
+ * after it; the input list and every system prompt stay untouched. A
+ * reminder already in the transcript (placed back after its recorded
+ * predecessor) suppresses duplicates, making it unique per session. The
+ * first request also saves it via `sendMessage` so Pi persists it; an
+ * unavailable or throwing host, or an unreadable asset, fails open
+ * without throwing.
  */
 export function commitMessageReminderHook(
   state: CommitMessageReminderState,
@@ -671,12 +673,13 @@ export default function prPublishExtension(
       // pr-strategy skill, appended to its tool result (append-only, so the
       // cached prefix is never rewritten).
       host.on("tool_result", prStrategySkillModeHook);
-      host.on("session_start", (_event, ctx) => {
+      host.on("session_start", (event, ctx) => {
         // Per-session state resets here so a new session delivers its own
-        // reminder; on resume the persisted copy in the transcript still
-        // suppresses a duplicate.
+        // reminder; a resume keeps `sent` so a session that already received
+        // the reminder never gets a second copy, and the persisted marker
+        // suppresses duplicates when resuming in a fresh process.
         commitReminderState.pending = undefined;
-        commitReminderState.sent = false;
+        if (event?.reason !== "resume") commitReminderState.sent = false;
         if (ghStackAvailable) return;
         try {
           if (oddChildSession() || warnedMissingGhStack) return;

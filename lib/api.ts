@@ -116,9 +116,11 @@ export interface PiContextEvent {
 
 /**
  * `context_with_system`: like `context`, but fires after every
- * `before_agent_start` handler and Pi's forced prompt projection, so
- * `messages` is the full transcript including the leading system message
- * and a changed list never folds mid-conversation system messages to the head.
+ * `before_agent_start` handler, so `messages` is the full transcript
+ * including the leading system message and a changed list never folds
+ * mid-conversation system messages to the head. Pi's forced prompt
+ * projection runs after this hook and replaces only system messages, so
+ * non-system messages added here stay in place.
  */
 export interface PiContextWithSystemEvent {
   type: "context_with_system";
