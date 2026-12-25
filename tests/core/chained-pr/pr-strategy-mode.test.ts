@@ -136,6 +136,28 @@ describe("pr-strategy global default", () => {
     expect(getPrStrategyMode(dir)).toBe("ask");
   });
 
+  it("reads the global default from a PI_CODING_AGENT_DIR with a trailing space (trimmed baseline)", () => {
+    writeFileSync(
+      join(globalDir, "pi-workspaces-pr-strategy.json"),
+      JSON.stringify({ mode: "single-pr" }),
+      "utf8",
+    );
+    const previousFile = process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+    process.env.PI_CODING_AGENT_DIR = `${globalDir} `;
+    try {
+      expect(getGlobalPrStrategyMode()).toBe("single-pr");
+      const { dir } = makeRepo();
+      expect(getPrStrategyMode(dir)).toBe("single-pr");
+    } finally {
+      if (previousFile === undefined) delete process.env.PI_WORKSPACES_PR_STRATEGY_FILE;
+      else process.env.PI_WORKSPACES_PR_STRATEGY_FILE = previousFile;
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+  });
+
   it("rejects an unknown global mode and refuses to clear outside a git repository", () => {
     expect(() => setGlobalPrStrategyMode("bogus" as never)).toThrow(/unknown mode/);
     const plain = mkdtempSync(join(tmpdir(), "pr-strategy-plain-global-"));

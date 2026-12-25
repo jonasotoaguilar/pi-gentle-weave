@@ -85,11 +85,11 @@ export function prStrategyModeFile(cwd: string): string | null {
   return commonDir === null ? null : join(commonDir, MODE_FILE_NAME);
 }
 
-/** Absolute path of the user-wide default mode file: explicit env override, else Pi's agent dir. */
+/** Absolute path of the user-wide default mode file: explicit env override, else the trimmed Pi agent dir (this toggle's baseline, unlike the raw shared owner). */
 export function globalPrStrategyModeFile(): string {
   const explicit = process.env[GLOBAL_FILE_ENV];
   if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
-  return join(resolveAgentDir(), MODE_FILE_NAME);
+  return join(resolveAgentDir().trim(), MODE_FILE_NAME);
 }
 
 /** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
