@@ -95,7 +95,9 @@ async function findOwnAdminDir(
     const adminDir = join(worktreesDir, entry.name);
     let pointed: string;
     try {
-      pointed = dirname((await readFile(join(adminDir, "gitdir"), "utf8")).trim());
+      const raw = (await readFile(join(adminDir, "gitdir"), "utf8")).trim();
+      // Git may store this pointer relative to the admin directory (`worktree.useRelativePaths`).
+      pointed = dirname(isAbsolute(raw) ? raw : resolve(adminDir, raw));
     } catch {
       continue;
     }

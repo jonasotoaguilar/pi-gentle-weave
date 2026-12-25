@@ -1,4 +1,4 @@
-import { realpath, stat, writeFile } from "node:fs/promises";
+import { realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ParsedWorktree, parseWorktreeList } from "./internal.ts";
 import { resolveRepository } from "./repository.ts";
@@ -91,15 +91,33 @@ export async function createWorktree(options: CreateWorktreeOptions): Promise<vo
     const admin = await runGit(path, ["rev-parse", "--absolute-git-dir"], { allowFailure: true });
     const adminDir = admin.stdout.trim();
     if (admin.code !== 0 || adminDir === "") {
-      await runGit(repoPath, ["worktree", "remove", "--force", path], { allowFailure: true });
+      await cleanupUnrecordedWorktree(repoPath, path, branch);
       throw new Error(`could not resolve the admin dir of the created worktree: ${path}`);
     }
     try {
       await writeFile(join(adminDir, "pi-owner-token"), ownerToken, "utf8");
     } catch (error) {
-      await runGit(repoPath, ["worktree", "remove", "--force", path], { allowFailure: true });
+      await cleanupUnrecordedWorktree(repoPath, path, branch, adminDir);
       throw error;
     }
+  }
+}
+
+/** Remove a worktree this call just created (and its branch) when ownership recording fails. */
+async function cleanupUnrecordedWorktree(
+  repoPath: string,
+  path: string,
+  branch: string | undefined,
+  adminDir: string | null = null,
+): Promise<void> {
+  const removed = await runGit(repoPath, ["worktree", "remove", "--force", path], {
+    allowFailure: true,
+  });
+  if (removed.code !== 0 && adminDir !== null) {
+    await rm(adminDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  if (branch !== undefined) {
+    await runGit(repoPath, ["branch", "-D", branch], { allowFailure: true });
   }
 }
 
