@@ -425,6 +425,54 @@ describe("path tool matching", () => {
   });
 });
 
+describe("index-time reuse (S12)", () => {
+  it("bash and prompt matchers use the folded fragments from index time, without refolding", () => {
+    const session = sessionWith([skill()], {
+      "chained-gh": manifestWith({
+        bash: [{ when: "before", match: ["git push"] }],
+        prompt: ["café merge"],
+      }),
+    });
+    const entry = session.pending.get("chained-gh");
+    if (!entry) throw new Error("expected pending entry");
+    // Unfolded values placed after indexing are matched as-is: the matchers reuse the
+    // index-time folded fragments instead of folding again at match time.
+    entry.bash[0]!.fragments[0] = "GIT PUSH";
+    entry.prompt[0] = "CAFÉ MERGE";
+    expect(noteBashCall(session, "git push origin main")).toEqual([]);
+    expect(notePrompt(session, "cafe merge now")).toEqual([]);
+    expect(session.pending.has("chained-gh")).toBe(true);
+  });
+
+  it("path matchers use glob tokens pre-tokenized at index time", () => {
+    const session = sessionWith([skill()], {
+      "chained-gh": manifestWith({
+        read: [{ when: "before", match: ["src/original-?.ts"] }],
+      }),
+    });
+    const entry = session.pending.get("chained-gh");
+    if (!entry) throw new Error("expected pending entry");
+    entry.read[0]!.fragments[0] = "src/changed-?.ts";
+    // The originally tokenized pattern still governs...
+    expect(names(noteToolCall(session, "read", "src/original-1.ts", "/repo"))).toEqual([
+      "chained-gh",
+    ]);
+  });
+
+  it("path matchers do not re-tokenize a mutated fragment", () => {
+    const session = sessionWith([skill()], {
+      "chained-gh": manifestWith({
+        read: [{ when: "before", match: ["src/original-?.ts"] }],
+      }),
+    });
+    const entry = session.pending.get("chained-gh");
+    if (!entry) throw new Error("expected pending entry");
+    entry.read[0]!.fragments[0] = "src/changed-?.ts";
+    expect(noteToolCall(session, "read", "src/changed-1.ts", "/repo")).toEqual([]);
+    expect(session.pending.has("chained-gh")).toBe(true);
+  });
+});
+
 describe("noteSkillRead and noteUserInput settlement", () => {
   const manifests = { "chained-gh": manifestWith({ prompt: ["pr"] }) };
 
