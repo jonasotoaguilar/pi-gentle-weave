@@ -1,7 +1,10 @@
+import { statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { releaseAll } from "../../../lib/lifecycle/env.ts";
+import { openDatabase } from "../../../lib/registry/db.ts";
 import {
   acquireParentLock,
   acquireRepoLock,
@@ -52,6 +55,30 @@ describe("repository and parent locks", () => {
     parentLock.release();
   });
 
+  it("creates lock directories and files with private permissions", () => {
+    if (process.platform === "win32") return;
+    const lockDir = join(dir, "secure-state");
+    const handle = acquireRepoLock(lockDir, "repo-mode", { timeoutMs: 100 });
+    try {
+      expect(statSync(join(lockDir, "locks")).mode & 0o777).toBe(0o700);
+      expect(statSync(repoLockPath(lockDir, "repo-mode")).mode & 0o777).toBe(0o600);
+    } finally {
+      handle.release();
+    }
+  });
+
+  it("creates the registry database privately", () => {
+    if (process.platform === "win32") return;
+    const dbPath = join(dir, "private-state", "registry.db");
+    const db = openDatabase(dbPath);
+    try {
+      expect(statSync(join(dir, "private-state")).mode & 0o777).toBe(0o700);
+      expect(statSync(dbPath).mode & 0o777).toBe(0o600);
+    } finally {
+      db.close();
+    }
+  });
+
   it("writes owner identity into the lock file", async () => {
     const lockDir = join(dir, "state");
     const handle = acquireRepoLock(lockDir, "repo-owner", { timeoutMs: 100 });
@@ -65,6 +92,53 @@ describe("repository and parent locks", () => {
     expect(raw.token).toBe(handle.token);
     expect(raw.startMarker).not.toBeNull();
     handle.release();
+  });
+
+  it("releaseAll releases every handle and aggregates errors", () => {
+    const released: string[] = [];
+    const handle = (name: string, fail: boolean) => ({
+      path: name,
+      token: name,
+      info: { pid: 1, startMarker: null, token: name, acquiredAt: 0 },
+      release: () => {
+        released.push(name);
+        if (fail) throw new Error(`boom-${name}`);
+      },
+      withLock: <T>(fn: () => T): T => fn(),
+    });
+    let thrown: unknown;
+    try {
+      releaseAll([handle("a", true), handle("b", false), handle("c", true)]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(released).toEqual(["c", "b", "a"]);
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors.map((e) => (e as Error).message)).toEqual([
+      "boom-c",
+      "boom-a",
+    ]);
+  });
+
+  it("releaseAll wraps a single failure in an AggregateError", () => {
+    const failure = new Error("boom-only");
+    const handle = {
+      path: "only",
+      token: "only",
+      info: { pid: 1, startMarker: null, token: "only", acquiredAt: 0 },
+      release: () => {
+        throw failure;
+      },
+      withLock: <T>(fn: () => T): T => fn(),
+    };
+    let thrown: unknown;
+    try {
+      releaseAll([handle]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([failure]);
   });
 
   it("runs a callback through withLock and releases afterwards", () => {

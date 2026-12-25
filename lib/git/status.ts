@@ -21,22 +21,12 @@ export async function isIgnoredPath(workspacePath: string, path: string): Promis
 
 /** Independent worktree facts used by lifecycle code. */
 export async function statusFacts(workspacePath: string): Promise<StatusFacts> {
-  const tracked = await runGit(workspacePath, [
-    "status",
-    "--porcelain",
-    "-z",
-    "--untracked-files=no",
+  const [tracked, untracked, conflicts, aheadResult] = await Promise.all([
+    runGit(workspacePath, ["status", "--porcelain", "-z", "--untracked-files=no"]),
+    runGit(workspacePath, ["ls-files", "-z", "--others", "--exclude-standard"]),
+    runGit(workspacePath, ["diff", "--name-only", "-z", "--diff-filter=U"]),
+    runGit(workspacePath, ["rev-list", "--count", "@{upstream}..HEAD"], { allowFailure: true }),
   ]);
-  const untracked = await runGit(workspacePath, [
-    "ls-files",
-    "-z",
-    "--others",
-    "--exclude-standard",
-  ]);
-  const conflicts = await runGit(workspacePath, ["diff", "--name-only", "-z", "--diff-filter=U"]);
-  const aheadResult = await runGit(workspacePath, ["rev-list", "--count", "@{upstream}..HEAD"], {
-    allowFailure: true,
-  });
   const ahead = aheadResult.code === 0 ? Number.parseInt(aheadResult.stdout.trim(), 10) || 0 : 0;
 
   return {

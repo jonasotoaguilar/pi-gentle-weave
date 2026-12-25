@@ -10,10 +10,11 @@
  * these paths lose their `offset`/`limit`.
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { canonicalizeAbsolute } from "../shared/paths.ts";
 
 export interface SkillFileScope {
   name: string;
@@ -29,23 +30,6 @@ export interface SkillFileOwner {
   path: string;
   /** Canonical document that owns the path. */
   filePath: string;
-}
-
-/** Resolve an absolute path through the realpath of its existing parent (a new file has none). */
-function canonicalizeAbsolute(absolute: string): string {
-  const rest: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      const real = realpathSync(current);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      rest.push(basename(current));
-      current = parent;
-    }
-  }
 }
 
 function targetInside(root: string, target: string): boolean {

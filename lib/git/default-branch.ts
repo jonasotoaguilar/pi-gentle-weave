@@ -70,7 +70,9 @@ export async function localPrincipalBranch(
  * (as `origin/<branch>`), local `main`, local `master`, then `HEAD`.
  *
  * Only reads are performed; existence probes that fail are skipped, so a
- * repository without any of the usual branches falls back to `HEAD`.
+ * repository without any of the usual branches falls back to `HEAD`. Every
+ * call re-probes, so a rewritten `origin/HEAD` is seen by the next caller;
+ * callers that ask repeatedly (the panel loader) bound their own caching.
  */
 export async function defaultBranchRef(
   repoPath: string,
@@ -78,7 +80,10 @@ export async function defaultBranchRef(
 ): Promise<string> {
   const configured = configuredBaseRef(config);
   if (configured !== null) return configured;
+  return probeDefaultBranchRef(repoPath);
+}
 
+async function probeDefaultBranchRef(repoPath: string): Promise<string> {
   const originHead = await runGit(
     repoPath,
     ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],

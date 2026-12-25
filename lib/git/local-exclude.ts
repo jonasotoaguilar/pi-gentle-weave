@@ -1,5 +1,7 @@
-import { appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { acquireLockFile } from "../registry/lock.ts";
 import type { GitResult, RunGitOptions } from "./runner.ts";
 import { runGit as defaultRunGit } from "./runner.ts";
 
@@ -25,6 +27,133 @@ export type EnsureLocalExcludeOutcome = "already-ignored" | "already-present" | 
 /** UTF-8 bytes of a value expressed in the latin1 byte-string used for exclude contents. */
 function utf8Bytes(value: string): string {
   return Buffer.from(value, "utf8").toString("latin1");
+}
+
+/**
+ * Write `content` to a unique temp sibling and rename it over `path`, so readers never see a
+ * partial file. An existing file keeps its mode: the rename would otherwise replace it with
+ * the temp file's default permissions.
+ */
+async function writeFileAtomic(
+  path: string,
+  content: string | Buffer,
+  encoding?: "latin1",
+): Promise<void> {
+  const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  await mkdir(dirname(path), { recursive: true });
+  const existingMode = await stat(path)
+    .then((info) => info.mode & 0o777)
+    .catch(() => null);
+  try {
+    if (encoding === "latin1")
+      await writeFile(tempPath, content as string, { encoding, flag: "wx" });
+    else await writeFile(tempPath, content as Buffer, { flag: "wx" });
+    if (existingMode !== null) await chmod(tempPath, existingMode);
+    await rename(tempPath, path);
+  } catch (error) {
+    await unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * In-process chain per exclude path, held before the lock file so concurrent callers in this
+ * process never spin on a lock this same process owns (the lock-file acquire is synchronous).
+ */
+const localExcludeWriteChains = new Map<string, Promise<void>>();
+
+/**
+ * Run a read-modify-write of `excludePath` under an exclusive lock file next to it, released
+ * in `finally`, so concurrent writers (other processes included) cannot lose each other's
+ * rules between the read and the temp+rename write.
+ */
+async function withLocalExcludeLock<T>(excludePath: string, fn: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(excludePath), { recursive: true });
+  const previous = localExcludeWriteChains.get(excludePath) ?? Promise.resolve();
+  let releaseChain!: () => void;
+  const current = new Promise<void>((resolve) => {
+    releaseChain = resolve;
+  });
+  const chained = previous.then(
+    () => current,
+    () => current,
+  );
+  localExcludeWriteChains.set(excludePath, chained);
+  await previous.catch(() => undefined);
+  let handle: ReturnType<typeof acquireLockFile>;
+  try {
+    handle = acquireLockFile(`${excludePath}.lock`);
+  } catch (error) {
+    releaseChain();
+    if (localExcludeWriteChains.get(excludePath) === chained) {
+      localExcludeWriteChains.delete(excludePath);
+    }
+    throw error;
+  }
+  try {
+    return await fn();
+  } finally {
+    try {
+      handle.release();
+    } catch {
+      // The lock file may already have been reclaimed; the write itself already finished.
+    }
+    releaseChain();
+    if (localExcludeWriteChains.get(excludePath) === chained) {
+      localExcludeWriteChains.delete(excludePath);
+    }
+  }
+}
+
+/** Restore a snapshot without acquiring the lock; the caller must already hold it. */
+async function restoreLocalExcludeContentUnlocked(
+  excludePath: string,
+  snapshot: string | null,
+): Promise<void> {
+  if (snapshot === null) {
+    await unlink(excludePath).catch(() => undefined);
+    return;
+  }
+  await writeFileAtomic(excludePath, snapshot, "latin1");
+}
+
+/** Result of a locked read-modify-write of one exclude file. */
+export interface LocalExcludeUpdate {
+  contentBefore: string | null;
+  written: boolean;
+}
+
+/** Wrap an exclude read failure so callers can keep their read-error diagnostic. */
+export class LocalExcludeReadError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "LocalExcludeReadError";
+    this.cause = cause;
+  }
+}
+
+/**
+ * Read-modify-write `excludePath` under the exclude lock. `decide` receives the current content
+ * and returns the next content, or `undefined` to leave the file untouched. Keeps concurrent
+ * writers (including content-quality toggles) from losing each other's lines.
+ */
+export async function updateLocalExcludeContent(
+  excludePath: string,
+  decide: (current: string | null) => string | null | undefined,
+): Promise<LocalExcludeUpdate> {
+  return withLocalExcludeLock(excludePath, async () => {
+    let contentBefore: string | null;
+    try {
+      contentBefore = await readLocalExcludeContent(excludePath);
+    } catch (error) {
+      throw new LocalExcludeReadError(error);
+    }
+    const next = decide(contentBefore);
+    if (next === undefined) return { contentBefore, written: false };
+    await restoreLocalExcludeContentUnlocked(excludePath, next);
+    return { contentBefore, written: true };
+  });
 }
 
 function isEnoent(error: unknown): boolean {
@@ -90,9 +219,11 @@ async function isHiddenByGit(
  * not-ignored, which the once-only rule-presence check keeps idempotent). After appending (or
  * finding the rule already present) the path is re-verified as actually hidden: a higher-
  * precedence negation (e.g. a committed `.gitignore` `!/odd/`) overrides the local rule, so
- * the call fails closed through `makeError` and rolls back the append made by this call,
+ * the call fails closed through `makeError` and rolls back the write made by this call,
  * leaving every exclude file byte-identical to its pre-call snapshot. A pre-existing rule
- * this call did not append is never removed.
+ * this call did not write is never removed. The read-check-write runs under
+ * {@link withLocalExcludeLock} (via the unlocked restore inside it), so writers serialize
+ * instead of losing each other's rules.
  */
 export async function ensureLocalExclude(
   cwd: string,
@@ -126,43 +257,46 @@ export async function ensureLocalExclude(
     );
   }
   await mkdir(dirname(excludePath), { recursive: true });
-  let contentBefore: string | null = null;
-  try {
-    contentBefore = await readFile(excludePath, "latin1");
-  } catch (error) {
-    if (!isEnoent(error)) throw error;
-  }
-  const existing = contentBefore ?? "";
-  let outcome: EnsureLocalExcludeOutcome;
-  let appended = false;
-  if (existing.split("\n").some((line) => line.trim() === utf8Bytes(rule))) {
-    outcome = "already-present";
-  } else {
-    const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-    // Existing bytes stay untouched (read as latin1 byte-string); new lines are UTF-8 so
-    // non-ASCII dependency names/rules stay byte-correct for Git.
-    await appendFile(excludePath, Buffer.from(`${prefix}${marker}\n${rule}\n`, "utf8"));
-    outcome = "appended";
-    appended = true;
-  }
-  if (!(await isHiddenByGit(cwd, relativePath, rule, runGit))) {
-    if (appended) {
-      await restoreLocalExcludeContent(excludePath, contentBefore).catch(() => undefined);
+  return withLocalExcludeLock(excludePath, async () => {
+    let contentBefore: string | null = null;
+    try {
+      contentBefore = await readFile(excludePath, "latin1");
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
     }
-    throw makeError(
-      `cannot hide ${subject}: git still reports ${relativePath} as not ignored after ensuring the local exclude rule; a project or global policy (for example a negation in .gitignore) may override it`,
-    );
-  }
-  return outcome;
+    const existing = contentBefore ?? "";
+    let outcome: EnsureLocalExcludeOutcome;
+    let appended = false;
+    if (existing.split("\n").some((line) => line.trim() === utf8Bytes(rule))) {
+      outcome = "already-present";
+    } else {
+      const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
+      // Read-modify-write under the lock, via temp+rename: concurrent writers keep each
+      // other's rules and an existing file keeps its mode (see writeFileAtomic). New lines
+      // are UTF-8 bytes (carried as a latin1 byte-string) so non-ASCII dependency
+      // names/rules stay byte-correct for Git.
+      const next = `${existing}${prefix}${utf8Bytes(marker)}\n${utf8Bytes(rule)}\n`;
+      await writeFileAtomic(excludePath, next, "latin1");
+      outcome = "appended";
+      appended = true;
+    }
+    if (!(await isHiddenByGit(cwd, relativePath, rule, runGit))) {
+      if (appended) {
+        await restoreLocalExcludeContentUnlocked(excludePath, contentBefore).catch(() => undefined);
+      }
+      throw makeError(
+        `cannot hide ${subject}: git still reports ${relativePath} as not ignored after ensuring the local exclude rule; a project or global policy (for example a negation in .gitignore) may override it`,
+      );
+    }
+    return outcome;
+  });
 }
 
-// ---------------------------------------------------------------------------
 // Marked-rule primitives shared by the shared-odd helper and `/odd-tracked`.
 // A marked block is the marker comment line immediately followed by the
 // rule line it labels (an exact adjacent pair). Both
 // writers use these so the same `/odd/` rule is never duplicated or removed
 // twice, and an unmarked hand-written rule is never treated as ours.
-// ---------------------------------------------------------------------------
 
 /** Whether `content` carries the marked block (a `marker` line immediately followed by its `rule` line). */
 export function hasMarkedLocalExclude(content: string, marker: string, rule: string): boolean {
@@ -230,17 +364,14 @@ export async function readLocalExcludeContent(excludePath: string): Promise<stri
   }
 }
 
-/** Restore an exclude file to a snapshot (`null` snapshot removes a file the caller created). */
+/** Restore an exclude file to a snapshot atomically (`null` snapshot removes a file the caller created). */
 export async function restoreLocalExcludeContent(
   excludePath: string,
   snapshot: string | null,
 ): Promise<void> {
-  if (snapshot === null) {
-    await unlink(excludePath).catch(() => undefined);
-    return;
-  }
-  await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, snapshot, "latin1");
+  await withLocalExcludeLock(excludePath, () =>
+    restoreLocalExcludeContentUnlocked(excludePath, snapshot),
+  );
 }
 
 export interface MarkedLocalExcludeAppend {
@@ -263,14 +394,16 @@ export async function appendMarkedLocalExclude(
   options: EnsureLocalExcludeOptions = {},
 ): Promise<MarkedLocalExcludeAppend> {
   const excludePath = await resolveLocalExcludePath(cwd, options);
-  const contentBefore = await readLocalExcludeContent(excludePath);
-  const content = contentBefore ?? "";
-  if (hasMarkedLocalExclude(content, marker, rule) && contentBefore !== null) {
-    return { excludePath, contentBefore, appended: false };
-  }
-  await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
-  return { excludePath, contentBefore, appended: true };
+  return withLocalExcludeLock(excludePath, async () => {
+    const contentBefore = await readLocalExcludeContent(excludePath);
+    const content = contentBefore ?? "";
+    if (hasMarkedLocalExclude(content, marker, rule) && contentBefore !== null) {
+      return { excludePath, contentBefore, appended: false };
+    }
+    // Read-modify-write under the lock, via temp+rename (writeFileAtomic keeps the mode).
+    await writeFileAtomic(excludePath, withMarkedLocalExclude(content, marker, rule), "latin1");
+    return { excludePath, contentBefore, appended: true };
+  });
 }
 
 export interface MarkedLocalExcludeRemoval {
@@ -288,10 +421,16 @@ export async function removeMarkedLocalExclude(
   options: EnsureLocalExcludeOptions = {},
 ): Promise<MarkedLocalExcludeRemoval> {
   const excludePath = await resolveLocalExcludePath(cwd, options);
-  const contentBefore = await readLocalExcludeContent(excludePath);
-  if (contentBefore === null || !hasMarkedLocalExclude(contentBefore, marker, rule)) {
-    return { excludePath, contentBefore, removed: false };
-  }
-  await writeFile(excludePath, withoutMarkedLocalExclude(contentBefore, marker, rule), "latin1");
-  return { excludePath, contentBefore, removed: true };
+  return withLocalExcludeLock(excludePath, async () => {
+    const contentBefore = await readLocalExcludeContent(excludePath);
+    if (contentBefore === null || !hasMarkedLocalExclude(contentBefore, marker, rule)) {
+      return { excludePath, contentBefore, removed: false };
+    }
+    await writeFileAtomic(
+      excludePath,
+      withoutMarkedLocalExclude(contentBefore, marker, rule),
+      "latin1",
+    );
+    return { excludePath, contentBefore, removed: true };
+  });
 }

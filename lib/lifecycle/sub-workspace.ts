@@ -10,7 +10,7 @@
  * with provenance `delegated`, and its record carries the parent's
  * `primaryOdd`/`activeOdd` so the panel groups it under the same ODD. The
  * kind stays the role (worker/verify), so a sub-workspace is never the ODD
- * owner (`findOddOwner` only considers roots), it is cleaned with its
+ * owner (the ODD owner lookup only considers roots), it is cleaned with its
  * parent through the existing child-removal path, and the adoption scan
  * already skips it because it is a registered managed workspace.
  *
@@ -26,7 +26,7 @@ import { newId, shortId } from "../ids.ts";
 import { childPath, resolveWorkspaceName, sanitizeBranchName, slugify } from "../naming/index.ts";
 import { provisionWorkspace, writeProvisionManifest } from "../provision/index.ts";
 import type { AgentRole, RepositoryRecord, WorkspaceRecord } from "../types.ts";
-import { childCapacity } from "./create.ts";
+import { childCapacity, cleanupFailedCreation } from "./create.ts";
 import {
   acquireLocks,
   errorMessage,
@@ -177,14 +177,18 @@ async function createSubLocked(
     });
   }
 
+  let worktreeCreated = false;
   try {
     const baseRevision = await resolveSubBaseRevision(env, parent, id, path, current);
-    if (!(await pathExists(path))) {
+    worktreeCreated = await pathExists(path);
+    if (!worktreeCreated) {
+      worktreeCreated = true;
       await env.git.createWorktree({
         repoPath: repository.primaryPath,
         path,
         branch,
         startPoint: baseRevision,
+        ownerToken: id,
       });
     }
     const adminDir = await env.git.adminDir(path);
@@ -239,6 +243,7 @@ async function createSubLocked(
     });
     return created;
   } catch (error) {
+    await cleanupFailedCreation(env, repository.primaryPath, path, branch, worktreeCreated, id);
     env.registry.workspaces.markFailed(id);
     env.registry.journal.fail(journalId, { workspaceId: id, path, error: errorMessage(error) });
     env.debug.log("create", {

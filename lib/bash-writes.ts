@@ -9,9 +9,10 @@
  * plugins/CLIs and downloads are never blocked; only writes it can point at are reported.
  */
 
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { canonicalizeAbsolute as canonicalizeAbsoluteShared } from "./shared/paths.ts";
 
 type Part =
   | { kind: "lit"; text: string }
@@ -59,46 +60,10 @@ const GIT_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "apply",
 ]);
 
-/** Whether `path` is a shared `odd/tasks` symlink (worktree -> primary checkout). */
-function isSharedOddTasks(path: string): boolean {
-  if (basename(path) !== "tasks" || basename(dirname(path)) !== "odd") return false;
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-function canonicalizeAbsolute(absolute: string): string {
-  // A shared `odd/tasks` symlink is matched logically first: realpathing through it
-  // would report the primary checkout instead of the worktree the write was
-  // addressed through. Only its real `odd/` parent is canonicalized. Every ancestor
-  // prefix is checked before any realpath, so an existing file below the link
-  // resolves to the addressed worktree exactly like a not-yet-existing one.
-  for (let ancestor = absolute; ; ancestor = dirname(ancestor)) {
-    if (isSharedOddTasks(ancestor)) {
-      const parentReal = realpathSync(dirname(ancestor));
-      const rest = relative(ancestor, absolute);
-      return rest === ""
-        ? join(parentReal, "tasks")
-        : join(parentReal, "tasks", ...rest.split(sep));
-    }
-    if (dirname(ancestor) === ancestor) break;
-  }
-  const rest: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      const real = realpathSync(current);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      rest.push(basename(current));
-      current = parent;
-    }
-  }
-}
+// The shared canonicalizer's odd/tasks pre-pass keeps a write addressed through a
+// worktree's shared `odd/tasks` symlink attributed to that worktree, not the primary.
+const canonicalizeAbsolute = (absolute: string): string =>
+  canonicalizeAbsoluteShared(absolute, { preserveSharedOddTasks: true });
 
 const isSpace = (ch: string | undefined): boolean =>
   ch !== undefined && (ch === " " || ch === "\t" || ch === "\r");
@@ -966,8 +931,39 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       return;
     }
     if (cmd === "ln") {
-      const list = operands();
-      if (list.length === 1) addTarget(".", base);
+      let targetDir: string | undefined;
+      const list: string[] = [];
+      let k = 0;
+      while (k < args.length) {
+        const arg = args[k] as string;
+        if (arg === "--") {
+          k += 1;
+          while (k < args.length) {
+            if (argDynamic[k] !== true) list.push(args[k] as string);
+            k += 1;
+          }
+          break;
+        }
+        if (arg === "-t" || arg === "--target-directory") {
+          const value = args[k + 1];
+          if (value !== undefined && argDynamic[k + 1] !== true) targetDir = value;
+          k += 2;
+          continue;
+        }
+        if (arg.startsWith("--target-directory=")) {
+          if (argDynamic[k] !== true) targetDir = arg.slice("--target-directory=".length);
+          k += 1;
+          continue;
+        }
+        if (arg.startsWith("-") && arg !== "-") {
+          k += 1;
+          continue;
+        }
+        if (argDynamic[k] !== true) list.push(arg);
+        k += 1;
+      }
+      if (targetDir !== undefined) addResolved(targetDir);
+      else if (list.length === 1) addTarget(".", base);
       else if (list.length >= 2) addResolved(list[list.length - 1] as string);
       return;
     }
@@ -1013,9 +1009,40 @@ function analyzeTokens(tokens: Token[], state: EvalState, ctx: AnalyzerContext):
       return;
     }
     if (cmd === "mv") {
-      for (const path of operands(new Set(["-t", "--target-directory", "-S", "--suffix"]))) {
-        addResolved(path);
+      let dest: string | undefined;
+      let k = 0;
+      const list: string[] = [];
+      while (k < args.length) {
+        const arg = args[k] as string;
+        if (arg === "--") {
+          k += 1;
+          while (k < args.length) {
+            if (argDynamic[k] !== true) list.push(args[k] as string);
+            k += 1;
+          }
+          break;
+        }
+        if (arg === "-t" || arg === "--target-directory") {
+          const value = args[k + 1];
+          if (value !== undefined && argDynamic[k + 1] !== true) dest = value;
+          k += 2;
+          continue;
+        }
+        if (arg.startsWith("--target-directory=")) {
+          if (argDynamic[k] !== true) dest = arg.slice("--target-directory=".length);
+          k += 1;
+          continue;
+        }
+        if (arg.startsWith("-") && arg !== "-") {
+          if (arg === "-S" || arg === "--suffix") k += 2;
+          else k += 1;
+          continue;
+        }
+        if (argDynamic[k] !== true) list.push(arg);
+        k += 1;
       }
+      if (dest !== undefined) addResolved(dest);
+      for (const path of list) addResolved(path);
       return;
     }
     if (cmd === "sort") {

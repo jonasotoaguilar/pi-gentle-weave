@@ -18,8 +18,7 @@
  * in every routing failure path.
  */
 
-import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PiToolCallResult } from "./api.ts";
 import {
   bashBranchSwitchTargets,
@@ -27,6 +26,7 @@ import {
   bashWriteTargets,
 } from "./bash-writes.ts";
 import type { SessionBinding } from "./runtime.ts";
+import { canonicalizeAbsolute } from "./shared/paths.ts";
 
 /**
  * Built-in write-family tool names (Pi `edit`, `write`, plus patch-like tools).
@@ -154,23 +154,6 @@ export interface WriteGuardInput {
    * while a live other owner still yields the worktree-only refusal.
    */
   peekPrimaryClaim?: () => PrimaryClaimGuard | null;
-}
-
-/** Resolve an absolute path through the realpath of its existing parent (a new file has none). */
-function canonicalizeAbsolute(absolute: string): string {
-  const rest: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      const real = realpathSync(current);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      rest.push(basename(current));
-      current = parent;
-    }
-  }
 }
 
 function targetInside(root: string, target: string): boolean {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -73,6 +73,137 @@ describe("createRootWorkspace", () => {
       join(h.root, ".pi-worktrees", "repo", `workspace-${shortId(record?.id ?? "")}`),
     );
     expect(h.registry.journal.list({ operation: "workspace_create" }).at(-1)?.state).toBe("failed");
+  });
+
+  it("prunes the registration and deletes the branch when the created worktree directory vanishes", async () => {
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        adminDir: async (path: string) => {
+          await rm(path, { recursive: true, force: true });
+          throw new Error("simulated admin dir failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated admin dir failure");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(record.branch).not.toBeNull();
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).not.toContain(record.path);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
+  });
+
+  it("removes the worktree and branch when createWorktree creates then throws", async () => {
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        createWorktree: async (options) => {
+          await createWorktree(options);
+          throw new Error("simulated post-create failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated post-create failure");
+    const failed = h.registry.workspaces.list({ creationState: "failed" });
+    expect(failed).toHaveLength(1);
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(existsSync(record.path)).toBe(false);
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).not.toContain(record.path);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
+  });
+
+  it("cleans up a vanished worktree with a relative Git admin pointer", async () => {
+    await git(h.repo, ["config", "worktree.useRelativePaths", "true"]);
+    const failure = new Error("worktree vanished before provisioning");
+    await expect(
+      createRootWorkspace({
+        ...h.context(),
+        git: {
+          async adminDir(path) {
+            await rm(path, { recursive: true });
+            throw failure;
+          },
+        },
+      }),
+    ).rejects.toBe(failure);
+
+    const [record] = h.registry.workspaces.list({ creationState: "failed" });
+    expect(record).toBeDefined();
+    expect((await listWorktrees(h.repo)).some(({ path }) => path === record?.path)).toBe(false);
+    expect((await git(h.repo, ["branch", "--list", record?.branch ?? ""])).trim()).toBe("");
+  });
+
+  it("preserves a competing writer's worktree at the requested destination", async () => {
+    let competingPath = "";
+    await expect(
+      createRootWorkspace({
+        ...h.context(),
+        git: {
+          async createWorktree(options) {
+            competingPath = options.path;
+            await git(h.repo, ["worktree", "add", "-b", "other-writer", competingPath]);
+            await writeFile(join(competingPath, "untracked.txt"), "other writer's work");
+            await createWorktree(options);
+          },
+        },
+      }),
+    ).rejects.toBeInstanceOf(DestinationExistsError);
+
+    expect((await listWorktrees(h.repo)).some((row) => row.path === competingPath)).toBe(true);
+    expect(await readFile(join(competingPath, "untracked.txt"), "utf8")).toBe(
+      "other writer's work",
+    );
+  });
+
+  it("preserves unrelated missing worktree registrations during failed-create cleanup", async () => {
+    const unrelatedPath = join(h.root, "unrelated-wt");
+    await createWorktree({
+      repoPath: h.repo,
+      path: unrelatedPath,
+      branch: "unrelated-branch",
+      startPoint: "HEAD",
+    });
+    await rm(unrelatedPath, { recursive: true, force: true });
+    await git(h.repo, ["config", "gc.worktreePruneExpire", "now"]);
+
+    const promise = createRootWorkspace({
+      ...h.context(),
+      git: {
+        adminDir: async (path: string) => {
+          await rm(path, { recursive: true, force: true });
+          throw new Error("simulated admin dir failure");
+        },
+      },
+    });
+
+    await expect(promise).rejects.toThrow("simulated admin dir failure");
+    const listed = await listWorktrees(h.repo);
+    expect(listed.map((entry) => entry.path)).toContain(unrelatedPath);
+  });
+
+  it("never deletes a pre-existing branch when worktree creation fails", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const branch = `workspace-${shortId(id)}`;
+    await git(h.repo, ["branch", branch]);
+
+    const promise = createRootWorkspace({ ...h.context(), id });
+
+    await expect(promise).rejects.toThrow();
+    const branchCheck = await runGit(h.repo, ["branch", "--list", branch], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toContain(branch);
   });
 
   it("refuses to overwrite an existing destination", async () => {
@@ -278,10 +409,40 @@ describe("createRootWorkspace", () => {
     const journal = h.registry.journal.list({ operation: "workspace_create" }).at(-1);
     expect(journal?.state).toBe("failed");
     expect(String((journal?.payload as { error?: unknown } | null)?.error)).toContain("../escape");
+    const record = failed[0] as NonNullable<(typeof failed)[number]>;
+    expect(existsSync(record.path)).toBe(false);
+    const branchCheck = await runGit(h.repo, ["branch", "--list", record.branch ?? ""], {
+      allowFailure: true,
+    });
+    expect(branchCheck.stdout.trim()).toBe("");
   });
 });
 
 describe("createChildWorkspace", () => {
+  it("preserves a competing detached worktree at the child destination", async () => {
+    const parent = await createRootWorkspace(h.context());
+    const delegation = h.registry.delegations.create({
+      role: "worker",
+      parentWorkspaceId: parent.id,
+    });
+    let competingPath = "";
+    await expect(
+      createChildWorkspace({
+        ...h.context({ parentWorkspaceId: parent.id, role: "worker", delegationId: delegation.id }),
+        git: {
+          async createWorktree(options) {
+            competingPath = options.path;
+            await git(h.repo, ["worktree", "add", "--detach", competingPath]);
+            await writeFile(join(competingPath, "note.txt"), "other writer's work");
+            await createWorktree(options);
+          },
+        },
+      }),
+    ).rejects.toThrow(/destination already exists/i);
+    expect((await listWorktrees(h.repo)).some(({ path }) => path === competingPath)).toBe(true);
+    expect(await readFile(join(competingPath, "note.txt"), "utf8")).toBe("other writer's work");
+  });
+
   it("creates a detached worker worktree under the child root and attaches the delegation", async () => {
     const parent = await createRootWorkspace(h.context());
     const delegation = h.registry.delegations.create({

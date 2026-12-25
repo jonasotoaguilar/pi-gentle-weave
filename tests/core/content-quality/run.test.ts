@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createContentQualityState } from "../../../lib/content-quality/feedback/state.ts";
 import {
   type ContentQualityConfig,
@@ -590,6 +590,33 @@ describe("symbol-aware selection (T10)", () => {
     expect(matches(plan)).toContain("nowhereInFile");
     expect(matches(plan)).not.toContain("legacyHeaderValue");
     expect(matches(plan)).not.toContain("obsoleteAlpha");
+  });
+
+  it("reads and scans each changed file once per call when one event edits it twice", () => {
+    const post = fileWith()
+      .replace("return computeAlpha();", "return computeAlphaValue();")
+      .replace("return computeBeta();", "return computeBetaValue();");
+    const readFile = vi.fn((p: string) => (p === FILE ? post : null));
+    const plan = evaluateToolResult(
+      {
+        toolName: "edit",
+        input: {
+          path: FILE,
+          edits: [
+            { oldText: "  return computeAlpha();", newText: "  return computeAlphaValue();" },
+            { oldText: "  return computeBeta();", newText: "  return computeBetaValue();" },
+          ],
+        },
+        isError: false,
+        toolCallId: "sel-once",
+      },
+      createContentQualityState(),
+      defaultProfile,
+      { fileExists: () => true, readFile },
+    );
+    expect(matches(plan)).toContain("obsoleteAlpha");
+    expect(matches(plan)).toContain("obsoleteBeta");
+    expect(readFile.mock.calls.filter(([p]) => p === FILE)).toHaveLength(1);
   });
 
   it("reports an info stale-inline reminder when code beside an unchanged comment changes", () => {

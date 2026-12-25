@@ -10,13 +10,25 @@
  * malformed global file leaves the built-in default `ask`. Reads never throw:
  * an absent, unreadable, or malformed file (or a cwd that is not a git
  * repository) yields the layer below. Writes throw only when the repository
- * cannot be resolved or the file cannot be written, so the command can report it.
+ * cannot be resolved or the file cannot be written, so the command can report it. Mode files
+ * are replaced atomically (a unique temp sibling renamed into place), so a reader never
+ * observes a partially written mode.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { resolveAgentDir } from "../shared/dirs.ts";
 import type { ChainStrategy } from "./body.ts";
 
 export const PR_STRATEGY_MODES = ["ask", "single-pr", "stacked-main", "feature-main"] as const;
@@ -38,7 +50,6 @@ export const DEFAULT_PR_STRATEGY_MODE: PrStrategyMode = "ask";
 
 const MODE_FILE_NAME = "pi-workspaces-pr-strategy.json";
 const GLOBAL_FILE_ENV = "PI_WORKSPACES_PR_STRATEGY_FILE";
-const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** Whether `value` names one of the four pr-strategy modes. */
 export function isPrStrategyMode(value: unknown): value is PrStrategyMode {
@@ -74,16 +85,27 @@ export function prStrategyModeFile(cwd: string): string | null {
   return commonDir === null ? null : join(commonDir, MODE_FILE_NAME);
 }
 
-/** Absolute path of the user-wide default mode file: explicit env override, else Pi's agent dir. */
+/** Absolute path of the user-wide default mode file: explicit env override, else the trimmed Pi agent dir (this toggle's baseline, unlike the raw shared owner). */
 export function globalPrStrategyModeFile(): string {
   const explicit = process.env[GLOBAL_FILE_ENV];
   if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
-  const agentDir = process.env[AGENT_DIR_ENV];
-  const dir =
-    typeof agentDir === "string" && agentDir.trim().length > 0
-      ? agentDir.trim()
-      : join(homedir(), ".pi", "agent");
-  return join(dir, MODE_FILE_NAME);
+  return join(resolveAgentDir().trim(), MODE_FILE_NAME);
+}
+
+/** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
+function writeFileAtomicSync(path: string, content: string): void {
+  const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(tempPath, content, { encoding: "utf8", flag: "wx" });
+    renameSync(tempPath, path);
+  } catch (error) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // The temp sibling may never have been created.
+    }
+    throw error;
+  }
 }
 
 function readModeFile(file: string | null): PrStrategyMode | null {
@@ -140,7 +162,7 @@ export function setPrStrategyMode(cwd: string, mode: PrStrategyMode): PrStrategy
     throw new Error("pr-strategy: not a git repository; the mode was not changed");
   }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ mode })}\n`, "utf8");
+  writeFileAtomicSync(file, `${JSON.stringify({ mode })}\n`);
   return mode;
 }
 
@@ -156,7 +178,7 @@ export function setGlobalPrStrategyMode(mode: PrStrategyMode): PrStrategyMode {
   }
   const file = globalPrStrategyModeFile();
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ mode })}\n`, "utf8");
+  writeFileAtomicSync(file, `${JSON.stringify({ mode })}\n`);
   return mode;
 }
 

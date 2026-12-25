@@ -15,6 +15,7 @@ import {
   setContentQualityToggle,
   setGlobalContentQualityDefault,
 } from "../../../lib/content-quality/toggle.ts";
+import { ensureLocalExclude } from "../../../lib/git/local-exclude.ts";
 import { commitAll, createHarness, git, writeFileAt } from "../git/helpers.ts";
 
 const harness = createHarness();
@@ -216,6 +217,67 @@ describe("content-quality global default", () => {
     expect(readGlobalContentQualityDefault()).toBe(true);
     expect(setGlobalContentQualityDefault(false)).toBe(false);
     expect(readGlobalContentQualityDefault()).toBe(false);
+  });
+
+  it("keeps a concurrent exclude append when a toggle writes on, off or reset", async () => {
+    for (const action of ["on", "off", "reset"] as const) {
+      await seedRepo();
+      if (action === "reset") await setContentQualityToggle(repo, "on");
+      const relativePath = `concurrent-${action}.txt`;
+      const rule = `/${relativePath}`;
+      const [result, outcome] = await Promise.all([
+        action === "reset"
+          ? clearContentQualityToggle(repo)
+          : setContentQualityToggle(repo, action),
+        ensureLocalExclude(repo, relativePath, "# pi-workspaces shared", rule),
+      ]);
+      expect(result.ok).toBe(true);
+      expect(outcome).toBe("appended");
+      const text = await excludeText(repo);
+      expect(text).toContain(rule);
+      if (action === "on") expect(text).toContain(CONTENT_QUALITY_EXCLUDE_MARKER_ON);
+      if (action === "off") expect(text).toContain(CONTENT_QUALITY_EXCLUDE_MARKER_OFF);
+      if (action === "reset") expect(text).not.toContain(CONTENT_QUALITY_EXCLUDE_MARKER_ON);
+      await unlink(await excludePath(repo)).catch(() => undefined);
+    }
+  });
+
+  it("preserves the read-error diagnostic and existing bytes for every toggle action", async () => {
+    await seedRepo();
+    const path = await excludePath(repo);
+    await unlink(path).catch(() => undefined);
+    await mkdir(path);
+    const existing = join(path, "existing");
+    await writeFile(existing, "keep me");
+    for (const action of ["on", "off", "reset"] as const) {
+      const result =
+        action === "reset"
+          ? await clearContentQualityToggle(repo)
+          : await setContentQualityToggle(repo, action);
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/^content-quality: could not read info\/exclude: /);
+      expect(await readFile(existing, "utf8")).toBe("keep me");
+    }
+  });
+
+  it("reads the global default from a PI_CODING_AGENT_DIR with a trailing space (trimmed baseline)", () => {
+    writeFileSync(
+      join(globalDir, "pi-workspaces-content-quality.json"),
+      JSON.stringify({ enabled: true }),
+      "utf8",
+    );
+    const previousFile = process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+    process.env.PI_CODING_AGENT_DIR = `${globalDir} `;
+    try {
+      expect(readGlobalContentQualityDefault()).toBe(true);
+    } finally {
+      if (previousFile === undefined) delete process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE;
+      else process.env.PI_WORKSPACES_CONTENT_QUALITY_FILE = previousFile;
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
   });
 
   it("ignores a malformed global file", () => {

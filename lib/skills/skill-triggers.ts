@@ -327,11 +327,32 @@ function manifestFor(skill: SkillEntry, options: BuildTriggerIndexOptions): Trig
   }
 }
 
+/** Glob tokens per indexed path rule, computed once at index time (parallel to `fragments`). */
+const ruleGlobTokens = new WeakMap<IndexedRule, GlobToken[][]>();
+
 function indexRules(rules: TriggerRule[], fold: boolean): IndexedRule[] {
-  return rules.map((rule) => ({
-    when: rule.when === WHEN_BEFORE ? WHEN_BEFORE : WHEN_AFTER,
-    fragments: fold ? rule.match.map((fragment) => foldText(fragment)) : [...rule.match],
-  }));
+  return rules.map((rule) => {
+    const indexed: IndexedRule = {
+      when: rule.when === WHEN_BEFORE ? WHEN_BEFORE : WHEN_AFTER,
+      fragments: fold ? rule.match.map((fragment) => foldText(fragment)) : [...rule.match],
+    };
+    if (!fold)
+      ruleGlobTokens.set(
+        indexed,
+        indexed.fragments.map((fragment) => tokenizeGlob(fragment)),
+      );
+    return indexed;
+  });
+}
+
+/** Pre-tokenized glob patterns for a path rule, tokenizing lazily only for hand-built rules. */
+function globTokensFor(rule: IndexedRule): GlobToken[][] {
+  let tokens = ruleGlobTokens.get(rule);
+  if (tokens === undefined) {
+    tokens = rule.fragments.map((fragment) => tokenizeGlob(fragment));
+    ruleGlobTokens.set(rule, tokens);
+  }
+  return tokens;
 }
 
 function isUsableSkill(skill: unknown): skill is SkillEntry {
@@ -533,8 +554,9 @@ export function noteUserInput(session: TriggerSession, text: string): IndexedSki
   return settledEntries;
 }
 
-function promptMatches(foldedText: string, foldedPhraseRaw: string): boolean {
-  const phrase = foldText(foldedPhraseRaw);
+function promptMatches(foldedText: string, phrase: string): boolean {
+  // `phrase` arrives already folded from index time; the text is folded once per call.
+
   if (phrase.length === 0 || foldedText.length === 0) return false;
   let from = 0;
   for (;;) {
@@ -569,13 +591,11 @@ export function notePrompt(session: TriggerSession, text: string): IndexedSkill[
 }
 
 function bashMatches(entry: IndexedSkill, foldedCommand: string, when: TriggerWhen): boolean {
+  // Fragments arrive already folded from index time; the command is folded once per call.
   return entry.bash.some(
     (rule) =>
       rule.when === when &&
-      rule.fragments.some((fragment) => {
-        const folded = foldText(fragment);
-        return folded.length > 0 && foldedCommand.includes(folded);
-      }),
+      rule.fragments.some((fragment) => fragment.length > 0 && foldedCommand.includes(fragment)),
   );
 }
 
@@ -654,7 +674,14 @@ function tokenizeGlob(pattern: string): GlobToken[] {
 export function globMatches(pattern: string, target: string): boolean {
   try {
     if (typeof pattern !== "string" || typeof target !== "string") return false;
-    const tokens = tokenizeGlob(pattern);
+    return globMatchesTokens(tokenizeGlob(pattern), target);
+  } catch {
+    return false;
+  }
+}
+
+function globMatchesTokens(tokens: readonly GlobToken[], target: string): boolean {
+  try {
     const memo = new Map<string, boolean>();
     const walk = (ti: number, si: number): boolean => {
       const key = `${ti}:${si}`;
@@ -710,14 +737,15 @@ function toolMatches(
 ): boolean {
   if (!PATH_KINDS.includes(tool as PathKind)) return false;
   const rules = entry[tool as PathKind];
-  return rules.some(
-    (rule) =>
-      rule.when === when &&
-      rule.fragments.some(
-        (fragment) =>
-          fragment.length > 0 && candidates.some((candidate) => globMatches(fragment, candidate)),
-      ),
-  );
+  return rules.some((rule) => {
+    if (rule.when !== when) return false;
+    const tokens = globTokensFor(rule);
+    return tokens.some(
+      (patternTokens, fragmentIndex) =>
+        (rule.fragments[fragmentIndex] ?? "").length > 0 &&
+        candidates.some((candidate) => globMatchesTokens(patternTokens, candidate)),
+    );
+  });
 }
 
 /**

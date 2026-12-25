@@ -6,7 +6,7 @@
  * repository), runs the pure audit core, and writes the report inside the root.
  */
 
-import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   type Dirent,
   existsSync,
@@ -16,9 +16,11 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { runGitSync } from "../git/sync.ts";
 import {
   type AuditLimits,
   type AuditMetadata,
@@ -50,8 +52,6 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".turbo",
 ]);
 
-const GIT_TIMEOUT_MS = 3000;
-
 export interface GitMetadata {
   commit: string;
   branch: string;
@@ -68,13 +68,7 @@ function toPosix(path: string): string {
 
 function gitOutput(root: string, args: readonly string[]): string | null {
   try {
-    const out = execFileSync("git", [...args], {
-      cwd: root,
-      timeout: GIT_TIMEOUT_MS,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const trimmed = out.trim();
+    const trimmed = runGitSync(root, args).trim();
     return trimmed === "" ? null : trimmed;
   } catch {
     return null;
@@ -89,18 +83,7 @@ function gitOutput(root: string, args: readonly string[]): string | null {
 export function gitMetadata(root: string): GitMetadata {
   const commit = gitOutput(root, ["rev-parse", "HEAD"]) ?? "unknown";
   const branch = gitOutput(root, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "unknown";
-  let dirty = false;
-  try {
-    const status = execFileSync("git", ["status", "--porcelain"], {
-      cwd: root,
-      timeout: GIT_TIMEOUT_MS,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    dirty = status.trim() !== "";
-  } catch {
-    dirty = false;
-  }
+  const dirty = gitOutput(root, ["status", "--porcelain"]) !== null;
   return { commit, branch, dirty };
 }
 
@@ -148,27 +131,16 @@ function requireInsideRoot(root: string, candidate: string, label: string): stri
 
 function gitNonIgnoredFiles(root: string): Set<string> | null {
   try {
-    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd: root,
-      timeout: GIT_TIMEOUT_MS,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    const top = runGitSync(root, ["rev-parse", "--show-toplevel"]).trim();
     if (top === "") return null;
     const realTop = realRootOf(top);
     const relRoot = relative(realTop, realRootOf(root));
     if (isOutside(relRoot)) return null;
     const prefix = relRoot === "" ? "" : `${toPosix(relRoot)}/`;
-    const out = execFileSync(
-      "git",
+    const out = runGitSync(
+      realTop,
       ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      {
-        cwd: realTop,
-        timeout: GIT_TIMEOUT_MS,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        maxBuffer: 32 * 1024 * 1024,
-      },
+      { maxBuffer: 32 * 1024 * 1024 },
     );
     const listed = new Set<string>();
     for (const entry of out.split("\0")) {
@@ -276,9 +248,18 @@ export function writeAuditReport(root: string, out: string, markdown: string): s
     if (error instanceof Error && error.message.includes("escapes")) throw error;
     throw new Error(`comments_audit out escapes the workspace root: ${out}`);
   }
-  const tmp = join(dir, `.audit-${process.pid}.tmp`);
-  writeFileSync(tmp, markdown, "utf8");
-  renameSync(tmp, target);
+  const tmp = join(dir, `.audit-${process.pid}-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmp, markdown, { encoding: "utf8", flag: "wx" });
+    renameSync(tmp, target);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // The temp file may never have been created or was already renamed away.
+    }
+    throw error;
+  }
   return toPosix(relative(resolvedRoot, target));
 }
 
@@ -297,13 +278,7 @@ export interface FilesystemAuditInput {
 /** Run git at `root`, throwing a clear base-labelled error on failure (bounded timeout). */
 function gitRequired(root: string, args: readonly string[], base: string): string {
   try {
-    return execFileSync("git", [...args], {
-      cwd: root,
-      timeout: GIT_TIMEOUT_MS,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 32 * 1024 * 1024,
-    });
+    return runGitSync(root, args, { maxBuffer: 32 * 1024 * 1024 });
   } catch {
     throw new Error(
       `comments_audit base ${JSON.stringify(base)}: git command failed (${args.join(" ")}).`,
@@ -467,11 +442,7 @@ export function runFilesystemCommentAudit(input: FilesystemAuditInput): Filesyst
     validateBaseRef(input.base);
     // Verify the ref resolves to a commit before any file work or report write.
     try {
-      execFileSync("git", ["rev-parse", "--verify", `${input.base}^{commit}`], {
-        cwd: root,
-        timeout: GIT_TIMEOUT_MS,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
+      runGitSync(root, ["rev-parse", "--verify", `${input.base}^{commit}`], {
         maxBuffer: 32 * 1024 * 1024,
       });
     } catch {

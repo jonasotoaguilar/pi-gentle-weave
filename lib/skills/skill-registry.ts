@@ -965,25 +965,78 @@ function finalizeScopeDoc(
   state: ScopeDocState,
   write: (file: string, text: string) => boolean,
   createWhenEmpty: boolean,
-): SkillRegistryDocument | null {
-  if (state.doc === null) return null;
+): { doc: SkillRegistryDocument | null; persisted: boolean } {
+  if (state.doc === null) return { doc: null, persisted: true };
   if (!createWhenEmpty && state.text === null && Object.keys(state.doc).length === 0) {
-    return state.doc;
+    return { doc: state.doc, persisted: true };
   }
   let formatted: string;
   try {
     formatted = formatRegistry(state.doc);
   } catch {
-    return state.doc;
+    return { doc: state.doc, persisted: false };
   }
   if (state.text !== formatted) {
+    // Reporting the updated document still stands when writing fails, but the
+    // update must not be cached as if it had persisted: the next call retries.
     try {
-      write(state.file, formatted);
+      if (write(state.file, formatted) !== true) return { doc: state.doc, persisted: false };
     } catch {
-      // Reporting the updated document still stands; writing is best-effort here.
+      return { doc: state.doc, persisted: false };
     }
   }
-  return state.doc;
+  return { doc: state.doc, persisted: true };
+}
+
+/** Last successful update per registry-file pair, for the unchanged-input short-circuit. */
+const updateCache = new Map<
+  string,
+  {
+    signature: string;
+    globalStamp: string | null;
+    projectStamp: string | null;
+    result: SkillRegistryUpdate;
+  }
+>();
+
+/** `<mtimeMs>:<size>` stamp of a file, or null when it cannot be stat'ed. */
+function fileStamp(file: string): string | null {
+  try {
+    const stat = statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic JSON for plain data (Map-aware, object keys sorted); null when unserializable. */
+function stableStringify(value: unknown): string | null {
+  try {
+    if (value === undefined) return "undefined";
+    if (value instanceof Map) {
+      const entries = [...value.entries()].sort(([a], [b]) =>
+        String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0,
+      );
+      return `[${entries.map(([k, v]) => `${stableStringify(k)}:${stableStringify(v)}`).join(",")}]`;
+    }
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+    }
+    if (isPlainObject(value)) {
+      const parts = Object.keys(value)
+        .sort()
+        .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`);
+      return `{${parts.join(",")}}`;
+    }
+    const json = JSON.stringify(value) as string | undefined;
+    return json ?? "undefined";
+  } catch {
+    return null;
+  }
+}
+
+function cloneUpdate(result: SkillRegistryUpdate): SkillRegistryUpdate {
+  return JSON.parse(JSON.stringify(result)) as SkillRegistryUpdate;
 }
 
 /**
@@ -994,6 +1047,9 @@ function finalizeScopeDoc(
  * from the legacy catalog (read-only, S1). Each document is written back formatted only when its
  * text changed; the project file is never created without project entries. A scope whose
  * existing file is invalid JSON / not a plain object yields null and is left byte-untouched.
+ * With the default filesystem IO, a repeat call whose host-loaded signature and both
+ * registry file stamps are unchanged returns the last result without rescanning disk;
+ * an update whose write failed is never cached, so the next call retries the write.
  * Never throws.
  */
 export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillRegistryUpdate {
@@ -1010,6 +1066,48 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
       : projectRegistryFile(cwd);
     const read = input?.read ?? readRegistryText;
     const write = input?.write ?? writeRegistryFile;
+
+    // Short-circuit: with the default filesystem IO, an unchanged host-loaded signature
+    // (skill identities + supplied manifests) and unchanged registry files make the full
+    // disk scan and merge a no-op repeat of the last update.
+    const loadedForSignature = normalizeLoadedSkills(cwd, input?.loadedSkills);
+    const manifestsStamp = input?.manifests === undefined ? "" : stableStringify(input.manifests);
+    const cacheEligible =
+      input?.read === undefined &&
+      input?.write === undefined &&
+      input?.readManifest === undefined &&
+      manifestsStamp !== null;
+    const cacheKey = cacheEligible
+      ? stableStringify({
+          cwd,
+          home,
+          globalFile,
+          projectFile,
+          roots: input?.roots ?? null,
+          legacyFile: input?.legacyFile ?? null,
+        })
+      : null;
+    const signature = cacheEligible
+      ? stableStringify({
+          loaded: loadedForSignature.map((skill) => [
+            skill.entry.name,
+            skill.resolvedPath,
+            skill.entry.baseDir,
+          ]),
+          manifests: manifestsStamp,
+        })
+      : null;
+    if (cacheKey !== null && signature !== null) {
+      const cached = updateCache.get(cacheKey);
+      if (
+        cached !== undefined &&
+        cached.signature === signature &&
+        cached.globalStamp === fileStamp(globalFile) &&
+        cached.projectStamp === fileStamp(projectFile)
+      ) {
+        return cloneUpdate(cached.result);
+      }
+    }
 
     const globalState = readScopeDoc(globalFile, read);
     const projectState = readScopeDoc(projectFile, read);
@@ -1031,7 +1129,7 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
       }
     }
 
-    const loaded = normalizeLoadedSkills(cwd, input?.loadedSkills);
+    const loaded = loadedForSignature;
     const hostLoadedPaths = new Set(loaded.map((skill) => skill.resolvedPath));
 
     let disk: NormalizedSkill[] = [];
@@ -1071,10 +1169,24 @@ export function updateSkillRegistries(input: UpdateSkillRegistriesInput): SkillR
       });
     }
 
-    return {
-      global: finalizeScopeDoc(globalState, write, true),
-      project: finalizeScopeDoc(projectState, write, false),
-    };
+    const globalFinal = finalizeScopeDoc(globalState, write, true);
+    const projectFinal = finalizeScopeDoc(projectState, write, false);
+    const result: SkillRegistryUpdate = { global: globalFinal.doc, project: projectFinal.doc };
+    if (
+      cacheKey !== null &&
+      signature !== null &&
+      globalFinal.persisted &&
+      projectFinal.persisted
+    ) {
+      if (updateCache.size >= 32) updateCache.clear();
+      updateCache.set(cacheKey, {
+        signature,
+        globalStamp: fileStamp(globalFile),
+        projectStamp: fileStamp(projectFile),
+        result: cloneUpdate(result),
+      });
+    }
+    return result;
   } catch {
     return { global: null, project: null };
   }

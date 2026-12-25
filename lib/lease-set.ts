@@ -18,6 +18,7 @@ import {
   releaseLease,
 } from "./registry/index.ts";
 import type { LeaseBinding, RuntimeState } from "./runtime.ts";
+import { errorMessage } from "./shared/errors.ts";
 import type { LeaseRecord } from "./types.ts";
 
 export type AcquireExtraLeaseResult =
@@ -37,10 +38,6 @@ export interface RenewAllLeasesResult {
 export interface ReleaseAllLeasesResult {
   released: LeaseBinding[];
   failed: LostLease[];
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Whether this session holds a writer lease on `workspaceId`. */

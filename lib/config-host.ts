@@ -25,14 +25,10 @@
  * - `hooks: {}` (and a `hooks` value that is not an object) leaves the lower layer's hooks alone.
  */
 
-import {
-  defaultConfig,
-  type HookDefinition,
-  type HookName,
-  type WorkspaceConfig,
-} from "./config.ts";
+import { defaultConfig, type HookDefinition, type WorkspaceConfig } from "./config.ts";
 import { RULES_BY_ID, SURFACES } from "./content-quality/policy/catalog.ts";
 import type { ContentQualityConfig, RuleState } from "./content-quality/policy/profile.ts";
+import { HOOK_NAMES } from "./hooks/index.ts";
 import { isSafeDependencyDirBasename } from "./provision/dependency-dirs.ts";
 import type { AgentRole, RolePolicy } from "./types.ts";
 
@@ -49,8 +45,11 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function text(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value : fallback;
+/** Layout root must not traverse out of its base; absolute roots are documented and kept. */
+function layoutRoot(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  if (value.split(/[\\/]+/).includes("..")) return fallback;
+  return value;
 }
 
 /** `baseRef` accepts an explicit `null`; any other non-string value is ignored. */
@@ -138,21 +137,6 @@ const POLICIES: readonly RolePolicy[] = [
   "blocked",
 ];
 
-const HOOK_NAMES: readonly HookName[] = [
-  "before_workspace_create",
-  "after_workspace_create",
-  "before_agent_start",
-  "after_agent_finish",
-  "before_reconcile",
-  "after_reconcile",
-  "on_conflict",
-  "before_workspace_remove",
-  "after_workspace_remove",
-  "on_workspace_resume",
-  "before_workspace_move",
-  "after_workspace_move",
-];
-
 function hookDefinitions(value: unknown): HookDefinition[] | null {
   if (!Array.isArray(value)) return null;
   const hooks: HookDefinition[] = [];
@@ -200,7 +184,7 @@ function applyLayer(base: WorkspaceConfig, layer: Json): WorkspaceConfig {
     strict: bool(layer.strict, base.strict),
     adapter: enumValue(layer.adapter, ["auto", "off"] as const, base.adapter),
     layout: {
-      root: text(layout.root, base.layout.root),
+      root: layoutRoot(layout.root, base.layout.root),
     },
     naming: {
       baseRef: baseRef(naming.baseRef, base.naming.baseRef),

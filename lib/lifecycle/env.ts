@@ -1,6 +1,5 @@
 import { statSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { stat } from "node:fs/promises";
 import { createDebugLog, type DebugLog } from "../observability/index.ts";
 import {
   acquireParentLock,
@@ -55,7 +54,8 @@ export function lifecycleEnv(context: LifecycleContext): LifecycleEnv {
 /**
  * Acquire the locks of an operation in a fixed order: the per-parent lock first (when the
  * operation belongs to a parent workspace) and the per-repository lock last, so two processes
- * never deadlock. A partially acquired set is released if a later acquisition fails.
+ * never deadlock. A partially acquired set is released best-effort if a later acquisition fails,
+ * so the acquisition error is the one reported.
  */
 export function acquireLocks(
   env: LifecycleEnv,
@@ -68,14 +68,34 @@ export function acquireLocks(
     handles.push(env.repoLock(repositoryId));
     return handles;
   } catch (error) {
-    releaseAll(handles);
+    try {
+      releaseAll(handles);
+    } catch {
+      // The acquisition failure is the error to report; a release failure here must not mask it.
+    }
     throw error;
   }
 }
 
-/** Release every handle, innermost first; a lost ownership is propagated, not hidden. */
+/**
+ * Release every handle, innermost first.
+ *
+ * Every handle is attempted even when an earlier release fails; the failures are then thrown
+ * together as one `AggregateError`, so a lost ownership is propagated, not hidden, and no handle
+ * is skipped because a sibling failed.
+ */
 export function releaseAll(handles: LockHandle[]): void {
-  for (const handle of [...handles].reverse()) handle.release();
+  const errors: unknown[] = [];
+  for (const handle of [...handles].reverse()) {
+    try {
+      handle.release();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) {
+    throw new AggregateError(errors, `releaseAll: ${errors.length} lock releases failed`);
+  }
 }
 
 /** Journal scope of a repository-wide operation. */
@@ -118,15 +138,10 @@ export function requireRepository(env: LifecycleEnv, repositoryId: RepositoryId)
 }
 
 /** Human-readable message of an unknown thrown value. */
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
+export { errorMessage } from "../shared/errors.ts";
 /** Canonical absolute path; falls back to the resolved input when the path is gone. */
-export async function canonicalPath(path: string): Promise<string> {
-  const absolute = resolve(path);
-  return realpath(absolute).catch(() => absolute);
-}
+export { canonicalPath } from "../shared/paths.ts";
 
 export async function pathExists(path: string): Promise<boolean> {
   try {

@@ -88,7 +88,7 @@ them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.workers/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute |
+| `layout.root` | string | `".pi-worktrees"` | Directory that holds every project's worktrees: `<root>/<project>/<slug>-<short-id>` for workspaces and `<root>/<project>/.workers/<id>` for delegated worker worktrees. Relative to the primary checkout's parent unless absolute. A value containing a `..` segment is ignored and the lower layer's value is kept |
 
 ### `naming`
 
@@ -218,8 +218,11 @@ A hook receives its context both on stdin (a JSON document `{ "hook": …, "cont
 the environment: `PI_WORKSPACE_HOOK_NAME`, `PI_WORKSPACE_ROLE`, `PI_WORKSPACE_REPOSITORY_ID`,
 `PI_WORKSPACE_PATH`, `PI_WORKSPACE_TRUSTED`, plus `PI_WORKSPACE_ID`,
 `PI_WORKSPACE_PARENT_ID`, `PI_WORKSPACE_SESSION_ID`, `PI_WORKSPACE_SNAPSHOT_ID`,
-`PI_WORKSPACE_PARENT_PATH` and `PI_WORKSPACE_STATUS` when they apply. stdout and stderr are
-bounded (16 KiB each by default).
+`PI_WORKSPACE_PARENT_PATH` and `PI_WORKSPACE_STATUS` when they apply. The child process otherwise
+inherits only a minimal allowlisted base environment (`PATH`, `HOME`, `USER`, `LOGNAME`,
+`SHELL`, `TMPDIR`, `TEMP`, `TMP`, `LANG`, `LC_ALL`, `TERM`, `SystemRoot`, `ComSpec`,
+`PATHEXT`); other process variables such as API keys or tokens are not passed to hooks.
+stdout and stderr are bounded (16 KiB each by default).
 
 ### `retention`
 

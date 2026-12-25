@@ -39,6 +39,7 @@ import { registerPiece, runPieces } from "../lib/extension-support/process-slot.
 import { requireGentlePi, warnMissingGentlePi } from "../lib/gentle-pi-requirement.ts";
 import { resolveRepository } from "../lib/git/repository.ts";
 import { runGit } from "../lib/git/runner.ts";
+import { ODD_TASKS_SEGMENTS, oddTaskFilePath, oddTaskPathForName } from "../lib/odd/paths.ts";
 import { autoIdentityName } from "../lib/odd-panel/odd-auto-identity.ts";
 import {
   listOddDocsAsync,
@@ -273,7 +274,7 @@ function oddTaskDocument(target, cwd) {
   }
   const name = path.basename(resolved);
   if (!/\.md$/i.test(name) || name.startsWith(".")) return null;
-  let segments = ["odd", "tasks"];
+  let segments = [...ODD_TASKS_SEGMENTS];
   if (typeof TASKS_DIR === "string" && TASKS_DIR.length > 0) {
     const parts = TASKS_DIR.split(/[\\/]+/).filter((part) => part.length > 0);
     if (parts.length >= 2) segments = parts;
@@ -408,7 +409,7 @@ function originNameForDoc(mainRoot, origins, doc) {
   }
   const name = doc && typeof doc.name === "string" ? doc.name.replace(/\.md$/i, "") : "";
   if (name.length === 0) return "";
-  const byName = origins.get(`odd/tasks/${name}.md`);
+  const byName = origins.get(oddTaskPathForName(name));
   return byName === undefined ? "" : byName.name;
 }
 
@@ -476,7 +477,7 @@ function oddDocRelPath(doc) {
   const segments =
     typeof TASKS_DIR === "string" && TASKS_DIR.length > 0
       ? TASKS_DIR.split(/[\\/]+/).filter((part) => part.length > 0)
-      : ["odd", "tasks"];
+      : [...ODD_TASKS_SEGMENTS];
   return [...segments, base].join("/");
 }
 
@@ -744,7 +745,7 @@ function oddListedEntry(listed, target, groups) {
     const rootReal = oddDocumentRealPath(root);
     if (rootReal === null) return false;
     const rel = path.relative(rootReal, real).split(path.sep).join("/");
-    return rel === `odd/tasks/${base}`;
+    return rel === oddTaskFilePath(base);
   });
   if (!insideCheckout) return null;
   const name = base.replace(/\.md$/i, "");
@@ -844,7 +845,7 @@ async function executeOdd(rawArgs, ctx) {
     const checkoutRoot = await oddSessionCheckoutRootAsync(cwd);
     if (!checkoutRoot) {
       if (request.kind === "name") {
-        if (typeof notify === "function") notify(`Unknown option "${raw}". Use /odd.`, "error");
+        if (typeof notify === "function") notify(`ODD not found: "${raw}"`, "error");
         return;
       }
       if (typeof notify === "function") notify(notGitRepositoryLine(cwd), "info");
@@ -858,12 +859,12 @@ async function executeOdd(rawArgs, ctx) {
     if (request.kind === "path" || request.kind === "closed") {
       const entry = oddListedEntry(listed, request.target, groups);
       if (entry === null && request.missing !== true) {
-        if (typeof notify === "function") notify(`Unknown option "${raw}". Use /odd.`, "error");
+        if (typeof notify === "function") notify(`ODD not found: "${raw}"`, "error");
         return;
       }
     }
     if (request.kind === "name" && oddListedName(listed, request.name) === null) {
-      if (typeof notify === "function") notify(`Unknown option "${raw}". Use /odd.`, "error");
+      if (typeof notify === "function") notify(`ODD not found: "${raw}"`, "error");
       return;
     }
     await runOddFallback(ctx, await oddMenuListing(groups, mainRoot, listed));
@@ -1068,8 +1069,7 @@ async function executeOdd(rawArgs, ctx) {
             if (request.kind === "path" || request.kind === "closed") {
               const entry = oddListedEntry(listed, request.target, groups);
               if (entry === null && request.missing !== true) {
-                if (typeof notify === "function")
-                  notify(`Unknown option "${raw}". Use /odd.`, "error");
+                if (typeof notify === "function") notify(`ODD not found: "${raw}"`, "error");
                 if (typeof view.setLoading === "function") view.setLoading(false);
                 return;
               }
@@ -1077,8 +1077,7 @@ async function executeOdd(rawArgs, ctx) {
             } else if (request.kind === "name") {
               const known = oddListedName(listed, request.name);
               if (known === null) {
-                if (typeof notify === "function")
-                  notify(`Unknown option "${raw}". Use /odd.`, "error");
+                if (typeof notify === "function") notify(`ODD not found: "${raw}"`, "error");
                 if (typeof view.setLoading === "function") view.setLoading(false);
                 return;
               }

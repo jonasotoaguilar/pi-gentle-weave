@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeWorkspace } from "../../../lib/lifecycle/index.ts";
@@ -27,6 +27,11 @@ function sessionDir(): string {
   return join(fixture.root, "sessions");
 }
 
+/** Pi's on-disk group name for a recorded cwd (`--<path>--` with separators folded to `-`). */
+function sessionGroup(cwd: string): string {
+  return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+}
+
 async function discover(registry: Registry = fixture.registry) {
   return discoverProjectSessions({
     sessionDir: sessionDir(),
@@ -42,15 +47,18 @@ async function snapshotFiles(files: readonly string[]): Promise<Buffer[]> {
 describe("discoverProjectSessions", () => {
   it("imports a session recorded inside a managed workspace and binds its association", async () => {
     const workspace = await fixture.addWorkspace({ lifecycle: "active" });
-    const file = await writeSessionFile(join(sessionDir(), "--project--", "2024-12-03_a.jsonl"), [
-      sessionHeader({
-        id: "sess-workspace",
-        cwd: workspace.path,
-        timestamp: "2024-12-03T14:00:00.000Z",
-      }),
-      sessionInfo({ timestamp: "2024-12-03T14:01:00.000Z", name: "Auth refactor" }),
-      sessionMessage({ timestamp: "2024-12-03T14:05:00.000Z" }),
-    ]);
+    const file = await writeSessionFile(
+      join(sessionDir(), sessionGroup(workspace.path), "2024-12-03_a.jsonl"),
+      [
+        sessionHeader({
+          id: "sess-workspace",
+          cwd: workspace.path,
+          timestamp: "2024-12-03T14:00:00.000Z",
+        }),
+        sessionInfo({ timestamp: "2024-12-03T14:01:00.000Z", name: "Auth refactor" }),
+        sessionMessage({ timestamp: "2024-12-03T14:05:00.000Z" }),
+      ],
+    );
     const before = await snapshotFiles([file]);
 
     const result = await discover();
@@ -79,6 +87,74 @@ describe("discoverProjectSessions", () => {
 
     // The session file is never modified.
     expect((await snapshotFiles([file]))[0]?.equals(before[0] ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it("imports a session from the group of a symlink alias of a managed workspace", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const alias = join(fixture.root, "aliasws");
+    await symlink(workspace.path, alias, "dir");
+    await writeSessionFile(join(sessionDir(), sessionGroup(alias), "alias.jsonl"), [
+      sessionHeader({
+        id: "sess-alias",
+        cwd: alias,
+        timestamp: "2024-12-03T17:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T17:01:00.000Z" }),
+    ]);
+
+    const result = await discover();
+
+    expect(result.sessions.map((session) => session.id)).toEqual(["sess-alias"]);
+    expect(result.sessions[0]?.classification).toBe("workspace");
+    expect(result.sessions[0]?.workspaceId).toBe(workspace.id);
+    expect(result.importReport.added.map((entry) => entry.sessionId)).toEqual(["sess-alias"]);
+  });
+
+  it("does not read session groups that belong to another project", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const foreign = join(fixture.root, "elsewhere");
+    await writeSessionFile(join(sessionDir(), sessionGroup(foreign), "foreign.jsonl"), [
+      sessionHeader({
+        id: "sess-foreign-group",
+        cwd: foreign,
+        timestamp: "2024-12-03T17:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T17:01:00.000Z" }),
+    ]);
+    await writeSessionFile(join(sessionDir(), sessionGroup(foreign), "notes.jsonl"), [
+      JSON.stringify({ type: "note", text: "not a session" }),
+    ]);
+    await writeSessionFile(join(sessionDir(), sessionGroup(workspace.path), "relevant.jsonl"), [
+      sessionHeader({
+        id: "sess-relevant",
+        cwd: workspace.path,
+        timestamp: "2024-12-03T17:00:00.000Z",
+      }),
+      sessionMessage({ timestamp: "2024-12-03T17:01:00.000Z" }),
+    ]);
+
+    const result = await discover();
+
+    expect(result.sessions.map((session) => session.id)).toEqual(["sess-relevant"]);
+    expect(result.importReport.added.map((entry) => entry.sessionId)).toEqual(["sess-relevant"]);
+    expect(result.importReport.skipped).toEqual([]);
+    expect(fixture.registry.sessions.get("sess-foreign-group")).toBeNull();
+  });
+
+  it("discovers a session recorded in a subdirectory group of a workspace", async () => {
+    const workspace = await fixture.addWorkspace({ lifecycle: "active" });
+    const subdir = join(workspace.path, "src", "deep");
+    await writeSessionFile(join(sessionDir(), sessionGroup(subdir), "sub.jsonl"), [
+      sessionHeader({ id: "sess-subdir", cwd: subdir, timestamp: "2024-12-03T17:00:00.000Z" }),
+      sessionMessage({ timestamp: "2024-12-03T17:01:00.000Z" }),
+    ]);
+
+    const result = await discover();
+
+    expect(result.sessions.map((session) => session.id)).toEqual(["sess-subdir"]);
+    expect(result.sessions[0]?.classification).toBe("workspace");
+    expect(result.sessions[0]?.workspaceId).toBe(workspace.id);
+    expect(result.importReport.added).toHaveLength(1);
   });
 
   it("imports a session recorded in the primary checkout without binding a workspace", async () => {

@@ -1,11 +1,8 @@
-import { realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { stat } from "node:fs/promises";
 
+export { errorMessage } from "../shared/errors.ts";
 /** Canonical absolute path; falls back to the resolved input when the path is gone. */
-export async function canonicalPath(path: string): Promise<string> {
-  const absolute = resolve(path);
-  return realpath(absolute).catch(() => absolute);
-}
+export { canonicalPath } from "../shared/paths.ts";
 
 /** Whether the path exists. An unreadable path fails closed and counts as present. */
 export async function pathExists(path: string): Promise<boolean> {
@@ -25,6 +22,3 @@ export function containsPath(parent: string, child: string): boolean {
 }
 
 /** Human-readable message of an unknown thrown value. */
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

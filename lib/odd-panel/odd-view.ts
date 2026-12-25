@@ -53,6 +53,7 @@
 import { formatOddTaskCounter } from "../odd/counter.ts";
 import { parseOddDocument } from "../odd/parse.ts";
 import * as scrollKeys from "../shared/preview-scroll-keys.ts";
+import { measureText, truncateText } from "../shared/text.ts";
 // The ONE palette both readers share. Every footer key, footer
 // description, frame title, count, label and live search value paints through
 // it, so a shortcut key is always distinguishable from the words beside it and
@@ -64,7 +65,7 @@ import * as layout from "../shared/view-layout.ts";
 // checkout names and the mtime order all come from here, so the two surfaces can
 // never disagree about what a row is called, where it lives or which comes first.
 import * as oddListing from "./odd-listing.ts";
-import { renderOddMarkdown, stripAnsi } from "./odd-markdown.ts";
+import { renderOddMarkdown } from "./odd-markdown.ts";
 
 const paint = palette.paint;
 const emphasize = palette.emphasize;
@@ -131,6 +132,10 @@ const ORDER_KEY = "s";
 // of the key string.
 const RELOAD_SUPERSEDED = Symbol.for("odd-view.reload-superseded");
 
+// Retained bodies stay bounded: a long session that reads many documents
+// would otherwise hold every rendered document for the view's lifetime.
+const MAX_RETAINED_DOCUMENTS = 8;
+
 // While the filter box holds the keyboard the footer names THAT interaction
 // once: enter keeps the filter, Delete clears the whole query and Backspace
 // edits one character. Each is a single token so the extra keys never
@@ -194,17 +199,7 @@ function wheelDeltaFromInput(data) {
   return direction === 0 ? -1 : 1;
 }
 
-function measure(helpers, text) {
-  try {
-    if (helpers && typeof helpers.visibleWidth === "function") {
-      const size = Number(helpers.visibleWidth(text));
-      if (Number.isFinite(size)) return size;
-    }
-  } catch {
-    // Fall through to the ANSI-stripped codepoint count.
-  }
-  return [...stripAnsi(text)].length;
-}
+const measure = measureText;
 
 // Every paint re-wraps every listed document name — once to measure the
 // rows it costs for paging, once to paint the rows actually shown — so a long
@@ -243,16 +238,7 @@ function createLabelRows(helpers, limit = LABEL_MEMO_ENTRIES) {
 function fit(helpers, text, width) {
   const clean = String(text).split("\n")[0] ?? "";
   if (measure(helpers, clean) <= width) return clean;
-  try {
-    if (helpers && typeof helpers.truncateToWidth === "function") {
-      const cut = helpers.truncateToWidth(clean, width, "…");
-      if (typeof cut === "string") return cut;
-    }
-  } catch {
-    // Fall through to the plain slice.
-  }
-  const chars = [...clean];
-  return chars.length > width ? chars.slice(0, Math.max(0, width - 1)).join("") + "…" : clean;
+  return truncateText(helpers, clean, width, "…");
 }
 
 function pad(helpers, text, width) {
@@ -593,8 +579,30 @@ function createOddView(options: OddViewOptions = {}) {
     return matched.slice().sort(compareByName);
   }
 
+  // The filtered/sorted sequence is memoized on the listing's identity plus
+  // the query and order, so a repaint or a key press that touches neither
+  // never re-filters or re-sorts the whole listing. A new listing array
+  // (applyDocs/applyGroups hand over a fresh model) is a new identity and
+  // recomputes.
+  let shownSource = null;
+  let shownQuery = null;
+  let shownOrder = null;
+  let shownRows = null;
   function shown() {
-    return filterAndOrder(allRows());
+    const list = allRows();
+    if (
+      shownRows !== null &&
+      shownSource === list &&
+      shownQuery === state.query &&
+      shownOrder === state.order
+    )
+      return shownRows;
+    const rows = filterAndOrder(list);
+    shownSource = list;
+    shownQuery = state.query;
+    shownOrder = state.order;
+    shownRows = rows;
+    return rows;
   }
 
   // The rows one document paints across the FULL pane width: the name (with
@@ -751,15 +759,46 @@ function createOddView(options: OddViewOptions = {}) {
     }
   }
 
-  // One read per document per view: the entry keeps its text and rendered
-  // lines, so re-selecting a document never re-reads or blocks a frame.
+  // Evict least recently used entries down to the cap. The displayed
+  // document is never evicted: dropping it would force a re-read (and a
+  // width reflow) of the body on screen.
+  function trimEntries() {
+    const displayed = current();
+    const protectedKeys = new Set();
+    if (displayed) {
+      const byKey = documentKey(displayed);
+      if (byKey !== null) protectedKeys.add(byKey);
+      const byPath = displayed.path || displayed.name;
+      if (byPath) protectedKeys.add(byPath);
+    }
+    while (entries.size > MAX_RETAINED_DOCUMENTS) {
+      let evicted = false;
+      for (const candidate of entries.keys()) {
+        if (protectedKeys.has(candidate)) continue;
+        entries.delete(candidate);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+  }
+
+  // One read per retained document per view: the entry keeps its text and
+  // rendered lines, so re-selecting a retained document never re-reads or
+  // blocks a frame. Access refreshes recency, so the Map order is the LRU
+  // order trimEntries evicts from.
   function ensureEntry(docEntry) {
     if (!docEntry) return null;
     const key = docEntry.path || docEntry.name;
     let entry = entries.get(key);
-    if (entry) return entry;
+    if (entry) {
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry;
+    }
     entry = { status: "loading", lines: [], text: "", width: 0, stats: null };
     entries.set(key, entry);
+    trimEntries();
     if (typeof loadDoc !== "function") {
       entry.status = "error";
       entry.error = "document unreadable";
@@ -1409,4 +1448,12 @@ function createOddView(options: OddViewOptions = {}) {
   };
 }
 
-export { CONTENT_KEYS, createOddView, EMPTY_HINT, EMPTY_LIST, RELOAD_SUPERSEDED, SEARCH_KEYS };
+export {
+  CONTENT_KEYS,
+  createOddView,
+  EMPTY_HINT,
+  EMPTY_LIST,
+  MAX_RETAINED_DOCUMENTS,
+  RELOAD_SUPERSEDED,
+  SEARCH_KEYS,
+};

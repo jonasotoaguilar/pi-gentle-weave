@@ -22,10 +22,10 @@
  * can never let a bad commit message through by crashing.
  */
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { runGitSync } from "../git/sync.ts";
 import { CONVENTIONAL_COMMIT_RE, CONVENTIONAL_SUBJECT_FORMAT } from "./commits.ts";
 import {
   hasRiskTrailer,
@@ -576,13 +576,15 @@ function validateMessage(message: string, label: string): string[] {
   return violations;
 }
 
-/** Read the HEAD commit message in `cwd` for `--amend --no-edit` validation. */
+/**
+ * Read the HEAD commit message in `cwd` for `--amend --no-edit` validation.
+ *
+ * The synchronous read is bounded at 5 s; a timeout or any other failure yields `null`, which
+ * the caller treats as unverifiable rather than as an empty message.
+ */
 function readHeadMessage(cwd: string): string | null {
   try {
-    const out = execFileSync("git", ["-C", cwd, "log", "-1", "--format=%B"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const out = runGitSync(cwd, ["log", "-1", "--format=%B"]);
     return out.length > 0 ? out : null;
   } catch {
     return null;

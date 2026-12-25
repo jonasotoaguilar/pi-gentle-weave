@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -53,6 +54,22 @@ describe("gitMetadata", () => {
     expect(clean.dirty).toBe(false);
     writeFileSync(join(repo, "src.ts"), "// TODO: changed\nexport const value = 2;\n");
     expect(gitMetadata(repo).dirty).toBe(true);
+  });
+
+  it("fails open when the sync git helper rejects (non-zero git exit)", () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "pi-ws-audit-fakegit-"));
+    roots.push(dir);
+    const bin = mkdtempSync(join(dir, "bin-"));
+    writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(bin, "git"), 0o755);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    try {
+      expect(gitMetadata(dir)).toEqual({ commit: "unknown", branch: "unknown", dirty: false });
+    } finally {
+      process.env.PATH = previousPath;
+    }
   });
 
   it("fails open to unknown/clean outside a git repository", () => {
@@ -148,6 +165,19 @@ describe("writeAuditReport and runFilesystemCommentAudit", () => {
       /escape|outside|inside/i,
     );
     expect(existsSync(join(repo, "..", "evil.md"))).toBe(false);
+  });
+
+  it("writes the report through an exclusive random temp file instead of a predictable name", async () => {
+    if (process.platform === "win32") return;
+    const { repo } = await repoWithFile();
+    mkdirSync(join(repo, ".pi", "comments"), { recursive: true });
+    const victim = join(repo, "..", "victim.md");
+    writeFileSync(victim, "original\n");
+    symlinkSync(victim, join(repo, ".pi", "comments", `.audit-${process.pid}.tmp`));
+    const written = writeAuditReport(repo, ".pi/comments/audit.md", "# report\n");
+    expect(written).toBe(".pi/comments/audit.md");
+    expect(readFileSync(victim, "utf8")).toBe("original\n");
+    expect(readFileSync(join(repo, ".pi", "comments", "audit.md"), "utf8")).toBe("# report\n");
   });
 
   it("with base audits only changed plus untracked files and parses hunks", async () => {

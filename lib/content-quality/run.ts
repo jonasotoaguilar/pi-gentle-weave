@@ -107,6 +107,33 @@ function itemsFromHunkFragment(
   });
 }
 
+/** Per-call cache so each changed file is read, symbol-scanned, and lexed once per evaluation. */
+interface FileSnapshot {
+  text: string | null;
+  index?: ReturnType<typeof scanSymbols>;
+  scanned?: ReturnType<typeof scan>;
+}
+type FileCache = Map<string, FileSnapshot>;
+
+function snapshotFor(
+  file: string,
+  readFile: (path: string) => string | null,
+  cache: FileCache,
+): FileSnapshot {
+  let snapshot = cache.get(file);
+  if (snapshot === undefined) {
+    let text: string | null;
+    try {
+      text = readFile(file);
+    } catch {
+      text = null;
+    }
+    snapshot = { text: typeof text === "string" ? text : null };
+    cache.set(file, snapshot);
+  }
+  return snapshot;
+}
+
 function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
   return aStart <= bEnd && bStart <= aEnd;
 }
@@ -137,16 +164,13 @@ function itemsFromHunkSymbolScoped(
   hunk: ChangedHunk,
   profile: ContentQualityProfile,
   readFile: (path: string) => string | null,
+  cache: FileCache,
   fileTexts: Record<string, string>,
 ): ContentItem[] | null {
   const fragment = hunk.newText ?? hunk.added;
   if (typeof fragment !== "string" || fragment.trim() === "") return null;
-  let postText: string | null;
-  try {
-    postText = readFile(hunk.file);
-  } catch {
-    return null;
-  }
+  const snapshot = snapshotFor(hunk.file, readFile, cache);
+  const postText = snapshot.text;
   if (typeof postText !== "string" || postText === "") return null;
   if (byteLength(postText) > MAX_POST_EDIT_BYTES) return null;
   const offset = postText.indexOf(fragment);
@@ -156,7 +180,8 @@ function itemsFromHunkSymbolScoped(
   fileTexts[hunk.file] = postText;
 
   const hunkSpan = lineSpanAt(postText, offset, fragment);
-  const index = scanSymbols(hunk.file, postText);
+  if (snapshot.index === undefined) snapshot.index = scanSymbols(hunk.file, postText);
+  const index = snapshot.index;
   const selected: { startLine: number; endLine: number }[] = [];
   const allSpans = [
     ...index.symbols.flatMap((s) => [...s.attachedComments, ...s.bodyComments]),
@@ -177,11 +202,12 @@ function itemsFromHunkSymbolScoped(
   // (c) File-level comments are reviewed on any change of the file (session suppression applies).
   selected.push(...index.fileComments);
 
+  if (snapshot.scanned === undefined) snapshot.scanned = scan(language, postText);
   const classified = classify({
     file: hunk.file,
     text: postText,
     language,
-    items: scan(language, postText),
+    items: snapshot.scanned,
     change: {
       added: hunk.added,
       ...(hunk.oldText !== undefined ? { oldText: hunk.oldText } : {}),
@@ -206,6 +232,7 @@ function itemsFromHunks(
   hunks: readonly ChangedHunk[],
   profile: ContentQualityProfile,
   readFile: (path: string) => string | null,
+  cache: FileCache,
   fileTexts: Record<string, string>,
 ): ContentItem[] {
   const items: ContentItem[] = [];
@@ -227,7 +254,7 @@ function itemsFromHunks(
     const scoped =
       hunk.wholeFile === true
         ? null
-        : itemsFromHunkSymbolScoped(event, hunk, profile, readFile, fileTexts);
+        : itemsFromHunkSymbolScoped(event, hunk, profile, readFile, cache, fileTexts);
     push(scoped ?? itemsFromHunkFragment(event, hunk, profile));
   }
   return items;
@@ -282,7 +309,9 @@ export function evaluateToolResult(
       ? deps.readFile
       : (): string | null => null;
   const fileTexts: Record<string, string> = {};
-  const items = itemsFromHunks(event, hunks, profile, readFile, fileTexts);
+  const cache: FileCache = new Map();
+  const cachedReadFile = (file: string): string | null => snapshotFor(file, readFile, cache).text;
+  const items = itemsFromHunks(event, hunks, profile, readFile, cache, fileTexts);
   if (items.length === 0) return emptyPlan();
 
   const findings = detectFindings({
@@ -290,7 +319,7 @@ export function evaluateToolResult(
     hunks,
     profile,
     fileExists,
-    readFile,
+    readFile: cachedReadFile,
     fileTexts,
   });
 

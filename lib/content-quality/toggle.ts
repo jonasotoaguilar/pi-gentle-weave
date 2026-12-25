@@ -11,17 +11,18 @@
  * write best-effort restores the pre-write snapshot of the exclude file.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type LocalExcludeGitRunner,
+  LocalExcludeReadError,
   readLocalExcludeContent,
-  restoreLocalExcludeContent,
+  updateLocalExcludeContent,
 } from "../git/local-exclude.ts";
 import type { GitResult, RunGitOptions } from "../git/runner.ts";
 import { runGit as defaultRunGit } from "../git/runner.ts";
+import { resolveAgentDir } from "../shared/dirs.ts";
 
 /** The managed marker line that turns the hooks on for this repository. */
 export const CONTENT_QUALITY_EXCLUDE_MARKER_ON = "# pi-workspaces content-quality: on";
@@ -194,18 +195,12 @@ export function effectiveHooksEnabled(input: {
 
 const CONTENT_QUALITY_GLOBAL_FILE_NAME = "pi-workspaces-content-quality.json";
 const CONTENT_QUALITY_GLOBAL_FILE_ENV = "PI_WORKSPACES_CONTENT_QUALITY_FILE";
-const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
-/** Absolute path of the user-wide default file: explicit env override, else Pi's agent dir. */
+/** Absolute path of the user-wide default file: explicit env override, else the trimmed Pi agent dir (this toggle's baseline, unlike the raw shared owner). */
 export function contentQualityGlobalFile(): string {
   const explicit = process.env[CONTENT_QUALITY_GLOBAL_FILE_ENV];
   if (typeof explicit === "string" && explicit.trim().length > 0) return explicit.trim();
-  const agentDir = process.env[PI_AGENT_DIR_ENV];
-  const dir =
-    typeof agentDir === "string" && agentDir.trim().length > 0
-      ? agentDir.trim()
-      : join(homedir(), ".pi", "agent");
-  return join(dir, CONTENT_QUALITY_GLOBAL_FILE_NAME);
+  return join(resolveAgentDir().trim(), CONTENT_QUALITY_GLOBAL_FILE_NAME);
 }
 
 /** The user-wide default, or null when no valid global file exists. Never throws. */
@@ -220,18 +215,29 @@ export function readGlobalContentQualityDefault(): boolean | null {
   }
 }
 
+/** Write `content` to a unique temp sibling and rename it over `path`, so readers never see a partial file. */
+function writeFileAtomicSync(path: string, content: string): void {
+  const tempPath = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(tempPath, content, { encoding: "utf8", flag: "wx" });
+    renameSync(tempPath, path);
+  } catch (error) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // The temp sibling may never have been created.
+    }
+    throw error;
+  }
+}
+
 /** Persist the user-wide default hooks state and return it. Throws on a write failure. */
 export function setGlobalContentQualityDefault(enabled: boolean): boolean {
   const file = contentQualityGlobalFile();
   mkdirSync(dirname(file), { recursive: true });
   const value = enabled === true;
-  writeFileSync(file, `${JSON.stringify({ enabled: value })}\n`, "utf8");
+  writeFileAtomicSync(file, `${JSON.stringify({ enabled: value })}\n`);
   return value;
-}
-
-async function writeMarkerContent(excludePath: string, content: string): Promise<void> {
-  await mkdir(dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, content, "latin1");
 }
 
 function notGitResult(action: ContentQualityToggleResult["action"]): ContentQualityToggleResult {
@@ -256,32 +262,23 @@ export async function setContentQualityToggle(
 ): Promise<ContentQualityToggleResult> {
   const excludePath = await resolveCommonExcludePath(cwd, options);
   if (excludePath === null) return notGitResult(value);
-  let contentBefore: string | null;
   try {
-    contentBefore = await readLocalExcludeContent(excludePath);
+    await updateLocalExcludeContent(excludePath, (current) => withMarker(current ?? "", value));
   } catch (error) {
-    return {
-      ok: false,
-      action: value,
-      state: "never",
-      message: `content-quality: could not read info/exclude: ${firstLine(error instanceof Error ? error.message : String(error))}`,
-      excludePath,
-    };
-  }
-  try {
-    await writeMarkerContent(excludePath, withMarker(contentBefore ?? "", value));
-  } catch (error) {
-    let restoredNote = "the previous marker was restored";
-    try {
-      await restoreLocalExcludeContent(excludePath, contentBefore);
-    } catch {
-      restoredNote = "check info/exclude";
+    if (error instanceof LocalExcludeReadError) {
+      return {
+        ok: false,
+        action: value,
+        state: "never",
+        message: `content-quality: could not read info/exclude: ${firstLine(error.message)}`,
+        excludePath,
+      };
     }
     return {
       ok: false,
       action: value,
       state: "never",
-      message: `content-quality: could not turn hooks ${value}: ${firstLine(error instanceof Error ? error.message : String(error))}; ${restoredNote}`,
+      message: `content-quality: could not turn hooks ${value}: ${firstLine(error instanceof Error ? error.message : String(error))}; info/exclude was left unchanged`,
       excludePath,
     };
   }
@@ -304,41 +301,37 @@ export async function clearContentQualityToggle(
 ): Promise<ContentQualityToggleResult> {
   const excludePath = await resolveCommonExcludePath(cwd, options);
   if (excludePath === null) return notGitResult("reset");
-  let contentBefore: string | null;
+  let written = false;
   try {
-    contentBefore = await readLocalExcludeContent(excludePath);
+    const update = await updateLocalExcludeContent(excludePath, (current) => {
+      if (current === null || withoutMarkers(current) === current) return undefined;
+      return withoutMarkers(current);
+    });
+    written = update.written;
   } catch (error) {
-    return {
-      ok: false,
-      action: "reset",
-      state: "never",
-      message: `content-quality: could not read info/exclude: ${firstLine(error instanceof Error ? error.message : String(error))}`,
-      excludePath,
-    };
-  }
-  if (contentBefore === null || withoutMarkers(contentBefore) === contentBefore) {
-    return {
-      ok: true,
-      action: "reset",
-      state: "never",
-      message: "content-quality: no per-repo marker; hooks follow config",
-      excludePath,
-    };
-  }
-  try {
-    await writeMarkerContent(excludePath, withoutMarkers(contentBefore));
-  } catch (error) {
-    let restoredNote = "the previous marker was restored";
-    try {
-      await restoreLocalExcludeContent(excludePath, contentBefore);
-    } catch {
-      restoredNote = "check info/exclude";
+    if (error instanceof LocalExcludeReadError) {
+      return {
+        ok: false,
+        action: "reset",
+        state: "never",
+        message: `content-quality: could not read info/exclude: ${firstLine(error.message)}`,
+        excludePath,
+      };
     }
     return {
       ok: false,
       action: "reset",
       state: "never",
-      message: `content-quality: could not clear the per-repo marker: ${firstLine(error instanceof Error ? error.message : String(error))}; ${restoredNote}`,
+      message: `content-quality: could not clear the per-repo marker: ${firstLine(error instanceof Error ? error.message : String(error))}; info/exclude was left unchanged`,
+      excludePath,
+    };
+  }
+  if (!written) {
+    return {
+      ok: true,
+      action: "reset",
+      state: "never",
+      message: "content-quality: no per-repo marker; hooks follow config",
       excludePath,
     };
   }

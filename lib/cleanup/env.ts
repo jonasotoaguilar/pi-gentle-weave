@@ -6,8 +6,6 @@
  * this process against itself. Contention therefore fails closed instead of waiting.
  */
 
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
 import type { WorkspaceConfig } from "../config.ts";
 import { type GitOps, gitOps } from "../lifecycle/index.ts";
 import {
@@ -53,13 +51,8 @@ export function cleanupEnv(context: CleanupContext): CleanupEnv {
   };
 }
 
+export { errorMessage } from "../shared/errors.ts";
 /** Canonical absolute path; falls back to the resolved input when the path is gone. */
-export async function canonicalPath(path: string): Promise<string> {
-  const absolute = resolve(path);
-  return realpath(absolute).catch(() => absolute);
-}
+export { canonicalPath } from "../shared/paths.ts";
 
 /** Human-readable message of an unknown thrown value. */
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
